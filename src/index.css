@@ -94,6 +94,11 @@ body:lang(vi) {
   --focus-ring-offset: 2px;
 }
 
+:root.is-daylight,
+.is-daylight {
+  --focus-ring-halo: var(--bg-color, #fafaf9);
+}
+
 @layer base {
   :focus-visible {
     outline: var(--focus-ring-width) solid var(--focus-ring-color);

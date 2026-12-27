@@ -242,9 +242,19 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
                                 <ChevronLeft size={isAndroid ? 22 : 18} />
                             </button>
                         </Tooltip>
-                        <h2 id={titleId} className={`ml-0.5 mr-1 shrink-0 whitespace-nowrap font-semibold ${isAndroid ? 'text-lg leading-7 md:text-xl md:leading-8' : 'ml-1 mr-2 text-xl leading-8'}`}>{title}</h2>
+                        <h2 id={titleId} className={`ml-0.5 mr-1 whitespace-nowrap font-semibold ${isAndroid ? 'min-w-0 truncate text-lg leading-7 md:shrink-0 md:text-xl md:leading-8' : 'ml-1 mr-2 shrink-0 text-xl leading-8'}`}>{title}</h2>
                         <div className={isAndroid ? 'order-3 flex min-w-0 basis-full items-center gap-2 md:order-none md:basis-auto md:flex-1' : 'flex min-w-0 flex-1 items-center gap-2'}>{slot}</div>
-                        {actions && <div className={isAndroid ? 'ml-auto flex shrink-0 items-center gap-2 md:ml-0' : 'flex shrink-0 items-center gap-2'}>{actions}</div>}
+                        {actions && (
+                            <div
+                                className={isAndroid
+                                    ? (isAndroidCompactLandscape
+                                        ? 'ml-auto flex min-w-0 shrink items-center gap-1.5'
+                                        : 'ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 md:ml-0 md:shrink-0 md:flex-nowrap')
+                                    : 'flex shrink-0 items-center gap-2'}
+                            >
+                                {actions}
+                            </div>
+                        )}
                     </header>
                     {stage === undefined ? (
                         <div inert={hasOver} className="min-h-0 min-w-0 overflow-hidden">{children}</div>

@@ -11,6 +11,7 @@
     --bravais-chrome-shadow: rgb(0 0 0 / 55%);
     /* 信息条只有投影，不描边（原来还有一圈 1px 的淡色细框，用户 2026-11-05 要求去掉）。 */
     --bravais-seam-shadow: 0 24px 64px rgb(0 0 0 / 42%);
+    --focus-ring-halo: var(--bravais-seam-paper, #17171a);
 }
 
 .bravais-root.is-daylight {
@@ -18,6 +19,7 @@
     --bravais-seam-ink-soft: rgba(28, 25, 23, 0.55);
     --bravais-chrome-shadow: rgb(255 255 255 / 55%);
     --bravais-seam-shadow: 0 24px 64px rgb(42 35 27 / 18%);
+    --focus-ring-halo: var(--bravais-seam-paper, #f4f2ee);
 }
 
 @supports (color: color-mix(in srgb, #000, #fff)) {

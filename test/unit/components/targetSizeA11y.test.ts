@@ -90,4 +90,23 @@ describe('CSS 24x24px target size contracts (WCAG 2.5.8)', () => {
         expect(queueCss).toMatch(/\.remote-queue-search__clear\s*\{[^}]*position:\s*relative;[^}]*width:\s*20px;[^}]*height:\s*20px;/s);
         expect(queueCss).toMatch(/\.remote-queue-search__clear::after\s*\{[^}]*inset:\s*-2px;/s);
     });
+
+    it('keeps WallTools panel scrollable within 100dvh safe area while prioritizing queue island shrink and 44px Android targets', () => {
+        const panelCss = readRepoFile('src/components/wall/WallToolsButton.css');
+        expect(panelCss).toMatch(/\.lattice-tools-stack\s*\{[^}]*max-height:\s*calc\(100vh[^;]*;[^}]*max-height:\s*calc\(100dvh[^;]*;/s);
+        expect(panelCss).toMatch(/\.lattice-tools\.has-above\s+\.lattice-tools-stack\s*\{[^}]*max-height:\s*calc\(100vh[^;]*;[^}]*max-height:\s*calc\(100dvh[^;]*;/s);
+        expect(panelCss).toMatch(/\.lattice-tools-panel\s*\{[^}]*flex:\s*0\s+1\s+auto;[^}]*min-height:\s*0;[^}]*max-height:\s*100%;[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior:\s*contain;/s);
+        expect(panelCss).toMatch(/\.lattice-tools-panel\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0;/s);
+
+        const islandCss = readRepoFile('src/components/wall/WallToolsQueueIsland.css');
+        expect(islandCss).toMatch(/\.lattice-tools-island\s*\{[^}]*min-height:\s*112px;[^}]*flex:\s*0\s+1000\s+auto;/s);
+
+        const androidCss = readRepoFile('src/components/android/android.css');
+        expect(androidCss).toContain('--wall-tools-panel-width: min(312px, calc(100vw - var(--folia-safe-left, 0px) - var(--folia-safe-right, 0px) - 32px));');
+        expect(androidCss).toMatch(/html\[data-android-app='true'\]\s+\.lattice-tools-slider\s*\{[^}]*min-height:\s*44px;/s);
+        expect(androidCss).toMatch(/html\[data-android-app='true'\]\s+\.lattice-tools-slider-icon\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/s);
+        expect(androidCss).toMatch(/html\[data-android-app='true'\]\s+\.lattice-tools-lights-toggle\s*\{[^}]*min-height:\s*44px;/s);
+        expect(androidCss).toMatch(/html\[data-android-app='true'\]\s+\.lattice-tools-help-trigger\s*\{[^}]*width:\s*44px;[^}]*min-height:\s*44px;/s);
+        expect(androidCss).toMatch(/@media\s*\(max-width:\s*344px\)\s*\{[\s\S]*?\.lattice-tools-quick\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(44px,\s*1fr\)\);/s);
+    });
 });

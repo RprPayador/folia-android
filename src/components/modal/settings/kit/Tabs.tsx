@@ -1,4 +1,4 @@
-import React, { useId, useLayoutEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { AlertCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -43,6 +43,7 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
     const reduced = useKitReducedMotion();
     const stripRef = useRef<HTMLDivElement>(null);
     const activeRef = useRef<HTMLButtonElement>(null);
+    const [overflow, setOverflow] = useState({ left: false, right: false });
     const id = useId();
     // One line per set of tabs: it slides between the tabs of a set, not over from the last set's tab.
     const markId = `${id}${tabs[0]?.id ?? ''}`;
@@ -54,17 +55,43 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
         idPrefix,
     });
 
+    const updateOverflow = useCallback(() => {
+        const strip = stripRef.current;
+        if (!strip) {
+            return;
+        }
+        const left = strip.scrollLeft > 1;
+        const right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+        setOverflow(prev => (prev.left === left && prev.right === right ? prev : { left, right }));
+    }, []);
+
     // Before the paint, so the strip is never seen at its old place.
     useLayoutEffect(() => {
         const strip = stripRef.current;
         const tab = activeRef.current;
-        if (!strip || !tab) {
+        if (!strip) {
             return;
         }
-        if (tab.offsetLeft < strip.scrollLeft || tab.offsetLeft + tab.offsetWidth > strip.scrollLeft + strip.clientWidth) {
+        if (tab && (tab.offsetLeft < strip.scrollLeft || tab.offsetLeft + tab.offsetWidth > strip.scrollLeft + strip.clientWidth)) {
             strip.scrollLeft = tab.offsetLeft - TAB_REVEAL_INSET;
         }
-    }, [activeId]);
+        updateOverflow();
+    }, [activeId, tabs, updateOverflow]);
+
+    useEffect(() => {
+        const strip = stripRef.current;
+        if (!strip) {
+            return;
+        }
+        updateOverflow();
+        strip.addEventListener('scroll', updateOverflow, { passive: true });
+        const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateOverflow) : null;
+        observer?.observe(strip);
+        return () => {
+            strip.removeEventListener('scroll', updateOverflow);
+            observer?.disconnect();
+        };
+    }, [updateOverflow]);
 
     // Contents mode uses the same arrow/Home/End keys on its buttons without declaring a tablist role.
     const handleContentsKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -91,60 +118,78 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
 
     return (
         <div className="flex border-b border-[var(--st-line)]">
-            {/* layoutScroll: the line is measured inside a strip that may be scrolled sideways. */}
-            <motion.div
-                ref={stripRef}
-                layoutScroll
-                role={contents ? undefined : 'tablist'}
-                aria-label={label}
-                aria-orientation={contents ? undefined : 'horizontal'}
-                onKeyDown={contents ? handleContentsKeyDown : roving.tablistProps.onKeyDown}
-                className={`st-tabs-strip relative flex min-w-0 flex-1 gap-[18px] overflow-x-auto [scrollbar-width:none] md:gap-[22px] ${className}`}
-            >
-                {tabs.map((tab) => {
-                    const current = tab.id === activeId;
-                    const tabProps = contents ? undefined : roving.getTabProps(tab.id);
-                    return (
-                        <button
-                            key={tab.id}
-                            ref={current ? activeRef : undefined}
-                            type="button"
-                            // The mark is a line and a colour; assistive tech and tests need the state said out loud.
-                            id={tabProps?.id}
-                            role={tabProps?.role}
-                            aria-selected={tabProps?.['aria-selected']}
-                            aria-controls={tabProps?.['aria-controls']}
-                            aria-current={contents && current ? 'true' : undefined}
-                            tabIndex={contents ? 0 : tabProps?.tabIndex}
-                            onClick={() => onSelect(tab.id)}
-                            className={`st-tab-btn st-focus-inside st-t-fast relative -mx-1 h-9 shrink-0 whitespace-nowrap rounded-md px-1 text-[13px] transition-colors hover:text-[color:var(--st-t1)] ${current ? 'text-[color:var(--st-t1)]' : 'text-[color:var(--st-t2)]'}`}
-                        >
-                            {tab.label}
-                            {tab.dot && (
-                                <>
-                                    <AlertCircle
-                                        size={12}
-                                        aria-hidden="true"
-                                        className="ml-1.5 inline-block shrink-0 align-middle text-[color:var(--st-warn)]"
+            <div className="relative flex min-w-0 flex-1">
+                {/* layoutScroll: the line is measured inside a strip that may be scrolled sideways. */}
+                <motion.div
+                    ref={stripRef}
+                    layoutScroll
+                    role={contents ? undefined : 'tablist'}
+                    aria-label={label}
+                    aria-orientation={contents ? undefined : 'horizontal'}
+                    data-can-scroll-left={overflow.left ? 'true' : 'false'}
+                    data-can-scroll-right={overflow.right ? 'true' : 'false'}
+                    onKeyDown={contents ? handleContentsKeyDown : roving.tablistProps.onKeyDown}
+                    className={`st-tabs-strip relative flex min-w-0 flex-1 gap-[18px] overflow-x-auto [scrollbar-width:none] md:gap-[22px] ${className}`}
+                >
+                    {tabs.map((tab) => {
+                        const current = tab.id === activeId;
+                        const tabProps = contents ? undefined : roving.getTabProps(tab.id);
+                        return (
+                            <button
+                                key={tab.id}
+                                ref={current ? activeRef : undefined}
+                                type="button"
+                                // The mark is a line and a colour; assistive tech and tests need the state said out loud.
+                                id={tabProps?.id}
+                                role={tabProps?.role}
+                                aria-selected={tabProps?.['aria-selected']}
+                                aria-controls={tabProps?.['aria-controls']}
+                                aria-current={contents && current ? 'true' : undefined}
+                                tabIndex={contents ? 0 : tabProps?.tabIndex}
+                                onClick={() => onSelect(tab.id)}
+                                className={`st-tab-btn st-focus-inside st-t-fast relative -mx-1 h-9 shrink-0 whitespace-nowrap rounded-md px-1 text-[13px] transition-colors hover:text-[color:var(--st-t1)] ${current ? 'text-[color:var(--st-t1)]' : 'text-[color:var(--st-t2)]'}`}
+                            >
+                                {tab.label}
+                                {tab.dot && (
+                                    <>
+                                        <AlertCircle
+                                            size={12}
+                                            aria-hidden="true"
+                                            className="ml-1.5 inline-block shrink-0 align-middle text-[color:var(--st-warn)]"
+                                        />
+                                        <span className="sr-only"> {t('a11y.tabNeedsAttention')}</span>
+                                    </>
+                                )}
+                                {current && (
+                                    // One line shared by the tabs: framer-motion moves it to the new one,
+                                    // and only when the choice changes.
+                                    <motion.span
+                                        layoutId={markId}
+                                        layoutDependency={activeId}
+                                        transition={kitTransition('move', reduced)}
+                                        className="absolute inset-x-1 bottom-0 h-0.5 bg-[var(--st-accent)]"
+                                        style={{ borderTopLeftRadius: 2, borderTopRightRadius: 2 }}
                                     />
-                                    <span className="sr-only"> {t('a11y.tabNeedsAttention')}</span>
-                                </>
-                            )}
-                            {current && (
-                                // One line shared by the tabs: framer-motion moves it to the new one,
-                                // and only when the choice changes.
-                                <motion.span
-                                    layoutId={markId}
-                                    layoutDependency={activeId}
-                                    transition={kitTransition('move', reduced)}
-                                    className="absolute inset-x-1 bottom-0 h-0.5 bg-[var(--st-accent)]"
-                                    style={{ borderTopLeftRadius: 2, borderTopRightRadius: 2 }}
-                                />
-                            )}
-                        </button>
-                    );
-                })}
-            </motion.div>
+                                )}
+                            </button>
+                        );
+                    })}
+                </motion.div>
+                {overflow.left && (
+                    <span
+                        aria-hidden="true"
+                        data-tabs-fade="left"
+                        className="pointer-events-none absolute inset-y-0 left-0 z-10 w-6 bg-gradient-to-r from-[var(--st-win)] to-transparent"
+                    />
+                )}
+                {overflow.right && (
+                    <span
+                        aria-hidden="true"
+                        data-tabs-fade="right"
+                        className="pointer-events-none absolute inset-y-0 right-0 z-10 w-7 bg-gradient-to-l from-[var(--st-win)] to-transparent"
+                    />
+                )}
+            </div>
             {/* On the line of the tabs, whatever padding the strip has above them. */}
             {action !== undefined && <div className="st-tabs-action flex h-9 shrink-0 items-center self-end pl-3">{action}</div>}
         </div>

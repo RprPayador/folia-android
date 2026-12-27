@@ -6,8 +6,10 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isAndroidShortLandscapeSeam } from '@/library/suites/bravais/BravaisSeamHome';
 import BravaisSeamHomeTools from '@/library/suites/bravais/BravaisSeamHomeTools';
+import BravaisSeamSearch from '@/library/suites/bravais/BravaisSeamSearch';
 import { closeBravaisHomePopover } from '@/library/suites/bravais/bravaisHomeUiStore';
 import type { BravaisHomeSeam, BravaisHomeTool, BravaisHomeToolId } from '@/library/suites/bravais/bravaisHomeModels';
+import type { BravaisLayer } from '@/library/suites/bravais/bravaisLayer';
 import { resolveLatticeBackLabel } from '@/components/app/lattice/Lattice';
 import WallBackButton from '@/components/wall/WallBackButton';
 import zhCN from '@/i18n/locales/zh-CN';
@@ -194,5 +196,67 @@ describe('Android Bravais seam active highlight contract (3A)', () => {
         // 反向断言：禁止改回左缘 3px 贴边白杠
         expect(seamSection).not.toContain('border-radius: 0 999px 999px 0');
         expect(seamSection).not.toContain('width: 3px');
+    });
+});
+
+describe('Bravais daylight focus halo, search form focus ring, adaptive menu width, and Android 44px touch rules', () => {
+    it('wires .focus-ring-within on BravaisSeamSearch form while keeping existing search attributes', () => {
+        const layer = {
+            key: 'home',
+            surface: 'home',
+            seam: {
+                title: 'Library',
+                crumb: 'Library',
+                home: {
+                    tools: [],
+                    menuLabel: 'More',
+                    pageToolsLabel: 'Page',
+                    search: {
+                        title: 'Search',
+                        placeholder: 'Search online',
+                        hint: 'Press Enter to search',
+                        submitLabel: 'Search',
+                        closeLabel: 'Close search',
+                        onSubmit: vi.fn(),
+                    },
+                },
+            },
+        } as unknown as BravaisLayer;
+
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const root = createRoot(container);
+
+        act(() => {
+            root.render(React.createElement(BravaisSeamSearch, { layer }));
+        });
+
+        const form = container.querySelector<HTMLFormElement>('form.bravais-search-form');
+        expect(form).not.toBeNull();
+        expect(form?.className).toContain('focus-ring-within');
+        expect(form?.getAttribute('role')).toBe('search');
+
+        act(() => {
+            root.unmount();
+        });
+    });
+
+    it('fixes daylight --focus-ring-halo fallback, clears search input focus-visible shadow, adapts more menu width, and enforces Android 44px targets', () => {
+        const indexCss = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8');
+        expect(indexCss).toMatch(/\.is-daylight\s*\{[^}]*--focus-ring-halo:\s*var\(--bg-color,\s*#fafaf9\);/s);
+
+        const bravaisCss = readFileSync(resolve(process.cwd(), 'src/library/suites/bravais/bravais.css'), 'utf8');
+        expect(bravaisCss).toMatch(/\.bravais-root\.is-daylight\s*\{[^}]*--focus-ring-halo:\s*var\(--bravais-seam-paper,\s*#f4f2ee\);/s);
+
+        const homeCss = readFileSync(resolve(process.cwd(), 'src/library/suites/bravais/bravaisHome.css'), 'utf8');
+        expect(homeCss).toMatch(/\.bravais-search-form\s+input:focus-visible\s*\{[^}]*box-shadow:\s*none;/s);
+        expect(homeCss).toMatch(/\.bravais-seam-menu\.is-home\s*\{[^}]*right:\s*auto;[^}]*left:\s*-6px;[^}]*width:\s*max-content;[^}]*min-width:\s*max\(100%,\s*168px\);[^}]*max-width:\s*min\(260px,\s*calc\(100vw\s*-\s*24px\)\);/s);
+        expect(homeCss).toMatch(/\.bravais-seam\s+\.bravais-seam-menu\.is-home\s+button\s*\{[^}]*white-space:\s*nowrap;/s);
+
+        const androidCss = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
+        expect(androidCss).toContain("html[data-android-app='true'] .bravais-seam-search button.bravais-seam-crumb");
+        expect(androidCss).toContain("html[data-android-app='true'] .bravais-seam-search .bravais-seam-level");
+        expect(androidCss).toContain("html[data-android-app='true'] .bravais-seam-search .bravais-search-form .bravais-seam-icon");
+        expect(androidCss).toContain("html[data-android-app='true'] .bravais-seam .bravais-seam-menu.is-home button");
     });
 });

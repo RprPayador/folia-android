@@ -17,11 +17,13 @@ type SegmentedProps<T extends string> = {
     onChange: (value: T) => void;
     /** As wide as the place it is in, each option an equal share of it. */
     fill?: boolean;
+    /** Keep all options on a single row without wrapping onto multiple lines. */
+    nowrap?: boolean;
     /** The whole choice is dimmed and out of reach; one option alone has its own `disabled`. */
     disabled?: boolean;
 };
 
-export const Segmented = <T extends string>({ value, options, onChange, fill, disabled }: SegmentedProps<T>): React.ReactElement => {
+export const Segmented = <T extends string>({ value, options, onChange, fill, nowrap, disabled }: SegmentedProps<T>): React.ReactElement => {
     const markId = useId();
     const reduced = useKitReducedMotion();
 
@@ -30,7 +32,7 @@ export const Segmented = <T extends string>({ value, options, onChange, fill, di
             role="group"
             {...useRowAria()}
             aria-disabled={disabled || undefined}
-            className={`st-segmented ${fill ? 'flex w-full' : 'inline-flex max-w-full flex-wrap'} min-h-8 rounded-lg bg-[var(--st-fill)] shadow-[inset_0_0_0_1px_var(--st-control-border)] p-0.5${disabled ? ' pointer-events-none opacity-40' : ''}`}
+            className={`st-segmented ${fill ? 'flex w-full' : nowrap ? 'inline-flex max-w-full shrink-0 flex-nowrap' : 'inline-flex max-w-full flex-wrap'} min-h-8 rounded-lg bg-[var(--st-fill)] shadow-[inset_0_0_0_1px_var(--st-control-border)] p-0.5${disabled ? ' pointer-events-none opacity-40' : ''}`}
         >
             {options.map(option => {
                 const selected = option.value === value;

@@ -33,6 +33,7 @@
     bottom: 64px;
     display: flex;
     max-height: calc(100vh - var(--wall-tools-bottom, 24px) - 64px - var(--wall-tools-top-reserve));
+    max-height: calc(100dvh - var(--wall-tools-bottom, 24px) - 64px - var(--wall-tools-top-reserve));
     flex-direction: column-reverse;
     align-items: flex-end;
     gap: 8px;
@@ -50,21 +51,34 @@
 .lattice-tools.has-above .lattice-tools-stack {
     bottom: 116px;
     max-height: calc(100vh - var(--wall-tools-bottom, 24px) - 116px - var(--wall-tools-top-reserve));
+    max-height: calc(100dvh - var(--wall-tools-bottom, 24px) - 116px - var(--wall-tools-top-reserve));
 }
 
 .lattice-tools-panel {
     display: flex;
-    flex: none;
+    flex: 0 1 auto;
     width: var(--wall-tools-panel-width);
+    min-height: 0;
+    max-height: 100%;
     flex-direction: column;
     gap: 2px;
     padding: 10px;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     border: 1px solid rgb(255 255 255 / 8%);
     border-radius: 24px;
     background: rgb(0 0 0 / 40%);
     box-shadow: 0 24px 64px rgb(0 0 0 / 42%);
     backdrop-filter: blur(24px);
+}
+
+.lattice-tools-panel > * {
+    flex-shrink: 0;
+}
+
+.lattice-tools-stack.has-queue-island .lattice-tools-panel {
+    flex-shrink: 1;
 }
 
 .lattice-tools.is-daylight .lattice-tools-panel {
@@ -474,6 +488,7 @@ button.lattice-tools-slider-icon[aria-pressed="true"] { color: var(--text-accent
 /* 带快捷动作的面板更高：帮助展开时只让帮助列表自己滚，面板不顶出窗口。 */
 .lattice-tools-panel.has-quick-actions .lattice-tools-help ul {
     max-height: max(150px, calc(100vh - 600px));
+    max-height: max(150px, calc(100dvh - 600px));
     overflow-y: auto;
     overscroll-behavior: contain;
 }
@@ -485,6 +500,11 @@ button.lattice-tools-slider-icon[aria-pressed="true"] { color: var(--text-accent
     max-height: min(
         max(150px, calc(100vh - 600px)),
         max(48px, calc(100vh - var(--wall-tools-bottom, 24px) - 64px - var(--wall-tools-top-reserve)
+            - var(--wall-tools-panel-chrome) - 8px - 112px))
+    );
+    max-height: min(
+        max(150px, calc(100dvh - 600px)),
+        max(48px, calc(100dvh - var(--wall-tools-bottom, 24px) - 64px - var(--wall-tools-top-reserve)
             - var(--wall-tools-panel-chrome) - 8px - 112px))
     );
 }

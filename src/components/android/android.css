@@ -533,6 +533,7 @@ html[data-android-app='true'] .lattice-refresh {
 }
 
 html[data-android-app='true'] .lattice-tools {
+    --wall-tools-panel-width: min(312px, calc(100vw - var(--folia-safe-left, 0px) - var(--folia-safe-right, 0px) - 32px));
     --wall-tools-top-reserve: calc(var(--folia-safe-top) + 20px);
     right: calc(var(--folia-safe-right) + 16px);
     bottom: calc(var(--folia-safe-bottom) + 16px);
@@ -663,10 +664,55 @@ html[data-android-app='true'] .bravais-root.is-daylight .bravais-focus-more .bra
 html[data-android-app='true'] .lattice-tools-action {
     min-height: 44px;
     font-size: 14px;
+    touch-action: manipulation;
 }
 
 html[data-android-app='true'] .lattice-tools-quick-action {
+    min-width: 44px;
     height: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .lattice-tools-slider {
+    min-height: 44px;
+    padding: 0 12px 0 0;
+}
+
+html[data-android-app='true'] .lattice-tools-slider-icon {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .lattice-tools-lights-toggle {
+    min-height: 44px;
+    align-items: stretch;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .lattice-tools-lights-toggle span {
+    display: inline-flex;
+    min-width: 48px;
+    min-height: 36px;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 10px;
+}
+
+html[data-android-app='true'] .lattice-tools-help-trigger {
+    width: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+@media (max-width: 344px) {
+    html[data-android-app='true'] .lattice-tools-quick {
+        grid-template-columns: repeat(3, minmax(44px, 1fr));
+    }
 }
 
 /* ---------- 墙面悬浮控件的空闲隐去 ----------
@@ -1261,6 +1307,64 @@ html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-acco
     touch-action: manipulation;
 }
 
+/* Android Bravais 缝栏搜索区与更多菜单统一 ≥44px 触控热区（独立于 3A 冻结区块）。 */
+html[data-android-app='true'] .bravais-seam-search button.bravais-seam-crumb,
+html[data-android-app='true'] .bravais-seam-search .bravais-seam-level {
+    display: inline-flex;
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .bravais-seam-search .bravais-search-form .bravais-seam-icon {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .bravais-seam-search .bravais-search-form input {
+    min-height: 44px;
+}
+
+html[data-android-app='true'] .bravais-seam-search .bravais-chrome-button,
+html[data-android-app='true'] .bravais-seam-search .bravais-search-history-pick {
+    display: inline-flex;
+    min-height: 44px;
+    align-items: center;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .bravais-seam-search .bravais-search-history-head button {
+    display: inline-flex;
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 8px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .bravais-seam-search .bravais-search-history-remove {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    margin-right: 0;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .bravais-seam .bravais-seam-menu.is-home button {
+    min-height: 44px;
+    padding: 10px 12px;
+    font-size: 13px;
+    touch-action: manipulation;
+}
+
 html[data-android-app='true'] .bravais-seam .bravais-seam-home-row .bravais-seam-tabs.is-icon-tabs {
     gap: 2px;
 }
@@ -1486,12 +1590,28 @@ html[data-android-app='true'] .st-window .st-toggle {
 }
 
 html[data-android-app='true'] .st-window .st-row input[type='text'],
+html[data-android-app='true'] .st-window .st-row input[type='search'],
 html[data-android-app='true'] .st-window .st-row input[type='password'],
 html[data-android-app='true'] .st-window .st-row input[type='number'],
-html[data-android-app='true'] .st-window .st-row input[type='url'] {
+html[data-android-app='true'] .st-window .st-row input[type='url'],
+html[data-android-app='true'] .st-window .st-console-search {
     min-height: 44px;
     font-size: 14px;
     max-width: 100%;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window .st-color-hex-field,
+html[data-android-app='true'] .st-pop .st-color-hex-field {
+    height: auto;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window .st-color-hex-input,
+html[data-android-app='true'] .st-pop .st-color-hex-input {
+    min-height: 42px;
+    font-size: 14px;
 }
 
 html[data-android-app='true'] .st-window .st-tab-btn,
@@ -1707,16 +1827,55 @@ html[data-android-app='true'] .st-window .st-playlist-picker-add {
     .st-window .st-playlist-picker-add {
         opacity: 1;
     }
+
+    .st-window .st-slider {
+        height: 44px;
+        min-height: 44px;
+        margin-top: -12px;
+        margin-bottom: -12px;
+        touch-action: pan-x;
+    }
+
+    .st-window .st-slider::-webkit-slider-thumb {
+        width: 20px;
+        height: 20px;
+        margin-top: -8px;
+    }
+
+    .st-window .st-color-hex-field,
+    .st-pop .st-color-hex-field {
+        height: auto;
+        min-height: 44px;
+        touch-action: manipulation;
+    }
+
+    .st-window .st-color-hex-input,
+    .st-pop .st-color-hex-input {
+        min-height: 42px;
+        font-size: 14px;
+    }
+
+    .st-window .st-row input[type='search'],
+    .st-window .st-console-search {
+        min-height: 44px;
+        font-size: 14px;
+        max-width: 100%;
+        touch-action: manipulation;
+    }
 }
 
 html[data-android-app='true'] .st-window .st-slider {
-    height: 28px;
+    height: 44px;
+    min-height: 44px;
+    margin-top: -12px;
+    margin-bottom: -12px;
     touch-action: pan-x;
 }
 
 html[data-android-app='true'] .st-window .st-slider::-webkit-slider-thumb {
     width: 20px;
     height: 20px;
+    margin-top: -8px;
 }
 
 html[data-android-app='true'] .st-pop {

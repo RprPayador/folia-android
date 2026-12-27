@@ -9,7 +9,7 @@
     display: flex;
     width: var(--wall-tools-panel-width);
     min-height: 112px;
-    flex: 0 1 auto;
+    flex: 0 1000 auto;
     flex-direction: column;
     overflow: hidden;
     border: 1px solid rgb(255 255 255 / 8%);

@@ -32,20 +32,20 @@ const VisPlaygroundPreviewHotspots: React.FC<VisPlaygroundPreviewHotspotsProps> 
         {
             section: 'background',
             label: labels.background,
-            className: 'left-4 right-4 top-4 h-[20%]',
-            labelClassName: 'left-5 top-5',
+            className: 'left-3 right-3 top-2 min-h-[44px] h-[20%] sm:left-4 sm:right-4 sm:top-4',
+            labelClassName: 'left-4 top-2.5 sm:left-5 sm:top-5',
         },
         {
             section: 'visualizer',
             label: labels.visualizer,
-            className: 'left-[10%] right-[10%] top-[28%] h-[48%]',
+            className: 'left-[10%] right-[10%] top-[30%] min-h-[44px] h-[42%] sm:top-[28%] sm:h-[48%]',
             labelClassName: 'left-5 top-5',
         },
         {
             section: 'subtitle',
             label: labels.subtitle,
-            className: 'left-4 right-4 bottom-6 h-[18%]',
-            labelClassName: 'left-1/2 bottom-4 -translate-x-1/2',
+            className: 'left-3 right-3 bottom-2 min-h-[44px] h-[18%] sm:left-4 sm:right-4 sm:bottom-6',
+            labelClassName: 'left-1/2 bottom-2.5 -translate-x-1/2 sm:bottom-4',
         },
     ];
 

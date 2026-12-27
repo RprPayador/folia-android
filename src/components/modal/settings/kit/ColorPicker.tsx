@@ -196,7 +196,7 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({ value, onChange, onDra
 
             <div className="flex items-center gap-2">
                 <span aria-hidden className="h-8 w-8 shrink-0 rounded-lg shadow-[inset_0_0_0_1px_var(--st-line2)]" style={{ backgroundColor: at.hex }} />
-                <label className={`${FIELD_CLASS} flex min-w-0 flex-1 items-center gap-0.5 px-2.5 font-mono${typedWrong ? ' !border-[var(--st-err)]' : ''}`}>
+                <label className={`st-color-hex-field ${FIELD_CLASS} flex min-w-0 flex-1 items-center gap-0.5 px-2.5 font-mono${typedWrong ? ' !border-[var(--st-err)]' : ''}`}>
                     <span aria-hidden className="text-[color:var(--st-t3)]">#</span>
                     <input
                         type="text"
@@ -218,7 +218,7 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({ value, onChange, onDra
                         onKeyDown={(event) => {
                             if (event.key === 'Enter' && !event.nativeEvent.isComposing) commitTyped();
                         }}
-                        className="min-w-0 flex-1 bg-transparent uppercase tracking-[0.04em] text-[color:var(--st-t1)]"
+                        className="st-color-hex-input min-w-0 flex-1 bg-transparent uppercase tracking-[0.04em] text-[color:var(--st-t1)]"
                     />
                 </label>
             </div>

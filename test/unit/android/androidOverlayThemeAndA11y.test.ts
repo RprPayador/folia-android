@@ -1012,4 +1012,21 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
         expect(trigger.getAttribute('aria-expanded')).toBe('false');
         expect(document.activeElement).toBe(trigger);
     });
+
+    it('enforces 44px Android and coarse-pointer touch targets for WallTools and global settings form controls', () => {
+        const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
+
+        // WallTools Android 44px controls
+        expect(css).toContain("html[data-android-app='true'] .lattice-tools-slider-icon");
+        expect(css).toContain("html[data-android-app='true'] .lattice-tools-lights-toggle");
+        expect(css).toContain("html[data-android-app='true'] .lattice-tools-help-trigger");
+        expect(css).toContain("html[data-android-app='true'] .lattice-tools-quick-action");
+
+        // Global 44px form controls (.st-slider, ColorPicker HEX in .st-window/.st-pop, ConsoleLogPanel input[type='search'])
+        expect(css).toMatch(/html\[data-android-app='true'\]\s+\.st-window\s+\.st-slider\s*\{[^}]*height:\s*44px;[^}]*min-height:\s*44px;/s);
+        expect(css).toMatch(/html\[data-android-app='true'\]\s+\.st-window\s+\.st-color-hex-field,\s*html\[data-android-app='true'\]\s+\.st-pop\s+\.st-color-hex-field\s*\{[^}]*min-height:\s*44px;/s);
+        expect(css).toContain("html[data-android-app='true'] .st-window .st-row input[type='search']");
+        expect(css).toContain("html[data-android-app='true'] .st-window .st-console-search");
+        expect(css).toMatch(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.st-window\s+\.st-slider\s*\{[^}]*height:\s*44px;[\s\S]*?\.st-pop\s+\.st-color-hex-field\s*\{[^}]*min-height:\s*44px;[\s\S]*?\.st-window\s+\.st-row\s+input\[type='search'\]/s);
+    });
 });

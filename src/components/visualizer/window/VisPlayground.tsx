@@ -29,6 +29,7 @@ import PreviewSourceSwitch, { type PreviewSource } from '../preview/PreviewSourc
 import { useLivePreviewFeed } from '../preview/useLivePreviewFeed';
 import { useStillClockPulse } from '../preview/stillClockPulse';
 import { DEFAULT_SUBTITLE_OVERLAY_LAYOUT } from '../../../utils/lyrics/subtitleOverlayLayout';
+import { isAndroidRuntime } from '../../../platform/runtime';
 
 interface VisPlaygroundProps {
     theme?: Theme;
@@ -544,13 +545,18 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
                     theme={previewTheme}
                     labels={hotspotLabels}
                 />
-                <PreviewSourceSwitch value={previewSource} onChange={setPreviewSource} liveEmpty={previewSource === 'live' && live === null} />
+                <PreviewSourceSwitch
+                    value={previewSource}
+                    onChange={setPreviewSource}
+                    liveEmpty={previewSource === 'live' && live === null}
+                    className={`absolute ${isAndroidRuntime() ? 'right-[68px]' : 'right-[60px]'} top-3 z-40 inline-flex`}
+                />
                 <Tooltip text={t(isPreviewPaused ? 'options.resumePreview' : 'options.pausePreview')} className="absolute right-3 top-3 z-40 inline-flex">
                     <button
                         type="button"
                         onClick={() => setIsPreviewPaused(previous => !previous)}
                         aria-label={t(isPreviewPaused ? 'options.resumePreview' : 'options.pausePreview')}
-                        className="st-t-fast grid h-8 w-8 place-items-center rounded-full bg-black/45 text-white transition-colors hover:bg-black/65"
+                        className={`st-icon-btn st-t-fast grid ${isAndroidRuntime() ? 'h-11 w-11' : 'h-8 w-8'} place-items-center rounded-full bg-black/45 text-white transition-colors hover:bg-black/65`}
                     >
                         {isPreviewPaused ? <Play size={14} fill="currentColor" /> : <Pause size={14} fill="currentColor" />}
                     </button>
