@@ -24,6 +24,7 @@ const dbState = vi.hoisted(() => ({
 }));
 
 const dbMocks = vi.hoisted(() => ({
+    getLocalSong: vi.fn((id: string) => Promise.resolve(dbState.songs.get(id))),
     getLocalSongs: vi.fn(() => Promise.resolve(Array.from(dbState.songs.values()))),
     saveLocalSong: vi.fn((song: LocalSong) => {
         dbState.songs.set(song.id, song);
@@ -772,6 +773,7 @@ describe('androidLocalMusicBridge', () => {
                 fileSize: 500,
                 fileLastModified: 1000,
             });
+            dbState.songs.set(song.id, song);
 
             const fetchMock = vi.fn()
                 .mockResolvedValueOnce(makeResponse('', false, 404))
@@ -1193,6 +1195,375 @@ describe('androidLocalMusicBridge', () => {
             await expect(reauthorizeAndroidLocalRoot('Music', hooks)).rejects.toThrow('shared scan failed');
             expect(releaseMock).not.toHaveBeenCalledWith({ treeUri: SHARED_TREE_URI });
             expect(releaseMock).toHaveBeenCalledTimes(2);
+        });
+    });
+
+    describe('SAF concurrency race guards', () => {
+        const createDeferred = <T,>() => {
+            let resolve!: (value: T) => void;
+            let reject!: (reason?: unknown) => void;
+            const promise = new Promise<T>((res, rej) => {
+                resolve = res;
+                reject = rej;
+            });
+            return { promise, resolve, reject };
+        };
+
+        it('deduplicates concurrent scans of the same root so no duplicate songs are created', async () => {
+            const { hooks, progressEvents } = createHooks();
+            dbState.cache.set('android_local_roots', {
+                Music: { treeUri: TREE_URI_A, displayName: 'Music', addedAt: 1 },
+            });
+
+            const scanDeferred = createDeferred<AndroidLocalScanResult>();
+            const scanMock = vi.fn<(req: AndroidLocalScanRequest) => Promise<AndroidLocalScanResult>>(
+                () => scanDeferred.promise,
+            );
+            installAndroidPlugin({
+                pickLocalDirectory: vi.fn(),
+                checkLocalDirectoryPermission: vi.fn(() => Promise.resolve({ granted: true, readable: true, displayName: 'Music' })),
+                scanLocalDirectory: scanMock,
+            });
+
+            const firstScan = importAndroidLocalFolder('Music', hooks);
+            const secondScan = importAndroidLocalFolder('Music', hooks);
+
+            await vi.waitFor(() => {
+                expect(scanMock).toHaveBeenCalledTimes(1);
+            });
+
+            scanDeferred.resolve({
+                treeUri: TREE_URI_A,
+                rootFolderName: 'Music',
+                relevantFileCount: 1,
+                ignoreRuleCount: 0,
+                unreadablePaths: [],
+                files: [
+                    { name: '01.flac', relativePath: 'Music/Album/01.flac', kind: 'audio', size: 2048, lastModified: 100, documentUri: DOC_URI_1, mimeType: 'audio/flac' },
+                ],
+                audioTracks: [
+                    {
+                        documentUri: DOC_URI_1,
+                        fileName: '01.flac',
+                        folderName: 'Music/Album',
+                        relativePath: 'Music/Album/01.flac',
+                        size: 2048,
+                        lastModified: 100,
+                        mimeType: 'audio/flac',
+                        reused: false,
+                        durationMs: 210000,
+                        bitrate: 900000,
+                        title: 'Single Flight Track',
+                        hasEmbeddedCover: false,
+                    },
+                ],
+                lyrics: [],
+                covers: [],
+            });
+
+            const [songsA, songsB] = await Promise.all([firstScan, secondScan]);
+            expect(scanMock).toHaveBeenCalledTimes(1);
+            expect(songsA).toHaveLength(1);
+            expect(songsB).toHaveLength(1);
+            expect(songsA[0]?.id).toBe(songsB[0]?.id);
+            expect(dbState.songs.size).toBe(1);
+            expect(progressEvents.filter(event => !event.active)).toHaveLength(1);
+        });
+
+        it('filters scan progress events by rootFolderName and only emits active:false when all active scans end', async () => {
+            const hooksMusic = createHooks();
+            const hooksAlbums = createHooks();
+            dbState.cache.set('android_local_roots', {
+                Music: { treeUri: TREE_URI_A, displayName: 'Music', addedAt: 1 },
+                Albums: { treeUri: TREE_URI_B, displayName: 'Albums', addedAt: 2 },
+            });
+
+            const musicDeferred = createDeferred<AndroidLocalScanResult>();
+            const albumsDeferred = createDeferred<AndroidLocalScanResult>();
+            const scanMock = vi.fn<(req: AndroidLocalScanRequest) => Promise<AndroidLocalScanResult>>((req) => (
+                req.rootFolderName === 'Music' ? musicDeferred.promise : albumsDeferred.promise
+            ));
+
+            installAndroidPlugin({
+                pickLocalDirectory: vi.fn(),
+                checkLocalDirectoryPermission: vi.fn(({ treeUri }: { treeUri: string }) => Promise.resolve({
+                    granted: true,
+                    readable: true,
+                    displayName: treeUri === TREE_URI_A ? 'Music' : 'Albums',
+                })),
+                scanLocalDirectory: scanMock,
+            });
+
+            const musicPromise = importAndroidLocalFolder('Music', hooksMusic.hooks);
+            const albumsPromise = importAndroidLocalFolder('Albums', hooksAlbums.hooks);
+
+            await vi.waitFor(() => {
+                expect(scanMock).toHaveBeenCalledTimes(2);
+            });
+
+            window.dispatchEvent(new CustomEvent<AndroidLocalScanProgressEvent>(
+                ANDROID_LOCAL_SCAN_PROGRESS_EVENT,
+                { detail: { active: true, folderName: 'Music', completedSongs: 1, totalSongs: 2 } },
+            ));
+            window.dispatchEvent(new CustomEvent<AndroidLocalScanProgressEvent>(
+                ANDROID_LOCAL_SCAN_PROGRESS_EVENT,
+                { detail: { active: true, folderName: 'Albums', completedSongs: 3, totalSongs: 5 } },
+            ));
+
+            expect(hooksMusic.progressEvents).toContainEqual({
+                active: true,
+                folderName: 'Music',
+                completedSongs: 1,
+                totalSongs: 2,
+            });
+            expect(hooksMusic.progressEvents.some(event => event.folderName === 'Albums')).toBe(false);
+            expect(hooksAlbums.progressEvents).toContainEqual({
+                active: true,
+                folderName: 'Albums',
+                completedSongs: 3,
+                totalSongs: 5,
+            });
+            expect(hooksAlbums.progressEvents.some(event => event.folderName === 'Music')).toBe(false);
+
+            // First scan finishes while the second is still active -> must not emit active: false yet
+            musicDeferred.resolve({
+                treeUri: TREE_URI_A,
+                rootFolderName: 'Music',
+                relevantFileCount: 1,
+                ignoreRuleCount: 0,
+                unreadablePaths: [],
+                files: [],
+                audioTracks: [
+                    {
+                        documentUri: DOC_URI_1,
+                        fileName: '01.flac',
+                        folderName: 'Music',
+                        relativePath: 'Music/01.flac',
+                        size: 1024,
+                        lastModified: 1,
+                        mimeType: 'audio/flac',
+                        reused: false,
+                        durationMs: 1000,
+                        bitrate: 128000,
+                        hasEmbeddedCover: false,
+                    },
+                ],
+                lyrics: [],
+                covers: [],
+            });
+            await musicPromise;
+            expect(hooksMusic.progressEvents.some(event => !event.active)).toBe(false);
+            expect(hooksAlbums.progressEvents.some(event => !event.active)).toBe(false);
+
+            // Second scan finishes -> active count drops to 0 and emits active: false
+            albumsDeferred.resolve({
+                treeUri: TREE_URI_B,
+                rootFolderName: 'Albums',
+                relevantFileCount: 1,
+                ignoreRuleCount: 0,
+                unreadablePaths: [],
+                files: [],
+                audioTracks: [
+                    {
+                        documentUri: `${TREE_URI_B}/doc/01.mp3`,
+                        fileName: '01.mp3',
+                        folderName: 'Albums',
+                        relativePath: 'Albums/01.mp3',
+                        size: 1024,
+                        lastModified: 1,
+                        mimeType: 'audio/mpeg',
+                        reused: false,
+                        durationMs: 1000,
+                        bitrate: 128000,
+                        hasEmbeddedCover: false,
+                    },
+                ],
+                lyrics: [],
+                covers: [],
+            });
+            await albumsPromise;
+            expect(hooksAlbums.progressEvents.at(-1)).toEqual({
+                active: false,
+                folderName: 'Albums',
+                completedSongs: 0,
+                totalSongs: 0,
+            });
+        });
+
+        it('serializes concurrent android_local_roots updates across releaseAndroidLocalRoot and scan persistence', async () => {
+            const { hooks } = createHooks();
+            dbState.cache.set('android_local_roots', {
+                RootA: { treeUri: TREE_URI_A, displayName: 'RootA', addedAt: 1 },
+                RootKeep: { treeUri: 'content://keep', displayName: 'RootKeep', addedAt: 2 },
+            });
+
+            // Delay the first saveToCache call so an unserialized concurrent writer would read stale roots.
+            const firstSaveGate = createDeferred<void>();
+            let saveCount = 0;
+            dbMocks.saveToCache.mockImplementation(async (key: string, data: unknown) => {
+                saveCount += 1;
+                if (saveCount === 1) {
+                    await firstSaveGate.promise;
+                }
+                dbState.cache.set(key, data);
+            });
+
+            installAndroidPlugin({
+                pickLocalDirectory: vi.fn(() => Promise.resolve({
+                    status: 'selected' as const,
+                    treeUri: TREE_URI_B,
+                    displayName: 'RootB',
+                    persisted: true,
+                })),
+                releaseLocalDirectory: vi.fn(() => Promise.resolve({ released: true })),
+                scanLocalDirectory: vi.fn(() => Promise.resolve({
+                    treeUri: TREE_URI_B,
+                    rootFolderName: 'RootB',
+                    relevantFileCount: 1,
+                    ignoreRuleCount: 0,
+                    unreadablePaths: [],
+                    files: [],
+                    audioTracks: [
+                        {
+                            documentUri: `${TREE_URI_B}/doc/01.mp3`,
+                            fileName: '01.mp3',
+                            folderName: 'RootB',
+                            relativePath: 'RootB/01.mp3',
+                            size: 512,
+                            lastModified: 1,
+                            mimeType: 'audio/mpeg',
+                            reused: false,
+                            durationMs: 1000,
+                            bitrate: 128000,
+                            hasEmbeddedCover: false,
+                        },
+                    ],
+                    lyrics: [],
+                    covers: [],
+                })),
+            });
+
+            const releasePromise = releaseAndroidLocalRoot('RootA');
+            const importPromise = importAndroidLocalFolder(undefined, hooks);
+
+            await vi.waitFor(() => {
+                expect(saveCount).toBe(1);
+            });
+            firstSaveGate.resolve();
+
+            await Promise.all([releasePromise, importPromise]);
+
+            const finalRoots = await getAndroidLocalRoots();
+            expect(finalRoots.RootA).toBeUndefined();
+            expect(finalRoots.RootKeep?.treeUri).toBe('content://keep');
+            expect(finalRoots.RootB?.treeUri).toBe(TREE_URI_B);
+        });
+
+        it('skips write-back when song is deleted while ensureAndroidLocalSongCoverAsset is in flight', async () => {
+            const song = makeSong({
+                id: 'cover_deleted_inflight',
+                androidTreeUri: TREE_URI_A,
+                androidDocumentUri: DOC_URI_1,
+                androidHasEmbeddedCover: true,
+                fileSize: 500,
+                fileLastModified: 1000,
+            });
+            dbState.songs.set(song.id, song);
+
+            const fetchDeferred = createDeferred<Response>();
+            globalThis.fetch = vi.fn(() => fetchDeferred.promise) as unknown as typeof fetch;
+
+            const coverPromise = ensureAndroidLocalSongCoverAsset(song);
+            // Delete the song from DB while embedded cover fetch is in flight
+            dbState.songs.delete(song.id);
+
+            fetchDeferred.resolve(makeResponse(new Uint8Array([1, 2, 3, 4])));
+            await coverPromise;
+
+            expect(dbMocks.saveLocalSong).not.toHaveBeenCalled();
+            expect(dbState.songs.has(song.id)).toBe(false);
+        });
+
+        it('merges only cover fields onto the latest DB record when song metadata updates during cover fetch', async () => {
+            const staleSnapshot = makeSong({
+                id: 'cover_updated_inflight',
+                title: 'Old Title',
+                duration: 180000,
+                fileSignature: 'Music/Album/01.flac::500::1000',
+                androidTreeUri: TREE_URI_A,
+                androidDocumentUri: DOC_URI_1,
+                androidHasEmbeddedCover: true,
+                fileSize: 500,
+                fileLastModified: 1000,
+            });
+            dbState.songs.set(staleSnapshot.id, staleSnapshot);
+
+            const fetchDeferred = createDeferred<Response>();
+            globalThis.fetch = vi.fn(() => fetchDeferred.promise) as unknown as typeof fetch;
+
+            const coverPromise = ensureAndroidLocalSongCoverAsset(staleSnapshot);
+
+            // Concurrent rescan updates title, duration, and fileSignature in DB
+            dbState.songs.set(staleSnapshot.id, {
+                ...staleSnapshot,
+                title: 'Updated Rescan Title',
+                duration: 245000,
+                fileSignature: 'Music/Album/01.flac::600::2000',
+                fileSize: 600,
+                fileLastModified: 2000,
+            });
+
+            fetchDeferred.resolve(makeResponse(new Uint8Array([7, 8, 9, 10, 11])));
+            const result = await coverPromise;
+
+            expect(dbMocks.saveLocalSong).toHaveBeenCalledTimes(1);
+            const persisted = dbState.songs.get(staleSnapshot.id);
+            expect(persisted).toMatchObject({
+                id: 'cover_updated_inflight',
+                title: 'Updated Rescan Title',
+                duration: 245000,
+                fileSignature: 'Music/Album/01.flac::600::2000',
+                localCoverAssetId: 'asset_5',
+                localCoverSource: 'embedded',
+            });
+            expect(result).toMatchObject({
+                title: 'Updated Rescan Title',
+                duration: 245000,
+                fileSignature: 'Music/Album/01.flac::600::2000',
+                localCoverAssetId: 'asset_5',
+                localCoverSource: 'embedded',
+            });
+        });
+
+        it('deduplicates rapid concurrent ensureAndroidLocalSongCoverAsset calls for the same song.id', async () => {
+            const songA = makeSong({
+                id: 'cover_dedup_1',
+                androidTreeUri: TREE_URI_A,
+                androidDocumentUri: DOC_URI_1,
+                androidHasEmbeddedCover: true,
+                fileSize: 500,
+                fileLastModified: 1000,
+            });
+            const songB = { ...songA };
+            dbState.songs.set(songA.id, songA);
+
+            const fetchDeferred = createDeferred<Response>();
+            const fetchMock = vi.fn(() => fetchDeferred.promise);
+            globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+            const p1 = ensureAndroidLocalSongCoverAsset(songA);
+            const p2 = ensureAndroidLocalSongCoverAsset(songB);
+
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+
+            fetchDeferred.resolve(makeResponse(new Uint8Array([1, 2, 3, 4, 5, 6])));
+            const [res1, res2] = await Promise.all([p1, p2]);
+
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(dbMocks.saveLocalSong).toHaveBeenCalledTimes(1);
+            expect(res1.localCoverAssetId).toBe('asset_6');
+            expect(res2.localCoverAssetId).toBe('asset_6');
+            expect(songB.localCoverAssetId).toBe('asset_6');
         });
     });
 });
