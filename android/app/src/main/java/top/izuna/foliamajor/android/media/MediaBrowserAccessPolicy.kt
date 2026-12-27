@@ -13,7 +13,7 @@ internal object MediaBrowserAccessPolicy {
     const val MEDIA_NODE_RECENT = "__FOLIA_NODE_RECENT__"
     const val MEDIA_NODE_QUEUE = "__FOLIA_NODE_QUEUE__"
 
-    private val ALLOWED_CLIENT_PACKAGES = setOf(
+    internal val TRUSTED_MEDIA_CONTROL_PACKAGES: Set<String> = setOf(
         "com.android.systemui",
         "com.android.bluetooth",
         "com.google.android.bluetooth",
@@ -22,6 +22,8 @@ internal object MediaBrowserAccessPolicy {
         "com.google.android.carassistant",
         "com.google.android.wearable.app",
     )
+
+    private val ALLOWED_CLIENT_PACKAGES: Set<String> = TRUSTED_MEDIA_CONTROL_PACKAGES
 
     fun isCallerAllowed(
         clientPackageName: String?,

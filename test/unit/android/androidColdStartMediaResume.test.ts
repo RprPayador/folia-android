@@ -6,12 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     buildAndroidMediaQueuePayload,
     resolveSongByMediaId,
+    resolveSongByVoiceSearch,
     resolveSongMediaId,
     useAndroidNativeBridge,
 } from '@/hooks/useAndroidNativeBridge';
+import { omni } from '@/services/onlineMusic/omni';
 import { navidromeApi } from '@/services/navidromeService';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
-import { PlayerState, type SongResult } from '@/types';
+import { useStatusMessageStore } from '@/stores/useStatusMessageStore';
+import { PlayerState, type SongResult, type UnifiedSong } from '@/types';
 import type { NavidromeConfig, NavidromeSong, SubsonicSong } from '@/types/navidrome';
 import {
     ANDROID_MEDIA_ACTION_EVENT,
@@ -457,5 +460,119 @@ describe('useAndroidNativeBridge cold-start readiness handshake and playFromMedi
         });
         expect(failed).toBeNull();
         localStorage.removeItem('navidrome_config');
+    });
+
+    it('unifies buildAndroidMediaQueuePayload remote artwork size to 600px matching current track', () => {
+        const songWithCover: SongResult = {
+            ...songA,
+            album: {
+                id: 11,
+                name: 'Op. 9',
+                coverUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/bb/cc/512x512bb.jpg',
+            },
+        };
+        const queuePayload = buildAndroidMediaQueuePayload([songWithCover], songWithCover, 'Unknown');
+        expect(queuePayload).toHaveLength(1);
+        expect(queuePayload[0]?.coverUrl).toContain('600x600bb.jpg');
+        expect(queuePayload[0]?.coverUrl).not.toContain('256x256bb.jpg');
+    });
+
+    it('handles playFromSearch mediaAction and voice_search externalIntent via local queue or omni.searchSongs', async () => {
+        const remoteHit: UnifiedSong = {
+            id: 777,
+            name: 'Bohemian Rhapsody',
+            artists: [{ id: 7, name: 'Queen' }],
+            album: { id: 77, name: 'A Night at the Opera' },
+            durationMs: 354000,
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '777' },
+        };
+        const searchSpy = vi.spyOn(omni, 'searchSongs').mockResolvedValue({
+            items: [remoteHit],
+            total: 1,
+            hasMore: false,
+            nextOffset: 1,
+        });
+
+        // 1. Direct helper: empty query, local queue hit, online hit, no results
+        const emptyRes = await resolveSongByVoiceSearch({ query: '   ' }, { currentSong: songA, playQueue: [songA, songB] });
+        expect(emptyRes).toEqual({ kind: 'empty' });
+
+        const queueRes = await resolveSongByVoiceSearch({ query: 'clair de lune' }, { currentSong: songA, playQueue: [songA, songB] });
+        expect(queueRes.kind).toBe('matched');
+        if (queueRes.kind === 'matched') {
+            expect(resolveSongMediaId(queueRes.song)).toBe('netease:202');
+        }
+        expect(searchSpy).not.toHaveBeenCalled();
+
+        const onlineRes = await resolveSongByVoiceSearch({ query: 'Bohemian Rhapsody' }, { currentSong: songA, playQueue: [songA, songB] });
+        expect(onlineRes.kind).toBe('matched');
+        expect(searchSpy).toHaveBeenCalledWith('Bohemian Rhapsody', { limit: 10, offset: 0 });
+
+        searchSpy.mockResolvedValueOnce({ items: [], total: 0, hasMore: false, nextOffset: 0 });
+        const missRes = await resolveSongByVoiceSearch({ query: 'Nonexistent Track XYZ' }, { currentSong: songA, playQueue: [songA, songB] });
+        expect(missRes).toEqual({ kind: 'no_results', query: 'Nonexistent Track XYZ' });
+
+        // 2. End-to-end hook: playFromSearch mediaAction & voice_search externalIntent
+        fake = createFakeFoliaAndroidPlugin();
+        fake.install();
+        useStatusMessageStore.setState({ message: null });
+
+        const onPlay = vi.fn();
+        const onPlaySong = vi.fn();
+        const currentTime = motionValue(0);
+        const Harness = () => {
+            useAndroidNativeBridge({
+                currentSong: songA,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PAUSED,
+                duration: 240,
+                currentTime,
+                isPlaybackHydrated: true,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'home',
+                isDaylight: false,
+                onNavigateHome: () => undefined,
+                onCloseOverlay: () => false,
+                onPlay,
+                onPlaySong,
+                onPause: () => undefined,
+                onPrev: () => undefined,
+                onNext: () => undefined,
+                onSeek: () => undefined,
+            });
+            return null;
+        };
+
+        const container = document.createElement('div');
+        root = createRoot(container);
+        await act(async () => {
+            root?.render(React.createElement(Harness));
+        });
+        await flushMicrotasks();
+
+        // MediaAction playFromSearch -> online search -> plays first valid hit
+        act(() => {
+            fake?.emitPluginEvent('mediaAction', {
+                seq: 2001,
+                action: 'playFromSearch',
+                query: 'Bohemian Rhapsody',
+                artist: 'Queen',
+            });
+        });
+        await flushMicrotasks();
+        expect(onPlaySong).toHaveBeenCalledWith(remoteHit);
+
+        // ExternalIntent voice_search with no results -> shows clear status message without disturbing playback
+        searchSpy.mockResolvedValueOnce({ items: [], total: 0, hasMore: false, nextOffset: 0 });
+        act(() => {
+            fake?.emitPluginEvent('externalIntent', {
+                seq: 2002,
+                kind: 'voice_search',
+                query: 'Missing Song 404',
+            });
+        });
+        await flushMicrotasks();
+        expect(onPlaySong).toHaveBeenCalledTimes(1);
+        expect(useStatusMessageStore.getState().message?.text).toContain('Missing Song 404');
     });
 });

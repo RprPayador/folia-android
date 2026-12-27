@@ -508,4 +508,46 @@ class IncomingIntentParserTest {
         assertNull(fileOpaque)
         assertEquals(0, fileResolverCalls.get())
     }
+
+    @Test
+    fun manifestDeclaresMediaPlayFromSearchAndParserExtractsVoiceSearchPayload() {
+        val manifest = resolveManifestFile().readText()
+        assertTrue(
+            "AndroidManifest.xml must declare android.media.action.MEDIA_PLAY_FROM_SEARCH on MainActivity",
+            manifest.contains("android.media.action.MEDIA_PLAY_FROM_SEARCH"),
+        )
+
+        val parsed = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = IncomingIntentParser.ACTION_MEDIA_PLAY_FROM_SEARCH,
+                searchQuery = "  Play Clair de Lune  ",
+                mediaFocus = "vnd.android.cursor.item/audio",
+                mediaTitle = "Clair de Lune",
+                mediaArtist = "Debussy",
+                mediaAlbum = "Suite bergamasque",
+            ),
+        )
+        assertTrue(parsed is ParsedIncomingIntent.ExternalIntent)
+        val payload = (parsed as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals(IncomingIntentParser.KIND_VOICE_SEARCH, payload.kind)
+        assertEquals("Play Clair de Lune", payload.query)
+        assertEquals("vnd.android.cursor.item/audio", payload.mediaFocus)
+        assertEquals("Clair de Lune", payload.title)
+        assertEquals("Debussy", payload.artist)
+        assertEquals("Suite bergamasque", payload.album)
+
+        // Blank query falls back to structured title/artist and oversized fields are bounded to 512 chars.
+        val oversized = "x".repeat(700)
+        val fallbackParsed = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = IncomingIntentParser.ACTION_MEDIA_PLAY_FROM_SEARCH,
+                searchQuery = "   ",
+                mediaTitle = oversized,
+            ),
+        )
+        val fallbackPayload = (fallbackParsed as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals(IncomingIntentParser.KIND_VOICE_SEARCH, fallbackPayload.kind)
+        assertEquals(512, fallbackPayload.query?.length)
+        assertEquals(512, fallbackPayload.title?.length)
+    }
 }

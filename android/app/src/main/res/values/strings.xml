@@ -10,6 +10,11 @@
     <string name="media_action_next">Next</string>
     <string name="media_action_close">Close</string>
     <string name="media_queue_title">Up Next</string>
+    <string name="media_browse_recently_played">Recently Played</string>
+    <plurals name="media_browse_track_count">
+        <item quantity="one">%d track</item>
+        <item quantity="other">%d tracks</item>
+    </plurals>
     <string name="media_resume_tap_to_play">Tap to open Folia and resume playback</string>
     <string name="media_resume_bal_error">Open Folia to resume playback</string>
 </resources>

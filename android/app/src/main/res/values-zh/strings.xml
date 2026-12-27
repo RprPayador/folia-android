@@ -6,6 +6,10 @@
     <string name="media_action_next">下一首</string>
     <string name="media_action_close">关闭</string>
     <string name="media_queue_title">播放队列</string>
+    <string name="media_browse_recently_played">最近播放</string>
+    <plurals name="media_browse_track_count">
+        <item quantity="other">%d 首曲目</item>
+    </plurals>
     <string name="media_resume_tap_to_play">点击打开 Folia 恢复播放</string>
     <string name="media_resume_bal_error">请打开 Folia 恢复播放</string>
 </resources>

@@ -1,6 +1,7 @@
 package top.izuna.foliamajor.android
 
 import android.Manifest
+import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,6 +16,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
@@ -233,6 +235,11 @@ class MainActivity : BridgeActivity() {
             ?: incoming.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
         val hasColdStartResumeExtra = incoming.hasExtra(MediaPlaybackService.EXTRA_COLD_START_RESUME_MEDIA_ID)
         val coldStartResumeMediaId = incoming.getStringExtra(MediaPlaybackService.EXTRA_COLD_START_RESUME_MEDIA_ID)
+        val searchQuery = incoming.getStringExtra(SearchManager.QUERY)
+        val mediaFocus = incoming.getStringExtra(MediaStore.EXTRA_MEDIA_FOCUS)
+        val mediaTitle = incoming.getStringExtra(MediaStore.EXTRA_MEDIA_TITLE)
+        val mediaArtist = incoming.getStringExtra(MediaStore.EXTRA_MEDIA_ARTIST)
+        val mediaAlbum = incoming.getStringExtra(MediaStore.EXTRA_MEDIA_ALBUM)
         val dataUri = incoming.data
         val input = IncomingIntentInput(
             action = incoming.action,
@@ -244,6 +251,11 @@ class MainActivity : BridgeActivity() {
             expectedOAuthRedirectUri = BuildConfig.SOUNDCLOUD_OAUTH_REDIRECT_URI,
             coldStartResumeMediaId = coldStartResumeMediaId,
             hasColdStartResumeExtra = hasColdStartResumeExtra,
+            searchQuery = searchQuery,
+            mediaFocus = mediaFocus,
+            mediaTitle = mediaTitle,
+            mediaArtist = mediaArtist,
+            mediaAlbum = mediaAlbum,
         )
         val plugin = FoliaAndroidPlugin.activeInstance
         pendingHandoff.handleIncomingIntent(

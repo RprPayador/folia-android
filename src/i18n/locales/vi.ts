@@ -7948,6 +7948,8 @@ export default {
       "externalAudioOpenedWithSkipped": "Đang phát tệp âm thanh ngoài: {{title}} (đã bỏ qua {{count}} tệp vượt giới hạn hoặc không hỗ trợ)",
       "externalAudioOpenFailed": "Không thể mở tệp âm thanh đã chọn",
       "externalIntentUnsupported": "Liên kết hoặc nội dung này hiện chưa được hỗ trợ",
+      "voiceSearchPlaying": "Đang phát {{title}}",
+      "voiceSearchNoResults": "Không tìm thấy bài hát cho \"{{query}}\"",
       "health": {
         "notificationsOk": "Bình thường",
         "notificationsPermissionDenied": "Chưa cấp quyền thông báo",
