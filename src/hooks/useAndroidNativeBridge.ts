@@ -4,6 +4,9 @@ import type { MotionValue } from 'framer-motion';
 import { PlayerState, type LocalSong, type SongResult, type UnifiedSong } from '../types';
 import type { AutomixDeckId } from '../services/automix/automixSession';
 import { omni } from '../services/onlineMusic/omni';
+import { getFromCache, getLocalSongs } from '../services/db';
+import { getLocalLibraryCatalogSnapshot } from '../services/localLibraryEntityRepository';
+import { buildLocalQueue } from '../services/playbackAdapters';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl, getSongDurationMs } from '../services/onlineMusic/songMetadata';
 import { getSizedCoverUrl } from '../utils/coverUrl';
 import {
@@ -30,6 +33,7 @@ import {
     type AndroidExternalAudioItem,
     type AndroidExternalIntentEvent,
     type AndroidMediaActionEvent,
+    type AndroidMediaQueueItemPayload,
     type AndroidMediaStatePayload,
     type AndroidNetworkStateEvent,
     type AndroidPluginListenerHandle,
@@ -74,6 +78,8 @@ export interface UseAndroidNativeBridgeOptions {
     getDisplayAudioElement?: () => HTMLAudioElement | null;
     activeDeck?: AutomixDeckId;
     isShowingTail?: boolean;
+    /** True once initial persisted playback state hydration has settled (defaults to true for direct test mounts). */
+    isPlaybackHydrated?: boolean;
     unknownArtistLabel: string;
     currentView: 'home' | 'player' | 'lattice';
     isDaylight: boolean;
@@ -82,6 +88,7 @@ export interface UseAndroidNativeBridgeOptions {
     onNavigateToPlayer?: () => void;
     onNavigateBackFromLattice?: () => void;
     onPlayExternalAudio?: (song: LocalSong, queue?: LocalSong[]) => Promise<void> | void;
+    onPlaySong?: (song: SongResult) => Promise<void> | void;
     onCloseOverlay: () => boolean;
     onPlay: () => Promise<void> | void;
     onPause: () => void;
@@ -93,6 +100,7 @@ export interface UseAndroidNativeBridgeOptions {
 const POSITION_SYNC_INTERVAL_MS = 10000;
 export const ANDROID_CLOSING_FALLBACK_TIMEOUT_MS = 2000;
 const MAX_TRACKED_MEDIA_ACTION_SEQS = 64;
+const MAX_ANDROID_MEDIA_QUEUE_ITEMS = 20;
 const MAX_INLINE_COVER_DATA_URL_LENGTH = 192 * 1024;
 const MAX_INLINE_COVER_RAW_BYTES = 144 * 1024;
 const INLINE_COVER_TARGET_PX = 256;
@@ -150,6 +158,119 @@ export const resolveSongMediaId = (song: SongResult | null | undefined): string 
         if (raw) return raw;
     }
     return song.name.trim();
+};
+
+/** Summarizes the active playback queue around the current song for native MediaSession queue sync. */
+export const buildAndroidMediaQueuePayload = (
+    playQueue: SongResult[],
+    currentSong: SongResult | null,
+    unknownArtistLabel: string,
+    maxItems: number = MAX_ANDROID_MEDIA_QUEUE_ITEMS,
+): AndroidMediaQueueItemPayload[] => {
+    if (!Array.isArray(playQueue) || playQueue.length === 0 || maxItems <= 0) {
+        return [];
+    }
+    const currentMediaId = resolveSongMediaId(currentSong);
+    const currentIndex = currentMediaId
+        ? playQueue.findIndex(song => resolveSongMediaId(song) === currentMediaId)
+        : -1;
+    let startIndex = 0;
+    if (playQueue.length > maxItems && currentIndex >= 0) {
+        startIndex = Math.max(0, Math.min(currentIndex - 4, playQueue.length - maxItems));
+    }
+    const windowSongs = playQueue.slice(startIndex, startIndex + maxItems);
+    const seen = new Set<string>();
+    const items: AndroidMediaQueueItemPayload[] = [];
+    for (const song of windowSongs) {
+        const mediaId = resolveSongMediaId(song);
+        if (!mediaId || seen.has(mediaId)) continue;
+        seen.add(mediaId);
+        const rawCover = getSongCoverUrl(song) || '';
+        let coverUrl = '';
+        if (rawCover.startsWith('https://')) {
+            coverUrl = getSizedCoverUrl(rawCover, 256);
+        } else if (SUPPORTED_INLINE_COVER_PREFIX.test(rawCover) && rawCover.length <= MAX_INLINE_COVER_DATA_URL_LENGTH) {
+            coverUrl = rawCover;
+        }
+        const providerDurMs = getSongDurationMs(song);
+        const fallbackDurMs = providerDurMs > 0
+            ? providerDurMs
+            : (typeof song.durationMs === 'number' && Number.isFinite(song.durationMs) ? song.durationMs : 0);
+        items.push({
+            mediaId,
+            title: song.name || 'Folia',
+            artist: getSongArtistLabel(song) || unknownArtistLabel,
+            album: getSongAlbumLabel(song) || '',
+            coverUrl,
+            durationMs: Math.max(0, Math.round(fallbackDurMs)),
+            requiresNetwork: resolveTrackRequiresNetwork(song),
+        });
+    }
+    return items;
+};
+
+/** Resolves a MediaBrowser/MediaSession `mediaId` back to a playable SongResult across active queue, cache, local library, or provider detail. */
+export const resolveSongByMediaId = async (
+    rawMediaId: string,
+    options: {
+        currentSong: SongResult | null;
+        playQueue: SongResult[];
+    },
+): Promise<SongResult | null> => {
+    const targetId = rawMediaId.trim();
+    if (!targetId) return null;
+
+    if (options.currentSong && resolveSongMediaId(options.currentSong) === targetId) {
+        return options.currentSong;
+    }
+
+    const fromQueue = options.playQueue.find(song => resolveSongMediaId(song) === targetId);
+    if (fromQueue) return fromQueue;
+
+    try {
+        const cachedQueue = await getFromCache<SongResult[]>('last_queue');
+        if (Array.isArray(cachedQueue)) {
+            const fromCachedQueue = cachedQueue.find(song => resolveSongMediaId(song) === targetId);
+            if (fromCachedQueue) return fromCachedQueue;
+        }
+    } catch {
+        // Ignore IndexedDB lookup failure and continue fallback resolution.
+    }
+
+    if (targetId.startsWith('local:')) {
+        const localId = targetId.slice('local:'.length).trim();
+        if (localId) {
+            try {
+                const [localSongs, catalog] = await Promise.all([
+                    getLocalSongs(),
+                    getLocalLibraryCatalogSnapshot(),
+                ]);
+                const matchedLocal = localSongs.find(song => song.id === localId);
+                if (matchedLocal) {
+                    return buildLocalQueue([matchedLocal], undefined, catalog)[0] ?? null;
+                }
+            } catch {
+                // Ignore local library lookup failure.
+            }
+        }
+        return null;
+    }
+
+    const separatorIndex = targetId.indexOf(':');
+    if (separatorIndex > 0 && separatorIndex < targetId.length - 1) {
+        const providerId = targetId.slice(0, separatorIndex).trim();
+        const trackId = targetId.slice(separatorIndex + 1).trim();
+        if (providerId && trackId) {
+            try {
+                const detail = await omni.getSongDetail(providerId, trackId);
+                if (detail) return detail;
+            } catch {
+                // Provider unavailable or track not found; caller will fall back to current song.
+            }
+        }
+    }
+
+    return null;
 };
 
 const encodeBytesToBase64 = (bytes: Uint8Array): string => {
@@ -539,6 +660,7 @@ export const useAndroidNativeBridge = ({
     getDisplayAudioElement,
     activeDeck,
     isShowingTail,
+    isPlaybackHydrated = true,
     unknownArtistLabel,
     currentView,
     isDaylight,
@@ -547,6 +669,7 @@ export const useAndroidNativeBridge = ({
     onNavigateToPlayer,
     onNavigateBackFromLattice,
     onPlayExternalAudio,
+    onPlaySong,
     onCloseOverlay,
     onPlay,
     onPause,
@@ -580,6 +703,7 @@ export const useAndroidNativeBridge = ({
     // PlaybackStateCompat reports STATE_BUFFERING at 0.0x speed while still keeping foreground/lock protection.
     const isLoadingToPlay = usePlaybackStore(state => state.isLoadingToPlay);
     const storeAudioSrc = usePlaybackStore(state => state.audioSrc);
+    const playQueue = usePlaybackStore(state => state.playQueue);
     const isPlaying = playerState === PlayerState.PLAYING;
     const isBuffering = isLoadingToPlay && !isPlaying;
     const effectiveIsPlaying = isPlaying || isBuffering;
@@ -619,12 +743,16 @@ export const useAndroidNativeBridge = ({
     const handledSharedContentSeqsRef = useRef<Set<number>>(new Set());
     const handledExternalIntentSeqsRef = useRef<Set<number>>(new Set());
     const lastBackgroundRef = useRef<boolean | null>(null);
+    const handleMediaActionRef = useRef<((event: AndroidMediaActionEvent | null | undefined) => void) | null>(null);
+    const [mediaListenerRegistered, setMediaListenerRegistered] = useState(false);
+    const bridgeReadyNotifiedRef = useRef(false);
 
     const callbacksRef = useRef({
         onNavigateHome,
         onNavigateToPlayer,
         onNavigateBackFromLattice,
         onPlayExternalAudio,
+        onPlaySong,
         onCloseOverlay,
         onPlay,
         onPause,
@@ -641,6 +769,7 @@ export const useAndroidNativeBridge = ({
         onNavigateToPlayer,
         onNavigateBackFromLattice,
         onPlayExternalAudio,
+        onPlaySong,
         onCloseOverlay,
         onPlay,
         onPause,
@@ -746,6 +875,53 @@ export const useAndroidNativeBridge = ({
                     }
                     runPlay();
                     break;
+                case 'playFromMediaId': {
+                    if (dismissalControllerRef.current?.onExplicitResume()) {
+                        setDismissalRecoveryTick(tick => tick + 1);
+                    }
+                    const targetMediaId = typeof event.mediaId === 'string' ? event.mediaId.trim() : '';
+                    if (!targetMediaId || !live.onPlaySong) {
+                        runPlay();
+                        break;
+                    }
+                    if (live.currentSong && resolveSongMediaId(live.currentSong) === targetMediaId) {
+                        runPlay();
+                        break;
+                    }
+                    void resolveSongByMediaId(targetMediaId, {
+                        currentSong: live.currentSong,
+                        playQueue: usePlaybackStore.getState().playQueue,
+                    })
+                        .then(matchedSong => {
+                            if (disposed) return;
+                            const latest = callbacksRef.current;
+                            if (matchedSong && latest.onPlaySong) {
+                                if (latest.currentSong && resolveSongMediaId(latest.currentSong) === resolveSongMediaId(matchedSong)) {
+                                    runPlay();
+                                    return;
+                                }
+                                void Promise.resolve(latest.onPlaySong(matchedSong)).catch((error: unknown) => {
+                                    logPlaybackFailure({
+                                        stage: 'native-action',
+                                        song: matchedSong,
+                                        error,
+                                    });
+                                });
+                                return;
+                            }
+                            runPlay();
+                        })
+                        .catch((error: unknown) => {
+                            if (disposed) return;
+                            logPlaybackFailure({
+                                stage: 'native-action',
+                                song: callbacksRef.current.currentSong,
+                                error,
+                            });
+                            runPlay();
+                        });
+                    break;
+                }
                 case 'pause':
                     live.onPause();
                     break;
@@ -878,6 +1054,8 @@ export const useAndroidNativeBridge = ({
         window.addEventListener(ANDROID_NETWORK_CHANGED_EVENT, onBrowserNetworkChanged);
         window.addEventListener(ANDROID_BACKGROUND_EVENT, onBrowserBackgroundChanged);
 
+        handleMediaActionRef.current = handleMediaAction;
+
         const registerListeners = async () => {
             try {
                 const mediaHandle = await plugin.addListener('mediaAction', handleMediaAction);
@@ -885,6 +1063,7 @@ export const useAndroidNativeBridge = ({
                     void mediaHandle.remove();
                 } else {
                     handles.push(mediaHandle);
+                    setMediaListenerRegistered(true);
                 }
 
                 const interruptionHandle = await plugin.addListener('audioInterruption', handleAudioInterruption);
@@ -925,6 +1104,9 @@ export const useAndroidNativeBridge = ({
 
         return () => {
             disposed = true;
+            handleMediaActionRef.current = null;
+            bridgeReadyNotifiedRef.current = false;
+            setMediaListenerRegistered(false);
             dismissalControllerRef.current?.dispose();
             window.removeEventListener(ANDROID_INSETS_CHANGED_EVENT, onBrowserInsetsChanged);
             window.removeEventListener(ANDROID_MEDIA_ACTION_EVENT, onBrowserMediaAction);
@@ -936,6 +1118,37 @@ export const useAndroidNativeBridge = ({
             }
         };
     }, []);
+
+    // Explicit cold-start readiness handshake: notify native FoliaAndroidPlugin only after both the
+    // mediaAction listener is attached and initial playback state hydration has settled, then consume
+    // any buffered cold-start command (play / playFromMediaId) exactly once.
+    useEffect(() => {
+        if (!isAndroidApp() || !mediaListenerRegistered || !isPlaybackHydrated) return undefined;
+        if (bridgeReadyNotifiedRef.current) return undefined;
+        const plugin = getAndroidNativePlugin();
+        if (!plugin || typeof plugin.notifyMediaBridgeReady !== 'function') {
+            bridgeReadyNotifiedRef.current = true;
+            return undefined;
+        }
+        bridgeReadyNotifiedRef.current = true;
+        let cancelled = false;
+        void plugin.notifyMediaBridgeReady()
+            .then(result => {
+                if (cancelled) return;
+                if (result.pendingAction) {
+                    handleMediaActionRef.current?.(result.pendingAction);
+                }
+            })
+            .catch((error: unknown) => {
+                if (!cancelled) {
+                    bridgeReadyNotifiedRef.current = false;
+                    console.warn('[AndroidBridge] Failed to notify native media bridge readiness', error);
+                }
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [isPlaybackHydrated, mediaListenerRegistered]);
 
     // Persistent source auth listener mounted above Home so OAuth redirects and shared verification links
     // refresh account state even during cold start, when Home is hidden, or when Classic Grid is active.
@@ -1550,6 +1763,7 @@ export const useAndroidNativeBridge = ({
             const activeAudioSrc = displayAudioEl?.currentSrc || displayAudioEl?.src || storeAudioSrc;
             const requiresNetwork = resolveTrackRequiresNetwork(currentSong, activeAudioSrc);
             const mediaId = resolveSongMediaId(currentSong);
+            const queue = buildAndroidMediaQueuePayload(playQueue, currentSong, unknownArtistLabel);
             const payload: AndroidMediaStatePayload = {
                 title: currentSong.name || 'Folia',
                 artist: getSongArtistLabel(currentSong) || unknownArtistLabel,
@@ -1561,6 +1775,7 @@ export const useAndroidNativeBridge = ({
                 mediaId,
                 durationMs: safeDurMs,
                 positionMs: safePosMs,
+                queue,
             };
             if (lastCloseGenerationRef.current > 0) {
                 payload.closeAckGeneration = lastCloseGenerationRef.current;
@@ -1637,5 +1852,5 @@ export const useAndroidNativeBridge = ({
                 stopPositionSyncTimerRef.current = null;
             }
         };
-    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, getDisplayAudioElement, isBuffering, isPlaying, isShowingTail, storeAudioSrc, unknownArtistLabel]);
+    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, getDisplayAudioElement, isBuffering, isPlaying, isShowingTail, playQueue, storeAudioSrc, unknownArtistLabel]);
 };

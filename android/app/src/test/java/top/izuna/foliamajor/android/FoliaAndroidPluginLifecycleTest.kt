@@ -623,7 +623,7 @@ class FoliaAndroidPluginLifecycleTest {
             }
             FoliaAndroidPlugin.activeInstance = configChangePlugin
             MediaPlaybackService.activeInstance = stubService
-            MediaPlaybackService.actionListener = { _, _ -> }
+            MediaPlaybackService.actionListener = { _, _, _ -> }
 
             invokeHandleOnDestroy(configChangePlugin)
 
@@ -639,7 +639,7 @@ class FoliaAndroidPluginLifecycleTest {
             }
             FoliaAndroidPlugin.activeInstance = exitingPlugin
             MediaPlaybackService.activeInstance = stubService
-            MediaPlaybackService.actionListener = { _, _ -> }
+            MediaPlaybackService.actionListener = { _, _, _ -> }
 
             invokeHandleOnDestroy(exitingPlugin)
 

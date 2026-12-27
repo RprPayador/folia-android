@@ -52,6 +52,8 @@ internal data class IncomingIntentInput(
     val audioStageFailureReason: String? = null,
     val skippedAudioCount: Int = 0,
     val expectedOAuthRedirectUri: String = "",
+    val coldStartResumeMediaId: String? = null,
+    val hasColdStartResumeExtra: Boolean = false,
 )
 
 /**
@@ -124,6 +126,7 @@ internal sealed class ParsedIncomingIntent {
     data object Ignored : ParsedIncomingIntent()
     data class OAuthCallback(val rawUrl: String) : ParsedIncomingIntent()
     data class VerificationLink(val detected: DetectedVerificationLink) : ParsedIncomingIntent()
+    data class ColdStartMediaResume(val mediaId: String?) : ParsedIncomingIntent()
     data class ExternalIntent(
         val dedupeKind: String,
         val dedupeKey: String,
@@ -161,6 +164,11 @@ internal object IncomingIntentParser {
         if (input == null) return ParsedIncomingIntent.Ignored
         if ((input.flags and FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
             return ParsedIncomingIntent.Ignored
+        }
+
+        val normalizedColdStartMediaId = input.coldStartResumeMediaId?.trim()?.takeIf { it.isNotEmpty() }
+        if (input.hasColdStartResumeExtra || normalizedColdStartMediaId != null) {
+            return ParsedIncomingIntent.ColdStartMediaResume(mediaId = normalizedColdStartMediaId)
         }
 
         val action = input.action?.trim().orEmpty()

@@ -9,4 +9,7 @@
     <string name="media_action_pause">Pause</string>
     <string name="media_action_next">Next</string>
     <string name="media_action_close">Close</string>
+    <string name="media_queue_title">Up Next</string>
+    <string name="media_resume_tap_to_play">Tap to open Folia and resume playback</string>
+    <string name="media_resume_bal_error">Open Folia to resume playback</string>
 </resources>

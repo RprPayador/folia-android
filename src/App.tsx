@@ -1483,6 +1483,7 @@ export default function App() {
         defaultTheme: DEFAULT_THEME,
         transparentBackground: isPlayerPageTransparent,
     }), [bgMode, isDaylight, isPlayerPageTransparent, theme]);
+    const sessionRestoreSettled = usePlaybackStore(state => state.sessionRestoreSettled);
     // Android Capacitor container: syncs Foreground MediaPlaybackService, lockscreen controls, safe areas, and back presses.
     useAndroidNativeBridge({
         currentSong: displaySong,
@@ -1494,6 +1495,7 @@ export default function App() {
         getDisplayAudioElement: automix.getDisplayElement,
         activeDeck: automix.activeDeck,
         isShowingTail,
+        isPlaybackHydrated: sessionRestoreSettled,
         unknownArtistLabel: t('player.unknownArtist'),
         currentView,
         isDaylight,
@@ -1504,6 +1506,7 @@ export default function App() {
         onPlayExternalAudio: async (song, queue) => {
             await onPlayLocalSong(song, queue && queue.length > 0 ? queue : [song], { shouldNavigateToPlayer: true });
         },
+        onPlaySong: song => playSong(song),
         onCloseOverlay: () => {
             if (useLoginWindowStore.getState().isOpen) {
                 closeLoginWindow();

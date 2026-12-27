@@ -2,6 +2,7 @@ import { vi } from 'vitest';
 import type {
     AndroidGestureExclusionRect,
     AndroidImmersiveModeState,
+    AndroidMediaBridgeReadyResult,
     AndroidNativeThemeMode,
     AndroidPendingExternalIntentResult,
     AndroidSystemBarsState,
@@ -38,6 +39,7 @@ export interface FakeFoliaAndroidPluginOptions {
     getSystemTheme?: () => Promise<AndroidSystemThemeState>;
     setNativeTheme?: (options: { mode: AndroidNativeThemeMode }) => Promise<AndroidSystemThemeState>;
     consumePendingExternalIntent?: () => Promise<AndroidPendingExternalIntentResult>;
+    notifyMediaBridgeReady?: () => Promise<AndroidMediaBridgeReadyResult>;
     setBackInterceptionEnabled?: (options: { enabled: boolean }) => Promise<void>;
     setGestureExclusionRects?: (options: { rects: AndroidGestureExclusionRect[] }) => Promise<void>;
 }
@@ -84,6 +86,7 @@ export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOpti
     const plugin = {
         updateMediaState: vi.fn(async () => undefined),
         clearMediaState: vi.fn(async () => undefined),
+        notifyMediaBridgeReady: vi.fn(options.notifyMediaBridgeReady ?? (async () => ({ pendingAction: null }))),
         moveTaskToBack: vi.fn(async () => undefined),
         getSafeAreaInsets: vi.fn(options.getSafeAreaInsets ?? (async () => ({ ...safeAreaSnapshot }))),
         getImmersiveMode: vi.fn(options.getImmersiveMode ?? (async () => ({ ...immersiveSnapshot }))),

@@ -1,15 +1,18 @@
 package top.izuna.foliamajor.android
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.AudioAttributes
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Process
 import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
@@ -33,6 +36,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.izuna.foliamajor.android.media.MediaArtworkCache
 import top.izuna.foliamajor.android.media.MediaBrowserAccessPolicy
 import top.izuna.foliamajor.android.media.MediaButtonClickStateMachine
 import top.izuna.foliamajor.android.media.MediaKeyPress
@@ -40,6 +44,7 @@ import top.izuna.foliamajor.android.media.MediaNotificationVisualKey
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.media.NotificationActionDeliveryMode
+import top.izuna.foliamajor.android.media.PendingResumeCommand
 import top.izuna.foliamajor.android.media.PlaybackPowerLockPolicy
 import top.izuna.foliamajor.android.media.PlaybackWakeLockController
 import top.izuna.foliamajor.android.media.RecentPlaybackStorage
@@ -201,7 +206,7 @@ class MediaPlaybackServicePolicyTest {
         try {
             val olderPlugin = FoliaAndroidPlugin()
             val newerPlugin = FoliaAndroidPlugin()
-            val liveListener: (String, Long?) -> Unit = { _, _ -> }
+            val liveListener: (String, Long?, String?) -> Unit = { _, _, _ -> }
 
             FoliaAndroidPlugin.activeInstance = newerPlugin
             MediaPlaybackService.actionListener = liveListener
@@ -282,8 +287,14 @@ class MediaPlaybackServicePolicyTest {
         var legacyIsMusicActiveOverride: Boolean = false
         var nativeMediaAudioActiveOverride: Boolean? = null
         var testRecentStore: RecentPlaybackStore? = null
+        var testArtworkCache: MediaArtworkCache? = null
+        var artworkContentUriResolver: ((File) -> Uri?)? = null
+        val grantedArtworkUris = mutableListOf<Pair<String, Uri>>()
         var launchHostForResumeResult: Boolean = true
         val launchedResumeMediaIds = mutableListOf<String?>()
+        val balFallbackNotificationMediaIds = mutableListOf<String?>()
+        val publishedQueues = mutableListOf<List<MediaSessionCompat.QueueItem>>()
+        val publishedQueueTitles = mutableListOf<String>()
         var ownPackageNameOverride: String = "top.izuna.foliamajor.android"
         var ownUidOverride: Int = 10_123
         val platformSignaturePackages = mutableSetOf<String>()
@@ -324,7 +335,26 @@ class MediaPlaybackServicePolicyTest {
         override fun isNativeMediaAudioActive(): Boolean =
             nativeMediaAudioActiveOverride ?: super.isNativeMediaAudioActive()
 
+        override fun mediaArtworkCache(): MediaArtworkCache? = testArtworkCache
+
         override fun recentPlaybackStore(): RecentPlaybackStore? = testRecentStore
+
+        override fun resolveArtworkContentUri(file: File): Uri? = artworkContentUriResolver?.invoke(file)
+
+        override fun grantArtworkUriReadPermission(clientPackageName: String, uri: Uri) {
+            grantedArtworkUris.add(clientPackageName to uri)
+        }
+
+        override fun createBalResumePendingIntent(mediaId: String?): PendingIntent? = null
+
+        override fun buildBalResumeFallbackNotification(
+            pending: PendingResumeCommand,
+            resumePendingIntent: PendingIntent?,
+        ): Notification {
+            balFallbackNotificationMediaIds.add(pending.mediaId)
+            events.add("balFallbackNotification:${pending.mediaId}")
+            return Notification()
+        }
 
         override fun ownPackageNameForBrowser(): String? = ownPackageNameOverride
 
@@ -435,6 +465,16 @@ class MediaPlaybackServicePolicyTest {
             sessionActiveChanges.add(active)
             events.add("setSessionActive:$active")
         }
+
+        override fun performSetQueue(queue: List<MediaSessionCompat.QueueItem>) {
+            publishedQueues.add(queue)
+            events.add("setQueue:${queue.size}")
+        }
+
+        override fun performSetQueueTitle(title: CharSequence) {
+            publishedQueueTitles.add(title.toString())
+            events.add("setQueueTitle:$title")
+        }
     }
 
     @Test
@@ -484,7 +524,7 @@ class MediaPlaybackServicePolicyTest {
         try {
             MediaPlaybackService.pendingForegroundStart = false
             val dispatched = mutableListOf<String>()
-            MediaPlaybackService.actionListener = { action, _ -> dispatched.add(action) }
+            MediaPlaybackService.actionListener = { action, _, _ -> dispatched.add(action) }
             val service = TestMediaPlaybackService().apply {
                 isPlaying = false
                 isBuffering = false
@@ -529,7 +569,7 @@ class MediaPlaybackServicePolicyTest {
 
             FoliaAndroidPlugin.activeInstance = plugin
             MediaPlaybackService.activeInstance = service
-            MediaPlaybackService.actionListener = { _, _ -> }
+            MediaPlaybackService.actionListener = { _, _, _ -> }
 
             val destroyMethod = FoliaAndroidPlugin::class.java.getDeclaredMethod("handleOnDestroy")
             destroyMethod.isAccessible = true
@@ -801,7 +841,7 @@ class MediaPlaybackServicePolicyTest {
             for ((name, triggerStop) in stopPaths) {
                 MediaPlaybackService.pendingForegroundStart = false
                 MediaPlaybackService.pendingServiceStart = false
-                MediaPlaybackService.actionListener = { _, _ -> }
+                MediaPlaybackService.actionListener = { _, _, _ -> }
 
                 val dyingService = TestMediaPlaybackService().apply {
                     onMainThread = true
@@ -1460,7 +1500,7 @@ class MediaPlaybackServicePolicyTest {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.pendingForegroundStart = false
             val dispatched = mutableListOf<Pair<String, Long?>>()
-            MediaPlaybackService.actionListener = { action, pos -> dispatched.add(action to pos) }
+            MediaPlaybackService.actionListener = { action, pos, _ -> dispatched.add(action to pos) }
 
             val service = TestMediaPlaybackService().apply {
                 elapsedRealtimeMs = 12_345L
@@ -1522,7 +1562,7 @@ class MediaPlaybackServicePolicyTest {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.pendingForegroundStart = false
             val dispatched = mutableListOf<Pair<String, Long?>>()
-            MediaPlaybackService.actionListener = { action, pos -> dispatched.add(action to pos) }
+            MediaPlaybackService.actionListener = { action, pos, _ -> dispatched.add(action to pos) }
 
             val service = TestMediaPlaybackService().apply {
                 elapsedRealtimeMs = 50_000L
@@ -1620,7 +1660,7 @@ class MediaPlaybackServicePolicyTest {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.pendingForegroundStart = false
             MediaPlaybackService.pendingServiceStart = false
-            MediaPlaybackService.actionListener = { _, _ -> }
+            MediaPlaybackService.actionListener = { _, _, _ -> }
 
             val service = TestMediaPlaybackService().apply {
                 onMainThread = true
@@ -1873,7 +1913,7 @@ class MediaPlaybackServicePolicyTest {
         val previousListener = MediaPlaybackService.actionListener
         try {
             MediaPlaybackService.resetCloseDismissal()
-            MediaPlaybackService.actionListener = { _, _ -> }
+            MediaPlaybackService.actionListener = { _, _, _ -> }
 
             // 1) stopFinalized == true followed by another startForegroundService(ACTION_UPDATE)
             val finalizedService = TestMediaPlaybackService()
@@ -1972,7 +2012,7 @@ class MediaPlaybackServicePolicyTest {
 
             // 3) Verify onStartCommand dispatches ACTION_MEDIA_BUTTON ACTION_DOWN events to actionListener
             val dispatched = mutableListOf<String>()
-            MediaPlaybackService.actionListener = { action, _ -> dispatched.add(action) }
+            MediaPlaybackService.actionListener = { action, _, _ -> dispatched.add(action) }
 
             val playIntent = fakeIntent(action = Intent.ACTION_MEDIA_BUTTON)
             service.mediaKeyPressResolver = { MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY) }
@@ -2212,7 +2252,7 @@ class MediaPlaybackServicePolicyTest {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.pendingForegroundStart = false
             val dispatched = mutableListOf<Pair<String, Long?>>()
-            MediaPlaybackService.actionListener = { action, pos -> dispatched.add(action to pos) }
+            MediaPlaybackService.actionListener = { action, pos, _ -> dispatched.add(action to pos) }
 
             assertTrue((MediaPlaybackService.SUPPORTED_PLAYBACK_ACTIONS and PlaybackStateCompat.ACTION_FAST_FORWARD) != 0L)
             assertTrue((MediaPlaybackService.SUPPORTED_PLAYBACK_ACTIONS and PlaybackStateCompat.ACTION_REWIND) != 0L)
@@ -2301,7 +2341,7 @@ class MediaPlaybackServicePolicyTest {
         try {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.pendingForegroundStart = false
-            MediaPlaybackService.actionListener = { _, _ -> }
+            MediaPlaybackService.actionListener = { _, _, _ -> }
 
             val keyOngoing = MediaNotificationVisualKey(
                 title = "Song",
@@ -2356,7 +2396,7 @@ class MediaPlaybackServicePolicyTest {
         try {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.pendingForegroundStart = false
-            MediaPlaybackService.actionListener = { _, _ -> }
+            MediaPlaybackService.actionListener = { _, _, _ -> }
 
             val service = TestMediaPlaybackService().apply {
                 elapsedRealtimeMs = 20_000L
@@ -2403,7 +2443,7 @@ class MediaPlaybackServicePolicyTest {
             // roll back to paused state, release locks, and dispatch "pause" instead of silently
             // degrading to non-foreground active playback.
             val dispatched = mutableListOf<String>()
-            MediaPlaybackService.actionListener = { action, _ -> dispatched.add(action) }
+            MediaPlaybackService.actionListener = { action, _, _ -> dispatched.add(action) }
             val pauseAgainMs = service.elapsedRealtimeMs
             service.handleControlAction("pause")
             service.runDueDelayedTasks(pauseAgainMs + MediaPlaybackService.PAUSED_FOREGROUND_DETACH_GRACE_MS)
@@ -2589,11 +2629,13 @@ class MediaPlaybackServicePolicyTest {
         val previousActive = MediaPlaybackService.activeInstance
         val previousPendingResume = MediaPlaybackService.pendingResumeCommand
         val previousPendingFg = MediaPlaybackService.pendingForegroundStart
+        val previousFrontendReady = MediaPlaybackService.frontendBridgeReady
         try {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.actionListener = null
             MediaPlaybackService.pendingResumeCommand = null
             MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.frontendBridgeReady = false
 
             val storage = InMemoryRecentPlaybackStorage()
             val store = RecentPlaybackStore(storage)
@@ -2610,7 +2652,7 @@ class MediaPlaybackServicePolicyTest {
                 ),
             )
 
-            // 1) Cold-start play queues command, launches host, and flushes when plugin attaches
+            // 1) Cold-start play queues command, launches host, waits for frontend readiness, and flushes once ready
             val service = TestMediaPlaybackService().apply {
                 elapsedRealtimeMs = 1_000L
                 testRecentStore = store
@@ -2623,14 +2665,22 @@ class MediaPlaybackServicePolicyTest {
             assertEquals(listOf("netease:555"), service.launchedResumeMediaIds)
             assertEquals(0, service.stopSelfCount)
 
-            val dispatched = mutableListOf<String>()
-            MediaPlaybackService.actionListener = { action, _ -> dispatched.add(action) }
+            val dispatched = mutableListOf<Pair<String, String?>>()
+            MediaPlaybackService.actionListener = { action, _, mediaId -> dispatched.add(action to mediaId) }
+            // Plugin attached before JS bridge is ready must NOT prematurely flush
+            assertFalse(MediaPlaybackService.flushPendingResumeCommandIfNeeded())
+            assertNotNull(MediaPlaybackService.pendingResumeCommand)
+            assertTrue(dispatched.isEmpty())
+
+            // Once JS reports readiness, pending command is flushed with action and mediaId preserved
+            MediaPlaybackService.onFrontendBridgeReady()
             assertTrue(MediaPlaybackService.flushPendingResumeCommandIfNeeded())
             assertNull(MediaPlaybackService.pendingResumeCommand)
-            assertEquals(listOf("play"), dispatched)
+            assertEquals(listOf("play" to "netease:555"), dispatched)
 
-            // 2) Cold-start onPlayFromMediaId without host attach times out and stops service safely
+            // 2) Cold-start onPlayFromMediaId without frontend readiness times out into BAL fallback (no silent stop)
             MediaPlaybackService.actionListener = null
+            MediaPlaybackService.frontendBridgeReady = false
             val timeoutService = TestMediaPlaybackService().apply {
                 elapsedRealtimeMs = 5_000L
                 testRecentStore = store
@@ -2638,16 +2688,22 @@ class MediaPlaybackServicePolicyTest {
             MediaPlaybackService.activeInstance = timeoutService
             timeoutService.createMediaSessionCallback().onPlayFromMediaId("netease:777", null)
             assertNotNull(MediaPlaybackService.pendingResumeCommand)
+            assertEquals("playFromMediaId", MediaPlaybackService.pendingResumeCommand?.action)
             assertEquals("netease:777", MediaPlaybackService.pendingResumeCommand?.mediaId)
 
             timeoutService.runDueDelayedTasks(5_000L + MediaPlaybackService.COLD_START_RESUME_TIMEOUT_MS)
-            assertNull(MediaPlaybackService.pendingResumeCommand)
-            assertEquals(1, timeoutService.stopSelfCount)
+            assertEquals(0, timeoutService.stopSelfCount)
+            assertEquals(listOf("netease:777"), timeoutService.balFallbackNotificationMediaIds)
+            val fallbackState = timeoutService.playbackStates.lastOrNull()
+            assertNotNull(fallbackState)
+            assertEquals(PlaybackStateCompat.STATE_ERROR, fallbackState?.state)
+            assertEquals(PlaybackStateCompat.ERROR_CODE_ACTION_ABORTED, fallbackState?.errorCode)
         } finally {
             MediaPlaybackService.pendingResumeCommand = previousPendingResume
             MediaPlaybackService.actionListener = previousListener
             MediaPlaybackService.activeInstance = previousActive
             MediaPlaybackService.pendingForegroundStart = previousPendingFg
+            MediaPlaybackService.frontendBridgeReady = previousFrontendReady
             MediaPlaybackService.resetCloseDismissal()
         }
     }
@@ -2831,7 +2887,7 @@ class MediaPlaybackServicePolicyTest {
         try {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.pendingForegroundStart = false
-            MediaPlaybackService.actionListener = { _, _ -> }
+            MediaPlaybackService.actionListener = { _, _, _ -> }
 
             lateinit var service: TestMediaPlaybackService
             val fakeWake = FakeWakeLockHandle { service.elapsedRealtimeMs }
@@ -2917,7 +2973,7 @@ class MediaPlaybackServicePolicyTest {
         try {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.pendingForegroundStart = false
-            MediaPlaybackService.actionListener = { _, _ -> }
+            MediaPlaybackService.actionListener = { _, _, _ -> }
 
             lateinit var service: TestMediaPlaybackService
             val fakeWake = FakeWakeLockHandle { service.elapsedRealtimeMs }
@@ -3033,7 +3089,7 @@ class MediaPlaybackServicePolicyTest {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.pendingForegroundStart = false
             val dispatched = mutableListOf<String>()
-            MediaPlaybackService.actionListener = { action, _ -> dispatched.add(action) }
+            MediaPlaybackService.actionListener = { action, _, _ -> dispatched.add(action) }
 
             val service = TestMediaPlaybackService().apply {
                 elapsedRealtimeMs = 30_000L
@@ -3086,7 +3142,7 @@ class MediaPlaybackServicePolicyTest {
             val storage = InMemoryRecentPlaybackStorage()
             val store = RecentPlaybackStore(storage)
             val dispatched = mutableListOf<String>()
-            MediaPlaybackService.actionListener = { action, _ -> dispatched.add(action) }
+            MediaPlaybackService.actionListener = { action, _, _ -> dispatched.add(action) }
 
             // 1) Active foreground playback -> onTaskRemoved keeps service alive (respects stopWithTask="false").
             val playingService = TestMediaPlaybackService().apply {

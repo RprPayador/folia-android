@@ -70,6 +70,16 @@ export interface AndroidImmersiveModeState {
     navigationBarVisible: boolean;
 }
 
+export interface AndroidMediaQueueItemPayload {
+    mediaId: string;
+    title: string;
+    artist: string;
+    album: string;
+    coverUrl?: string;
+    durationMs?: number;
+    requiresNetwork?: boolean;
+}
+
 export interface AndroidMediaStatePayload {
     title: string;
     artist: string;
@@ -82,13 +92,19 @@ export interface AndroidMediaStatePayload {
     durationMs: number;
     positionMs: number;
     closeAckGeneration?: number;
+    queue?: AndroidMediaQueueItemPayload[];
 }
 
 export interface AndroidMediaActionEvent {
-    action: 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seekTo' | 'close';
+    action: 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seekTo' | 'close' | 'playFromMediaId';
     positionMs?: number;
+    mediaId?: string;
     closeGeneration?: number;
     seq?: number;
+}
+
+export interface AndroidMediaBridgeReadyResult {
+    pendingAction?: AndroidMediaActionEvent | null;
 }
 
 export interface AndroidBackgroundEvent {
@@ -467,6 +483,8 @@ export interface AndroidPluginListenerHandle {
 export interface FoliaAndroidNativePlugin {
     updateMediaState(payload: AndroidMediaStatePayload): Promise<void>;
     clearMediaState(): Promise<void>;
+    /** Signals that the JS mediaAction listener is attached and playback state has hydrated, returning any buffered action. */
+    notifyMediaBridgeReady?: () => Promise<AndroidMediaBridgeReadyResult>;
     moveTaskToBack(): Promise<void>;
     /** Enables or disables native OnBackPressedCallback interception so Android 13+ can run predictive back-to-home preview on root views. */
     setBackInterceptionEnabled?: (options: { enabled: boolean }) => Promise<void>;

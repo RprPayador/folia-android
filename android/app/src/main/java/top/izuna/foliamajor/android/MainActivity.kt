@@ -225,6 +225,8 @@ class MainActivity : BridgeActivity() {
             ?: incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         val sharedSubject = incoming.getStringExtra(Intent.EXTRA_SUBJECT)
             ?: incoming.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
+        val hasColdStartResumeExtra = incoming.hasExtra(MediaPlaybackService.EXTRA_COLD_START_RESUME_MEDIA_ID)
+        val coldStartResumeMediaId = incoming.getStringExtra(MediaPlaybackService.EXTRA_COLD_START_RESUME_MEDIA_ID)
         val dataUri = incoming.data
         val input = IncomingIntentInput(
             action = incoming.action,
@@ -234,6 +236,8 @@ class MainActivity : BridgeActivity() {
             extraText = sharedText,
             extraSubject = sharedSubject,
             expectedOAuthRedirectUri = BuildConfig.SOUNDCLOUD_OAUTH_REDIRECT_URI,
+            coldStartResumeMediaId = coldStartResumeMediaId,
+            hasColdStartResumeExtra = hasColdStartResumeExtra,
         )
         val plugin = FoliaAndroidPlugin.activeInstance
         pendingHandoff.handleIncomingIntent(
@@ -252,6 +256,9 @@ class MainActivity : BridgeActivity() {
                 localMediaProxy.isAuthorizedExternalAudioUri(uri)
             },
             onDeliverExternalIntentImmediately = ::dispatchExternalIntentToWebView,
+            onDeliverColdStartMediaResumeImmediately = { mediaId ->
+                plugin?.handleColdStartMediaResume(mediaId)
+            },
         )
     }
 
@@ -423,6 +430,9 @@ class MainActivity : BridgeActivity() {
 
     internal fun consumePendingExternalIntent(): ExternalIntentPayload? =
         pendingHandoff.consumePendingExternalIntent()
+
+    internal fun consumePendingColdStartMediaResume(): Pair<Boolean, String?> =
+        pendingHandoff.consumePendingColdStartMediaResume()
 
     private fun dispatchExternalIntentToWebView(payload: ExternalIntentPayload) {
         val plugin = FoliaAndroidPlugin.activeInstance
