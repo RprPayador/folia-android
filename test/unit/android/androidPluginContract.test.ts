@@ -41,7 +41,7 @@ import {
 import type { AstNode, KotlinFileSources, TsContractModel } from './androidContractParsers';
 
 // Cross-platform declarative manifest and bidirectional static contract verification
-// between Android's 7 Kotlin bridge files and src/utils/android/nativePlugin.ts.
+// between Android's 8 Kotlin bridge files and src/utils/android/nativePlugin.ts.
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const ANDROID_SRC_DIR = path.join(REPO_ROOT, 'android/app/src/main/java/top/izuna/foliamajor/android');
@@ -387,11 +387,11 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-plat
     const kotlinWindowGlobals = extractKotlinWindowGlobals(kotlinSources);
     const tsModel = parseTsContractFile(tsSource);
 
-    it('enforces 100% manifest completeness across all 46 @PluginMethods, 9 notifyListeners, 12 CustomEvents, and 3 cold-start globals', () => {
+    it('enforces 100% manifest completeness across all 46 @PluginMethods, 9 notifyListeners, 13 CustomEvents, and 3 cold-start globals', () => {
         expect(PLUGIN_METHOD_MANIFEST.length).toBe(46);
         expect(new Set(PLUGIN_METHOD_MANIFEST.map(m => m.name)).size).toBe(PLUGIN_METHOD_MANIFEST.length);
         expect(NOTIFY_LISTENER_EVENT_MANIFEST.length).toBe(9);
-        expect(CUSTOM_EVENT_MANIFEST.length).toBe(12);
+        expect(CUSTOM_EVENT_MANIFEST.length).toBe(13);
         expect(COLD_START_GLOBAL_MANIFEST.length).toBe(3);
 
         const issues = collectManifestCompletenessIssues(
@@ -422,7 +422,7 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-plat
         }
     });
 
-    it('keeps all 12 native-injected CustomEvent names, TS constants, and CustomEvent-only payloads aligned', () => {
+    it('keeps all 13 native-injected CustomEvent names, TS constants, and CustomEvent-only payloads aligned', () => {
         const issues: string[] = [];
 
         for (const entry of CUSTOM_EVENT_MANIFEST) {

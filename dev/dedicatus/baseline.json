@@ -8,7 +8,6 @@
         "D135:src/components/android/androidSourceAuthHelpers.ts->src/utils/androidRuntime.ts",
         "D135:src/components/android/androidVersionStore.ts->src/utils/androidRuntime.ts",
         "D135:src/components/android/player/PlayQueueSheet.tsx->src/utils/androidRuntime.ts",
-        "D135:src/components/android/useAndroidViewport.ts->src/utils/androidRuntime.ts",
         "D135:src/components/app/Home.tsx->src/utils/androidRuntime.ts",
         "D135:src/components/app/backgroundThrottling/useBackgroundLyricHold.ts->src/utils/androidRuntime.ts",
         "D135:src/components/app/command-palette-context/buildSettingsCommandContext.ts->src/utils/androidRuntime.ts",

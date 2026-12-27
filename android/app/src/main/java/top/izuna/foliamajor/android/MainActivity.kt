@@ -27,10 +27,15 @@ import androidx.core.content.edit
 import androidx.core.graphics.Insets
 import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.util.Consumer
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.window.java.layout.WindowInfoTrackerCallbackAdapter
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import androidx.window.layout.WindowLayoutInfo
 import com.getcapacitor.BridgeActivity
 import top.izuna.foliamajor.android.local.AndroidLocalMediaProxy
 import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
@@ -74,10 +79,16 @@ class MainActivity : BridgeActivity() {
     }
 
     private val systemBarsTracker = SystemBarsStateTracker()
+    private val foldablePostureTracker = FoldablePostureStateTracker()
+    private var windowInfoTrackerAdapter: WindowInfoTrackerCallbackAdapter? = null
+    private var windowLayoutInfoConsumer: Consumer<WindowLayoutInfo>? = null
     private var systemThemeTracker = SystemThemeStateTracker()
 
     val currentSystemBarsState: SystemBarsState
         get() = systemBarsTracker.snapshot()
+
+    val currentFoldablePostureState: FoldablePostureState
+        get() = foldablePostureTracker.snapshot()
 
     val currentSafeInsetsDp: SafeInsetsDp
         get() = systemBarsTracker.snapshot().insets
@@ -725,6 +736,85 @@ class MainActivity : BridgeActivity() {
         webView.post { webView.evaluateJavascript(js, null) }
     }
 
+    private fun pushFoldablePostureStateToWebView(state: FoldablePostureState) {
+        val webView = bridge?.webView ?: return
+        val js = FoldablePostureState.buildWebSyncScript(state)
+        webView.post { webView.evaluateJavascript(js, null) }
+    }
+
+    private fun registerFoldablePostureListener() {
+        if (windowLayoutInfoConsumer != null) return
+        val adapter = windowInfoTrackerAdapter
+            ?: WindowInfoTrackerCallbackAdapter(WindowInfoTracker.getOrCreate(this)).also {
+                windowInfoTrackerAdapter = it
+            }
+        val consumer = Consumer<WindowLayoutInfo> { layoutInfo ->
+            handleWindowLayoutInfo(layoutInfo)
+        }
+        windowLayoutInfoConsumer = consumer
+        adapter.addWindowLayoutInfoListener(this, ContextCompat.getMainExecutor(this), consumer)
+    }
+
+    private fun unregisterFoldablePostureListener() {
+        val consumer = windowLayoutInfoConsumer ?: return
+        windowLayoutInfoConsumer = null
+        windowInfoTrackerAdapter?.removeWindowLayoutInfoListener(consumer)
+    }
+
+    private fun handleWindowLayoutInfo(layoutInfo: WindowLayoutInfo) {
+        val webView = bridge?.webView
+        val targetView = if (webView != null && webView.width > 0 && webView.height > 0) {
+            webView
+        } else {
+            window?.decorView
+        }
+        val targetWidth = targetView?.width ?: 0
+        val targetHeight = targetView?.height ?: 0
+        val loc = IntArray(2)
+        targetView?.getLocationInWindow(loc)
+        val density = resources.displayMetrics.density
+
+        val samples = layoutInfo.displayFeatures
+            .filterIsInstance<FoldingFeature>()
+            .map { feature ->
+                val bounds = feature.bounds
+                FoldFeatureSample(
+                    leftPx = bounds.left,
+                    topPx = bounds.top,
+                    rightPx = bounds.right,
+                    bottomPx = bounds.bottom,
+                    state = if (feature.state == FoldingFeature.State.HALF_OPENED) {
+                        FoldFeatureState.HALF_OPENED
+                    } else {
+                        FoldFeatureState.FLAT
+                    },
+                    orientation = when (feature.orientation) {
+                        FoldingFeature.Orientation.HORIZONTAL -> FoldOrientation.HORIZONTAL
+                        FoldingFeature.Orientation.VERTICAL -> FoldOrientation.VERTICAL
+                        else -> FoldOrientation.NONE
+                    },
+                    isSeparating = feature.isSeparating,
+                    occlusionType = if (feature.occlusionType == FoldingFeature.OcclusionType.FULL) {
+                        FoldOcclusionType.FULL
+                    } else {
+                        FoldOcclusionType.NONE
+                    },
+                )
+            }
+
+        val next = FoldablePostureState.fromFeatures(
+            features = samples,
+            webViewLeftInWindowPx = loc[0],
+            webViewTopInWindowPx = loc[1],
+            webViewWidthPx = targetWidth,
+            webViewHeightPx = targetHeight,
+            density = density,
+        )
+        if (foldablePostureTracker.update(next)) {
+            pushFoldablePostureStateToWebView(next)
+        }
+    }
+
     internal fun applyWebViewRendererPriority(webView: WebView) {
         if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
             // Keep the sandboxed WebView renderer bound at IMPORTANT priority even when the
@@ -764,6 +854,8 @@ class MainActivity : BridgeActivity() {
                 splashHoldController.markWebViewReady()
                 systemBarsTracker.markPageReloaded()
                 systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
+                foldablePostureTracker.markPageReloaded()
+                foldablePostureTracker.consumePendingSync()?.let { pushFoldablePostureStateToWebView(it) }
                 flushPendingSharedContentToWebView()
                 flushPendingExternalIntentToWebView()
             },
@@ -1105,9 +1197,12 @@ class MainActivity : BridgeActivity() {
             applySystemBarAppearanceToWindow()
         }
         systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
+        registerFoldablePostureListener()
+        foldablePostureTracker.consumePendingSync()?.let { pushFoldablePostureStateToWebView(it) }
     }
 
     override fun onStop() {
+        unregisterFoldablePostureListener()
         MediaPlaybackService.ensureForegroundForBackground()
         FoliaAndroidPlugin.activeInstance?.emitBackgroundState(true)
         super.onStop()

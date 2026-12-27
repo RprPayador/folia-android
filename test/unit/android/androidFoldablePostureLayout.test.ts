@@ -1,0 +1,507 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { motionValue } from 'framer-motion';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+    ANDROID_FOLD_POSTURE_CHANGED_EVENT,
+    type AndroidFoldPostureState,
+} from '../../../src/utils/android/nativePlugin';
+import {
+    DEFAULT_ANDROID_FOLD_POSTURE,
+    resolveAndroidFoldLayout,
+    resolveAndroidGridColumns,
+} from '../../../src/utils/android/viewport';
+import { useAndroidViewport, type AndroidViewportState } from '../../../src/components/android/useAndroidViewport';
+import { AndroidHomeSurface } from '../../../src/components/android/AndroidHomeSurface';
+import { AndroidPlayerOverlay, type AndroidPlayerOverlayProps } from '../../../src/components/android/AndroidPlayerOverlay';
+import { useAndroidUiStore } from '../../../src/components/android/androidUiStore';
+import { useMotionSettingsStore } from '../../../src/stores/useMotionSettingsStore';
+import { useThemeSettingsStore } from '../../../src/stores/useThemeSettingsStore';
+import { PlayerState, type SongResult } from '../../../src/types';
+import type { LibraryAccountController } from '../../../src/library/core/account/account.contract';
+import type { LibraryHomeResources } from '../../../src/library/core/home/homeModel.contract';
+import type { ProviderCollection } from '../../../src/types/onlineMusic';
+
+// Unit tests for foldable posture layout resolution, useAndroidViewport fold event/DOM sync,
+// AndroidHomeSurface book-mode hinge alignment, and AndroidPlayerOverlay book/tabletop stages.
+
+vi.mock('react-i18next', async importOriginal => {
+    const actual = (await importOriginal()) as Record<string, unknown>;
+    return {
+        ...actual,
+        useTranslation: () => ({
+            t: (key: string) => key,
+            i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' },
+        }),
+    };
+});
+
+vi.mock('../../../src/components/android/useAndroidStreamingFeeds', () => ({
+    useAndroidStreamingFeeds: () => ({
+        playlistSections: [],
+        albumSections: [],
+        recommendedSections: [],
+        isLoadingAny: false,
+        refreshFromStart: vi.fn(),
+        refreshProvider: vi.fn(),
+        loadMoreExploreSection: vi.fn(),
+        loadMoreProviderAlbums: vi.fn(),
+    }),
+}));
+
+vi.mock('../../../src/components/android/AndroidCollectionDetail', () => ({
+    AndroidCollectionDetail: ({ collection }: { collection: ProviderCollection }) => (
+        React.createElement('div', { 'data-testid': 'mock-collection-detail' }, collection.name)
+    ),
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const setWindowSize = (width: number, height: number) => {
+    Object.defineProperty(window, 'innerWidth', { value: width, configurable: true, writable: true });
+    Object.defineProperty(window, 'innerHeight', { value: height, configurable: true, writable: true });
+};
+
+const clearFoldDomState = () => {
+    const root = document.documentElement;
+    root.removeAttribute('data-android-fold-posture');
+    root.removeAttribute('data-android-fold-orientation');
+    root.removeAttribute('data-android-fold-separating');
+    root.removeAttribute('data-android-stage');
+    root.removeAttribute('data-android-fold-aligned');
+    root.removeAttribute('data-android-player-hud');
+    for (const prop of [
+        '--android-fold-left',
+        '--android-fold-top',
+        '--android-fold-right',
+        '--android-fold-bottom',
+        '--android-fold-width',
+        '--android-fold-height',
+    ]) {
+        root.style.removeProperty(prop);
+    }
+};
+
+const applyFoldDomState = (fold: AndroidFoldPostureState) => {
+    const root = document.documentElement;
+    root.setAttribute('data-android-fold-posture', fold.posture);
+    root.setAttribute('data-android-fold-orientation', fold.orientation);
+    root.setAttribute('data-android-fold-separating', fold.isSeparating ? 'true' : 'false');
+    root.style.setProperty('--android-fold-left', `${fold.left}px`);
+    root.style.setProperty('--android-fold-top', `${fold.top}px`);
+    root.style.setProperty('--android-fold-right', `${fold.right}px`);
+    root.style.setProperty('--android-fold-bottom', `${fold.bottom}px`);
+    root.style.setProperty('--android-fold-width', `${fold.width}px`);
+    root.style.setProperty('--android-fold-height', `${fold.height}px`);
+};
+
+const BOOK_FOLD: AndroidFoldPostureState = {
+    posture: 'book',
+    orientation: 'vertical',
+    isSeparating: true,
+    occlusionType: 'full',
+    left: 430,
+    top: 0,
+    right: 454,
+    bottom: 840,
+    width: 24,
+    height: 840,
+};
+
+const TABLETOP_FOLD: AndroidFoldPostureState = {
+    posture: 'tabletop',
+    orientation: 'horizontal',
+    isSeparating: true,
+    occlusionType: 'none',
+    left: 0,
+    top: 410,
+    right: 900,
+    bottom: 430,
+    width: 900,
+    height: 20,
+};
+
+const makeSong = (): SongResult => ({
+    id: 'fold-track-1',
+    name: 'Hinge Nocturne',
+    artists: [{ name: 'Folia Ensemble' }],
+    album: { name: 'Dual Pane', picUrl: 'https://example.com/cover.jpg' },
+    durationMs: 205000,
+    sourceRef: { kind: 'online', providerId: 'netease', mediaId: 'fold-track-1' },
+} as unknown as SongResult);
+
+const makeHomeResources = (): LibraryHomeResources => {
+    const actionsSnapshot = {
+        importingFolder: false,
+        refreshingFolders: false,
+        progressText: '',
+    };
+    return {
+        actions: {
+            subscribe: () => () => undefined,
+            getSnapshot: () => actionsSnapshot,
+            importFolder: vi.fn(),
+            refreshFolders: vi.fn(),
+        },
+    } as unknown as LibraryHomeResources;
+};
+
+const makeAccountController = (): LibraryAccountController => {
+    const snapshot = {
+        activeProviderId: 'netease',
+        providers: [{
+            providerId: 'netease',
+            displayName: 'NetEase',
+            shortName: 'NetEase',
+            availability: { configured: true },
+            requiresAccount: false,
+            status: 'anonymous',
+            user: null,
+            collections: [],
+        }],
+    };
+    return {
+        subscribe: () => () => undefined,
+        getSnapshot: () => snapshot,
+        openLogin: vi.fn(),
+        logout: vi.fn(),
+    } as unknown as LibraryAccountController;
+};
+
+describe('resolveAndroidFoldLayout & resolveAndroidGridColumns', () => {
+    it('returns flat defaults when posture is flat or omitted', () => {
+        const layout = resolveAndroidFoldLayout(1280, 800, DEFAULT_ANDROID_FOLD_POSTURE);
+        expect(layout).toEqual({
+            posture: 'flat',
+            isBookSplitEligible: false,
+            isTabletopEligible: false,
+            leftPaneWidth: 0,
+            rightPaneWidth: 0,
+            hingeGapWidth: 0,
+            topStageHeight: 0,
+            bottomControlHeight: 0,
+            hingeGapHeight: 0,
+        });
+        expect(resolveAndroidGridColumns(1480, 924, false, DEFAULT_ANDROID_FOLD_POSTURE)).toBe(6);
+        expect(resolveAndroidGridColumns(1480, 924, true, DEFAULT_ANDROID_FOLD_POSTURE)).toBe(4);
+    });
+
+    it('enables book split only when both left and right halves are >= 320px and enforces >= 16px hinge gap', () => {
+        const eligible = resolveAndroidFoldLayout(900, 840, BOOK_FOLD);
+        expect(eligible.isBookSplitEligible).toBe(true);
+        expect(eligible.isTabletopEligible).toBe(false);
+        expect(eligible.leftPaneWidth).toBe(430);
+        expect(eligible.rightPaneWidth).toBe(446);
+        expect(eligible.hingeGapWidth).toBe(24);
+
+        const zeroWidthHinge = resolveAndroidFoldLayout(900, 840, {
+            ...BOOK_FOLD,
+            left: 450,
+            right: 450,
+            width: 0,
+        });
+        expect(zeroWidthHinge.isBookSplitEligible).toBe(true);
+        expect(zeroWidthHinge.hingeGapWidth).toBe(16);
+
+        const tooNarrow = resolveAndroidFoldLayout(620, 840, {
+            ...BOOK_FOLD,
+            left: 300,
+            right: 320,
+            width: 20,
+        });
+        expect(tooNarrow.isBookSplitEligible).toBe(false);
+        expect(tooNarrow.hingeGapWidth).toBe(0);
+
+        // Unopened book posture prefers even columns to avoid bisecting a center card on the hinge.
+        expect(resolveAndroidGridColumns(900, 840, false, BOOK_FOLD)).toBe(4);
+    });
+
+    it('enables tabletop split only when top stage and bottom controls are both >= 220px', () => {
+        const eligible = resolveAndroidFoldLayout(900, 840, TABLETOP_FOLD);
+        expect(eligible.isTabletopEligible).toBe(true);
+        expect(eligible.isBookSplitEligible).toBe(false);
+        expect(eligible.topStageHeight).toBe(410);
+        expect(eligible.bottomControlHeight).toBe(410);
+        expect(eligible.hingeGapHeight).toBe(20);
+
+        const tooShort = resolveAndroidFoldLayout(900, 420, {
+            ...TABLETOP_FOLD,
+            top: 200,
+            bottom: 220,
+            height: 20,
+        });
+        expect(tooShort.isTabletopEligible).toBe(false);
+        expect(tooShort.hingeGapHeight).toBe(0);
+    });
+});
+
+describe('useAndroidViewport foldable posture sync', () => {
+    let container: HTMLDivElement;
+    let root: Root;
+    let rafQueue: Map<number, FrameRequestCallback>;
+    let nextRafId: number;
+
+    beforeEach(() => {
+        clearFoldDomState();
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+        rafQueue = new Map<number, FrameRequestCallback>();
+        nextRafId = 1;
+        vi.stubGlobal('requestAnimationFrame', vi.fn((cb: FrameRequestCallback) => {
+            const id = nextRafId;
+            nextRafId += 1;
+            rafQueue.set(id, cb);
+            return id;
+        }));
+        vi.stubGlobal('cancelAnimationFrame', vi.fn((id: number) => {
+            rafQueue.delete(id);
+        }));
+    });
+
+    afterEach(async () => {
+        await act(async () => {
+            root.unmount();
+        });
+        container.remove();
+        clearFoldDomState();
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    const flushRaf = async () => {
+        const pending = Array.from(rafQueue.entries());
+        rafQueue.clear();
+        await act(async () => {
+            for (const [, cb] of pending) {
+                cb(16);
+            }
+        });
+    };
+
+    it('reads initial fold posture from DOM fallback, responds to custom events, and deduplicates identical snapshots', async () => {
+        setWindowSize(900, 840);
+        applyFoldDomState(BOOK_FOLD);
+
+        let renderCount = 0;
+        const latestRef: { current: AndroidViewportState | null } = { current: null };
+        const Probe = () => {
+            renderCount += 1;
+            const current = useAndroidViewport();
+            latestRef.current = current;
+            return React.createElement('div', null, current.fold.posture);
+        };
+
+        await act(async () => {
+            root.render(React.createElement(Probe));
+        });
+        expect(renderCount).toBe(1);
+        expect(latestRef.current?.fold).toEqual({
+            ...BOOK_FOLD,
+            occlusionType: 'none',
+        });
+
+        // Identical fold payload via event must not trigger an extra render.
+        window.dispatchEvent(new CustomEvent(ANDROID_FOLD_POSTURE_CHANGED_EVENT, {
+            detail: { ...BOOK_FOLD, occlusionType: 'none' },
+        }));
+        await flushRaf();
+        expect(renderCount).toBe(1);
+
+        // Transition to tabletop updates fold state once via rAF.
+        applyFoldDomState(TABLETOP_FOLD);
+        window.dispatchEvent(new CustomEvent(ANDROID_FOLD_POSTURE_CHANGED_EVENT, {
+            detail: TABLETOP_FOLD,
+        }));
+        await flushRaf();
+        expect(renderCount).toBe(2);
+        expect(latestRef.current?.fold).toEqual(TABLETOP_FOLD);
+    });
+});
+
+describe('AndroidHomeSurface & AndroidPlayerOverlay multi-posture layouts', () => {
+    let container: HTMLDivElement;
+    let root: Root;
+
+    beforeEach(() => {
+        clearFoldDomState();
+        container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+        useThemeSettingsStore.setState({ isDaylight: false });
+        useMotionSettingsStore.setState(state => ({
+            reducedMotionSurfaces: {
+                ...state.reducedMotionSurfaces,
+                uiMicroMotion: true,
+            },
+            followSystemReducedMotion: false,
+            systemPrefersReducedMotion: false,
+        }));
+        useAndroidUiStore.setState({
+            activeSection: 'folia',
+            selectedCollection: null,
+            stageStyle: 'auto',
+            isQueueSheetOpen: false,
+            isStylePickerOpen: false,
+            isQualityPickerOpen: false,
+            keepScreenOn: false,
+        });
+    });
+
+    afterEach(async () => {
+        await act(async () => {
+            root.unmount();
+        });
+        container.remove();
+        clearFoldDomState();
+        vi.restoreAllMocks();
+    });
+
+    const createPlayerProps = (overrides: Partial<AndroidPlayerOverlayProps> = {}): AndroidPlayerOverlayProps => ({
+        currentSong: makeSong(),
+        coverUrl: 'https://example.com/cover.jpg',
+        playerState: PlayerState.PLAYING,
+        currentTime: motionValue(24),
+        duration: 205,
+        loopMode: 'all',
+        isLiked: false,
+        isLocalLiked: false,
+        visualizerMode: 'classic',
+        audioQuality: 'lossless',
+        playQueue: [makeSong()],
+        onBack: vi.fn(),
+        onTogglePlay: vi.fn(),
+        onPrevTrack: vi.fn(),
+        onNextTrack: vi.fn(),
+        onSeek: vi.fn(),
+        onToggleLoop: vi.fn(),
+        onToggleLike: vi.fn(),
+        onToggleLocalLike: vi.fn(),
+        onToggleCloudLike: vi.fn(),
+        onVisualizerModeChange: vi.fn(),
+        onAudioQualityChange: vi.fn(),
+        onPlaySong: vi.fn(),
+        onOpenLattice: vi.fn(),
+        onOpenSettings: vi.fn(),
+        ...overrides,
+    });
+
+    it('aligns AndroidHomeSurface detail slot to book right half with hinge gap and falls back to 436px in flat mode', async () => {
+        const collection: ProviderCollection = {
+            id: 'pl-1',
+            providerId: 'netease',
+            type: 'playlist',
+            name: 'Foldable Favorites',
+            trackCount: 12,
+        };
+        useAndroidUiStore.setState({ selectedCollection: collection });
+
+        setWindowSize(900, 840);
+        applyFoldDomState(BOOK_FOLD);
+
+        await act(async () => {
+            root.render(React.createElement(AndroidHomeSurface, {
+                account: makeAccountController(),
+                homeResources: makeHomeResources(),
+                user: null,
+                playlists: [collection],
+                localSongs: [],
+                localPlaylists: [],
+                onRefreshLocalPlaylists: vi.fn(),
+                onRefreshLocalSongs: vi.fn(),
+                onPlaySong: vi.fn(),
+                onBackToPlayer: vi.fn(),
+                onRefreshUser: vi.fn(),
+            }));
+        });
+
+        const detailSlot = container.querySelector('[data-testid="android-collection-detail-slot"]') as HTMLElement;
+        const hingeGap = container.querySelector('[data-testid="android-fold-hinge-gap"]') as HTMLElement;
+        expect(detailSlot).not.toBeNull();
+        expect(detailSlot.getAttribute('data-layout-mode')).toBe('split');
+        expect(detailSlot.getAttribute('data-fold-aligned')).toBe('book');
+        expect(detailSlot.style.width).toBe('446px');
+        expect(hingeGap).not.toBeNull();
+        expect(hingeGap.style.width).toBe('24px');
+
+        // Switch to flat tablet-landscape: restores default 436px detail split pane and removes hinge gap.
+        await act(async () => {
+            root.unmount();
+        });
+        root = createRoot(container);
+        clearFoldDomState();
+        setWindowSize(1480, 924);
+
+        await act(async () => {
+            root.render(React.createElement(AndroidHomeSurface, {
+                account: makeAccountController(),
+                homeResources: makeHomeResources(),
+                user: null,
+                playlists: [collection],
+                localSongs: [],
+                localPlaylists: [],
+                onRefreshLocalPlaylists: vi.fn(),
+                onRefreshLocalSongs: vi.fn(),
+                onPlaySong: vi.fn(),
+                onBackToPlayer: vi.fn(),
+                onRefreshUser: vi.fn(),
+            }));
+        });
+
+        const flatDetailSlot = container.querySelector('[data-testid="android-collection-detail-slot"]') as HTMLElement;
+        expect(flatDetailSlot.style.width).toContain('436px');
+        expect(flatDetailSlot.getAttribute('data-fold-aligned')).toBeNull();
+        expect(container.querySelector('[data-testid="android-fold-hinge-gap"]')).toBeNull();
+    });
+
+    it('aligns AndroidPlayerOverlay split-landscape to fold-left in book mode and switches to tabletop lower deck in tabletop mode', async () => {
+        setWindowSize(900, 840);
+        applyFoldDomState(BOOK_FOLD);
+
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, createPlayerProps()));
+        });
+
+        expect(document.documentElement.getAttribute('data-android-stage')).toBe('split-landscape');
+        expect(document.documentElement.getAttribute('data-android-fold-aligned')).toBe('book');
+        const splitLeft = container.querySelector('[data-testid="android-split-stage-left"]') as HTMLElement;
+        expect(splitLeft).not.toBeNull();
+        expect(splitLeft.getAttribute('data-fold-aligned')).toBe('book');
+        expect(splitLeft.style.width).toBe('var(--folia-split-stage-left-width, 42%)');
+        expect(splitLeft.style.getPropertyValue('--folia-split-stage-left-width')).toBe('var(--android-fold-left)');
+        expect(container.querySelector('[data-testid="android-tabletop-controls"]')).toBeNull();
+
+        // Switch to tabletop posture: activates data-android-stage='tabletop' and mounts lower control deck.
+        await act(async () => {
+            root.unmount();
+        });
+        root = createRoot(container);
+        clearFoldDomState();
+        setWindowSize(900, 840);
+        applyFoldDomState(TABLETOP_FOLD);
+
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, createPlayerProps()));
+        });
+
+        expect(document.documentElement.getAttribute('data-android-stage')).toBe('tabletop');
+        expect(document.documentElement.getAttribute('data-android-fold-aligned')).toBeNull();
+        const tabletopHeader = container.querySelector('[data-testid="android-tabletop-header"]') as HTMLElement;
+        const tabletopControls = container.querySelector('[data-testid="android-tabletop-controls"]') as HTMLElement;
+        expect(tabletopHeader).not.toBeNull();
+        expect(tabletopControls).not.toBeNull();
+        expect(tabletopControls.style.top).toBe('var(--android-fold-bottom, 50%)');
+        expect(container.querySelector('[data-testid="android-player-header"]')).toBeNull();
+
+        // Verify android.css preserves borderless 1A utility dock and tabletop/book stage framing rules.
+        const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
+        expect(css).toContain("html[data-android-stage='split-landscape'][data-android-fold-aligned='book'] [data-testid='player-visual-surface']");
+        expect(css).toContain('--folia-split-stage-inset-left: var(--android-fold-right, 42%)');
+        expect(css).toContain("html[data-android-stage='tabletop'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true']");
+        expect(css).toContain('bottom: calc(100% - var(--android-fold-top, 50%)) !important;');
+        expect(css).toContain('.android-utility-dock');
+    });
+});

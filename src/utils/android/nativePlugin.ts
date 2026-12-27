@@ -13,6 +13,8 @@ export const ANDROID_AUDIO_INTERRUPTION_EVENT = 'folia-android-audio-interruptio
 export const ANDROID_NETWORK_CHANGED_EVENT = 'folia-android-network-changed';
 /** Browser-side twin of the plugin's `safeAreaInsetsChanged`: the native shell dispatches it on `window`. */
 export const ANDROID_INSETS_CHANGED_EVENT = 'folia-android-insets-changed';
+/** Browser-side event emitted when Android WindowManager reports a foldable posture or hinge geometry change. */
+export const ANDROID_FOLD_POSTURE_CHANGED_EVENT = 'folia-android-fold-posture-changed';
 /** Browser-side event emitted when a shared verification link or OAuth callback finishes source sign-in natively. */
 export const ANDROID_SOURCE_AUTH_CHANGED_EVENT = 'folia-android-source-auth-changed';
 /** Browser-side event emitted after the root Android bridge refreshes account state for a native source auth change. */
@@ -47,6 +49,24 @@ export interface AndroidSafeAreaInsets {
     right: number;
     bottom: number;
     left: number;
+}
+
+export type AndroidFoldPosture = 'flat' | 'tabletop' | 'book';
+export type AndroidFoldOrientation = 'none' | 'horizontal' | 'vertical';
+export type AndroidFoldOcclusionType = 'none' | 'full';
+
+/** WebView-relative CSS-pixel foldable posture snapshot synced from Jetpack WindowManager. */
+export interface AndroidFoldPostureState {
+    posture: AndroidFoldPosture;
+    orientation: AndroidFoldOrientation;
+    isSeparating: boolean;
+    occlusionType?: AndroidFoldOcclusionType;
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    width: number;
+    height: number;
 }
 
 /** CSS-pixel bounding rectangle reported to Android for system gesture exclusion (API 29+). */
