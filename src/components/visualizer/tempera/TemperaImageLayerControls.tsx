@@ -18,6 +18,7 @@ import {
 import { setStatusMessage } from '../../../stores/useStatusMessageStore';
 import { formatLocalDateStamp, sanitizeDownloadFileName } from '../../../utils/downloadFileName';
 import { exportBlobFile } from '../../../utils/system/fileExport';
+import { useConfirmDialog } from '../../shared/useConfirmDialog';
 import TemperaImageLayerDialog, {
     isTemperaPoolWriteLocked,
     type TemperaPoolBusyAction,
@@ -101,6 +102,8 @@ const TemperaImageLayerControls: React.FC<TemperaImageLayerControlsProps> = ({
     const [removedIds, setRemovedIds] = useState<string[]>([]);
     const [busy, setBusy] = useState<TemperaPoolBusyAction>('idle');
     const activeWriteAbortRef = useRef<AbortController | null>(null);
+    const importGateRef = useRef(false);
+    const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog(isDaylight);
 
     const previewImages = isDialogOpen ? draft.layerImages : images;
     const thumbnails = useTemperaLayerImageThumbnails(previewImages);
@@ -320,21 +323,29 @@ const TemperaImageLayerControls: React.FC<TemperaImageLayerControlsProps> = ({
     // in the dialog: it stays open after the click that opened it, so a drop can start an import
     // while a picker is still waiting, and both resolve into the same draft.
     const importPool = useCallback(async (file: File, mode: 'replace' | 'append') => {
-        if (busy !== 'idle') return;
-        // Replacement is destructive once the resulting draft is committed, so confirm the mode
-        // before reading or writing the selected archive.
-        if (mode === 'replace' && draft.layerImages.length > 0
-            && !window.confirm(t('options.temperaImportConfirmReplace', {
-                defaultValue: '替换导入会先清空当前 {{count}} 张图片，确定继续？',
-                count: draft.layerImages.length,
-            }))) {
-            return;
-        }
-
-        const abortController = new AbortController();
-        activeWriteAbortRef.current = abortController;
+        if (busy !== 'idle' || importGateRef.current) return;
+        importGateRef.current = true;
         setBusy('importing');
+        let abortController: AbortController | null = null;
         try {
+            // Replacement is destructive once the resulting draft is committed, so confirm the mode
+            // before reading or writing the selected archive.
+            if (mode === 'replace' && draft.layerImages.length > 0) {
+                const confirmed = await askConfirm({
+                    title: t('options.temperaImportReplaceImages', { defaultValue: '替换当前图片池' }),
+                    description: t('options.temperaImportConfirmReplace', {
+                        defaultValue: '替换导入会先清空当前 {{count}} 张图片，确定继续？',
+                        count: draft.layerImages.length,
+                    }),
+                    confirmVariant: 'danger',
+                });
+                if (!confirmed || !isMountedRef.current) {
+                    return;
+                }
+            }
+
+            abortController = new AbortController();
+            activeWriteAbortRef.current = abortController;
             const result = await readTemperaImageArchiveFile(file, {
                 existing: mode === 'append' ? draft.layerImages : [],
                 signal: abortController.signal,
@@ -411,10 +422,11 @@ const TemperaImageLayerControls: React.FC<TemperaImageLayerControlsProps> = ({
                     : (t('options.temperaPoolImportFailed') || '导入失败'),
             });
         } finally {
-            if (activeWriteAbortRef.current === abortController) activeWriteAbortRef.current = null;
+            importGateRef.current = false;
+            if (abortController && activeWriteAbortRef.current === abortController) activeWriteAbortRef.current = null;
             if (isMountedRef.current) setBusy('idle');
         }
-    }, [busy, draft.layerImages, reportPoolResult, t]);
+    }, [askConfirm, busy, draft.layerImages, reportPoolResult, t]);
 
     return (
         <>
@@ -469,6 +481,7 @@ const TemperaImageLayerControls: React.FC<TemperaImageLayerControlsProps> = ({
                 onExportPool={() => void exportPool()}
                 busy={busy}
             />
+            {confirmDialog}
         </>
     );
 };

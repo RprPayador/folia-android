@@ -1,4 +1,5 @@
 import { defineCommand } from '../commandFactories';
+import { isAndroidApp } from '../../../utils/androidRuntime';
 import { canPositionNowPlayingCard, useNowPlayingCardLayoutStore } from '../../app/overlays/now-playing-toast/nowPlayingCardLayoutStore';
 
 // One action shared by the settings button and palette; it needs an actual display song.
@@ -8,9 +9,9 @@ export const nowPlayingCardPositionCommand = defineCommand({
     title: 'Reposition song card',
     description: 'Drag the now playing card to a new position',
     keywords: ['move track toast', 'card placement', '歌曲卡片位置', '移动卡片'],
-    isAvailable: canPositionNowPlayingCard,
+    isAvailable: () => !isAndroidApp() && canPositionNowPlayingCard(),
     execute: () => {
-        if (!canPositionNowPlayingCard()) return false;
+        if (isAndroidApp() || !canPositionNowPlayingCard()) return false;
         useNowPlayingCardLayoutStore.getState().requestPositioning();
         return true;
     },

@@ -1,9 +1,10 @@
 import { create } from 'zustand';
 import { selectDisplaySong, usePlaybackStore } from '../../../../stores/usePlaybackStore';
+import { isAndroidApp } from '../../../../utils/androidRuntime';
 
 // Only adjustment-session state lives here; saved positions belong to useStageSettingsStore.
 export const hasNowPlayingCardSong = (state: ReturnType<typeof usePlaybackStore.getState>) => Boolean(selectDisplaySong(state));
-export const canPositionNowPlayingCard = () => hasNowPlayingCardSong(usePlaybackStore.getState());
+export const canPositionNowPlayingCard = () => !isAndroidApp() && hasNowPlayingCardSong(usePlaybackStore.getState());
 
 export const useNowPlayingCardLayoutStore = create<{
     isPositioning: boolean;
