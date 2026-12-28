@@ -35,6 +35,7 @@ data class MediaPlaybackStateSnapshot(
     val queue: List<RecentPlaybackTrack> = emptyList(),
     val queueProvided: Boolean = false,
     val activeMediaStreamCount: Int = AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA,
+    val coverProvided: Boolean = true,
 )
 
 internal data class PendingColdStartQueueHandoff(

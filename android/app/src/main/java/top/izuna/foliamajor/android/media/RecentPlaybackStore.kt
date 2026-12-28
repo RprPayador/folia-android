@@ -53,9 +53,11 @@ internal class SharedPrefsRecentPlaybackStorage(context: Context) : RecentPlayba
 internal class RecentPlaybackStore(
     private val storage: RecentPlaybackStorage,
     private val inlineCoverPersister: ((String) -> String?)? = null,
+    private val positionPersistThrottleMs: Long = DEFAULT_POSITION_PERSIST_THROTTLE_MS,
 ) {
     companion object {
         const val MAX_QUEUE_ITEMS = 20
+        const val DEFAULT_POSITION_PERSIST_THROTTLE_MS = 30_000L
         private const val MAX_PERSISTED_COVER_URL_CHARS = 2048
 
         internal fun sanitizeCoverUrl(
@@ -79,28 +81,192 @@ internal class RecentPlaybackStore(
             "track:${title.trim()}|${artist.trim()}|${album.trim()}"
     }
 
+    private val lock = Any()
+
     @Volatile
     private var cached: RecentPlaybackSnapshot? = null
+    @Volatile
     private var loaded: Boolean = false
+    private var lastStructuralFingerprint: String? = null
+    private var lastPersistedWallMs: Long = 0L
 
     fun load(): RecentPlaybackSnapshot? {
-        if (!loaded) {
-            cached = parseSnapshot(storage.read())
-            loaded = true
+        if (loaded) return cached
+        synchronized(lock) {
+            if (!loaded) {
+                cached = parseSnapshot(storage.read())
+                loaded = true
+            }
+            return cached
         }
-        return cached
+    }
+
+    private fun buildQueueStructuralFingerprint(queue: List<RecentPlaybackTrack>): String =
+        queue.take(MAX_QUEUE_ITEMS).joinToString("\n") { item ->
+            val itemTitle = item.title.trim()
+            val itemMediaId = item.mediaId.trim().ifEmpty {
+                buildFallbackMediaId(itemTitle, item.artist, item.album)
+            }
+            "$itemMediaId|$itemTitle|${item.artist.trim()}|${item.album.trim()}|${item.coverUrl.trim()}|${item.durationMs.coerceAtLeast(0L)}|${item.requiresNetwork}"
+        }
+
+    private fun isPositionOnlyUpdateLocked(
+        previous: RecentPlaybackSnapshot,
+        mediaId: String,
+        cleanTitle: String,
+        state: MediaPlaybackStateSnapshot,
+        incomingFingerprint: String,
+    ): Boolean {
+        val prevTrack = previous.recentTrack
+        if (prevTrack.mediaId != mediaId ||
+            prevTrack.title != cleanTitle ||
+            prevTrack.artist != state.artist.trim() ||
+            prevTrack.album != state.album.trim() ||
+            prevTrack.durationMs != state.durationMs.coerceAtLeast(0L) ||
+            prevTrack.requiresNetwork != state.requiresNetwork
+        ) {
+            return false
+        }
+        if (lastStructuralFingerprint != null && incomingFingerprint == lastStructuralFingerprint) {
+            return true
+        }
+        val incomingCover = state.coverUrl.trim()
+        val coverUnchanged = !state.coverProvided ||
+            incomingCover.isEmpty() ||
+            incomingCover == prevTrack.coverUrl
+        if (!coverUnchanged) return false
+        if (!state.queueProvided && state.queue.isEmpty()) {
+            return true
+        }
+        if (state.queue.isEmpty() && previous.queue.isEmpty()) {
+            return true
+        }
+        val boundedIncoming = state.queue.take(MAX_QUEUE_ITEMS)
+        if (boundedIncoming.size != previous.queue.size) return false
+        for (i in boundedIncoming.indices) {
+            val inc = boundedIncoming[i]
+            val prevItem = previous.queue[i]
+            val incTitle = inc.title.trim()
+            val incMediaId = inc.mediaId.trim().ifEmpty {
+                buildFallbackMediaId(incTitle, inc.artist, inc.album)
+            }
+            if (incMediaId != prevItem.mediaId ||
+                incTitle != prevItem.title ||
+                inc.artist.trim() != prevItem.artist ||
+                inc.album.trim() != prevItem.album ||
+                inc.durationMs.coerceAtLeast(0L) != prevItem.durationMs ||
+                inc.requiresNetwork != prevItem.requiresNetwork
+            ) {
+                return false
+            }
+            val incCover = inc.coverUrl.trim()
+            if (incCover.isNotEmpty() && incCover != prevItem.coverUrl) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun shouldPersistPositionLocked(nowWallMs: Long): Boolean {
+        if (positionPersistThrottleMs <= 0L) return true
+        if (lastPersistedWallMs <= 0L) return true
+        if (nowWallMs < lastPersistedWallMs) return true
+        return (nowWallMs - lastPersistedWallMs) >= positionPersistThrottleMs
+    }
+
+    /**
+     * 仅推进当前曲目播放位置（与可选时长修正），跳过内联封面落盘并对全量 JSON 序列化写入实施节流。
+     */
+    fun recordPositionUpdate(
+        mediaId: String,
+        positionMs: Long,
+        durationMs: Long = -1L,
+        nowWallMs: Long = System.currentTimeMillis(),
+    ): RecentPlaybackSnapshot? = synchronized(lock) {
+        val previous = load() ?: return null
+        val cleanMediaId = mediaId.trim()
+        if (cleanMediaId.isNotEmpty() && previous.recentTrack.mediaId != cleanMediaId) {
+            return previous
+        }
+        val safePos = positionMs.coerceAtLeast(0L)
+        val safeDur = if (durationMs >= 0L) durationMs else previous.recentTrack.durationMs
+        val updatedTrack = previous.recentTrack.copy(
+            positionMs = safePos,
+            durationMs = safeDur,
+        )
+        val updatedQueue = previous.queue.map { item ->
+            if (item.mediaId == updatedTrack.mediaId) updatedTrack else item
+        }
+        val updatedSnapshot = RecentPlaybackSnapshot(
+            recentTrack = updatedTrack,
+            queue = updatedQueue,
+            updatedAtMs = nowWallMs,
+        )
+        cached = updatedSnapshot
+        loaded = true
+        if (shouldPersistPositionLocked(nowWallMs)) {
+            persistSnapshotLocked(updatedSnapshot, nowWallMs)
+        }
+        updatedSnapshot
+    }
+
+    private fun persistSnapshotLocked(snapshot: RecentPlaybackSnapshot, nowWallMs: Long) {
+        try {
+            storage.write(serializeSnapshot(snapshot))
+            lastPersistedWallMs = nowWallMs
+        } catch (_: Exception) {
+            // Keep in-memory cache even if disk write fails
+        }
     }
 
     fun recordState(
         state: MediaPlaybackStateSnapshot,
         nowWallMs: Long = System.currentTimeMillis(),
-    ): RecentPlaybackSnapshot? {
+    ): RecentPlaybackSnapshot? = synchronized(lock) {
         val cleanTitle = state.title.trim()
         if (cleanTitle.isEmpty()) return load()
         val mediaId = state.mediaId.trim().ifEmpty {
             buildFallbackMediaId(cleanTitle, state.artist, state.album)
         }
         val previousSnapshot = load()
+        val effectiveQueueKey = if (state.queueProvided || state.queue.isNotEmpty()) {
+            "provided:${state.queueProvided}:${buildQueueStructuralFingerprint(state.queue)}"
+        } else {
+            "omitted"
+        }
+        val incomingFingerprint = buildString {
+            append(mediaId).append('|')
+            append(cleanTitle).append('|')
+            append(state.artist.trim()).append('|')
+            append(state.album.trim()).append('|')
+            append(state.coverProvided).append('|')
+            append(state.coverUrl.trim()).append('|')
+            append(state.durationMs.coerceAtLeast(0L)).append('|')
+            append(state.requiresNetwork).append('|')
+            append(effectiveQueueKey)
+        }
+
+        if (previousSnapshot != null &&
+            isPositionOnlyUpdateLocked(previousSnapshot, mediaId, cleanTitle, state, incomingFingerprint)
+        ) {
+            val safePos = state.positionMs.coerceAtLeast(0L)
+            val updatedTrack = previousSnapshot.recentTrack.copy(positionMs = safePos)
+            val updatedQueue = previousSnapshot.queue.map { item ->
+                if (item.mediaId == updatedTrack.mediaId) updatedTrack else item
+            }
+            val updatedSnapshot = RecentPlaybackSnapshot(
+                recentTrack = updatedTrack,
+                queue = updatedQueue,
+                updatedAtMs = nowWallMs,
+            )
+            cached = updatedSnapshot
+            loaded = true
+            if (shouldPersistPositionLocked(nowWallMs)) {
+                persistSnapshotLocked(updatedSnapshot, nowWallMs)
+            }
+            return updatedSnapshot
+        }
+
         val existingCoverByMediaId = HashMap<String, String>()
         if (previousSnapshot != null) {
             for (existing in previousSnapshot.queue) {
@@ -120,12 +286,13 @@ internal class RecentPlaybackStore(
             return existingCoverByMediaId[targetMediaId].orEmpty()
         }
 
+        val incomingTrackCover = if (state.coverProvided) state.coverUrl else ""
         val track = RecentPlaybackTrack(
             mediaId = mediaId,
             title = cleanTitle,
             artist = state.artist.trim(),
             album = state.album.trim(),
-            coverUrl = resolveCoverUrl(mediaId, state.coverUrl),
+            coverUrl = resolveCoverUrl(mediaId, incomingTrackCover),
             durationMs = state.durationMs.coerceAtLeast(0L),
             positionMs = state.positionMs.coerceAtLeast(0L),
             requiresNetwork = state.requiresNetwork,
@@ -184,17 +351,16 @@ internal class RecentPlaybackStore(
         )
         cached = snapshot
         loaded = true
-        try {
-            storage.write(serializeSnapshot(snapshot))
-        } catch (_: Exception) {
-            // Keep in-memory cache even if disk write fails
-        }
+        lastStructuralFingerprint = incomingFingerprint
+        persistSnapshotLocked(snapshot, nowWallMs)
         return snapshot
     }
 
-    fun clear() {
+    fun clear() = synchronized(lock) {
         cached = null
         loaded = true
+        lastStructuralFingerprint = null
+        lastPersistedWallMs = 0L
         try {
             storage.clear()
         } catch (_: Exception) {

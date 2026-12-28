@@ -52,6 +52,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -696,9 +697,38 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     private var lastPublishedVisualKey: MediaNotificationVisualKey? = null
     private var lastMetadataSignature: String? = null
     @Volatile
+    internal var currentResolvedArtworkUri: String = ""
+    private var lastAppliedQueueInputSignature: String? = null
+    private var hasRecordedInitialState: Boolean = false
+    @Volatile
     internal var balResumeFallbackActive: Boolean = false
     internal var currentQueueItems: List<RecentPlaybackTrack> = emptyList()
     internal val queueItemIdToMediaId = LinkedHashMap<Long, String>()
+
+    internal data class StateSyncTaskRequest(
+        val generation: Long,
+        val snapshot: MediaPlaybackStateSnapshot,
+        val mediaId: String,
+        val title: String,
+        val artist: String,
+        val album: String,
+        val coverUrl: String,
+        val durationMs: Long,
+        val trackChanged: Boolean,
+        val coverChanged: Boolean,
+        val queueInputChanged: Boolean,
+        val structuralChange: Boolean,
+        val revalidateQueueArtwork: Boolean = false,
+        val forceQueueSync: Boolean = false,
+        val forceMetadataSync: Boolean = false,
+        val refreshMetadataArtworkUri: Boolean = false,
+        val shouldNotifyBrowseChildren: Boolean = false,
+        val nowWallMs: Long = 0L,
+    )
+
+    private val stateSyncGeneration = AtomicLong(0L)
+    private val pendingStateSyncRequest = AtomicReference<StateSyncTaskRequest?>(null)
+    private val stateSyncDrainScheduled = AtomicBoolean(false)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainScheduler: WakeLockScheduler = object : WakeLockScheduler {
@@ -806,6 +836,23 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             allowCoreThreadTimeOut(true)
         }
     }
+    private val stateSyncExecutorLazy = lazy<ExecutorService> {
+        val threadSeq = AtomicInteger(0)
+        ThreadPoolExecutor(
+            1,
+            1,
+            30L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(8),
+            ThreadFactory { runnable ->
+                Thread(runnable, "folia-media-state-sync-${threadSeq.incrementAndGet()}").apply {
+                    isDaemon = true
+                }
+            },
+        ).apply {
+            allowCoreThreadTimeOut(true)
+        }
+    }
     private val artworkClientLazy = lazy {
         FoliaHttpClients.artworkClient(applicationContext)
     }
@@ -890,6 +937,14 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     internal open fun submitBrowseLoadTask(task: Runnable): Future<*>? =
         browseExecutorLazy.value.submit(task)
+
+    internal open fun submitStateSyncTask(task: Runnable): Future<*>? =
+        stateSyncExecutorLazy.value.submit(task)
+
+    internal open fun currentWallTimeMs(): Long = System.currentTimeMillis()
+
+    internal fun isStateSyncExecutorShutdownForTests(): Boolean =
+        !stateSyncExecutorLazy.isInitialized() || stateSyncExecutorLazy.value.isShutdown
 
     internal open fun decodeSampledArtwork(bytes: ByteArray): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -1729,15 +1784,230 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     internal fun syncMediaSessionQueue(
         tracks: List<RecentPlaybackTrack>,
         force: Boolean = false,
+        revalidateArtwork: Boolean = false,
     ): Boolean {
         if (!isAliveForUpdates()) return false
-        val result = browserTreeBuilder.buildSessionQueueIfChanged(tracks, force) ?: return false
+        val result = browserTreeBuilder.buildSessionQueueIfChanged(
+            tracks = tracks,
+            force = force,
+            revalidateArtwork = revalidateArtwork,
+        ) ?: return false
+        applySessionQueueSyncResultOnMain(result)
+        return true
+    }
+
+    private fun applySessionQueueSyncResultOnMain(result: SessionQueueSyncResult) {
         currentQueueItems = result.boundedTracks
         queueItemIdToMediaId.clear()
         queueItemIdToMediaId.putAll(result.queueItemIdToMediaId)
         performSetQueueTitle(result.queueTitle)
         performSetQueue(result.queueItems)
-        return true
+    }
+
+    private fun computeQueueInputSignature(
+        queue: List<RecentPlaybackTrack>,
+        queueProvided: Boolean,
+    ): String {
+        val bounded = queue.take(RecentPlaybackStore.MAX_QUEUE_ITEMS)
+        if (bounded.isEmpty()) {
+            return if (queueProvided) "explicit_empty" else "omitted"
+        }
+        return bounded.joinToString("\n") { item ->
+            val itemTitle = item.title.trim()
+            val itemMediaId = item.mediaId.trim().ifEmpty {
+                RecentPlaybackStore.buildFallbackMediaId(itemTitle, item.artist, item.album)
+            }
+            "$itemMediaId|$itemTitle|${item.artist.trim()}|${item.album.trim()}|${item.coverUrl.trim()}|${item.durationMs.coerceAtLeast(0L)}|${item.requiresNetwork}"
+        }
+    }
+
+    private fun enqueueStateSync(request: StateSyncTaskRequest) {
+        if (!isAliveForUpdates()) return
+        coalesceStateSyncRequest(request)
+        if (stateSyncDrainScheduled.compareAndSet(false, true)) {
+            submitStateSyncDrainSafely()
+        }
+    }
+
+    private fun coalesceStateSyncRequest(incoming: StateSyncTaskRequest) {
+        while (true) {
+            val prev = pendingStateSyncRequest.get()
+            val merged = if (prev == null) {
+                incoming
+            } else {
+                val mergedSnapshot = incoming.snapshot.copy(
+                    queue = if (incoming.snapshot.queueProvided || incoming.snapshot.queue.isNotEmpty()) {
+                        incoming.snapshot.queue
+                    } else {
+                        prev.snapshot.queue
+                    },
+                    queueProvided = incoming.snapshot.queueProvided || prev.snapshot.queueProvided,
+                    coverUrl = if (incoming.snapshot.coverProvided) incoming.snapshot.coverUrl else prev.snapshot.coverUrl,
+                    coverProvided = incoming.snapshot.coverProvided || prev.snapshot.coverProvided,
+                )
+                incoming.copy(
+                    snapshot = mergedSnapshot,
+                    trackChanged = prev.trackChanged || incoming.trackChanged,
+                    coverChanged = prev.coverChanged || incoming.coverChanged,
+                    queueInputChanged = prev.queueInputChanged || incoming.queueInputChanged,
+                    structuralChange = prev.structuralChange || incoming.structuralChange,
+                    revalidateQueueArtwork = prev.revalidateQueueArtwork || incoming.revalidateQueueArtwork,
+                    forceQueueSync = prev.forceQueueSync || incoming.forceQueueSync,
+                    forceMetadataSync = prev.forceMetadataSync || incoming.forceMetadataSync,
+                    refreshMetadataArtworkUri = prev.refreshMetadataArtworkUri || incoming.refreshMetadataArtworkUri,
+                    shouldNotifyBrowseChildren = prev.shouldNotifyBrowseChildren || incoming.shouldNotifyBrowseChildren,
+                )
+            }
+            if (pendingStateSyncRequest.compareAndSet(prev, merged)) {
+                return
+            }
+        }
+    }
+
+    private fun submitStateSyncDrainSafely() {
+        if (!isAliveForUpdates()) {
+            stateSyncDrainScheduled.set(false)
+            return
+        }
+        try {
+            submitStateSyncTask(Runnable { drainPendingStateSync() })
+        } catch (err: RejectedExecutionException) {
+            stateSyncDrainScheduled.set(false)
+            Log.w(TAG, "[MediaPlaybackService] State sync task rejected by executor (${err.javaClass.simpleName})")
+        } catch (err: Exception) {
+            stateSyncDrainScheduled.set(false)
+            Log.w(TAG, "[MediaPlaybackService] Failed to submit state sync task (${err.javaClass.simpleName})")
+        }
+    }
+
+    private fun drainPendingStateSync() {
+        try {
+            while (isAliveForUpdates() && !Thread.currentThread().isInterrupted) {
+                val request = pendingStateSyncRequest.getAndSet(null) ?: break
+                if (request.generation != stateSyncGeneration.get()) {
+                    continue
+                }
+                processStateSyncInBackground(request)
+            }
+        } finally {
+            stateSyncDrainScheduled.set(false)
+            if (pendingStateSyncRequest.get() != null && isAliveForUpdates() && !Thread.currentThread().isInterrupted) {
+                if (stateSyncDrainScheduled.compareAndSet(false, true)) {
+                    submitStateSyncDrainSafely()
+                }
+            }
+        }
+    }
+
+    private fun processStateSyncInBackground(request: StateSyncTaskRequest) {
+        if (!isAliveForUpdates() || request.generation != stateSyncGeneration.get()) return
+
+        if (!request.structuralChange && !request.revalidateQueueArtwork && !request.refreshMetadataArtworkUri && !request.forceQueueSync && !request.forceMetadataSync) {
+            if (request.snapshot.title.isNotBlank()) {
+                recentPlaybackStore()?.recordPositionUpdate(
+                    mediaId = request.mediaId,
+                    positionMs = request.snapshot.positionMs,
+                    durationMs = request.durationMs,
+                    nowWallMs = request.nowWallMs,
+                )
+            }
+            return
+        }
+
+        val recordedSnapshot = if (request.structuralChange && request.snapshot.title.isNotBlank()) {
+            recentPlaybackStore()?.recordState(
+                state = request.snapshot.copy(
+                    mediaId = request.mediaId,
+                    coverUrl = request.coverUrl,
+                    coverProvided = true,
+                ),
+                nowWallMs = request.nowWallMs,
+            )
+        } else {
+            null
+        }
+        if (!isAliveForUpdates() || request.generation != stateSyncGeneration.get()) return
+
+        val queueToSync = recordedSnapshot?.queue ?: request.snapshot.queue
+        val shouldSyncQueue = request.forceQueueSync ||
+            request.revalidateQueueArtwork ||
+            (request.structuralChange && (request.snapshot.queueProvided || queueToSync.isNotEmpty()))
+        val queueSyncResult = if (shouldSyncQueue) {
+            browserTreeBuilder.buildSessionQueueIfChanged(
+                tracks = queueToSync,
+                force = request.forceQueueSync,
+                revalidateArtwork = request.revalidateQueueArtwork,
+            )
+        } else {
+            null
+        }
+        if (!isAliveForUpdates() || request.generation != stateSyncGeneration.get()) return
+
+        if (queueToSync.isNotEmpty() && (request.trackChanged || request.queueInputChanged || request.forceQueueSync)) {
+            prefetchAdjacentQueueArtwork(queueToSync, request.mediaId)
+        }
+        if (!isAliveForUpdates() || request.generation != stateSyncGeneration.get()) return
+
+        val shouldResolveArtworkUri = request.structuralChange ||
+            request.refreshMetadataArtworkUri ||
+            request.forceMetadataSync
+        val resolvedArtworkUri = if (shouldResolveArtworkUri) {
+            browserTreeBuilder.resolveCurrentTrackArtworkUri(
+                currentCoverUrl = request.coverUrl,
+                currentMediaId = request.mediaId,
+                currentTitle = request.title,
+                currentArtist = request.artist,
+                currentAlbum = request.album,
+                force = request.forceMetadataSync || request.refreshMetadataArtworkUri,
+            )
+        } else {
+            currentResolvedArtworkUri
+        }
+        if (!isAliveForUpdates() || request.generation != stateSyncGeneration.get()) return
+        val needsMainCommit = queueSyncResult != null ||
+            resolvedArtworkUri != currentResolvedArtworkUri ||
+            request.forceMetadataSync ||
+            request.trackChanged ||
+            request.shouldNotifyBrowseChildren
+        if (!needsMainCommit) return
+
+        if (isOnMainThread()) {
+            commitStateSyncResultOnMain(
+                request = request,
+                queueSyncResult = queueSyncResult,
+                resolvedArtworkUri = resolvedArtworkUri,
+            )
+        } else {
+            postToMain(Runnable {
+                commitStateSyncResultOnMain(
+                    request = request,
+                    queueSyncResult = queueSyncResult,
+                    resolvedArtworkUri = resolvedArtworkUri,
+                )
+            })
+        }
+    }
+
+    private fun commitStateSyncResultOnMain(
+        request: StateSyncTaskRequest,
+        queueSyncResult: SessionQueueSyncResult?,
+        resolvedArtworkUri: String,
+    ) {
+        if (!isAliveForUpdates() || request.generation != stateSyncGeneration.get()) return
+        currentResolvedArtworkUri = resolvedArtworkUri
+        if (queueSyncResult != null) {
+            applySessionQueueSyncResultOnMain(queueSyncResult)
+        }
+        updateMediaSessionMetadataIfChanged(
+            force = request.forceMetadataSync,
+            resolvedArtworkUri = resolvedArtworkUri,
+        )
+        if (queueSyncResult != null) {
+            updateMediaSessionState()
+        }
+        if (request.trackChanged || queueSyncResult != null || request.shouldNotifyBrowseChildren) {
+            notifyBrowseChildrenChanged()
+        }
     }
 
     private fun postStateUpdate(state: MediaPlaybackStateSnapshot) {
@@ -2038,7 +2308,6 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         val cleanTitle = state.title.ifBlank { "Folia" }
         val cleanArtist = state.artist
         val cleanAlbum = state.album
-        val cleanCoverUrl = state.coverUrl
         val dur = state.durationMs.coerceAtLeast(0L)
         val pos = clampSeekPosition(state.positionMs, dur)
         val nextBuffering = state.isBuffering && !state.isPlaying
@@ -2051,10 +2320,24 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             cleanTitle != currentTitle ||
             cleanArtist != currentArtist ||
             cleanAlbum != currentAlbum
+        val cleanCoverUrl = when {
+            state.coverProvided -> state.coverUrl
+            !trackChanged -> currentCoverUrl
+            else -> ""
+        }
         val nowMs = currentElapsedRealtimeMs()
         val wasActive = isPlaybackActive
 
         val coverChanged = cleanCoverUrl != currentCoverUrl
+        val durationChanged = dur != durationMs
+        val incomingQueueSignature = if (state.queueProvided || state.queue.isNotEmpty()) {
+            computeQueueInputSignature(state.queue, state.queueProvided)
+        } else {
+            null
+        }
+        val queueInputChanged = incomingQueueSignature != null && incomingQueueSignature != lastAppliedQueueInputSignature
+        val structuralChange = trackChanged || coverChanged || queueInputChanged || !hasRecordedInitialState
+
         currentTitle = cleanTitle
         currentArtist = cleanArtist
         currentAlbum = cleanAlbum
@@ -2092,30 +2375,25 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             removeMainCallback(deferredBufferingTimeoutRunnable)
         }
 
-        val recordedSnapshot = if (state.title.isNotBlank()) {
-            recentPlaybackStore()?.recordState(state.copy(mediaId = currentMediaId))
-        } else {
-            null
-        }
-        val queueToSync = recordedSnapshot?.queue ?: state.queue
-        val queueChanged = if (state.queueProvided || queueToSync.isNotEmpty()) {
-            syncMediaSessionQueue(queueToSync)
-        } else {
-            false
-        }
-        if (queueToSync.isNotEmpty()) {
-            prefetchAdjacentQueueArtwork(queueToSync, currentMediaId)
-        }
-
         if (coverChanged) {
             cancelActiveArtworkCall()
             currentCoverUrl = cleanCoverUrl
             currentArtwork = null
+            currentResolvedArtworkUri = ""
             if (isInlineArtworkDataUrl(cleanCoverUrl)) {
                 decodeInlineArtworkAsync(cleanCoverUrl)
             } else if (cleanCoverUrl.isNotBlank() && isAllowedArtworkUrl(cleanCoverUrl)) {
                 fetchArtworkAsync(cleanCoverUrl)
             }
+        } else if (trackChanged) {
+            currentResolvedArtworkUri = ""
+        }
+
+        if (structuralChange) {
+            if (incomingQueueSignature != null) {
+                lastAppliedQueueInputSignature = incomingQueueSignature
+            }
+            hasRecordedInitialState = true
         }
 
         performSetMediaSessionActive(true)
@@ -2125,14 +2403,34 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             transitionGraceUntilMs = 0L
         }
         syncPlaybackLocks(nextActive)
-        updateMediaSessionMetadataIfChanged()
-        updateMediaSessionState()
-        if (trackChanged || queueChanged) {
-            notifyBrowseChildrenChanged()
+        if (structuralChange || durationChanged) {
+            updateMediaSessionMetadataIfChanged(resolvedArtworkUri = currentResolvedArtworkUri)
         }
+        updateMediaSessionState()
         publishNotification()
         if (!nextActive) {
             schedulePausedForegroundDetach()
+        }
+
+        if (structuralChange || state.title.isNotBlank()) {
+            val generation = stateSyncGeneration.incrementAndGet()
+            enqueueStateSync(
+                StateSyncTaskRequest(
+                    generation = generation,
+                    snapshot = state,
+                    mediaId = currentMediaId,
+                    title = currentTitle,
+                    artist = currentArtist,
+                    album = currentAlbum,
+                    coverUrl = currentCoverUrl,
+                    durationMs = dur,
+                    trackChanged = trackChanged,
+                    coverChanged = coverChanged,
+                    queueInputChanged = queueInputChanged,
+                    structuralChange = structuralChange,
+                    nowWallMs = currentWallTimeMs(),
+                ),
+            )
         }
     }
 
@@ -2297,17 +2595,43 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             return
         }
         currentArtwork = bitmap
-        val queueRefreshed = if (currentQueueItems.isNotEmpty()) {
-            syncMediaSessionQueue(currentQueueItems)
-        } else {
-            false
-        }
-        updateMediaSessionMetadataIfChanged(force = true)
-        if (queueRefreshed) {
-            updateMediaSessionState()
-        }
-        notifyBrowseChildrenChanged()
         publishNotification()
+        val generation = stateSyncGeneration.incrementAndGet()
+        val queueSnapshot = currentQueueItems.toList()
+        enqueueStateSync(
+            StateSyncTaskRequest(
+                generation = generation,
+                snapshot = MediaPlaybackStateSnapshot(
+                    title = currentTitle,
+                    artist = currentArtist,
+                    album = currentAlbum,
+                    coverUrl = currentCoverUrl,
+                    isPlaying = isPlaying,
+                    durationMs = durationMs,
+                    positionMs = positionMs,
+                    isBuffering = isBuffering,
+                    requiresNetwork = currentRequiresNetwork,
+                    mediaId = currentMediaId,
+                    queue = queueSnapshot,
+                    queueProvided = queueSnapshot.isNotEmpty(),
+                ),
+                mediaId = currentMediaId,
+                title = currentTitle,
+                artist = currentArtist,
+                album = currentAlbum,
+                coverUrl = currentCoverUrl,
+                durationMs = durationMs,
+                trackChanged = false,
+                coverChanged = false,
+                queueInputChanged = false,
+                structuralChange = false,
+                revalidateQueueArtwork = queueSnapshot.isNotEmpty(),
+                forceMetadataSync = true,
+                refreshMetadataArtworkUri = true,
+                shouldNotifyBrowseChildren = true,
+                nowWallMs = currentWallTimeMs(),
+            ),
+        )
     }
 
     internal fun selectAdjacentQueueArtworkUrlsToPrefetch(
@@ -2324,17 +2648,43 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     internal fun onQueueArtworkCached(url: String) {
         if (!isAliveForUpdates() || url.isBlank()) return
-        val inQueue = currentQueueItems.any { it.coverUrl.trim() == url }
-        if (inQueue) {
-            val refreshed = syncMediaSessionQueue(currentQueueItems)
-            if (refreshed) {
-                updateMediaSessionState()
-                notifyBrowseChildrenChanged()
-            }
-        }
-        if (url == currentCoverUrl) {
-            updateMediaSessionMetadataIfChanged()
-        }
+        val queueSnapshot = currentQueueItems.toList()
+        val inQueue = queueSnapshot.any { it.coverUrl.trim() == url }
+        val isCurrentCover = url == currentCoverUrl
+        if (!inQueue && !isCurrentCover) return
+        val generation = stateSyncGeneration.incrementAndGet()
+        enqueueStateSync(
+            StateSyncTaskRequest(
+                generation = generation,
+                snapshot = MediaPlaybackStateSnapshot(
+                    title = currentTitle,
+                    artist = currentArtist,
+                    album = currentAlbum,
+                    coverUrl = currentCoverUrl,
+                    isPlaying = isPlaying,
+                    durationMs = durationMs,
+                    positionMs = positionMs,
+                    isBuffering = isBuffering,
+                    requiresNetwork = currentRequiresNetwork,
+                    mediaId = currentMediaId,
+                    queue = queueSnapshot,
+                    queueProvided = queueSnapshot.isNotEmpty(),
+                ),
+                mediaId = currentMediaId,
+                title = currentTitle,
+                artist = currentArtist,
+                album = currentAlbum,
+                coverUrl = currentCoverUrl,
+                durationMs = durationMs,
+                trackChanged = false,
+                coverChanged = false,
+                queueInputChanged = false,
+                structuralChange = false,
+                revalidateQueueArtwork = inQueue,
+                refreshMetadataArtworkUri = isCurrentCover,
+                nowWallMs = currentWallTimeMs(),
+            ),
+        )
     }
 
     internal fun cancelQueueArtworkPrefetches() {
@@ -2358,7 +2708,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             currentAlbum = currentAlbum,
         )
 
-    internal fun buildMediaMetadataSpec(): MediaMetadataSpec =
+    internal fun buildMediaMetadataSpec(
+        artworkUri: String = resolveCurrentTrackArtworkUri(),
+    ): MediaMetadataSpec =
         MediaNotificationBuilder.buildMediaMetadataSpec(
             title = currentTitle,
             artist = currentArtist,
@@ -2366,7 +2718,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             durationMs = durationMs,
             hasArtwork = currentArtwork != null,
             mediaId = currentMediaId,
-            artworkUri = resolveCurrentTrackArtworkUri(),
+            artworkUri = artworkUri,
         )
 
     internal fun buildMediaMetadata(
@@ -2374,9 +2726,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         artwork: Bitmap? = currentArtwork,
     ): MediaMetadataCompat = MediaNotificationBuilder.buildMediaMetadata(spec, artwork)
 
-    private fun updateMediaSessionMetadataIfChanged(force: Boolean = false) {
+    private fun updateMediaSessionMetadataIfChanged(
+        force: Boolean = false,
+        resolvedArtworkUri: String = currentResolvedArtworkUri,
+    ) {
         if (!isAliveForUpdates()) return
-        val spec = buildMediaMetadataSpec()
+        val spec = buildMediaMetadataSpec(artworkUri = resolvedArtworkUri)
         val artIdentity = System.identityHashCode(currentArtwork)
         val signature = "$currentMediaId|$currentTitle|$currentArtist|$currentAlbum|$durationMs|$artIdentity|${spec.artworkUri}"
         if (!force && signature == lastMetadataSignature) return
@@ -2593,6 +2948,11 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         positionUpdatedAtElapsedMs = 0L
         currentCoverUrl = ""
         currentArtwork = null
+        currentResolvedArtworkUri = ""
+        lastAppliedQueueInputSignature = null
+        hasRecordedInitialState = false
+        stateSyncGeneration.incrementAndGet()
+        pendingStateSyncRequest.set(null)
         cancelActiveArtworkCall()
         lastPublishedVisualKey = null
         lastMetadataSignature = null
@@ -2647,6 +3007,11 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         cancelInFlightArtworkRequests()
         if (inlineArtworkExecutorLazy.isInitialized()) {
             inlineArtworkExecutorLazy.value.shutdownNow()
+        }
+        stateSyncGeneration.incrementAndGet()
+        pendingStateSyncRequest.set(null)
+        if (stateSyncExecutorLazy.isInitialized()) {
+            stateSyncExecutorLazy.value.shutdownNow()
         }
         if (browseExecutorLazy.isInitialized()) {
             val droppedTasks = browseExecutorLazy.value.shutdownNow()
