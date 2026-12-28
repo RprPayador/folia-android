@@ -2,39 +2,6 @@
 <issues format="6" by="lint 8.13.0" type="baseline" client="gradle" dependencies="false" name="AGP (8.13.0)" variant="all" version="8.13.0">
 
     <issue
-        id="MissingIntentFilterForMediaSearch"
-        message="Missing `intent-filter` for action `android.media.action.MEDIA_PLAY_FROM_SEARCH`."
-        errorLine1="    &lt;application"
-        errorLine2="    ^">
-        <location
-            file="src/main/AndroidManifest.xml"
-            line="4"
-            column="5"/>
-    </issue>
-
-    <issue
-        id="MissingOnPlayFromSearch"
-        message="This class does not override `onPlayFromSearch` from `MediaSession.Callback` The method should be overridden and implemented to support Voice search on Android Auto."
-        errorLine1="        object : MediaSessionCompat.Callback() {"
-        errorLine2="        ~~~~~~">
-        <location
-            file="src/main/java/top/izuna/foliamajor/android/media/MediaPlaybackService.kt"
-            line="1099"
-            column="9"/>
-    </issue>
-
-    <issue
-        id="ManifestOrder"
-        message="`&lt;uses-permission>` tag appears after `&lt;application>` tag"
-        errorLine1="    &lt;uses-permission android:name=&quot;android.permission.INTERNET&quot; />"
-        errorLine2="     ~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/AndroidManifest.xml"
-            line="98"
-            column="6"/>
-    </issue>
-
-    <issue
         id="AndroidGradlePluginVersion"
         message="A newer version of Gradle than 8.14.3 is available: 8.14.9"
         errorLine1="distributionUrl=https\://services.gradle.org/distributions/gradle-8.14.3-all.zip"
@@ -52,7 +19,7 @@
         errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="build.gradle"
-            line="113"
+            line="114"
             column="20"/>
     </issue>
 
@@ -63,7 +30,7 @@
         errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="build.gradle"
-            line="114"
+            line="115"
             column="20"/>
     </issue>
 
@@ -74,7 +41,7 @@
         errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="build.gradle"
-            line="115"
+            line="116"
             column="20"/>
     </issue>
 
@@ -85,7 +52,7 @@
         errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="build.gradle"
-            line="117"
+            line="118"
             column="20"/>
     </issue>
 
@@ -96,7 +63,29 @@
         errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="build.gradle"
-            line="118"
+            line="119"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.window:window than 1.3.0 is available: 1.5.1"
+        errorLine1="    implementation &quot;androidx.window:window:$androidxWindowVersion&quot;"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle"
+            line="120"
+            column="20"/>
+    </issue>
+
+    <issue
+        id="GradleDependency"
+        message="A newer version of androidx.window:window-java than 1.3.0 is available: 1.5.1"
+        errorLine1="    implementation &quot;androidx.window:window-java:$androidxWindowVersion&quot;"
+        errorLine2="                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="build.gradle"
+            line="121"
             column="20"/>
     </issue>
 
@@ -107,19 +96,8 @@
         errorLine2="                       ~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="build.gradle"
-            line="123"
+            line="126"
             column="24"/>
-    </issue>
-
-    <issue
-        id="RestrictedApi"
-        message="WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST can only be accessed from within the same library group (referenced groupId=`androidx.webkit` from groupId=`android`)"
-        errorLine1="            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {"
-        errorLine2="                                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebViewLoginDialog.kt"
-            line="434"
-            column="66"/>
     </issue>
 
     <issue
@@ -167,54 +145,10 @@
     </issue>
 
     <issue
-        id="GetInstance"
-        message="ECB encryption mode should not be used (was &quot;AES/ECB/PKCS5Padding&quot;)"
-        errorLine1="        val cipher = Cipher.getInstance(&quot;AES/ECB/PKCS5Padding&quot;)"
-        errorLine2="                                        ~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/top/izuna/foliamajor/android/netease/NeteaseCrypto.kt"
-            line="322"
-            column="41"/>
-    </issue>
-
-    <issue
-        id="GetInstance"
-        message="ECB encryption mode should not be used (was &quot;AES/ECB/PKCS5Padding&quot;)"
-        errorLine1="        val cipher = Cipher.getInstance(&quot;AES/ECB/PKCS5Padding&quot;)"
-        errorLine2="                                        ~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/top/izuna/foliamajor/android/netease/NeteaseCrypto.kt"
-            line="328"
-            column="41"/>
-    </issue>
-
-    <issue
-        id="ExportedService"
-        message="Exported service does not require permission"
-        errorLine1="        &lt;service"
-        errorLine2="         ~~~~~~~">
-        <location
-            file="src/main/AndroidManifest.xml"
-            line="51"
-            column="10"/>
-    </issue>
-
-    <issue
         id="ObsoleteSdkInt"
         message="This folder configuration (`v24`) is unnecessary; `minSdkVersion` is 24. Merge all the resources in this folder into `drawable`.">
         <location
             file="src/main/res/drawable-v24"/>
-    </issue>
-
-    <issue
-        id="StaticFieldLeak"
-        message="Do not place Android context classes in static fields (static reference to `SourceWebViewLoginDialog` which has field `activity` pointing to `Activity`); this is a memory leak"
-        errorLine1="        @Volatile"
-        errorLine2="        ^">
-        <location
-            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebViewLoginDialog.kt"
-            line="1462"
-            column="9"/>
     </issue>
 
     <issue
@@ -452,7 +386,7 @@
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/local/AndroidLocalMediaProxy.kt"
-            line="349"
+            line="431"
             column="13"/>
     </issue>
 
@@ -463,7 +397,7 @@
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/local/AndroidLocalMediaProxy.kt"
-            line="402"
+            line="491"
             column="13"/>
     </issue>
 
@@ -474,7 +408,7 @@
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/local/AndroidLocalMediaProxy.kt"
-            line="448"
+            line="544"
             column="13"/>
     </issue>
 
@@ -485,19 +419,8 @@
         errorLine2="                                                    ~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/local/AndroidSafLocalLibrary.kt"
-            line="155"
+            line="158"
             column="53"/>
-    </issue>
-
-    <issue
-        id="UseKtx"
-        message="Use the KTX extension function `String.toUri` instead?"
-        errorLine1="            uriParserOverride?.invoke(rawUrl) ?: Uri.parse(rawUrl)"
-        errorLine2="                                                 ~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/top/izuna/foliamajor/android/FoliaAndroidPlugin.kt"
-            line="1088"
-            column="50"/>
     </issue>
 
     <issue
@@ -507,19 +430,19 @@
         errorLine2="                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/MainActivity.kt"
-            line="320"
+            line="693"
             column="42"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toUri` instead?"
-        errorLine1="                    descBuilder.setIconUri(Uri.parse(spec.iconUri))"
-        errorLine2="                                           ~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            uriParserOverride?.invoke(rawUrl) ?: Uri.parse(rawUrl)"
+        errorLine2="                                                 ~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/top/izuna/foliamajor/android/media/MediaPlaybackService.kt"
-            line="2231"
-            column="44"/>
+            file="src/main/java/top/izuna/foliamajor/android/PluginSystemBridgeHandler.kt"
+            line="401"
+            column="50"/>
     </issue>
 
     <issue
@@ -584,7 +507,7 @@
         errorLine2="                 ~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="64"
+            line="185"
             column="18"/>
     </issue>
 
@@ -595,216 +518,458 @@
         errorLine2="                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="66"
+            line="187"
             column="40"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setBackgroundColor(Color.parseColor(&quot;#09090b&quot;))"
-        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setBackgroundColor(Color.parseColor(palette.rootBackgroundHex))"
+        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="79"
+            line="202"
             column="32"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setBackgroundColor(Color.parseColor(&quot;#14141a&quot;))"
-        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setBackgroundColor(Color.parseColor(palette.toolbarBackgroundHex))"
+        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="91"
+            line="214"
             column="32"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setTextColor(Color.parseColor(&quot;#e4e4e7&quot;))"
-        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setTextColor(Color.parseColor(palette.secondaryTextHex))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="101"
+            line="224"
             column="26"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setTextColor(Color.parseColor(&quot;#e4e4e7&quot;))"
-        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setTextColor(Color.parseColor(palette.primaryTextHex))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="132"
+            line="233"
             column="26"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setBackgroundColor(Color.parseColor(&quot;#111116&quot;))"
-        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setTextColor(Color.parseColor(palette.refreshBtnTextHex))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="166"
+            line="245"
+            column="26"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="            setTextColor(Color.parseColor(palette.externalBtnTextHex))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="255"
+            column="26"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="            setTextColor(Color.parseColor(palette.primaryTextHex))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="268"
+            column="26"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="            setBackgroundColor(Color.parseColor(palette.auxBarBackgroundHex))"
+        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="289"
             column="32"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setTextColor(Color.parseColor(&quot;#93c5fd&quot;))"
-        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setTextColor(Color.parseColor(palette.pasteLinkBtnTextHex))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="176"
+            line="299"
             column="26"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setTextColor(Color.parseColor(&quot;#a1a1aa&quot;))"
-        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setTextColor(Color.parseColor(palette.mutedTextHex))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="186"
+            line="309"
             column="26"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setBackgroundColor(Color.parseColor(&quot;#0c2b22&quot;))"
-        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setBackgroundColor(Color.parseColor(palette.clipBannerBackgroundHex))"
+        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="201"
+            line="324"
             column="32"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setTextColor(Color.parseColor(&quot;#a7f3d0&quot;))"
-        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setTextColor(Color.parseColor(palette.clipBannerTextHex))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="210"
+            line="333"
             column="26"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setTextColor(Color.parseColor(&quot;#052e16&quot;))"
-        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setTextColor(Color.parseColor(palette.clipOpenBtnTextHex))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="217"
+            line="340"
             column="26"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setBackgroundColor(Color.parseColor(&quot;#3b1d0c&quot;))"
-        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setBackgroundColor(Color.parseColor(palette.errorBannerBackgroundHex))"
+        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="240"
+            line="363"
             column="32"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setTextColor(Color.parseColor(&quot;#fde68a&quot;))"
-        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setTextColor(Color.parseColor(palette.errorBannerTextHex))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="248"
+            line="371"
             column="26"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setTextColor(Color.parseColor(&quot;#052e16&quot;))"
-        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setTextColor(Color.parseColor(palette.errorEmailBtnTextHex))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="261"
+            line="384"
             column="26"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setTextColor(Color.parseColor(&quot;#18181b&quot;))"
-        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setTextColor(Color.parseColor(palette.errorBrowserBtnTextHex))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="278"
+            line="401"
             column="26"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setTextColor(Color.parseColor(&quot;#fef3c7&quot;))"
-        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setTextColor(Color.parseColor(palette.errorRetryBtnTextHex))"
+        errorLine2="                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="287"
+            line="410"
             column="26"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            setBackgroundColor(Color.parseColor(&quot;#09090b&quot;))"
-        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="            setBackgroundColor(Color.parseColor(palette.webContainerBackgroundHex))"
+        errorLine2="                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
-            line="317"
+            line="440"
             column="32"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="        wv.setBackgroundColor(if (isSoundCloud &amp;&amp; !isPopup) Color.parseColor(&quot;#111116&quot;) else Color.WHITE)"
-        errorLine2="                                                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="        binding.root.setBackgroundColor(Color.parseColor(palette.rootBackgroundHex))"
+        errorLine2="                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebViewLoginDialog.kt"
-            line="415"
-            column="61"/>
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="534"
+            column="41"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            hintTextView?.setTextColor(Color.parseColor(&quot;#fde68a&quot;))"
-        errorLine2="                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="        binding.toolbar.setBackgroundColor(Color.parseColor(palette.toolbarBackgroundHex))"
+        errorLine2="                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebViewLoginDialog.kt"
-            line="774"
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="535"
+            column="44"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.hintBanner.setBackgroundColor(Color.parseColor(palette.auxBarBackgroundHex))"
+        errorLine2="                                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="536"
+            column="47"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.clipboardBanner.setBackgroundColor(Color.parseColor(palette.clipBannerBackgroundHex))"
+        errorLine2="                                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="537"
+            column="52"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.errorBanner.setBackgroundColor(Color.parseColor(palette.errorBannerBackgroundHex))"
+        errorLine2="                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="538"
+            column="48"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.webContainer.setBackgroundColor(Color.parseColor(palette.webContainerBackgroundHex))"
+        errorLine2="                                                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="539"
+            column="49"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.backBtn.setTextColor(Color.parseColor(palette.secondaryTextHex))"
+        errorLine2="                                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="541"
+            column="38"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.titleView.setTextColor(Color.parseColor(palette.primaryTextHex))"
+        errorLine2="                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="545"
             column="40"/>
     </issue>
 
     <issue
         id="UseKtx"
         message="Use the KTX extension function `String.toColorInt` instead?"
-        errorLine1="            hintTextView?.setTextColor(Color.parseColor(&quot;#a1a1aa&quot;))"
-        errorLine2="                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        errorLine1="        binding.refreshBtn.setTextColor(Color.parseColor(palette.refreshBtnTextHex))"
+        errorLine2="                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="548"
+            column="41"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.externalBtn.setTextColor(Color.parseColor(palette.externalBtnTextHex))"
+        errorLine2="                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="552"
+            column="42"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.closeBtn.setTextColor(Color.parseColor(palette.primaryTextHex))"
+        errorLine2="                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="556"
+            column="39"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.pasteLinkBtn.setTextColor(Color.parseColor(palette.pasteLinkBtnTextHex))"
+        errorLine2="                                          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="559"
+            column="43"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="            Color.parseColor("
+        errorLine2="            ^">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="564"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.clipboardBannerText.setTextColor(Color.parseColor(palette.clipBannerTextHex))"
+        errorLine2="                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="569"
+            column="50"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.clipboardOpenBtn.setTextColor(Color.parseColor(palette.clipOpenBtnTextHex))"
+        errorLine2="                                              ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="571"
+            column="47"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.errorBannerText.setTextColor(Color.parseColor(palette.errorBannerTextHex))"
+        errorLine2="                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="574"
+            column="46"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.errorEmailFallbackBtn.setTextColor(Color.parseColor(palette.errorEmailBtnTextHex))"
+        errorLine2="                                                   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="576"
+            column="52"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.errorBrowserBtn.setTextColor(Color.parseColor(palette.errorBrowserBtnTextHex))"
+        errorLine2="                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="580"
+            column="46"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="        binding.errorRetryBtn.setTextColor(Color.parseColor(palette.errorRetryBtnTextHex))"
+        errorLine2="                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginDialogView.kt"
+            line="584"
+            column="44"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `Int.toDrawable` instead?"
+        errorLine1="            ColorDrawable(EdgeToEdgeWindowPolicy.resolveSurfaceBackgroundColorInt(isDaylight)),"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
             file="src/main/java/top/izuna/foliamajor/android/source/SourceWebViewLoginDialog.kt"
-            line="777"
+            line="799"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="            hintTextView?.setTextColor(Color.parseColor(dialogPalette.hintHighlightTextHex))"
+        errorLine2="                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebViewLoginDialog.kt"
+            line="937"
+            column="40"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toColorInt` instead?"
+        errorLine1="            hintTextView?.setTextColor(Color.parseColor(dialogPalette.mutedTextHex))"
+        errorLine2="                                       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/java/top/izuna/foliamajor/android/source/SourceWebViewLoginDialog.kt"
+            line="940"
             column="40"/>
     </issue>
 

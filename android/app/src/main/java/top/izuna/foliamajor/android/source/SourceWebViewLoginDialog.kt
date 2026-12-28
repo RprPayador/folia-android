@@ -51,6 +51,7 @@ import top.izuna.foliamajor.android.R
 import top.izuna.foliamajor.android.SdkIntProvider
 import top.izuna.foliamajor.android.SystemThemeStateTracker
 import top.izuna.foliamajor.android.isAtLeastSdk
+import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
@@ -238,7 +239,7 @@ class SourceWebViewLoginDialog(
             existing.dismiss()
         }
         attachHostLifecycleObserver()
-        activeDialog = this
+        setActiveDialog(this)
     }
 
     private fun attachHostLifecycleObserver() {
@@ -487,7 +488,7 @@ class SourceWebViewLoginDialog(
         errorBanner = viewBinding.errorBanner
         errorBannerText = viewBinding.errorBannerText
         errorEmailFallbackBtn = viewBinding.errorEmailFallbackBtn
-        activeDialog = this
+        setActiveDialog(this)
         syncBackInterceptionState()
 
         val startUrl = initialUrl?.takeIf { SourceWebLoginPolicy.isVerificationUrlForSource(policy.sourceId, it) }
@@ -571,13 +572,7 @@ class SourceWebViewLoginDialog(
         }
 
         // Prevent Android WebView from broadcasting the app package name in `X-Requested-With` to auth hosts.
-        try {
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
-                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(wv.settings, emptySet())
-            }
-        } catch (_: Throwable) {
-            // Best-effort hardening when AndroidX WebKit feature is unavailable on older WebView builds.
-        }
+        disableRequestedWithHeader(wv.settings)
 
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
@@ -1565,9 +1560,7 @@ class SourceWebViewLoginDialog(
         pollingActiveState.set(false)
         checkingCookiesState.set(false)
         detachHostLifecycleObserver()
-        if (activeDialog === this) {
-            activeDialog = null
-        }
+        clearActiveDialogIfSame(this)
         stopPolling()
         mainAllCallbacksRemover()
         dismissPasteLinkDialog()
@@ -1660,9 +1653,35 @@ class SourceWebViewLoginDialog(
 
         private val DEFAULT_IO_EXECUTOR: ExecutorService = createBoundedLoginIoExecutor()
 
+        // Hold a weak reference to avoid leaking the host Activity via companion object storage.
         @Volatile
-        var activeDialog: SourceWebViewLoginDialog? = null
-            private set
+        private var activeDialogRef: WeakReference<SourceWebViewLoginDialog>? = null
+
+        val activeDialog: SourceWebViewLoginDialog?
+            get() = activeDialogRef?.get()
+
+        private fun setActiveDialog(dialog: SourceWebViewLoginDialog?) {
+            activeDialogRef = dialog?.let { WeakReference(it) }
+        }
+
+        private fun clearActiveDialogIfSame(dialog: SourceWebViewLoginDialog) {
+            if (activeDialogRef?.get() === dialog) {
+                activeDialogRef = null
+            }
+        }
+
+        // AndroidX WebKit restricts REQUESTED_WITH_HEADER_ALLOW_LIST to library-group visibility,
+        // but it is the supported runtime-checked API for clearing the X-Requested-With header on auth WebViews.
+        @SuppressLint("RestrictedApi")
+        private fun disableRequestedWithHeader(settings: WebSettings) {
+            try {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                    WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
+                }
+            } catch (_: Throwable) {
+                // Best-effort hardening when AndroidX WebKit feature is unavailable on older WebView builds.
+            }
+        }
 
         /** Dismisses [activeDialog] when its host [Activity] is being destroyed (or is no longer alive). */
         fun dismissForHost(host: Activity?) {

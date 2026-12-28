@@ -1,5 +1,6 @@
 package top.izuna.foliamajor.android.netease
 
+import android.annotation.SuppressLint
 import org.json.JSONObject
 import top.izuna.foliamajor.android.Base64Compat
 import java.io.ByteArrayInputStream
@@ -318,12 +319,16 @@ object NeteaseCrypto {
         return Base64Compat.encodeToString(cipher.doFinal(data))
     }
 
+    // NetEase Cloud Music EAPI upstream protocol mandates AES/ECB/PKCS5Padding; cannot be changed without breaking compatibility.
+    @SuppressLint("GetInstance")
     private fun aesEcbEncrypt(key: ByteArray, data: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"))
         return cipher.doFinal(data)
     }
 
+    // NetEase Cloud Music EAPI upstream protocol mandates AES/ECB/PKCS5Padding; cannot be changed without breaking compatibility.
+    @SuppressLint("GetInstance")
     private fun aesEcbDecrypt(key: ByteArray, data: ByteArray): ByteArray {
         val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"))
