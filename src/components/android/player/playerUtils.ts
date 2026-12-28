@@ -1,6 +1,7 @@
 import type { MotionValue } from 'framer-motion';
 import type { PlayerState, SongResult, ThemeMode, VisualizerMode } from '../../../types';
 import type { AudioQualityPreference } from '../../../types/onlineMusic';
+import { readSafeAreaBottomPx } from '../androidVirtualLayout';
 
 // Shared constants, types, formatting helpers, and fullscreen track-info layout math for the Android player overlay.
 
@@ -67,12 +68,9 @@ export const formatClock = (seconds: number): string => {
     return `${min}:${String(sec).padStart(2, '0')}`;
 };
 
-export const readSafeBottomPx = (): number => {
-    if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
-    const raw = window.getComputedStyle(document.documentElement).getPropertyValue('--folia-safe-bottom').trim();
-    const parsed = Number.parseFloat(raw);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-};
+export const readSafeBottomPx = (probeEl?: HTMLElement | null): number => (
+    readSafeAreaBottomPx(probeEl)
+);
 
 /** 控件隐去的过渡类：显示时立刻接上，隐藏时淡出并停止接指针。 */
 export const hudFade = (visible: boolean): string => (visible

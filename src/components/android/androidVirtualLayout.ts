@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState } from 'react';
+import { ANDROID_INSETS_CHANGED_EVENT } from '../../utils/android/nativePlugin';
 
 // src/components/android/androidVirtualLayout.ts
 // Shared width measurement and row height helpers for virtualized Android library lists.
@@ -242,6 +243,17 @@ const parseCssPx = (raw: string | null | undefined): number => {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 };
 
+const isUnresolvedCssExpression = (raw: string): boolean => (
+    raw.length > 0 && !Number.isFinite(Number.parseFloat(raw))
+);
+
+const createSafeAreaBottomProbe = (): HTMLDivElement => {
+    const probe = document.createElement('div');
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = 'position:fixed;bottom:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-bottom:var(--folia-safe-bottom,0px);';
+    return probe;
+};
+
 /**
  * Resolves the effective bottom safe-area inset in pixels from `--folia-safe-bottom`
  * (covering both CSS `env(safe-area-inset-bottom)` and native-injected `--android-safe-bottom`).
@@ -252,18 +264,32 @@ export function readSafeAreaBottomPx(probeEl?: HTMLElement | null): number {
     const root = document.documentElement;
     if (!root) return 0;
 
-    let resolved = parseCssPx(root.style.getPropertyValue('--android-safe-bottom'));
-    resolved = Math.max(resolved, parseCssPx(root.style.getPropertyValue('--folia-safe-bottom')));
+    const inlineAndroid = root.style.getPropertyValue('--android-safe-bottom').trim();
+    const inlineFolia = root.style.getPropertyValue('--folia-safe-bottom').trim();
+    let resolved = Math.max(parseCssPx(inlineAndroid), parseCssPx(inlineFolia));
 
     if (typeof getComputedStyle === 'function') {
         const rootStyle = getComputedStyle(root);
+        const computedAndroid = rootStyle.getPropertyValue('--android-safe-bottom').trim();
+        const computedFolia = rootStyle.getPropertyValue('--folia-safe-bottom').trim();
         resolved = Math.max(
             resolved,
-            parseCssPx(rootStyle.getPropertyValue('--android-safe-bottom')),
-            parseCssPx(rootStyle.getPropertyValue('--folia-safe-bottom')),
+            parseCssPx(computedAndroid),
+            parseCssPx(computedFolia),
         );
         if (probeEl) {
             resolved = Math.max(resolved, parseCssPx(getComputedStyle(probeEl).paddingBottom));
+        } else if (
+            document.body
+            && (isUnresolvedCssExpression(computedFolia) || isUnresolvedCssExpression(inlineFolia))
+        ) {
+            const tempProbe = createSafeAreaBottomProbe();
+            document.body.appendChild(tempProbe);
+            try {
+                resolved = Math.max(resolved, parseCssPx(getComputedStyle(tempProbe).paddingBottom));
+            } finally {
+                tempProbe.remove();
+            }
         }
     }
 
@@ -272,7 +298,8 @@ export function readSafeAreaBottomPx(probeEl?: HTMLElement | null): number {
 
 /**
  * Subscribes to the live bottom safe-area inset (`--folia-safe-bottom` / `--android-safe-bottom`),
- * reacting to native style mutations on `document.documentElement` and viewport resizes.
+ * reacting to native style mutations on `document.documentElement`, `folia-android-insets-changed`,
+ * and viewport resizes.
  */
 export function useSafeAreaBottomPx(): number {
     const [safeBottomPx, setSafeBottomPx] = useState<number>(() => readSafeAreaBottomPx());
@@ -282,9 +309,7 @@ export function useSafeAreaBottomPx(): number {
 
         let probeEl: HTMLDivElement | null = null;
         if (document.body) {
-            probeEl = document.createElement('div');
-            probeEl.setAttribute('aria-hidden', 'true');
-            probeEl.style.cssText = 'position:fixed;bottom:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-bottom:var(--folia-safe-bottom,0px);';
+            probeEl = createSafeAreaBottomProbe();
             document.body.appendChild(probeEl);
         }
 
@@ -306,12 +331,14 @@ export function useSafeAreaBottomPx(): number {
 
         const win = typeof window !== 'undefined' ? window : null;
         win?.addEventListener('resize', sync);
+        win?.addEventListener(ANDROID_INSETS_CHANGED_EVENT, sync);
         const visualViewport = win?.visualViewport ?? null;
         visualViewport?.addEventListener('resize', sync);
 
         return () => {
             observer?.disconnect();
             win?.removeEventListener('resize', sync);
+            win?.removeEventListener(ANDROID_INSETS_CHANGED_EVENT, sync);
             visualViewport?.removeEventListener('resize', sync);
             probeEl?.remove();
         };
