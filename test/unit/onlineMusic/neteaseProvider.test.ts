@@ -46,6 +46,8 @@ vi.mock('../../../sources/netease/core/netease', async (importOriginal) => {
             getLoginStatus: vi.fn(),
             getUserAccount: vi.fn(),
             updatePlaylistTracks: vi.fn(),
+            subscribePlaylist: vi.fn(),
+            subscribeAlbum: vi.fn(),
             getDailyStyleConfigs: vi.fn(),
             getDailyStyleSongs: vi.fn(),
             setDailyStyle: vi.fn(),
@@ -830,6 +832,62 @@ describe('neteaseProvider listening reports', () => {
         vi.mocked(neteaseApi.updatePlaylistTracks).mockResolvedValue({ code: 301 } as any);
         await expect(neteaseProvider.mutations!.updatePlaylistTracks!('add', { providerId: 'netease', id: 7, name: 'P', type: 'playlist' }, [{ id: 1 } as any]))
             .rejects.toMatchObject({ code: 'auth-required' });
+    });
+
+    it('accepts flat and wrapped code 200 responses for subscribePlaylist and subscribeAlbum', async () => {
+        const playlist = { providerId: 'netease', id: '701', name: 'P', type: 'playlist' as const };
+
+        vi.mocked(neteaseApi.subscribePlaylist).mockResolvedValueOnce({ code: 200 } as any);
+        await expect(neteaseProvider.mutations!.subscribePlaylist!(playlist, true)).resolves.toBeUndefined();
+        expect(neteaseApi.subscribePlaylist).toHaveBeenLastCalledWith(701, true);
+
+        vi.mocked(neteaseApi.subscribePlaylist).mockResolvedValueOnce({ status: 200, body: { code: 200 } } as any);
+        await expect(neteaseProvider.mutations!.subscribePlaylist!(playlist, false)).resolves.toBeUndefined();
+        expect(neteaseApi.subscribePlaylist).toHaveBeenLastCalledWith(701, false);
+
+        vi.mocked(neteaseApi.subscribeAlbum).mockResolvedValueOnce({ code: 200 } as any);
+        await expect(neteaseProvider.mutations!.subscribeAlbum!('801', true)).resolves.toBeUndefined();
+        expect(neteaseApi.subscribeAlbum).toHaveBeenLastCalledWith(801, true);
+
+        vi.mocked(neteaseApi.subscribeAlbum).mockResolvedValueOnce({ status: 200, body: { code: 200 } } as any);
+        await expect(neteaseProvider.mutations!.subscribeAlbum!(802, false)).resolves.toBeUndefined();
+        expect(neteaseApi.subscribeAlbum).toHaveBeenLastCalledWith(802, false);
+    });
+
+    it.each([
+        ['flat 301', { code: 301 }, 301],
+        ['flat 401', { code: 401 }, 401],
+        ['flat 403', { code: 403 }, 403],
+        ['wrapped 301', { status: 200, body: { code: 301 } }, 301],
+        ['wrapped 401', { status: 200, body: { code: 401 } }, 401],
+        ['wrapped 403', { status: 200, body: { code: 403 } }, 403],
+    ])('rejects subscribePlaylist and subscribeAlbum with auth-required on %s', async (_label, response, expectedCode) => {
+        const playlist = { providerId: 'netease', id: 701, name: 'P', type: 'playlist' as const };
+        vi.mocked(neteaseApi.subscribePlaylist).mockResolvedValueOnce(response as any);
+        await expect(neteaseProvider.mutations!.subscribePlaylist!(playlist, true))
+            .rejects.toMatchObject({ code: 'auth-required', cause: { code: expectedCode } });
+
+        vi.mocked(neteaseApi.subscribeAlbum).mockResolvedValueOnce(response as any);
+        await expect(neteaseProvider.mutations!.subscribeAlbum!(801, true))
+            .rejects.toMatchObject({ code: 'auth-required', cause: { code: expectedCode } });
+    });
+
+    it.each([
+        ['risk-control -460', { code: -460, msg: 'Cheating' }],
+        ['wrapped -460', { status: 200, body: { code: -460 } }],
+        ['bad request 400', { code: 400 }],
+        ['business error 501', { code: 501 }],
+        ['missing code', {}],
+        ['wrapped missing code', { status: 200, body: {} }],
+    ])('rejects subscribePlaylist and subscribeAlbum with unavailable on %s', async (_label, response) => {
+        const playlist = { providerId: 'netease', id: 701, name: 'P', type: 'playlist' as const };
+        vi.mocked(neteaseApi.subscribePlaylist).mockResolvedValueOnce(response as any);
+        await expect(neteaseProvider.mutations!.subscribePlaylist!(playlist, true))
+            .rejects.toMatchObject({ code: 'unavailable' });
+
+        vi.mocked(neteaseApi.subscribeAlbum).mockResolvedValueOnce(response as any);
+        await expect(neteaseProvider.mutations!.subscribeAlbum!(801, true))
+            .rejects.toMatchObject({ code: 'unavailable' });
     });
 
     it('reads the daily style groups and the pick the style songs were made for (#938)', async () => {
