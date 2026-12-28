@@ -6,7 +6,7 @@ import { useAppViewStore } from '../../../stores/useAppViewStore';
 import { resolveThemeFontStack, resolveThemeFontWeight } from '../../../utils/fontStacks';
 import { getLineRenderEndTime } from '../../../utils/lyrics/renderHints';
 import type { VisualizerSharedProps } from '../definition';
-import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
+import { useAndroidStageSafeArea } from '../splitStageLayout';
 import { useVisualizerPixiHost } from '../pixi/pixiRuntimeHost';
 import { useGlobalLyricRenderQuality, useLyricRenderQualityPin } from '../renderQuality/lyricRenderQualityPin';
 import { useVisualizerRuntime } from '../runtime';
@@ -70,8 +70,7 @@ const VisualizerMachi: React.FC<VisualizerMachiProps> = (props) => {
     } = props;
     // 透明模式：町景不画天空，只留街景本身。样式小图也把背景标成透明，那只是「不画共用背景」，小图照样画天空。
     const transparent = !isPreviewMode && (props.background?.transparent ?? false);
-    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
-    const safeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
+    const { insetLeftRatio: safeInsetLeft, insetBottomRatio: safeInsetBottom } = useAndroidStageSafeArea(isPreviewMode || staticMode);
     const { t } = useTranslation();
     const hostRef = useRef<HTMLDivElement>(null);
     const [runtimeFailed, setRuntimeFailed] = useState(false);
@@ -96,8 +95,8 @@ const VisualizerMachi: React.FC<VisualizerMachiProps> = (props) => {
     }, [machiTuning, barDraft, renderPinned]);
 
     // 运行时创建期间这些输入可能已经变了；create 完成后按最新值补一次。
-    const latestRef = useRef({ theme, paused, showText, staticMode, machiTuning, shownTuning, renderQuality, onVisualizerTuningChange, safeInsetLeft });
-    latestRef.current = { theme, paused, showText, staticMode, machiTuning, shownTuning, renderQuality, onVisualizerTuningChange, safeInsetLeft };
+    const latestRef = useRef({ theme, paused, showText, staticMode, machiTuning, shownTuning, renderQuality, onVisualizerTuningChange, safeInsetLeft, safeInsetBottom });
+    latestRef.current = { theme, paused, showText, staticMode, machiTuning, shownTuning, renderQuality, onVisualizerTuningChange, safeInsetLeft, safeInsetBottom };
 
     const previewFromBar = useCallback((patch: Partial<MachiTuning>) => {
         barDraftRef.current = { ...barDraftRef.current, ...patch };
@@ -175,7 +174,7 @@ const VisualizerMachi: React.FC<VisualizerMachiProps> = (props) => {
             runtime.setShowText(current.showText);
             runtime.setStaticMode(current.staticMode);
             runtime.setPaused(current.paused);
-            runtime.setSafeInsetLeft(current.safeInsetLeft);
+            runtime.setSafeArea(current.safeInsetLeft, current.safeInsetBottom);
             return runtime;
         },
         swap: async (runtime, song) => {
@@ -215,8 +214,8 @@ const VisualizerMachi: React.FC<VisualizerMachiProps> = (props) => {
     }, [paused, runtimeRef]);
 
     useEffect(() => {
-        runtimeRef.current?.setSafeInsetLeft(safeInsetLeft);
-    }, [safeInsetLeft, runtimeRef]);
+        runtimeRef.current?.setSafeArea(safeInsetLeft, safeInsetBottom);
+    }, [safeInsetLeft, safeInsetBottom, runtimeRef]);
 
     // 离开播放页、播放页的町景画面拆掉（换了别的歌词样式）时收起取景控制条。
     useEffect(() => {

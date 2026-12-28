@@ -23,7 +23,7 @@ import {
 } from './dioramaSequencer';
 import { pickTransitionOffset, TRANSITION_DURATION } from './dioramaTransition';
 import { useFirstFrameDrawn } from '../styleTransition/firstFrame';
-import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
+import { useAndroidStageSafeArea } from '../splitStageLayout';
 
 // src/components/visualizer/diorama/VisualizerDiorama.tsx
 // A 3D "flythrough" style: lyric lines are actual staged text objects along a winding path in world
@@ -185,8 +185,9 @@ const VisualizerDiorama: React.FC<VisualizerDioramaProps> = (props) => {
         ? DIORAMA_DPR_RANGE
         : resolveLyricPixelRatio(Math.min(DIORAMA_DPR_RANGE[1], Math.max(DIORAMA_DPR_RANGE[0], window.devicePixelRatio || 1)), renderScale);
     const canvasAntialias = isPreviewMode ? true : resolveLyricAntialias(renderQuality.antialias, true);
-    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || Boolean(props.staticMode));
-    const safeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
+    const { insetLeftRatio: safeInsetLeft, insetBottomRatio: safeInsetBottom } = useAndroidStageSafeArea(
+        isPreviewMode || Boolean(props.staticMode),
+    );
     // A style switch waits for the first draw of the scene (FirstFrame).
     const firstFrameDrawn = useFirstFrameDrawn();
 
@@ -487,6 +488,7 @@ const VisualizerDiorama: React.FC<VisualizerDioramaProps> = (props) => {
                         activeLineWidthRef={activeLineWidthRef}
                         motion={motionParams}
                         safeInsetLeft={safeInsetLeft}
+                        safeInsetBottom={safeInsetBottom}
                         // Synchronous ref value (not the state): the flight must start the SAME frame the
                         // follow pose jumps to the new offset corridor, or the seek-snap would fire first.
                         transitionEpoch={transitionEpochRef.current}

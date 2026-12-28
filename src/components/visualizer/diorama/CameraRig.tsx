@@ -54,6 +54,7 @@ interface CameraRigProps {
     motion: DioramaMotionParams;
     /** Left-side split-stage safe inset ratio (0..0.65): shifts projection principal point right so 3D lyrics frame cleanly inside the right safe area while the scene stays full-bleed. */
     safeInsetLeft?: number;
+    safeInsetBottom?: number;
     /** Bumped by VisualizerDiorama on each song change / loop restart. A change starts the cinematic
      * flight: the camera captures its current pose and flies an eased Bezier arc to the incoming scene's
      * opening pose over TRANSITION_DURATION, then hands back to the normal follow. 0 = no transition. */
@@ -171,6 +172,7 @@ const CameraRig: React.FC<CameraRigProps> = ({
     activeLineWidthRef,
     motion,
     safeInsetLeft = 0,
+    safeInsetBottom = 0,
     transitionEpoch,
 }) => {
     // Cinematic transition flight: on an epoch change the camera snapshots its current pose and flies a
@@ -236,26 +238,29 @@ const CameraRig: React.FC<CameraRigProps> = ({
         }
 
         const camera = state.camera as THREE.PerspectiveCamera;
-        const inset = Math.max(0, Math.min(0.65, safeInsetLeft));
+        const insetLeft = Math.max(0, Math.min(0.65, safeInsetLeft));
+        const insetBottom = Math.max(0, Math.min(0.65, safeInsetBottom));
         if (camera.isPerspectiveCamera) {
             const viewW = Math.max(1, state.size.width);
             const viewH = Math.max(1, state.size.height);
-            if (inset > 0.001) {
-                const offsetX = -viewW * (inset * 0.5);
+            if (insetLeft > 0.001 || insetBottom > 0.001) {
+                const offsetX = -viewW * (insetLeft * 0.5);
+                const offsetY = viewH * (insetBottom * 0.5);
                 if (
                     !camera.view?.enabled
                     || camera.view.fullWidth !== viewW
                     || camera.view.fullHeight !== viewH
                     || Math.abs(camera.view.offsetX - offsetX) > 0.5
+                    || Math.abs(camera.view.offsetY - offsetY) > 0.5
                 ) {
-                    camera.setViewOffset(viewW, viewH, offsetX, 0, viewW, viewH);
+                    camera.setViewOffset(viewW, viewH, offsetX, offsetY, viewW, viewH);
                 }
             } else if (camera.view?.enabled) {
                 camera.clearViewOffset();
             }
         }
         const aspect = camera.isPerspectiveCamera ? camera.aspect : 1;
-        const safeAspect = Math.max(0.4, aspect * (1 - inset));
+        const safeAspect = Math.max(0.4, (aspect * (1 - insetLeft)) / Math.max(0.35, 1 - insetBottom));
         const fov = camera.isPerspectiveCamera ? camera.fov : 55;
         const visibleHalf = frameHalfWidth(DIORAMA_HERO_DISTANCE, fov, safeAspect) * DIORAMA_SAFE_FRAME_FRACTION;
 

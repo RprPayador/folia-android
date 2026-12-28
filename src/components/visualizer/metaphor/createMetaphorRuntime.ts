@@ -182,6 +182,7 @@ export class MetaphorRuntime {
     private pixelRatio = 1;
     /** Horizontal left safe-area inset ratio (0..0.48) used in Android split-landscape. */
     private safeInsetLeft = 0;
+    private safeInsetBottom = 0;
     /** 摆线稿时用的宽高比。 */
     private layoutAspect = 1.6;
     private raf = 0;
@@ -386,12 +387,22 @@ export class MetaphorRuntime {
         this.requestFrame();
     }
 
+    /** Offsets perspective camera framing into the foldable/split safe zone without recreating WebGL. */
+    setSafeArea(insetLeft: number, insetBottom = 0) {
+        const clampedLeft = Math.min(0.65, Math.max(0, Number.isFinite(insetLeft) ? insetLeft : 0));
+        const clampedBottom = Math.min(0.65, Math.max(0, Number.isFinite(insetBottom) ? insetBottom : 0));
+        if (
+            Math.abs(clampedLeft - this.safeInsetLeft) < 1e-4
+            && Math.abs(clampedBottom - this.safeInsetBottom) < 1e-4
+        ) return;
+        this.safeInsetLeft = clampedLeft;
+        this.safeInsetBottom = clampedBottom;
+        this.requestFrame();
+    }
+
     /** Offsets perspective camera framing into the right safe zone during Android split-landscape. */
     setSafeInsetLeft(inset: number) {
-        const clamped = Math.min(0.48, Math.max(0, Number.isFinite(inset) ? inset : 0));
-        if (Math.abs(clamped - this.safeInsetLeft) < 1e-4) return;
-        this.safeInsetLeft = clamped;
-        this.requestFrame();
+        this.setSafeArea(inset, this.safeInsetBottom);
     }
 
     /** 补画一帧（暂停时拖进度）；在跑循环时什么都不做。 */
@@ -702,16 +713,17 @@ export class MetaphorRuntime {
     }
 
     private aim(pose: MetaphorPose) {
+        const distanceScale = 1 / Math.max(0.35, 1 - this.safeInsetBottom);
         this.camera.fov = pose.fov;
         // 永远正对画面：只有平移、远近和绕视线的滚转
-        this.camera.position.set(pose.x, pose.y, pose.distance);
+        this.camera.position.set(pose.x, pose.y, pose.distance * distanceScale);
         this.camera.rotation.set(0, 0, pose.roll);
-        if (this.safeInsetLeft > 0 && this.width > 0 && this.height > 0) {
+        if ((this.safeInsetLeft > 0 || this.safeInsetBottom > 0) && this.width > 0 && this.height > 0) {
             this.camera.setViewOffset(
                 this.width,
                 this.height,
                 -this.width * (this.safeInsetLeft / 2),
-                0,
+                this.height * (this.safeInsetBottom / 2),
                 this.width,
                 this.height,
             );
@@ -739,7 +751,9 @@ export class MetaphorRuntime {
         const cueTime = resolveMetaphorCueTime(cue, safeTime);
         const shot = findMetaphorShot(cue, cueTime);
         const fx = resolveMetaphorTransitionFx(this.program, cueIndex, safeTime, this.fx);
-        const aspect = (this.width * (1 - this.safeInsetLeft)) / Math.max(1, this.height);
+        const safeWidth = this.width * (1 - this.safeInsetLeft);
+        const safeHeight = Math.max(1, this.height * (1 - this.safeInsetBottom));
+        const aspect = safeWidth / safeHeight;
         this.aim(still
             ? resolveMetaphorStillPose(set.layout, aspect)
             : resolveMetaphorPose({ shot, layout: set.layout, time: cueTime, aspect, motion: tuning.cameraMotion }));

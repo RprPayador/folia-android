@@ -67,8 +67,10 @@ export interface HanabiRuntimeOptions {
     /** MSAA：建上下文时定，原来写死关着。 */
     antialias: boolean;
     signal?: AbortSignal;
-    /** Horizontal left safe-area inset ratio (0..0.65) for Android split-landscape framing. */
+    /** Horizontal left safe-area inset ratio (0..0.65) for Android split-landscape / book framing. */
     safeInsetLeft?: number;
+    /** Vertical bottom safe-area inset ratio (0..0.65) for Android tabletop framing. */
+    safeInsetBottom?: number;
 }
 
 /** 场景要重建时等多久（滑块拖动、窗口拖拽缩放时不每帧重建）。 */
@@ -268,17 +270,19 @@ export class HanabiPixiRuntime {
     }
 
     private safeArea() {
-        const inset = Math.max(0, Math.min(0.65, Number.isFinite(this.options.safeInsetLeft) ? (this.options.safeInsetLeft ?? 0) : 0));
-        const left = Math.round(this.width * inset);
+        const insetLeft = Math.max(0, Math.min(0.65, Number.isFinite(this.options.safeInsetLeft) ? (this.options.safeInsetLeft ?? 0) : 0));
+        const insetBottom = Math.max(0, Math.min(0.65, Number.isFinite(this.options.safeInsetBottom) ? (this.options.safeInsetBottom ?? 0) : 0));
+        const left = Math.round(this.width * insetLeft);
         const width = Math.max(MIN_WIDTH, this.width - left);
-        return { left, width, centerX: left + width / 2 };
+        const height = Math.max(MIN_HEIGHT, Math.round(this.height * (1 - insetBottom)));
+        return { left, width, height, centerX: left + width / 2, centerY: height / 2 };
     }
 
     private buildEntry(song: HanabiSongContext, index: number) {
         const safe = this.safeArea();
         return buildHanabiSceneEntry(this.pixi, {
             width: safe.width,
-            height: this.height,
+            height: safe.height,
             resolution: this.renderResolution,
             program: song.program,
             theme: this.themeFor(song.theme),
@@ -318,13 +322,23 @@ export class HanabiPixiRuntime {
         this.retiredTextures.splice(0).forEach(textures => textures.destroy());
     }
 
-    /** 就地更新分屏左侧安全区比例：保持夜空与全屏辉光全幅，场景与片尾卡重建到右侧安全区。 */
-    setSafeInsetLeft(safeInsetLeft: number) {
-        const next = Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0;
-        if (this.destroyed || (this.options.safeInsetLeft ?? 0) === next) return;
-        this.options.safeInsetLeft = next;
+    /** 就地更新折叠屏/分屏安全区比例：保持夜空与全屏辉光全幅，场景与片尾卡重建到安全区。 */
+    setSafeArea(safeInsetLeft: number, safeInsetBottom = 0) {
+        const nextLeft = Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0;
+        const nextBottom = Number.isFinite(safeInsetBottom) ? safeInsetBottom : 0;
+        if (
+            this.destroyed
+            || ((this.options.safeInsetLeft ?? 0) === nextLeft && (this.options.safeInsetBottom ?? 0) === nextBottom)
+        ) return;
+        this.options.safeInsetLeft = nextLeft;
+        this.options.safeInsetBottom = nextBottom;
         this.rebuildDue = true;
         if (this.options.paused) this.renderOnce();
+    }
+
+    /** 就地更新分屏左侧安全区比例：保持夜空与全屏辉光全幅，场景与片尾卡重建到右侧安全区。 */
+    setSafeInsetLeft(safeInsetLeft: number) {
+        this.setSafeArea(safeInsetLeft, this.options.safeInsetBottom ?? 0);
     }
 
     private renderFrame = () => {
@@ -400,10 +414,11 @@ export class HanabiPixiRuntime {
                 y: layer.y,
                 // 段落转场的旋转跟着「旋转」设置与整首歌的旋转方向走；仅显示歌词文字时不转。
                 rotation: layer.rotation * spinTurn,
-            }, { width: safe.width, height: this.height }, blurResolution);
+            }, { width: safe.width, height: safe.height }, blurResolution);
         });
         this.credits.holder.x = safe.left;
-        this.credits.update(time, creditsFrame, safe.width, this.height);
+        this.credits.holder.y = 0;
+        this.credits.update(time, creditsFrame, safe.width, safe.height);
     };
 
     /** 缓存里的场景（当前段与预建好的下一段）谁有马上要出场的镜头就备一个；做了返回 true。 */
@@ -459,8 +474,8 @@ export class HanabiPixiRuntime {
             ? 0
             : getBeatEffectStrength(BEAT_EFFECT_IDS.hanabiBeatPulse);
         const safe = this.safeArea();
-        this.sceneLayer.pivot.set(safe.width / 2, this.height / 2);
-        this.sceneLayer.position.set(safe.centerX, this.height / 2);
+        this.sceneLayer.pivot.set(safe.width / 2, safe.height / 2);
+        this.sceneLayer.position.set(safe.centerX, safe.centerY);
         if (strength <= 0) {
             this.sceneLayer.scale.set(1);
             this.sceneLayer.rotation = 0;
@@ -477,9 +492,10 @@ export class HanabiPixiRuntime {
     }
 
     private creditBuildContext(theme: Theme) {
+        const safe = this.safeArea();
         return {
-            width: this.safeArea().width,
-            height: this.height,
+            width: safe.width,
+            height: safe.height,
             resolution: this.renderResolution,
             theme: this.themeFor(theme),
             metadata: this.options.metadata,

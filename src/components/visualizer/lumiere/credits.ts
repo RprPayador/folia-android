@@ -95,9 +95,10 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
     const { width, height, tuning, sprites, theme } = options;
     const safeLeft = Math.max(0, Math.min(width, options.safeArea?.left ?? 0));
     const safeWidth = Math.max(1, Math.min(width - safeLeft, options.safeArea?.width ?? width));
+    const safeHeight = Math.max(1, Math.min(height, options.safeArea?.height ?? height));
     const aspect = width / height;
-    const safeAspect = safeWidth / height;
-    const safeLeftU = safeLeft / height;
+    const safeAspect = safeWidth / safeHeight;
+    const safeLeftU = safeLeft / safeHeight;
     const palette = resolveLumierePalette(theme, tuning.themeColorMix);
     const lightHex = hexOf(palette.light);
     const title = clean(options.metadata.title);
@@ -120,7 +121,7 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
     const graphics = new pixi.Container();
     const field = createLightField(pixi, width, height);
     const art = createLineArt(pixi, {
-        height,
+        height: safeHeight,
         spec: mergeSpecs(
             protractorHalo({ cx: safeAspect * 0.5, cy: 0.03, radius: 0.3, alpha: 0.55 }),
             viewfinderFrame({ aspect: safeAspect, left: 0.16, top: 0.27, right: 0.84, bottom: 0.7, delay: 0.1, alpha: 0.32 }),
@@ -142,13 +143,13 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
     const window = title
         ? createLyricWindow(pixi, {
             width: safeWidth,
-            height,
+            height: safeHeight,
             lines: [titleLine(title)],
             font,
             weight: resolveThemeFontWeight(theme, 600),
             resolution: options.resolution,
             region: { cx: 0.5 * safeAspect, cy: 0.49, w: 0.6 * safeAspect, h: 0.2 },
-            heroPx: 0.1 * height,
+            heroPx: 0.1 * safeHeight,
             neighbors: 1,
             typography: 'horizontal',
             decay: { strength: 0, delay: 1 },
@@ -173,14 +174,14 @@ export const createLumiereCredits = (pixi: PixiModule, options: {
         wordWrap: true,
         wordWrapWidth: safeWidth * 0.6,
     });
-    const detailSize = Math.max(13, height * 0.028);
+    const detailSize = Math.max(13, safeHeight * 0.028);
     const details = [
         artist ? { text: artist.toLocaleUpperCase(), y: 0.35, size: detailSize, spacing: 0.32, color: palette.lit, delay: 0.9 } : null,
         album ? { text: album, y: 0.65, size: detailSize * 0.85, spacing: 0.16, color: palette.unlit, delay: 1.2 } : null,
     ].filter(item => item !== null).map(item => {
         const label = new pixi.Text({ text: item.text, style: detailStyle(item.size, item.color, item.spacing), resolution: options.resolution });
         label.anchor.set(0.5);
-        label.position.set(safeLeft + safeWidth / 2, item.y * height);
+        label.position.set(safeLeft + safeWidth / 2, item.y * safeHeight);
         label.alpha = 0;
         text.addChild(label);
         return { label, delay: item.delay + (title ? TITLE_START + Math.min(TITLE_SPAN, TITLE_STEP * Array.from(title).length) - 0.6 : 0) };

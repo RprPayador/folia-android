@@ -70,8 +70,10 @@ export interface LumiereRuntimeOptions {
     /** MSAA：建上下文时定，原来写死关着。 */
     antialias: boolean;
     signal?: AbortSignal;
-    /** Horizontal left safe-area inset ratio (0..0.65) for Android split-landscape framing. */
+    /** Horizontal left safe-area inset ratio (0..0.65) for Android split-landscape / book framing. */
     safeInsetLeft?: number;
+    /** Vertical bottom safe-area inset ratio (0..0.65) for Android tabletop framing. */
+    safeInsetBottom?: number;
 }
 
 /** 场景要重建时等多久（滑块拖动、窗口拖拽缩放时不每帧重建）。 */
@@ -260,16 +262,21 @@ export class LumierePixiRuntime {
         if (!this.options.tuning.overlayFrame || this.options.tuning.textOnly || this.width === 0) return;
         this.overlayLayer.addChild(buildLumiereOverlay(this.pixi, {
             width: safe.width,
-            height: this.height,
+            height: safe.height ?? this.height,
             theme: this.options.song.theme,
             themeColorMix: this.options.tuning.themeColorMix,
         }));
     }
 
-    private safeArea() {
-        const inset = Math.max(0, Math.min(0.65, Number.isFinite(this.options.safeInsetLeft) ? (this.options.safeInsetLeft ?? 0) : 0));
-        const left = Math.round(this.width * inset);
+    private safeArea(): { left: number; width: number; height?: number } {
+        const insetLeft = Math.max(0, Math.min(0.65, Number.isFinite(this.options.safeInsetLeft) ? (this.options.safeInsetLeft ?? 0) : 0));
+        const insetBottom = Math.max(0, Math.min(0.65, Number.isFinite(this.options.safeInsetBottom) ? (this.options.safeInsetBottom ?? 0) : 0));
+        const left = Math.round(this.width * insetLeft);
         const width = Math.max(MIN_WIDTH, this.width - left);
+        if (insetBottom > 0) {
+            const height = Math.max(MIN_HEIGHT, Math.round(this.height * (1 - insetBottom)));
+            return { left, width, height };
+        }
         return { left, width };
     }
 
@@ -442,16 +449,26 @@ export class LumierePixiRuntime {
         if (this.options.paused) this.renderOnce();
     }
 
-    /** 就地更新分屏左侧安全区比例：保持背景全幅出血渲染，仅重建前景排版并刷新右侧安全区取景框。 */
-    setSafeInsetLeft(safeInsetLeft: number) {
-        const next = Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0;
-        if (this.destroyed || (this.options.safeInsetLeft ?? 0) === next) return;
-        this.options.safeInsetLeft = next;
+    /** 就地更新折叠屏/分屏安全区比例：保持背景全幅出血渲染，仅重建前景排版并刷新安全区取景框。 */
+    setSafeArea(safeInsetLeft: number, safeInsetBottom = 0) {
+        const nextLeft = Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0;
+        const nextBottom = Number.isFinite(safeInsetBottom) ? safeInsetBottom : 0;
+        if (
+            this.destroyed
+            || ((this.options.safeInsetLeft ?? 0) === nextLeft && (this.options.safeInsetBottom ?? 0) === nextBottom)
+        ) return;
+        this.options.safeInsetLeft = nextLeft;
+        this.options.safeInsetBottom = nextBottom;
         this.rebuildDue = true;
         if (this.width > 0) {
             this.drawOverlay();
         }
         if (this.options.paused) this.renderOnce();
+    }
+
+    /** 就地更新分屏左侧安全区比例：保持背景全幅出血渲染，仅重建前景排版并刷新右侧安全区取景框。 */
+    setSafeInsetLeft(safeInsetLeft: number) {
+        this.setSafeArea(safeInsetLeft, this.options.safeInsetBottom ?? 0);
     }
 
     /** 就地换分辨率倍数：同窗口缩放，渲染器立刻跟上，图形组画质随之重算，场景（字按分辨率光栅化）防抖重建。 */

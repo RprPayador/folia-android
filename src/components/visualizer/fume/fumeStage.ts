@@ -26,6 +26,7 @@ export interface FumeStageScene {
     showText: boolean;
     staticMode: boolean;
     safeInsetLeft?: number;
+    safeInsetBottom?: number;
 }
 
 export interface FumeStageDriver {

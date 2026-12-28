@@ -16,6 +16,8 @@ export interface LumiereSafeArea {
     left: number;
     /** 右侧安全区逻辑宽度（像素）。 */
     width: number;
+    /** 上半屏安全区逻辑高度（像素，全屏为 viewport height）。 */
+    height?: number;
 }
 
 export interface RigContext {

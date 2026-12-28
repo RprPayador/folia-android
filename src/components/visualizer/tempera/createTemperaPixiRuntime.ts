@@ -98,8 +98,10 @@ export interface TemperaRuntimeOptions {
     songArtist?: string | null;
     songAlbum?: string | null;
     signal?: AbortSignal;
-    /** Horizontal left safe-area inset ratio (0..0.65) for Android split-landscape framing. */
+    /** Horizontal left safe-area inset ratio (0..0.65) for Android split-landscape / book framing. */
     safeInsetLeft?: number;
+    /** Vertical bottom safe-area inset ratio (0..0.65) for Android tabletop framing. */
+    safeInsetBottom?: number;
 }
 
 
@@ -424,6 +426,7 @@ export class TemperaPixiRuntime {
             // The depth blur is baked when the scene is built, and only while 墨染奥行 is on.
             renderer: this.depthOn ? this.app.renderer : null,
             safeInsetLeft: this.options.safeInsetLeft ?? 0,
+            safeInsetBottom: this.options.safeInsetBottom ?? 0,
         }, song.program.paragraphs[index]);
     }
 
@@ -750,13 +753,23 @@ export class TemperaPixiRuntime {
         if (this.options.paused) this.renderOnce();
     }
 
-    /** Updates horizontal split-stage safe inset in place without recreating the WebGL context. */
-    setSafeInsetLeft(safeInsetLeft: number) {
-        const next = Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0;
-        if (this.destroyed || (this.options.safeInsetLeft ?? 0) === next) return;
-        this.options.safeInsetLeft = next;
+    /** Updates foldable/split-stage safe insets in place without recreating the WebGL context. */
+    setSafeArea(safeInsetLeft: number, safeInsetBottom = 0) {
+        const nextLeft = Number.isFinite(safeInsetLeft) ? safeInsetLeft : 0;
+        const nextBottom = Number.isFinite(safeInsetBottom) ? safeInsetBottom : 0;
+        if (
+            this.destroyed
+            || ((this.options.safeInsetLeft ?? 0) === nextLeft && (this.options.safeInsetBottom ?? 0) === nextBottom)
+        ) return;
+        this.options.safeInsetLeft = nextLeft;
+        this.options.safeInsetBottom = nextBottom;
         this.rebuildScenes();
         if (this.options.paused) this.renderOnce();
+    }
+
+    /** Updates horizontal split-stage safe inset in place without recreating the WebGL context. */
+    setSafeInsetLeft(safeInsetLeft: number) {
+        this.setSafeArea(safeInsetLeft, this.options.safeInsetBottom ?? 0);
     }
 
     /** Drops every cached scene (they are rebuilt as playback reaches them) and redraws the overlay and poster. */

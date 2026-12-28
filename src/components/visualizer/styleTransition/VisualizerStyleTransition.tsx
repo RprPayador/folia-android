@@ -1,7 +1,11 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { VisualizerMode } from '../../../types';
-import { ANDROID_SPLIT_STAGE_INSET_LEFT_RATIO, type SplitStageLayoutInfo } from '../definition';
-import { SplitStageLayoutContext, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
+import type { SplitStageLayoutInfo } from '../definition';
+import {
+    SplitStageLayoutContext,
+    useAndroidStageSafeArea,
+    type AndroidStageSafeArea,
+} from '../splitStageLayout';
 import { VisualizerBackdropContext } from '../VisualizerBackdrop';
 import { holdTurns } from '../preview/pictureTurns';
 import { FirstFrameContext, type FirstFrameReport } from './firstFrame';
@@ -70,7 +74,7 @@ interface StyleLayerProps {
     onLeft: (key: number) => void;
     onStart: (key: number) => void;
     selfBackdrop: boolean;
-    isSplitLandscape: boolean;
+    safeArea: AndroidStageSafeArea;
     children: React.ReactNode;
 }
 
@@ -87,7 +91,7 @@ const StyleLayer: React.FC<StyleLayerProps> = ({
     onLeft,
     onStart,
     selfBackdrop,
-    isSplitLandscape,
+    safeArea,
     children,
 }) => {
     const ref = useRef<HTMLDivElement | null>(null);
@@ -96,10 +100,14 @@ const StyleLayer: React.FC<StyleLayerProps> = ({
     const backdrop = useContext(VisualizerBackdropContext);
     const frame = useMemo(() => (backdrop && leaving ? { ...backdrop, pointerArea: null } : backdrop), [backdrop, leaving]);
     const splitStageLayout = useMemo<SplitStageLayoutInfo>(() => ({
-        isSplitLandscape,
-        insetLeftRatio: isSplitLandscape ? ANDROID_SPLIT_STAGE_INSET_LEFT_RATIO : 0,
+        stageMode: safeArea.stageMode,
+        isSplitLandscape: safeArea.isSplitLandscape,
+        isTabletop: safeArea.isTabletop,
+        isBookFoldAligned: safeArea.isBookFoldAligned,
+        insetLeftRatio: safeArea.insetLeftRatio,
+        insetBottomRatio: safeArea.insetBottomRatio,
         selfBackdrop,
-    }), [isSplitLandscape, selfBackdrop]);
+    }), [safeArea, selfBackdrop]);
     // Only the new style of a switch that waits starts it, so a report that changes nothing (a style
     // that reports again on a new song, the style leaving) sets no state: React keeps such an update
     // queued, and the renders after it started again from the styles before the switch.
@@ -166,7 +174,7 @@ const VisualizerStyleTransition: React.FC<VisualizerStyleTransitionProps> = ({
 }) => {
     const { styles, onLeft, onStart } = styleSwitch;
     const frameStyle = useContext(StyleFrameContext);
-    const isSplitLandscape = useIsAndroidSplitLandscapeStage(disableSplitStage);
+    const safeArea = useAndroidStageSafeArea(disableSplitStage);
 
     // Oldest first: the new style is drawn over the leaving one, and neither box moves in the page.
     return (
@@ -179,7 +187,7 @@ const VisualizerStyleTransition: React.FC<VisualizerStyleTransitionProps> = ({
                     onLeft={onLeft}
                     onStart={onStart}
                     selfBackdrop={isSelfBackdrop?.(style.value) ?? false}
-                    isSplitLandscape={isSplitLandscape}
+                    safeArea={safeArea}
                 >
                     {frameStyle ? frameStyle(style.value, renderStyle(style.value)) : renderStyle(style.value)}
                 </StyleLayer>

@@ -123,8 +123,10 @@ export interface TemperaSceneBuildOptions {
     imageTextures: Map<string, import('pixi.js').Texture>;
     /** Bakes the depth blur of the watermark and pictures once per shot; null leaves them sharp. */
     renderer: import('pixi.js').Renderer | null;
-    /** Horizontal left safe-area inset ratio (0..0.65) for split-landscape stage framing. */
+    /** Horizontal left safe-area inset ratio (0..0.65) for split-landscape / book stage framing. */
     safeInsetLeft?: number;
+    /** Vertical bottom safe-area inset ratio (0..0.65) for tabletop stage framing. */
+    safeInsetBottom?: number;
 }
 
 export interface TemperaCreditsMetadata {
@@ -468,12 +470,15 @@ export const buildTemperaScene = (
         });
 
         const safeInsetLeft = Math.max(0, Math.min(0.65, Number.isFinite(options.safeInsetLeft) ? (options.safeInsetLeft ?? 0) : 0));
+        const safeInsetBottom = Math.max(0, Math.min(0.65, Number.isFinite(options.safeInsetBottom) ? (options.safeInsetBottom ?? 0) : 0));
         const safeLeftPx = width * safeInsetLeft;
         const safeWidth = Math.max(240, width - safeLeftPx);
+        const safeHeight = Math.max(200, height * (1 - safeInsetBottom));
         const maxGraphemes = Math.max(3, ...linesSegments.map(
             segments => segments.reduce((sum, segment) => sum + segment.graphemes.length, 0),
         ));
-        const baseFontSize = Math.max(34, Math.min(150, (
+        const maxVerticalFontSize = safeInsetBottom > 0 ? Math.max(34, safeHeight * 0.24) : 150;
+        const baseFontSize = Math.max(34, Math.min(150, maxVerticalFontSize, (
             safeWidth / Math.max(5, maxGraphemes * 1.05)
         ) * 1.5)) * options.lyricsFontScale;
 
@@ -528,7 +533,7 @@ export const buildTemperaScene = (
             lines: linesSegments,
             shotKind: shot.kind,
             width: safeWidth,
-            height,
+            height: safeHeight,
             baseFontSize,
             fontFamily,
             fontWeight,
@@ -556,7 +561,7 @@ export const buildTemperaScene = (
                 fontWeight,
                 baseFontSize,
                 width: safeWidth,
-                height,
+                height: safeHeight,
                 layer: watermarkLayer,
             });
             if (safeLeftPx > 0) {
@@ -576,7 +581,7 @@ export const buildTemperaScene = (
                 fontWeight,
                 baseFontSize,
                 width: safeWidth,
-                height,
+                height: safeHeight,
                 layer: textLayer,
             });
             if (safeLeftPx > 0) {

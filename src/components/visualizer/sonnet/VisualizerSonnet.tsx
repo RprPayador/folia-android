@@ -11,7 +11,7 @@ import { useVisualizerPixiHost } from '../pixi/pixiRuntimeHost';
 import { useLyricRenderQuality } from '../renderQuality/useLyricRenderQuality';
 import { useVisualizerRuntime } from '../runtime';
 import { useVisualizerSongCommit } from '../songHandover';
-import { resolveSplitStageInsetLeftRatio, useIsAndroidSplitLandscapeStage } from '../splitStageLayout';
+import { useAndroidStageSafeArea } from '../splitStageLayout';
 import { useFoliumTunings } from '@/mods/folium/registries/tunings';
 import { useVisualizerSettingsStore } from '../../../stores/useVisualizerSettingsStore';
 import { smartBeatActive } from '../../../services/beatFx/beatEffects';
@@ -80,10 +80,9 @@ const VisualizerSonnet: React.FC<VisualizerSharedProps> = (props) => {
     const smartBeatEnabled = useVisualizerSettingsStore(state => smartBeatActive(state.smartBeat));
     const smartBeatEnabledRef = useRef(smartBeatEnabled);
     smartBeatEnabledRef.current = smartBeatEnabled;
-    const isAndroidSplitStage = useIsAndroidSplitLandscapeStage(isPreviewMode || staticMode);
-    const safeInsetLeft = resolveSplitStageInsetLeftRatio(isAndroidSplitStage);
-    const safeInsetLeftRef = useRef(safeInsetLeft);
-    safeInsetLeftRef.current = safeInsetLeft;
+    const { insetLeftRatio: safeInsetLeft, insetBottomRatio: safeInsetBottom } = useAndroidStageSafeArea(isPreviewMode || staticMode);
+    const safeAreaRef = useRef({ safeInsetLeft, safeInsetBottom });
+    safeAreaRef.current = { safeInsetLeft, safeInsetBottom };
     const latestSongMetadataRef = useRef<SonnetSongMetadata>({
         title: songTitle,
         artist: songArtist,
@@ -191,14 +190,15 @@ const VisualizerSonnet: React.FC<VisualizerSharedProps> = (props) => {
                 songAlbum: metadata.album,
                 signal,
                 modulation,
-                safeInsetLeft: safeInsetLeftRef.current,
+                safeInsetLeft: safeAreaRef.current.safeInsetLeft,
+                safeInsetBottom: safeAreaRef.current.safeInsetBottom,
             });
             runtime.setSongMetadata(latestSongMetadataRef.current);
             // The tuning may have moved on while Pixi was importing or initializing.
             runtime.setTuning(sonnetTuningRef.current);
             runtime.setRenderScale(renderScaleRef.current);
             runtime.setSmartBeatEnabled(smartBeatEnabledRef.current);
-            runtime.setSafeInsetLeft(safeInsetLeftRef.current);
+            runtime.setSafeArea(safeAreaRef.current.safeInsetLeft, safeAreaRef.current.safeInsetBottom);
             // The pause state may have changed while Pixi was importing or initializing.
             runtime.setPaused(pausedRef.current);
             return runtime;
@@ -233,8 +233,8 @@ const VisualizerSonnet: React.FC<VisualizerSharedProps> = (props) => {
     }, [modulation]);
 
     useEffect(() => {
-        runtimeRef.current?.setSafeInsetLeft(safeInsetLeft);
-    }, [runtimeRef, safeInsetLeft]);
+        runtimeRef.current?.setSafeArea(safeInsetLeft, safeInsetBottom);
+    }, [runtimeRef, safeInsetLeft, safeInsetBottom]);
 
     useEffect(() => currentTime.on('change', () => {
         if (paused) runtimeRef.current?.renderOnce();
