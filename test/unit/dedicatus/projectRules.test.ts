@@ -292,7 +292,7 @@ describeWithLintRuntime('dedicatus project rules (ESLint)', async () => {
             // 箭头函数直接返回、先存进变量、成员赋值
             unregistered("const classify = (offline) => offline ? 'taken-down' : 'network';\nconst reason = cut ? 'taken-down' : 'auth';\nfailure.case = 'taken-down';", 'src/services/onlineMusic/kugou/kugouProvider.ts', 3),
             // 登记的是 playSong：同一个 hook 里别的 useCallback 不放行
-            unregistered("function usePlaybackQueueController() { const playSong = useCallback(async () => present({ case: 'taken-down' }), []); const skip = useCallback(() => present({ case: 'taken-down' }), []); }", 'src/components/app/playback/start/usePlaybackQueueController.ts'),
+            unregistered("function useSingleTrackPlayback() { const playSong = useCallback(async () => present({ case: 'taken-down' }), []); const skip = useCallback(() => present({ case: 'taken-down' }), []); }", 'src/components/app/playback/start/useSingleTrackPlayback.ts'),
             // #874 的写法：读了一部分就说读完了
             unregistered('async function getUserPlaylists() { return { playlists, whole: true }; }', 'src/services/onlineMusic/qq/qqProvider.ts'),
             unregistered('window.__iceStats = stats;\nglobalThis.__probe = 1;', 'src/components/visualizer/x.ts', 2),
