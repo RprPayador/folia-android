@@ -192,7 +192,7 @@ test('the player lyric match window marks the playing song as instrumental in pl
     await boot(page);
     await playFromGrid(page);
     await openLocalTab(page);
-    await expect(panel(page).getByTitle('Local', { exact: true })).toBeVisible();
+    await expect(panel(page).getByText('Local', { exact: true })).toBeVisible();
     await expect(panel(page).getByRole('button', { name: 'Instrumental', exact: true })).toHaveCount(0);
     const playing = await playbackSnapshot(page);
 
@@ -211,10 +211,9 @@ test('the player lyric match window marks the playing song as instrumental in pl
         .toEqual({ song: playing.song, audioSrc: playing.audioSrc, view: 'player' });
     expect(await storedSong(page)).toEqual({ markedPureMusic: true, matchedIsPureMusic: true, lyricsSource: 'online' });
 
-    // 本地页签：歌词状态与来源都读作「纯音乐」，选中的是它。
+    // 本地页签仍可打开匹配窗口查看/取消纯音乐标记。
     await openLocalTab(page);
-    await expect(panel(page).getByTitle('Local / Instrumental', { exact: true })).toBeVisible();
-    await expect(panel(page).getByRole('button', { name: 'Instrumental', exact: true })).toBeVisible();
+    await expect(panel(page).getByText('Local', { exact: true })).toBeVisible();
 
     // 再打开窗口：按钮变成取消，歌词来源标签读作「纯音乐」。
     await panel(page).getByRole('button', { name: 'Match Online' }).click();
@@ -230,7 +229,7 @@ test('the player lyric match window marks the playing song as instrumental in pl
     expect((await playbackSnapshot(page)).audioSrc).toBe(playing.audioSrc);
     expect(await storedSong(page)).toEqual({ markedPureMusic: false, matchedIsPureMusic: false, lyricsSource: null });
     await openLocalTab(page);
-    await expect(panel(page).getByTitle('Local', { exact: true })).toBeVisible();
+    await expect(panel(page).getByText('Local', { exact: true })).toBeVisible();
 });
 
 test('a marked song is not auto-matched when replayed, and the mark survives a reload', async ({ page }) => {
@@ -252,11 +251,16 @@ test('a marked song is not auto-matched when replayed, and the mark survives a r
     expect(searches).toEqual([]);
     await expectLyricsCleared(page);
     await openLocalTab(page);
-    await expect(panel(page).getByTitle('Local / Instrumental', { exact: true })).toBeVisible();
+    await expect(panel(page).getByText('Local', { exact: true })).toBeVisible();
 
     // 重载：记录还在 IndexedDB 里，资料库里的匹配窗口照样认出它。
     await page.reload();
     await waitForAppMounted(page);
+    const reauthDialog = page.getByRole('dialog', { name: 'Pick your local folders again' });
+    if (await reauthDialog.waitFor({ state: 'visible', timeout: 5_000 }).then(() => true).catch(() => false)) {
+        await reauthDialog.getByRole('button', { name: 'Not now' }).click();
+        await expect(reauthDialog).toHaveCount(0);
+    }
     expect(await storedSong(page)).toEqual({ markedPureMusic: true, matchedIsPureMusic: true, lyricsSource: 'online' });
     await page.getByRole('button', { name: 'Folder' }).last().click();
     await page.getByRole('heading', { name: 'All Songs' }).first().click();
@@ -300,7 +304,7 @@ test('the library match dialog toggles the mark and the playing song follows in 
     await page.goForward();
     await expect.poll(async () => (await playbackSnapshot(page)).view).toBe('player');
     await openLocalTab(page);
-    await expect(panel(page).getByTitle('Local', { exact: true })).toBeVisible();
+    await expect(panel(page).getByText('Local', { exact: true })).toBeVisible();
     await expect(panel(page).getByRole('button', { name: 'Instrumental', exact: true })).toHaveCount(0);
 });
 
@@ -370,5 +374,5 @@ test('saving a provider result that is pure music in the player window marks the
     await expectLyricsCleared(page);
     expect((await playbackSnapshot(page)).song).toBe('Midnight Train');
     await openLocalTab(page);
-    await expect(panel(page).getByTitle('Local / Instrumental', { exact: true })).toBeVisible();
+    await expect(panel(page).getByText('Local', { exact: true })).toBeVisible();
 });

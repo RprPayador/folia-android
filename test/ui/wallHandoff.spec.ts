@@ -100,7 +100,7 @@ const startSampling = (page: Page) => page.evaluate(() => {
             latticePhase: latticeNode?.getAttribute('data-wall-handoff-phase') ?? null,
             visualizer: (document.querySelector('[data-testid="player-visual-surface"]')?.childElementCount ?? 0) > 0,
             toolsSame: tools ? tools === w.__handoffTools : null,
-            toolsRect: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
+            toolsRect: rect ? { x: rect.right, y: rect.bottom, width: rect.width, height: rect.height } : null,
             posters: document.querySelectorAll('.lattice-poster').length,
         });
         if (!w.__handoffStop) requestAnimationFrame(tick);
@@ -126,7 +126,7 @@ const expectToolsSteady = (samples: Sample[], before: Sample['toolsRect']) => {
 
 const toolsRect = (page: Page) => page.locator('.lattice-tools').evaluate(node => {
     const rect = node.getBoundingClientRect();
-    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    return { x: rect.right, y: rect.bottom, width: rect.width, height: rect.height };
 });
 
 test('[bravais] entering and leaving Lattice flips one wall into the other, with one tools button throughout', async ({ page }) => {
@@ -262,6 +262,7 @@ test('[bravais] a solid wall never brings the visualizer up during a handoff', a
     await startSampling(page);
     await setView(page, 'lattice');
     await expect(stage(page)).toHaveCount(0, { timeout: 10_000 });
+    await expect(latticeRoot(page)).not.toHaveAttribute('data-wall-handoff', /.*/);
     await setView(page, 'home');
     await expect(latticeRoot(page)).toHaveCount(0, { timeout: 10_000 });
     await expect(stage(page)).not.toHaveAttribute('data-wall-handoff', /.*/, { timeout: 10_000 });
@@ -274,7 +275,7 @@ test('[bravais] a solid wall never brings the visualizer up during a handoff', a
 test('[grid] entering and leaving Lattice keeps the old fade and never starts a handoff', async ({ page }) => {
     await boot(page, { suite: 'grid', motion: 'full' });
     await seedQueue(page);
-    await expect(page.getByRole('button', { name: 'Playlists', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Playlists', exact: true })).toBeVisible();
     await expect(stage(page)).toHaveCount(0);
 
     await startSampling(page);
@@ -314,13 +315,17 @@ test('[bravais] entering Lattice from the playing focus card lands Lattice\'s op
     await expect(stage(page)).not.toHaveAttribute('data-bravais-settling', /.*/, { timeout: 15_000 });
 
     // 屏幕中部的一首：点开聚焦卡、立即播放（留在原处），再把「播放后进入的视图」换成 Lattice。
+    // 倾斜的缝的外接矩形比缝本身宽得多，用 elementFromPoint 确认磁贴中心真的没被缝挡住。
     const slot = await page.evaluate(() => {
-        const seamRect = document.querySelector('[data-bravais-seam]')?.getBoundingClientRect();
-        const fits = (rect: DOMRect) => rect.left > 200 && rect.top > 120
-            && rect.right < window.innerWidth - 200 && rect.bottom < window.innerHeight - 200
-            && (!seamRect || seamRect.width < 1 || rect.right < seamRect.left - 4 || rect.left > seamRect.right + 4);
+        const fits = (element: HTMLElement) => {
+            const rect = element.getBoundingClientRect();
+            if (rect.width < 40 || rect.height < 40) return false;
+            if (rect.left < 80 || rect.top < 80 || rect.right > window.innerWidth - 80 || rect.bottom > window.innerHeight - 120) return false;
+            const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            return Boolean(hit && element.contains(hit));
+        };
         return [...document.querySelectorAll<HTMLElement>('.bravais-tile[data-library-entry]')]
-            .find(element => fits(element.getBoundingClientRect()))?.dataset.bravaisSlot ?? null;
+            .find(element => fits(element))?.dataset.bravaisSlot ?? null;
     });
     expect(slot).not.toBeNull();
     await page.locator(`[data-bravais-slot="${slot}"] article`).click();

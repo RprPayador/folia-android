@@ -58,13 +58,13 @@ const setView = async (page: Page, view: 'home' | 'player') => {
 test('remembers separate cards across tabs and a player round trip with delayed albums', async ({ page }) => {
     await bootHome(page);
     await focusCard(page, 1, 'Late Night Drive');
-    await page.getByRole('button', { name: 'Albums', exact: true }).click();
+    await page.getByRole('tab', { name: 'Albums', exact: true }).click();
     await expect(focusedTitle(page)).toHaveText('Album 1');
     await focusCard(page, 2, 'Album 3');
 
-    await page.getByRole('button', { name: 'Playlists', exact: true }).click();
+    await page.getByRole('tab', { name: 'Playlists', exact: true }).click();
     await expectCenteredCard(page, 1, 'Late Night Drive');
-    await page.getByRole('button', { name: 'Albums', exact: true }).click();
+    await page.getByRole('tab', { name: 'Albums', exact: true }).click();
     await expectCenteredCard(page, 2, 'Album 3');
 
     await setView(page, 'player');
@@ -79,13 +79,13 @@ test('remembers separate cards across tabs and a player round trip with delayed 
     await expect(focusedTitle(page)).toHaveCount(0);
     releaseAlbums();
     await expectCenteredCard(page, 2, 'Album 3');
-    await page.getByRole('button', { name: 'Playlists', exact: true }).click();
+    await page.getByRole('tab', { name: 'Playlists', exact: true }).click();
     await expectCenteredCard(page, 1, 'Late Night Drive');
 });
 
 test('restores the card identity after reorder and bounds the fallback after deletion', async ({ page }) => {
     await bootHome(page);
-    await page.getByRole('button', { name: 'Albums', exact: true }).click();
+    await page.getByRole('tab', { name: 'Albums', exact: true }).click();
     await expect(focusedTitle(page)).toHaveText('Album 1');
     await focusCard(page, 2, 'Album 3');
     await page.route('**/__mock_netease__/album/sublist?*', route => route.fulfill({
@@ -120,9 +120,9 @@ test('the interface setting persists and disabling restores the original reset b
         const { useSettingsModalStore } = await import(path);
         useSettingsModalStore.getState().closeSettings();
     });
-    await page.getByRole('button', { name: 'Albums', exact: true }).click();
+    await page.getByRole('tab', { name: 'Albums', exact: true }).click();
     await expect(focusedTitle(page)).toHaveText('Album 1');
-    await page.getByRole('button', { name: 'Playlists', exact: true }).click();
+    await page.getByRole('tab', { name: 'Playlists', exact: true }).click();
     await expectCenteredCard(page, 0, 'Daily Mix');
     await focusCard(page, 1, 'Late Night Drive');
     await setView(page, 'player');

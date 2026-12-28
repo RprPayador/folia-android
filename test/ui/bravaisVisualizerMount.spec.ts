@@ -121,7 +121,7 @@ test('the solid bravais home unmounts the visualizer; see-through looks and the 
 
 test('the grid home keeps the visualizer mounted whatever the bravais look preference says', async ({ page }) => {
     await bootHome(page, 'grid', 'solid');
-    await expect(page.getByRole('button', { name: 'Playlists', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Playlists', exact: true })).toBeVisible();
     await expect(page.locator('[data-library-stage="bravais"]')).toHaveCount(0);
     await page.waitForTimeout(600);
     expect(await visualizerMounted(page)).toBe(true);

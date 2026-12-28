@@ -2474,7 +2474,9 @@ export default function App() {
     const shouldMountVisualizer = !androidHomeOccludesPlayer && shouldMountPlayerVisualizer({
         currentView,
         // Around a wall, the visualizer is taken down and put back by wallLayer.ts's rule.
-        hasLatticeExited: visualizerAroundWall.isUp,
+        // During a wall-to-wall handoff, wallHandoff owns visualizer visibility (keepsVisualizer
+        // for translucent walls; solid walls stay unmounted until Lattice actually exits).
+        hasLatticeExited: wallHandoff.active ? visualizerAroundWall.hasWallLeft : visualizerAroundWall.isUp,
         shouldRevealHomeSurface,
         libraryOccludesPlayer: libraryOccludesPlayer || androidHomeOccludesPlayer,
         hasLibraryOcclusionSettled: hasLibraryOcclusionSettled || androidHomeOccludesPlayer,

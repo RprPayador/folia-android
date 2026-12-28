@@ -18,6 +18,9 @@ const chromiumExecutablePath = process.env.CI
   ? process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined
   : chromiumCandidates.find(candidate => existsSync(candidate));
 
+const reportDir = process.env.PLAYWRIGHT_REPORT_DIR || 'playwright-report/component-and-a11y';
+const outputDir = process.env.PLAYWRIGHT_OUTPUT_DIR || 'test-results/component-and-a11y';
+
 export default defineConfig({
   // 每个 worker 都是一个完整 dev 模式应用加浏览器，默认的「CPU 核数一半」会把机器压满：
   // 20 线程机器上 10 个 worker 负载到 23，页面挂载要 16–19s，十几条用例在各种等待上超时，
@@ -28,10 +31,10 @@ export default defineConfig({
   reporter: process.env.CI
     ? [
       ['line'],
-      ['html', { open: 'never', outputFolder: 'playwright-report/component-and-a11y' }],
+      ['html', { open: 'never', outputFolder: reportDir }],
     ]
     : 'line',
-  outputDir: 'test-results/component-and-a11y',
+  outputDir,
   timeout: 90_000,
   expect: {
     timeout: 15_000,
@@ -67,9 +70,16 @@ export default defineConfig({
   },
   projects: [
     {
-      name: 'e2e',
+      // 全部零截图桌面端 E2E（含 WCAG 无障碍回归），由 pr-unit-tests.yml 分片在 PR 门禁并行执行。
+      name: 'e2e-desktop',
       testDir: './test/ui',
-      testIgnore: ['android/**'],
+      testIgnore: ['android/**', 'app.screenshot.spec.ts'],
+    },
+    {
+      // 视觉截图基线回归，仅在本机或专门视觉流水线运行，复用不含 {-projectName} 的 snapshotPathTemplate。
+      name: 'e2e-screenshots',
+      testDir: './test/ui',
+      testMatch: ['app.screenshot.spec.ts'],
     },
     {
       // 组件测试走 @playwright/test 内置的 mount fixture。它会导航到 baseURL，所以 baseURL
@@ -92,8 +102,8 @@ export default defineConfig({
     // 初始选择钉在 grid：截图基线与现有用例都假设没选过 suite 的人看到网格（开发阶段的初始选择是 bravais）。
     // 构建类别钉成官方（FOLIA_DEV_BUILD_KIND 只在 vite serve 下生效，见 dev/build/buildIdentity.mjs）：
     // 不钉的话 dev server 一律被判成非官方，扫码失败的诊断入口换成「See diagnostics」、不给反馈按钮，
-    // 而账户用例断言的是官方构建的入口。PR CI 通过 pr-unit-tests.yml 并行分片执行 components 项目与 WCAG 无障碍回归，
-    // 其余带截图基线的桌面端 e2e 用例仍主要在本机运行。
+    // 而账户用例断言的是官方构建的入口。PR CI 通过 pr-unit-tests.yml 并行分片执行 components 与 e2e-desktop（零截图桌面端 E2E）；
+    // 带视觉截图基线的 e2e-screenshots 项目（app.screenshot.spec.ts）仍主要在本机运行。
     // 只在 Playwright 自己拉起服务时生效：4173 上已有别的 dev server 会被复用（reuseExistingServer），先停掉它。
     // 首启流程的开发捷径钉成关：startupOnboarding 用例要等它自己弹出来（见 src/dev/devLaunchFlags.ts）。
     command: 'cross-env VITE_LIBRARY_TUI=true VITE_LIBRARY_INITIAL_SUITE=grid VITE_SKIP_STARTUP_EXPERIENCE=false VITE_NETEASE_API_BASE=http://127.0.0.1:4173/__mock_netease__ FOLIA_DEV_BUILD_KIND=official npm run dev -- --host 127.0.0.1 --port 4173 --strictPort',

@@ -5,6 +5,8 @@ import { APP_VERSION, waitForAppMounted } from '../helpers/appState';
 // Verifies Nomand swaps its effect-specific tuning controls while keeping the shared settings shell.
 
 test('switches Nomand Paper effects and exposes matching tuning controls', async ({ page }) => {
+    // Nomand 背景着色器预览在 CI SwiftShader 软渲染下较慢，放宽单测超时避免并发争用超时。
+    test.slow();
     await page.addInitScript((version) => {
         localStorage.clear();
         localStorage.setItem('library_suite_prompt_seen', 'true');

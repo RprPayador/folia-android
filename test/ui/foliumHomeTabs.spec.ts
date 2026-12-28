@@ -61,13 +61,17 @@ for (const suite of ['grid', 'bravais'] as const) {
             const desktopPath = '/src/stores/useDesktopSettingsStore.ts';
             const homeTabsPath = '/src/mods/folium/registries/homeTabs.ts';
             const commandsPath = '/src/mods/folium/registries/commands.ts';
+            const paletteSyncPath = '/src/mods/folium/registries/commandPaletteSync.ts';
             const { useLibrarySuiteStore } = await import(suitePath);
             const { useDesktopSettingsStore } = await import(desktopPath);
             const { homeTabsRegistry, selectFoliumHomeTab } = await import(homeTabsPath);
             const { commandsRegistry } = await import(commandsPath);
+            const { installFoliumCommandPaletteSync } = await import(paletteSyncPath);
             useLibrarySuiteStore.getState().setSuite(value);
             // 模组命令只在模组系统开着时进命令面板。
             useDesktopSettingsStore.setState({ modSystemEnabled: true });
+            // 无完整 Electron mods bridge 时主窗口启动流程不会自动挂载同步器，测试中显式挂上。
+            installFoliumCommandPaletteSync();
             homeTabsRegistry.register('home-test', {
                 id: 'messages', label: { en: 'Home Messages' },
                 mount(container: HTMLElement) {

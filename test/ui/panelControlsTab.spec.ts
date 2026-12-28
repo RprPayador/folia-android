@@ -42,7 +42,7 @@ const openControlsTab = async (page: import('@playwright/test').Page) => {
     await openPlayerPage(page);
     await page.getByTestId('panel-toggle').locator('button').last().click();
     await page.waitForTimeout(500);
-    await page.getByRole('button', { name: '控制', exact: true }).click();
+    await page.getByRole('tab', { name: '控制', exact: true }).click();
     await page.waitForTimeout(600);
 };
 
@@ -69,7 +69,7 @@ const openOnlineLyricsTab = async (page: import('@playwright/test').Page) => {
     const panelToggleButton = page.getByTestId('panel-toggle').getByRole('button');
     await expect(panelToggleButton).toBeVisible();
     await panelToggleButton.click();
-    await page.getByRole('button', { name: 'Lyrics', exact: true }).click();
+    await page.getByRole('tab', { name: 'Lyrics', exact: true }).click();
     await expect(page.getByRole('spinbutton', { name: 'Timeline Offset' })).toBeVisible();
 };
 
@@ -102,7 +102,7 @@ test('steps lyric modes with the arrows and opens the full list from the name', 
     expect(await readVisualizerMode(page)).toBe('classic');
 
     // 右箭头逐个前进：注册表顺序里 classic 的下一个。
-    const lyricRow = page.locator('[data-ponder="lyric-style"] > div').first();
+    const lyricRow = page.locator('[data-ponder="lyric-style"]');
     await lyricRow.getByRole('button', { name: '歌词样式 +' }).click();
     await page.waitForTimeout(200);
     expect(await readVisualizerMode(page)).toBe('cadenza');
@@ -136,7 +136,7 @@ test('shows the word segmentation button only for the modes built from word spli
     await openControlsTab(page);
     expect(await readVisualizerMode(page)).toBe('classic');
 
-    const lyricRow = page.locator('[data-ponder="lyric-style"] > div').first();
+    const lyricRow = page.locator('[data-ponder="lyric-style"]');
     const segmentationButton = lyricRow.getByRole('button', { name: '歌词分词调整' });
 
     // classic 在注册表里标了 usesWordSegmentation。
@@ -237,7 +237,7 @@ test('steps straight through sonnet without an interstitial dialog', async ({ pa
     });
     await page.waitForTimeout(300);
 
-    const lyricRow = page.locator('[data-ponder="lyric-style"] > div').first();
+    const lyricRow = page.locator('[data-ponder="lyric-style"]');
     await lyricRow.getByRole('button', { name: `歌词样式 ${stepDirection}` }).click();
     await page.waitForTimeout(400);
 
@@ -260,20 +260,20 @@ test('closes the audio effect dialog with Escape', async ({ page }) => {
 test('cycles the open panel tabs with Tab and wraps around', async ({ page }) => {
     await openControlsTab(page);
 
-    const coverTab = page.getByRole('button', { name: '封面', exact: true });
-    const controlsTab = page.getByRole('button', { name: '控制', exact: true });
-    const queueTab = page.getByRole('button', { name: '播放列表', exact: true });
-    const accountTab = page.getByRole('button', { name: '账户', exact: true });
+    const coverTab = page.getByRole('tab', { name: '封面', exact: true });
+    const controlsTab = page.getByRole('tab', { name: '控制', exact: true });
+    const queueTab = page.getByRole('tab', { name: '播放列表', exact: true });
+    const accountTab = page.getByRole('tab', { name: '音质', exact: true });
 
-    await expect(controlsTab).toHaveAttribute('aria-pressed', 'true');
+    await expect(controlsTab).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Tab');
-    await expect(queueTab).toHaveAttribute('aria-pressed', 'true');
+    await expect(queueTab).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Tab');
-    await expect(accountTab).toHaveAttribute('aria-pressed', 'true');
+    await expect(accountTab).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Tab');
-    await expect(coverTab).toHaveAttribute('aria-pressed', 'true');
+    await expect(coverTab).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('Shift+Tab');
-    await expect(accountTab).toHaveAttribute('aria-pressed', 'true');
+    await expect(accountTab).toHaveAttribute('aria-selected', 'true');
 });
 
 test('opens the command palette directly in queue mode with Control+P', async ({ page }) => {

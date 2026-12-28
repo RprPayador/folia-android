@@ -145,9 +145,15 @@ const SoraBackground: React.FC<SoraBackgroundProps> = ({ theme, isDaylight, paus
     const gl = twgl.getContext(canvas, { alpha: false, depth: false, antialias: false });
     if (!gl) return;
 
-    const programInfo = twgl.createProgramInfo(gl, [VERTEX_SHADER, FRAGMENT_SHADER], (err) => {
+    let programInfo: twgl.ProgramInfo | null = null;
+    try {
+      programInfo = twgl.createProgramInfo(gl, [VERTEX_SHADER, FRAGMENT_SHADER], (err) => {
+        console.error("SoraBackground twgl program error:", err);
+      });
+    } catch (err) {
       console.error("SoraBackground twgl program error:", err);
-    });
+      return;
+    }
     if (!programInfo) return;
     
     // Create an array of particle indices
