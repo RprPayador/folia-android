@@ -197,7 +197,8 @@ export const createAccountReads = <R>(deps: AccountReadsDeps<R>) => {
         if (!kept) return null;
         const user = provider.normalizeUser ? provider.normalizeUser(kept.user) : kept.user;
         if (!user) return null;
-        // The listening ranking's entries are made by listeningRank.ts, not in the platform's shape:
+        // The listening ranking's entries are already built in the common `listening_rank` shape
+        // by each source's listening-rank implementation, not in the platform's raw playlist shape:
         // they are kept as they are.
         const collections = provider.normalizeCollection
             ? kept.collections.map(collection => (collection.type === 'listening_rank'

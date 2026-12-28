@@ -31,6 +31,8 @@ import { createHandedOut, errorFields, krcDecrypt, personalFmModes, withLoginReq
 | `krcDecrypt.ts` | KRC 歌词解密与解压 | `src/services/onlineMusic/kugou/krcDecrypt.ts` | 酷狗的歌词、宿主的本地 KRC 文件 |
 | `loginRequestLimit.ts` | 登录请求的 20 秒时限（`withLoginRequestLimit`、`LoginRequestTimeout`、`isLoginRequestTimeout`、`dropLoginRequestLimits`） | `src/services/onlineMusic/login/loginRequestLimit.ts` | 网易云、酷狗、QQ 的登录，宿主的登录失败归类与取消登录 |
 | `networkErrorText.ts` | `isConnectionResetMessage`、`isNetworkFailureMessage`：按 Node 网络错误文字归类连接重置与网络层失败 | `shared/networkErrorText.cjs`、`sources/netease/main/networkErrorText.cjs` | 网易云主进程与工作线程、宿主渲染进程与单测 |
+| `sourceErrors.ts` | `FOLIUM_SOURCE_ERROR_CODES`、`SourceErrorCode`、`SourceErrorDetails`、`isFoliumSourceErrorCode`、`normalizeFoliumSourceErrorCode`、`isSourceError`：10 项标准错误码单一事实源与跨模组安全的形状校验 | `src/mods/folium/sources/errors.ts` 与各音源手写副本 | 宿主与 Spotify、YouTube Music、QQ、网易云、波点、汽水等音源 |
+| `sourceEnv.ts` | `createSourceTransportEnv`、`createBridgeSourceEnv` 及通用代理请求/鉴权类型：无跨模组共享状态的桌面 Transport 与代理环境闭包工厂 | 六个桌面 `*Transport.ts` 与 `bandcampEnv.ts` / `soundcloudEnv.ts` 的重复样板 | 波点、汽水、Spotify、YouTube Music、飞牛、Apple Music、Bandcamp、SoundCloud |
 | `main/osEncryption.ts` | `assertEncryptionAvailable`、`encryptionAvailable`：统一系统加密可用性校验（拒绝 Linux `basic_text`） | `electron/osEncryption.cjs`、酷狗/QQ/飞牛重复拷贝 | 宿主与酷狗、QQ、飞牛及加密会话仓库 |
 | `main/sealAsSafeStorage.ts` | `sealAsSafeStorage`：将 `api.seal` 适配为 `safeStorage` 形态 | 七个音源主进程入口的重复定义 | 波点、飞牛、酷狗、汽水、QQ、Spotify、YouTube Music |
 | `main/encryptedSessionRepository.ts` | `createEncryptedSessionRepository`：统一 `unread` 保护、写入异常分离与 `SyntaxError` 脱敏的加密会话仓库 | `sources/{bodian,spotify,qishui}/main/session.cjs` | 波点、Spotify、汽水主进程会话仓库 |
