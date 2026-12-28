@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { LyricData, Theme } from '../../types';
 import { useDialogA11y } from '../shared/useDialogA11y';
 import { IconButton } from '../shared/IconButton';
+import { isAndroidRuntime } from '../../platform/runtime';
 
 interface LyricsTimelineModalProps {
     isOpen: boolean;
@@ -36,6 +37,7 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
     isDaylight
 }) => {
     const { t } = useTranslation();
+    const isAndroid = isAndroidRuntime();
     // const isDaylight = theme?.name === 'Daylight Default'; // Deprecated, passed as prop
     const glassBg = isDaylight ? 'bg-white/70' : 'bg-black/40';
     const borderColor = isDaylight ? 'border-black/5' : 'border-white/10';
@@ -241,10 +243,10 @@ const LyricsTimelineModal: React.FC<LyricsTimelineModalProps> = ({
                             ref={scrollContainerRef}
                             onScroll={handleScroll}
                             onTouchMove={handleScroll}
-                            className="flex-1 overflow-y-auto overflow-x-hidden px-8 scrollbar-thin scrollbar-thumb-white/20 scrollbar-track-transparent"
-                            style={{
+                            className={`flex-1 overflow-y-auto overflow-x-hidden px-8${isAndroid ? '' : ' scrollbar-thin scrollbar-thumb-white/20 scrollbar-track-transparent'}`}
+                            style={isAndroid ? undefined : {
                                 scrollbarWidth: 'thin',
-                                scrollbarColor: 'rgba(255,255,255,0.2) transparent'
+                                scrollbarColor: 'rgba(255,255,255,0.2) transparent',
                             }}
                         >
                             {dots.length > 0 ? (

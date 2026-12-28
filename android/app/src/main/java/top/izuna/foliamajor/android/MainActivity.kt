@@ -938,10 +938,16 @@ class MainActivity : BridgeActivity() {
         }
     }
 
+    internal fun applyWebViewScrollbarPolicy(webView: WebView) {
+        webView.isVerticalScrollBarEnabled = false
+        webView.isHorizontalScrollBarEnabled = false
+    }
+
     private fun configureWebView() {
         val webView = bridge?.webView ?: return
         applyNativeSurfaceBackground()
         webView.overScrollMode = android.view.View.OVER_SCROLL_NEVER
+        applyWebViewScrollbarPolicy(webView)
         webView.settings.apply {
             mediaPlaybackRequiresUserGesture = false
             domStorageEnabled = true

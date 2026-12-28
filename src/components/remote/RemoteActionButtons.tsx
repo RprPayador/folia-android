@@ -4,6 +4,7 @@ import { createFoliumIcon } from '@/mods/folium/icons';
 import { resolveFoliumLabel } from '@/mods/params/params';
 import type { RemoteActionsSnapshot, RemoteControlCommand } from '@/types/remoteControl';
 import { createRemoteActionActivation } from '@/utils/remoteActionActivation';
+import { isAndroidRuntime } from '@/platform/runtime';
 
 // src/components/remote/RemoteActionButtons.tsx
 type ButtonClasses = { base: string; idle: string; active: string; alert: string };
@@ -19,11 +20,12 @@ export function RemoteActionButtons({ snapshot, visible, isDaylight, className, 
     sendCommand: (command: RemoteControlCommand) => void;
 }) {
     const { i18n } = useTranslation();
+    const isAndroid = isAndroidRuntime();
     if (!snapshot?.items.length) return null;
     return <div data-folium-slot="remote-actions" hidden={!visible}
         onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}
         className={`${className} items-center gap-1 overflow-auto px-0.5`}
-        style={{ display: visible ? 'flex' : 'none', scrollbarWidth: 'thin', WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+        style={{ display: visible ? 'flex' : 'none', ...(isAndroid ? {} : { scrollbarWidth: 'thin' }), WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
         {snapshot.items.map((item) => {
             const label = resolveFoliumLabel(item.label, i18n.language, item.id);
             return <button key={item.handle} type="button" title={label} aria-label={label}

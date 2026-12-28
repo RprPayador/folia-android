@@ -7,6 +7,7 @@ import {
 } from '../../../utils/audioEqualizer';
 import EqualizerSection from './EqualizerSection';
 import Fader from './Fader';
+import { isAndroidRuntime } from '../../../platform/runtime';
 
 // src/components/panelTab/equalizer/EqualizerBandGrid.tsx
 // The band section of the audio effect window: ten faders, the gain above each and its frequency
@@ -55,6 +56,7 @@ type EqualizerBandGridProps = {
 
 const EqualizerBandGrid: React.FC<EqualizerBandGridProps> = ({ gains, onBandChange, onCommit, readOnly = false }) => {
     const { t } = useTranslation();
+    const isAndroid = isAndroidRuntime();
     // The gains as the faders last set them: gains that differ from these came from outside. Once
     // gains have come from outside nothing is "set by hand" until a fader moves again, so going back
     // to the earlier gains by a preset glides too.
@@ -73,7 +75,7 @@ const EqualizerBandGrid: React.FC<EqualizerBandGridProps> = ({ gains, onBandChan
     return (
         <EqualizerSection title={t('ui.equalizerGain')} grow>
             {/* st-scroll styles the bar; the height is set here, because the kit's bar is only ever upright. */}
-            <div className="st-scroll flex flex-1 gap-2 overflow-x-auto px-4 pb-3 pt-3.5 [&::-webkit-scrollbar]:h-3">
+            <div className={`st-scroll flex flex-1 gap-2 overflow-x-auto px-4 pb-3 pt-3.5${isAndroid ? '' : ' [&::-webkit-scrollbar]:h-3'}`}>
                 <div
                     aria-hidden
                     className="flex w-11 shrink-0 flex-col justify-between text-right font-mono text-[11px] leading-[14px] text-[color:var(--st-t3)]"

@@ -11,6 +11,37 @@
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
     touch-action: pan-y;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.android-scroll::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+}
+
+/* Android 全局隐藏滚动条：覆盖 .custom-scrollbar、.st-scroll、.visualizer-overlay-scrollbar、
+   bravaisSeamRow/scratchpad/RemoteQueue 及所有裸 overflow 容器；严禁使用通配 thumb/track 选择器，
+   以免影响播放器进度条与 range 滑块，且保留 overflow-y: auto 滚动能力。 */
+html[data-android-app='true'],
+html[data-android-app='true'] * {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+}
+
+html[data-android-app='true']::-webkit-scrollbar,
+html[data-android-app='true'] *::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+}
+
+/* Android 隐藏滚动条后取消 scrollbar-gutter: stable / stable both-edges 预留空白（PictureChecks、PictureGrid、PanelShell）。 */
+html[data-android-app='true'] .st-scroll,
+html[data-android-app='true'] .\[scrollbar-gutter\:stable\],
+html[data-android-app='true'] .\[scrollbar-gutter\:stable_both-edges\] {
+    scrollbar-gutter: auto !important;
 }
 
 .android-chip-strip {

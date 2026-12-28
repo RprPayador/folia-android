@@ -548,6 +548,8 @@ class SourceWebViewLoginDialog(
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(isPopup: Boolean): WebView {
         val wv = WebView(activity)
+        wv.isVerticalScrollBarEnabled = false
+        wv.isHorizontalScrollBarEnabled = false
         wv.setBackgroundColor(
             SourceWebLoginPolicy.resolveMainWebViewBackgroundColorInt(
                 sourceId = policy.sourceId,
