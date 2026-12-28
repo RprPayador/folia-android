@@ -2610,47 +2610,6 @@
       "count": 23
     }
   },
-  "src/components/app/playback/start/usePlaybackQueueController.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 8
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    },
-    "@typescript-eslint/no-floating-promises": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 11
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 7
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 9
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 4
-    },
-    "@typescript-eslint/restrict-template-expressions": {
-      "count": 1
-    },
-    "dedicatus/log-module-prefix": {
-      "count": 2
-    },
-    "dedicatus/restricted-apis": {
-      "count": 6
-    },
-    "no-useless-assignment": {
-      "count": 2
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 11
-    }
-  },
   "src/components/app/playback/useStagePlaybackController.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
