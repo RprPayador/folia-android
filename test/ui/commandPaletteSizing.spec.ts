@@ -200,7 +200,7 @@ test('每个 surface 接管面板后尺寸都不变', async ({ page }) => {
     // 模式）。改成点击就没有这个不确定性 —— 清空查询是因为点击会把词留在输入框，picker 接管后
     // 拿它当过滤条件，一行都筛不出来，这正是当初选择回车的原因。
     await paletteInput(page).fill('选择可视化');
-    const pickerRow = palette(page).getByRole('button').filter({ hasText: '选择可视化' }).first();
+    const pickerRow = palette(page).getByRole('option').filter({ hasText: '选择可视化' }).first();
     await expect(pickerRow).toBeVisible();
     await pickerRow.click();
     await paletteInput(page).fill('');
@@ -223,7 +223,7 @@ test('歌词分词 surface 接管面板后尺寸不变', async ({ page }) => {
     // 存在于列表里、并没有证明它排在第一位；排名一变就会打开别的命令的 surface，量到的是
     // 另一个盒子。这个 surface 不读查询词，所以点击把查询留在输入框里也没有副作用。
     await paletteInput(page).fill('歌词分词');
-    const segmentationRow = palette(page).getByRole('button').filter({ hasText: '歌词分词调整' }).first();
+    const segmentationRow = palette(page).getByRole('option').filter({ hasText: '歌词分词调整' }).first();
     await expect(segmentationRow).toBeVisible();
     await segmentationRow.click();
     await expect(palette(page).getByText('当前没有可分词的歌词')).toBeVisible();

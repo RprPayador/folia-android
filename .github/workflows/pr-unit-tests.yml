@@ -490,9 +490,10 @@ jobs:
           EOF
 
   playwright-component-and-a11y:
-    name: Component & WCAG a11y tests (${{ matrix.shard }}/3)
+    name: Component tests (${{ matrix.shard }}/3)
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    # 与其余门禁并行分片运行，覆盖 test/component/ 全部组件测试及 WCAG 2.2 键盘焦点与 Tooltip 无障碍回归。
+    # 与其余门禁并行分片运行，专注覆盖 test/component/ 全部组件测试；
+    # 桌面端 WCAG 2.2 无障碍回归（test/ui/wcagFocusAndTooltipA11y.spec.ts）已并入 playwright-desktop-e2e 统一执行，避免重复运行。
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -536,11 +537,10 @@ jobs:
         run: npx playwright install-deps chromium
 
       - name: Run component tests (shard ${{ matrix.shard }}/3)
+        env:
+          PLAYWRIGHT_REPORT_DIR: playwright-report/component-and-a11y
+          PLAYWRIGHT_OUTPUT_DIR: test-results/component-and-a11y
         run: npm run test:component -- --shard=${{ matrix.shard }}/3
-
-      - name: Run WCAG 2.2 focus & tooltip accessibility tests
-        if: matrix.shard == 2
-        run: npm run test:a11y:ui
 
       - name: Upload Playwright trace and report on failure
         if: failure()
@@ -550,5 +550,68 @@ jobs:
           path: |
             test-results/component-and-a11y
             playwright-report/component-and-a11y
+          retention-days: 7
+          if-no-files-found: ignore
+
+  playwright-desktop-e2e:
+    name: Desktop E2E tests (${{ matrix.shard }}/4)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    # 与组件测试并行分片运行，覆盖 test/ui/ 下全部零截图桌面端 E2E（含 WCAG 无障碍回归），排除 android/** 与 app.screenshot.spec.ts。
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v6
+
+      - name: Install Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-ubuntu-latest-node24-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Restore Playwright Chromium browser
+        id: playwright-browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-ubuntu-latest-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium
+        if: steps.playwright-browsers.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Playwright Chromium OS dependencies
+        if: steps.playwright-browsers.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      - name: Run desktop E2E tests (shard ${{ matrix.shard }}/4)
+        env:
+          PLAYWRIGHT_REPORT_DIR: playwright-report/desktop-e2e
+          PLAYWRIGHT_OUTPUT_DIR: test-results/desktop-e2e
+        run: npm run test:e2e:desktop -- --shard=${{ matrix.shard }}/4
+
+      - name: Upload Playwright trace and report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-desktop-e2e-shard-${{ matrix.shard }}-artifacts
+          path: |
+            test-results/desktop-e2e
+            playwright-report/desktop-e2e
           retention-days: 7
           if-no-files-found: ignore

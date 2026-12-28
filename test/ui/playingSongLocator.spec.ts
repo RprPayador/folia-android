@@ -222,6 +222,12 @@ test('"playing from" on a Navidrome album whose read failed says the list is not
     await page.evaluate(async () => {
         const storeModulePath = '/src/stores/useCollectionNavigationStore.ts';
         const { useCollectionNavigationStore } = await import(storeModulePath);
+        useCollectionNavigationStore.getState().clear();
+    });
+    await expect(page.getByText('Failed to load', { exact: true })).toHaveCount(0);
+    await page.evaluate(async () => {
+        const storeModulePath = '/src/stores/useCollectionNavigationStore.ts';
+        const { useCollectionNavigationStore } = await import(storeModulePath);
         useCollectionNavigationStore.getState().openRoot({ source: 'navidrome', id: 'navi-album', name: 'Navi Album', type: 'album' }, 'home');
     });
     await expect(page.locator('[data-folia-grid-item-id]')).toHaveCount(1);

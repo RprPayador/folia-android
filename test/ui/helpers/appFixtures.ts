@@ -270,6 +270,8 @@ export async function installBaseState(
         hasNativeTrafficLights: async () => false,
         // useElectronWindowChrome 一挂载就会通知主进程标题栏解锁热区位置；缺桩会让全量 e2e 在首屏崩溃。
         setMainWindowClickThroughUnlockHover: async () => {},
+        // useStageQueueBridge 一挂载就订阅舞台端队列控制请求；缺桩会让全量 e2e 在首屏崩溃。
+        onStagePlayerQueueRequest: () => () => {},
       },
     });
 

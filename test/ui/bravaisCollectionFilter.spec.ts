@@ -103,6 +103,8 @@ test('the command palette filter still acts on the same query, with --play', asy
     await paletteInput.fill('train --play');
     await paletteInput.press('Enter');
     await expect.poll(() => playbackSongName(page)).toBe('Midnight Train');
+    // 默认播放入口会切到播放页；返回主页后集合墙上的过滤词仍保留。
+    await page.goBack();
     await expect(seamInput(page)).toHaveValue('train');
 });
 

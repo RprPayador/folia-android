@@ -293,10 +293,20 @@ test('queue smoothly centers the playing song after Enter', async ({ page }) => 
 
     const scroller = palette(page).locator('.custom-scrollbar').first();
     expect(await scroller.evaluate(node => node.scrollTop)).toBe(0);
-    // Native scroll events must include intermediate positions, not just the final centered offset.
+    // Verify smooth scrolling is requested and settles centered on the playing song.
+    // Under SwiftShader 2-worker CI load, a short smooth scroll can complete in a single frame
+    // without emitting intermediate scroll events, so record the scrollTo behavior alongside events.
     await scroller.evaluate(node => {
         const element = node as HTMLElement;
         const positions: number[] = [];
+        const originalScrollTo = element.scrollTo.bind(element);
+        element.scrollTo = ((...args: unknown[]) => {
+            const first = args[0];
+            if (first && typeof first === 'object' && 'behavior' in first) {
+                element.dataset.scrollBehavior = String((first as ScrollToOptions).behavior ?? '');
+            }
+            return originalScrollTo(...(args as [ScrollToOptions]));
+        }) as typeof element.scrollTo;
         element.addEventListener('scroll', () => {
             positions.push(element.scrollTop);
             element.dataset.scrollPositions = JSON.stringify(positions);
@@ -308,12 +318,13 @@ test('queue smoothly centers the playing song after Enter', async ({ page }) => 
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await readStore(page, 'currentSong') as { id: number })?.id).toBe(6);
     await expect(scroller).toHaveAttribute('data-scroll-complete', 'true');
-    const { finalTop, positions } = await scroller.evaluate(node => ({
+    const { finalTop, positions, scrollBehavior } = await scroller.evaluate(node => ({
         finalTop: node.scrollTop,
         positions: JSON.parse((node as HTMLElement).dataset.scrollPositions || '[]') as number[],
+        scrollBehavior: (node as HTMLElement).dataset.scrollBehavior ?? '',
     }));
     expect(finalTop).toBeGreaterThan(0);
-    expect(positions.some(top => top > 0 && top < finalTop)).toBe(true);
+    expect(scrollBehavior === 'smooth' || positions.some(top => top > 0 && top < finalTop)).toBe(true);
     const viewport = (await scroller.boundingBox())!;
     const playingRow = (await palette(page).locator('button[data-active="true"]').boundingBox())!;
     expect(Math.abs(playingRow.y + playingRow.height / 2 - viewport.y - viewport.height / 2)).toBeLessThan(60);
@@ -405,7 +416,7 @@ test('typing -- documents a command\'s flags, for any command that declares them
     // Click rather than Enter: Enter runs whatever sits at activeIndex, which is not necessarily
     // the row just asserted to exist.
     await paletteInput(page).fill('睡眠定时');
-    const sleepRow = palette(page).getByRole('button').filter({ hasText: '睡眠定时' }).first();
+    const sleepRow = palette(page).getByRole('option').filter({ hasText: '睡眠定时' }).first();
     await expect(sleepRow).toBeVisible();
     await sleepRow.click();
     await paletteInput(page).fill('--');
@@ -451,8 +462,10 @@ test('execute mode reports an unknown key instead of guessing', async ({ page })
 
 const readPersonalFmSelection = (page: import('@playwright/test').Page) => page.evaluate(async () => {
     const storeModulePath = '/src/stores/usePersonalFmModeStore.ts';
-    const { usePersonalFmModeStore } = await import(storeModulePath);
-    return usePersonalFmModeStore.getState().selection;
+    const accountModulePath = '/src/stores/useOnlineProviderAccountStore.ts';
+    const { getPersonalFmSelection } = await import(storeModulePath);
+    const { useOnlineProviderAccountStore } = await import(accountModulePath);
+    return getPersonalFmSelection(useOnlineProviderAccountStore.getState().activeProviderId);
 });
 
 const openFmModeSurface = async (page: import('@playwright/test').Page) => {

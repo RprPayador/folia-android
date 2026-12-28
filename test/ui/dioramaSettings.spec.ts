@@ -9,6 +9,8 @@ import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY, waitForAppMounted } from '../he
 // Verifies Diorama's point-cloud controls - including the mutually-exclusive clouds/corridor mode
 // switch - in the real settings panel without relying on screenshots.
 test('switches between clouds and corridor mode and keeps particle controls interactive', async ({ page }) => {
+    // Diorama 3D WebGL 预览在 CI SwiftShader 软渲染下较慢，放宽单测超时避免误判。
+    test.slow();
     await page.addInitScript(([version, guideKey]) => {
         localStorage.clear();
         localStorage.setItem('library_suite_prompt_seen', 'true');

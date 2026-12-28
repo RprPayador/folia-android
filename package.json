@@ -49,6 +49,7 @@
     "test:unit": "vitest run -c vitest.config.ts",
     "test:unit:watch": "vitest -c vitest.config.ts",
     "test:ui": "playwright test",
+    "test:e2e:desktop": "playwright test --project=e2e-desktop",
     "test:component": "playwright test --project=components",
     "test:a11y:ui": "playwright test test/ui/wcagFocusAndTooltipA11y.spec.ts",
     "test:ui:update": "playwright test --update-snapshots",

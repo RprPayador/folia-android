@@ -95,9 +95,9 @@ test('with the row up, a second tap on the capsule opens the command palette', a
 
     await capsule.tap();
     await expect(quickActions(page)).toBeVisible();
-    // 点胶囊上标题那一行的空处，不点到里面的按钮。
-    const capsuleBox = await capsule.boundingBox();
-    await page.touchscreen.tap(capsuleBox!.x + 16, capsuleBox!.y + 16);
+    // 点胶囊上标题那一行的空处，不点到左侧「展开歌曲卡片」等按钮。
+    const titleBox = await capsule.getByText('Current', { exact: true }).boundingBox();
+    await page.touchscreen.tap(titleBox!.x + titleBox!.width / 2, titleBox!.y + titleBox!.height / 2);
     await expect(page.getByTestId('command-palette-panel')).toBeVisible();
 });
 

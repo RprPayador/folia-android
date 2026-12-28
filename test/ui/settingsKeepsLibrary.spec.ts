@@ -135,9 +135,10 @@ test('the bravais wall stays mounted under the settings dialog: no re-entry, sam
     await expect.poll(() => visualizerMounted(page)).toBe(false);
 
     // 挪一下相机、用键盘聚焦一块磁贴：关掉设置后它们都该原地不变。
-    await page.mouse.move(720, 560);
+    // 避开视口中线的信息条（1440x1100 中部会点到页签），在左上方墙面拖拽。
+    await page.mouse.move(320, 320);
     await page.mouse.down();
-    await page.mouse.move(640, 520, { steps: 6 });
+    await page.mouse.move(240, 280, { steps: 6 });
     await page.mouse.up();
     await expect.poll(async () => {
         await page.keyboard.press('ArrowRight');
