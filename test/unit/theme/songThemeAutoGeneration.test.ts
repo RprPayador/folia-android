@@ -138,5 +138,18 @@ describe('songThemeAutoGeneration', () => {
         expect(shouldRequestSongThemeAutoGeneration({ ...base, enabled: true, hasCachedTheme: true })).toBe(false);
         expect(shouldRequestSongThemeAutoGeneration({ ...base, enabled: true, hasAttempted: true })).toBe(false);
         expect(shouldRequestSongThemeAutoGeneration({ ...base, enabled: true, isLyricsLoading: true })).toBe(false);
+        expect(shouldRequestSongThemeAutoGeneration({ ...base, enabled: true, allowAutoAiTheme: false })).toBe(false);
+    });
+
+    it('skips when Android network policy disables automatic AI theme generation', () => {
+        expect(shouldRequestSongThemeAutoGeneration({
+            enabled: true,
+            currentSong: song,
+            lyrics,
+            isLyricsLoading: false,
+            hasAttempted: false,
+            hasCachedTheme: false,
+            allowAutoAiTheme: false,
+        })).toBe(false);
     });
 });

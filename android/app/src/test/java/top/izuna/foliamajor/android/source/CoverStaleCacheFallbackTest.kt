@@ -112,12 +112,18 @@ class CoverStaleCacheFallbackTest {
         cacheDir.deleteRecursively()
     }
 
-    private fun buildProxy(onlineFlag: AtomicBoolean): AndroidSourceHttpProxy =
+    private fun buildProxy(
+        onlineFlag: AtomicBoolean,
+        dataSaverFlag: AtomicBoolean = AtomicBoolean(false),
+        foregroundFlag: AtomicBoolean = AtomicBoolean(true),
+    ): AndroidSourceHttpProxy =
         AndroidSourceHttpProxy(
             secretStore = AndroidSourceSecretStore(FakeStorage(), FakeCipher()),
             baseClient = coverClient,
             coverClient = coverClient,
             isNetworkOnline = { onlineFlag.get() },
+            isDataSaverEnabled = { dataSaverFlag.get() },
+            isAppInForeground = { foregroundFlag.get() },
         )
 
     @Test
@@ -165,5 +171,41 @@ class CoverStaleCacheFallbackTest {
         res.stream.close()
         assertEquals(0, networkCalls.get())
         assertEquals(1, forceCacheCalls.get())
+    }
+
+    @Test
+    fun dataSaverAllowsForegroundFetchButKeepsBackgroundAndPrefetchCacheOnly() {
+        val onlineFlag = AtomicBoolean(true)
+        val dataSaverFlag = AtomicBoolean(true)
+        val foregroundFlag = AtomicBoolean(true)
+        val proxy = buildProxy(onlineFlag, dataSaverFlag, foregroundFlag)
+        val fgUrl = "https://f4.bcbits.com/img/fg_datasaver_10.jpg"
+        val bgUrl = "https://f4.bcbits.com/img/bg_datasaver_10.jpg"
+        val prefetchUrl = "https://f4.bcbits.com/img/prefetch_datasaver_10.jpg"
+
+        // Foreground active display fetches upstream even under Data Saver.
+        val fgRes = proxy.openCoverMedia(fgUrl, isBackgroundPrefetch = false)
+        assertTrue(fgRes.ok)
+        assertEquals(200, fgRes.status)
+        assertArrayEquals(coverBytes, fgRes.stream.use { it.readBytes() })
+        assertEquals(1, networkCalls.get())
+        assertEquals(0, forceCacheCalls.get())
+
+        // Low-priority prefetch under Data Saver stays cache-only -> 504 on miss, 0 network calls.
+        val prefetchRes = proxy.openCoverMedia(prefetchUrl, isBackgroundPrefetch = true)
+        assertFalse(prefetchRes.ok)
+        assertEquals(504, prefetchRes.status)
+        prefetchRes.stream.close()
+        assertEquals(1, networkCalls.get())
+        assertEquals(1, forceCacheCalls.get())
+
+        // Background app under Data Saver stays cache-only -> 504 on miss, 0 network calls.
+        foregroundFlag.set(false)
+        val bgRes = proxy.openCoverMedia(bgUrl)
+        assertFalse(bgRes.ok)
+        assertEquals(504, bgRes.status)
+        bgRes.stream.close()
+        assertEquals(1, networkCalls.get())
+        assertEquals(2, forceCacheCalls.get())
     }
 }

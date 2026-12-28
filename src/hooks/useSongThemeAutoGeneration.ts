@@ -1,7 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { GenerateAIThemeOptions, GenerateAIThemeResult } from './useThemeController';
 import type { LyricData, SongResult } from '../types';
 import type { ThemeGenerationSource } from '../services/themePreferences';
+import { getAndroidNetworkPolicy } from '../services/androidNetworkPolicy';
+import { subscribeAndroidNetworkState } from '../services/androidNetworkState';
 import { getCachedThemeStateForSong } from '../services/themeCache';
 import {
     getSongThemeAutoGenerationKey,
@@ -40,6 +42,9 @@ export function useSongThemeAutoGeneration({
     const currentSong = usePlaybackStore(state => state.currentSong);
     const lyrics = usePlaybackStore(state => state.lyrics);
 
+    const [allowAutoAiTheme, setAllowAutoAiTheme] = useState<boolean>(
+        () => getAndroidNetworkPolicy().allowAutoAiTheme,
+    );
     const requiresPromptSource = themeGenerationSource !== 'cover';
     const latestSongKeyRef = useRef<string | null>(null);
     const latestEnabledRef = useRef(enabled);
@@ -68,6 +73,13 @@ export function useSongThemeAutoGeneration({
     }, [songKey]);
 
     useEffect(() => {
+        setAllowAutoAiTheme(getAndroidNetworkPolicy().allowAutoAiTheme);
+        return subscribeAndroidNetworkState(() => {
+            setAllowAutoAiTheme(getAndroidNetworkPolicy().allowAutoAiTheme);
+        });
+    }, []);
+
+    useEffect(() => {
         const scheduledInput = latestGenerationInputRef.current;
         const scheduledSong = scheduledInput.currentSong;
         if (!scheduledSong || !songKey) {
@@ -82,6 +94,7 @@ export function useSongThemeAutoGeneration({
             hasAttempted: attemptedSongKeysRef.current.has(songKey),
             hasCachedTheme: false,
             requiresPromptSource,
+            allowAutoAiTheme,
         })) {
             return;
         }
@@ -95,6 +108,9 @@ export function useSongThemeAutoGeneration({
                     targetSongKey,
                     enabled: latestEnabledRef.current,
                 })) {
+                    return;
+                }
+                if (!getAndroidNetworkPolicy().allowAutoAiTheme) {
                     return;
                 }
 
@@ -112,6 +128,9 @@ export function useSongThemeAutoGeneration({
                 })) {
                     return;
                 }
+                if (!getAndroidNetworkPolicy().allowAutoAiTheme) {
+                    return;
+                }
                 if (!shouldRequestSongThemeAutoGeneration({
                     enabled: latestEnabledRef.current,
                     currentSong: latestSong,
@@ -120,6 +139,7 @@ export function useSongThemeAutoGeneration({
                     hasAttempted: attemptedSongKeysRef.current.has(targetSongKey),
                     hasCachedTheme: cachedTheme.kind !== 'none',
                     requiresPromptSource,
+                    allowAutoAiTheme: true,
                 })) {
                     attemptedSongKeysRef.current.add(targetSongKey);
                     return;
@@ -141,5 +161,5 @@ export function useSongThemeAutoGeneration({
             cancelled = true;
             window.clearTimeout(timeoutId);
         };
-    }, [enabled, hasPromptSource, isLyricsLoading, requiresPromptSource, songKey]);
+    }, [allowAutoAiTheme, enabled, hasPromptSource, isLyricsLoading, requiresPromptSource, songKey]);
 }

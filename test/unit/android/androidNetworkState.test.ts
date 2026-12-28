@@ -305,6 +305,7 @@ describe('androidNetworkState', () => {
             allowRemoteAutomixAnalysis: true,
             allowPlayedTrackAudioCache: true,
             allowPlayedTrackCoverCache: true,
+            allowAutoAiTheme: true,
         });
 
         // Ordinary metered cellular network narrows prefetch window and disables heavy background downloads.
@@ -326,6 +327,7 @@ describe('androidNetworkState', () => {
             allowRemoteAutomixAnalysis: false,
             allowPlayedTrackAudioCache: false,
             allowPlayedTrackCoverCache: false,
+            allowAutoAiTheme: false,
         });
 
         // System Data Saver takes precedence over unmetered Wi-Fi and disables all remote background work.
@@ -347,6 +349,7 @@ describe('androidNetworkState', () => {
             allowRemoteAutomixAnalysis: false,
             allowPlayedTrackAudioCache: false,
             allowPlayedTrackCoverCache: false,
+            allowAutoAiTheme: false,
         });
 
         // Returning to unmetered Wi-Fi with Data Saver off restores full policy.
@@ -361,5 +364,6 @@ describe('androidNetworkState', () => {
         });
         expect(getAndroidNetworkPolicyMode()).toBe('unmetered');
         expect(getAndroidNetworkPolicy().allowRemotePrefetch).toBe(true);
+        expect(getAndroidNetworkPolicy().allowAutoAiTheme).toBe(true);
     });
 });

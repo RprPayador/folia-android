@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+    COVER_PROXY_PRIORITY_HEADER,
     createCoverProxyQueue,
     isAbortError,
     isCoverProxyUrl,
@@ -254,5 +255,39 @@ describe('coverProxyQueue', () => {
         const res404 = await queue404.fetch('/api/lyric-proxy?url=missing');
         expect(res404.status).toBe(404);
         expect(fetch404).toHaveBeenCalledTimes(1);
+    });
+
+    it('attaches X-Folia-Cover-Priority: low only for low-priority /api/lyric-proxy requests', async () => {
+        const calls: Array<{ url: string; headers?: HeadersInit }> = [];
+        const fetchImpl = vi.fn((input: string | URL | Request, init?: RequestInit) => {
+            const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+            calls.push({ url, headers: init?.headers });
+            return Promise.resolve(new Response('ok', { status: 200 }));
+        }) as unknown as typeof fetch;
+
+        const queue = createCoverProxyQueue({
+            maxConcurrent: 2,
+            lowPriorityMaxConcurrent: 1,
+            fetchImpl,
+        });
+
+        await queue.fetch('/api/lyric-proxy?url=https%3A%2F%2Fp1.music.126.net%2Flow.jpg', { priority: 'low' });
+        await queue.fetch('/api/lyric-proxy?url=https%3A%2F%2Fp1.music.126.net%2Fhigh.jpg', { priority: 'high' });
+        await queue.fetch('https://p1.music.126.net/direct.jpg', { priority: 'low' });
+
+        expect(calls).toEqual([
+            {
+                url: '/api/lyric-proxy?url=https%3A%2F%2Fp1.music.126.net%2Flow.jpg',
+                headers: { [COVER_PROXY_PRIORITY_HEADER]: 'low' },
+            },
+            {
+                url: '/api/lyric-proxy?url=https%3A%2F%2Fp1.music.126.net%2Fhigh.jpg',
+                headers: undefined,
+            },
+            {
+                url: 'https://p1.music.126.net/direct.jpg',
+                headers: undefined,
+            },
+        ]);
     });
 });
