@@ -2067,20 +2067,20 @@ describe('SoundCloud playback error grading, HLS fragment marker, and library/li
         expect(alreadyM3u8?.url).toBe('https://cf-hls-media.sndcdn.com/playlist/300020.m3u8?Policy=abc');
     });
 
-    it('handles /me/library/all and track_likes 401/403 as auth-required and degrades non-auth failures to empty lists', async () => {
+    it('handles /me/library/all and track_likes 401/403 as auth-required, throws network on 500/non-JSON without caching empty lists, and supports real empty libraries', async () => {
         const respondClientId = createClientIdResponder();
-        let libraryStatus = 401;
-        let likesStatus = 403;
+        let libraryResponse: SoundCloudProxyResponse = { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
+        let likesResponse: SoundCloudProxyResponse = { ok: false, status: 403, statusText: 'Forbidden', bodyText: '' };
 
         const transport: SoundCloudTransport = {
             request: vi.fn(async (input) => {
                 const cidRes = respondClientId(input);
                 if (cidRes) return cidRes;
                 if (input.url.includes('/me/library/all')) {
-                    return { ok: false, status: libraryStatus, statusText: 'Error', bodyText: '' };
+                    return libraryResponse;
                 }
                 if (input.url.includes('/users/7001/track_likes')) {
-                    return { ok: false, status: likesStatus, statusText: 'Error', bodyText: '' };
+                    return likesResponse;
                 }
                 return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
             }),
@@ -2093,40 +2093,60 @@ describe('SoundCloud playback error grading, HLS fragment marker, and library/li
         const source = createSource(createMockEnv(transport));
         const library = source.capabilities['library@1'];
         const catalog = source.capabilities['catalog@1'];
+        expect(library?.getUserPlaylists).toBeDefined();
         expect(library?.getUserAlbums).toBeDefined();
         expect(catalog?.getPlaylistTracks).toBeDefined();
-        if (!library?.getUserAlbums || !catalog?.getPlaylistTracks) return;
+        if (!library?.getUserPlaylists || !library?.getUserAlbums || !catalog?.getPlaylistTracks) return;
+
+        const likesCollection = {
+            id: SOUNDCLOUD_LIKES_COLLECTION_ID,
+            type: 'playlist' as const,
+            name: 'Likes',
+            data: { collectionKind: 'likes', userId: '7001' },
+        };
 
         // 401/403 throws auth-required
-        libraryStatus = 401;
+        libraryResponse = { ok: false, status: 401, statusText: 'Unauthorized', bodyText: '' };
         await expectFoliumSourceError(() => library.getUserAlbums?.('7001', 20, 0) ?? Promise.resolve(), 'auth-required', 401);
 
-        likesStatus = 403;
+        likesResponse = { ok: false, status: 403, statusText: 'Forbidden', bodyText: '' };
         await expectFoliumSourceError(
-            () => catalog.getPlaylistTracks?.(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0, {
-                id: SOUNDCLOUD_LIKES_COLLECTION_ID,
-                type: 'playlist',
-                name: 'Likes',
-                data: { collectionKind: 'likes', userId: '7001' },
-            }) ?? Promise.resolve(),
+            () => catalog.getPlaylistTracks?.(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0, likesCollection) ?? Promise.resolve(),
             'auth-required',
             403,
         );
 
-        // Non-auth 500 degrades to empty lists
-        libraryStatus = 500;
-        const degradedAlbums = await library.getUserAlbums('7001', 20, 0);
-        expect(degradedAlbums.items).toEqual([]);
+        // Non-auth 500 throws network and does not write cachedLibrary or cachedLikes
+        libraryResponse = { ok: false, status: 500, statusText: 'Server Error', bodyText: '' };
+        await expectFoliumSourceError(() => library.getUserAlbums?.('7001', 20, 0) ?? Promise.resolve(), 'network', 500);
+        await expectFoliumSourceError(() => library.getUserPlaylists?.('7001', 20, 0) ?? Promise.resolve(), 'network', 500);
 
-        likesStatus = 500;
-        const degradedLikes = await catalog.getPlaylistTracks(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0, {
-            id: SOUNDCLOUD_LIKES_COLLECTION_ID,
-            type: 'playlist',
-            name: 'Likes',
-            data: { collectionKind: 'likes', userId: '7001' },
-        });
-        expect(degradedLikes.items).toEqual([]);
-        expect(degradedLikes.hasMore).toBe(false);
+        likesResponse = { ok: false, status: 500, statusText: 'Server Error', bodyText: '' };
+        await expectFoliumSourceError(
+            () => catalog.getPlaylistTracks?.(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0, likesCollection) ?? Promise.resolve(),
+            'network',
+            500,
+        );
+
+        // HTTP 200 non-JSON / HTML also throws network
+        libraryResponse = okText('<html><body>Captive Portal</body></html>', 'text/html');
+        await expectFoliumSourceError(() => library.getUserAlbums?.('7001', 20, 0) ?? Promise.resolve(), 'network', 200);
+
+        likesResponse = { ok: true, status: 200, statusText: 'OK', bodyText: '{"collection":[', contentType: 'application/json' };
+        await expectFoliumSourceError(
+            () => catalog.getPlaylistTracks?.(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0, likesCollection) ?? Promise.resolve(),
+            'network',
+            200,
+        );
+
+        // Real empty library (HTTP 200 valid JSON with empty collection) returns empty list without throwing
+        libraryResponse = okJson({ collection: [] });
+        likesResponse = okJson({ collection: [], next_href: null });
+        const emptyAlbums = await library.getUserAlbums('7001', 20, 0);
+        expect(emptyAlbums.items).toEqual([]);
+        const emptyLikes = await catalog.getPlaylistTracks(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0, likesCollection);
+        expect(emptyLikes.items).toEqual([]);
+        expect(emptyLikes.hasMore).toBe(false);
     });
 
     it('caps track_likes next_href pagination at 4 follow-up pages and clears nextHref while preserving loaded tracks on mid-pagination failure', async () => {
@@ -2198,5 +2218,48 @@ describe('SoundCloud playback error grading, HLS fragment marker, and library/li
         const cachedAfterPartial = await catalog2.getPlaylistTracks(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0, likesCollection);
         expect(likesRequests).toBe(3);
         expect(cachedAfterPartial.items).toHaveLength(4);
+    });
+
+    it('classifies /me non-JSON/HTML 200 and non-JSON 403 as network errors while treating explicit JSON 403 as logged out', async () => {
+        const respondClientId = createClientIdResponder();
+        let meResponse: SoundCloudProxyResponse = okText('<html><body>Portal</body></html>', 'text/html');
+        const clearAuth = vi.fn(async () => ({ hasCookie: false, updatedAt: null }));
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                const cidRes = respondClientId(input);
+                if (cidRes) return cidRes;
+                if (input.url.includes('/me')) {
+                    return meResponse;
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth,
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const auth = source.capabilities['auth@1']!;
+
+        // HTTP 200 HTML -> network
+        await expectFoliumSourceError(() => auth.getLoginStatus(), 'network', 200);
+        await expectFoliumSourceError(() => auth.submitLoginForm!({ cookie: 'oauth_token=abc' }), 'network', 200);
+
+        // HTTP 403 HTML -> network
+        meResponse = { ok: false, status: 403, statusText: 'Forbidden', bodyText: '<html>WAF</html>', contentType: 'text/html' };
+        await expectFoliumSourceError(() => auth.getLoginStatus(), 'network', 403);
+        expect(clearAuth).not.toHaveBeenCalled();
+
+        // HTTP 403 explicit JSON -> null (logged out)
+        meResponse = {
+            ok: false,
+            status: 403,
+            statusText: 'Forbidden',
+            bodyText: JSON.stringify({ errors: [{ error_message: '403 - Forbidden' }] }),
+            contentType: 'application/json',
+        };
+        expect(await auth.getLoginStatus()).toBeNull();
     });
 });

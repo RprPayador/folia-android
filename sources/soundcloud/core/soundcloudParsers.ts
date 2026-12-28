@@ -68,7 +68,8 @@ const asPositiveNumber = (value: unknown): number | undefined => {
     return Number.isFinite(num) && num > 0 ? num : undefined;
 };
 
-const safeParseJson = (raw: string): Record<string, unknown> | null => {
+/** Parses a JSON string into a plain object record, returning null for non-JSON or non-object payloads. */
+export const parseSoundCloudJsonObject = (raw: string): Record<string, unknown> | null => {
     if (!raw) return null;
     try {
         return asRecord(JSON.parse(raw));
@@ -76,6 +77,8 @@ const safeParseJson = (raw: string): Record<string, unknown> | null => {
         return null;
     }
 };
+
+const safeParseJson = parseSoundCloudJsonObject;
 
 export const buildSoundCloudTrackId = (numericId: string | number): string => `sc:t:${String(numericId).trim()}`;
 export const buildSoundCloudPlaylistId = (numericId: string | number): string => `sc:p:${String(numericId).trim()}`;
@@ -480,10 +483,8 @@ export const parseSoundCloudPlaylist = (raw: unknown): SoundCloudParsedPlaylistD
     };
 };
 
-/** Parses `/me` authenticated user payload. */
-export const parseSoundCloudUser = (rawJson: string): SoundCloudAccountProfile | null => {
-    const data = safeParseJson(rawJson);
-    if (!data) return null;
+/** Parses an already-decoded `/me` JSON object into a SoundCloudAccountProfile. */
+export const parseSoundCloudUserObject = (data: Record<string, unknown>): SoundCloudAccountProfile | null => {
     const numericId = asPositiveNumber(data.id);
     const username = asString(data.username);
     const fullName = asString(data.full_name);
@@ -497,6 +498,13 @@ export const parseSoundCloudUser = (rawJson: string): SoundCloudAccountProfile |
         likesCount: asPositiveNumber(data.likes_count) ?? 0,
         playlistCount: asPositiveNumber(data.playlist_count) ?? 0,
     };
+};
+
+/** Parses `/me` authenticated user payload. */
+export const parseSoundCloudUser = (rawJson: string): SoundCloudAccountProfile | null => {
+    const data = safeParseJson(rawJson);
+    if (!data) return null;
+    return parseSoundCloudUserObject(data);
 };
 
 /** Parses `/search/tracks` response. */

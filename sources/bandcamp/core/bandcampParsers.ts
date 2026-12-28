@@ -657,14 +657,21 @@ export const parseBandcampElasticSearchJson = (jsonText: string): BandcampSearch
     return { songs, albums, artists, hasMore: false };
 };
 
-/** Parses `/api/fan/2/collection_summary` JSON response into a logged-in fan profile summary. */
-export const parseCollectionSummary = (jsonText: string): BandcampCollectionSummary | null => {
-    let parsed: Record<string, unknown>;
+/** Parses a JSON string into a plain object record, returning null for non-JSON or non-object payloads. */
+export const parseBandcampJsonObject = (jsonText: string): Record<string, unknown> | null => {
+    if (!jsonText || !jsonText.trim()) return null;
     try {
-        parsed = safeRecord(JSON.parse(jsonText));
+        const parsed: unknown = JSON.parse(jsonText);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? parsed as Record<string, unknown>
+            : null;
     } catch {
         return null;
     }
+};
+
+/** Parses an already-decoded `/api/fan/2/collection_summary` JSON object into a logged-in fan profile summary. */
+export const parseCollectionSummaryObject = (parsed: Record<string, unknown>): BandcampCollectionSummary | null => {
     if (parsed.error === true) return null;
     const summary = safeRecord(parsed.collection_summary ?? parsed);
     const fanId = safeNumber(summary.fan_id ?? parsed.fan_id);
@@ -689,6 +696,13 @@ export const parseCollectionSummary = (jsonText: string): BandcampCollectionSumm
         ...(collectionCount !== undefined ? { collectionCount } : {}),
         ...(wishlistCount !== undefined ? { wishlistCount } : {}),
     };
+};
+
+/** Parses `/api/fan/2/collection_summary` JSON response into a logged-in fan profile summary. */
+export const parseCollectionSummary = (jsonText: string): BandcampCollectionSummary | null => {
+    const parsed = parseBandcampJsonObject(jsonText);
+    if (!parsed) return null;
+    return parseCollectionSummaryObject(parsed);
 };
 
 /** Extracts the fan profile avatar (`00`-prefixed `_41.jpg`) from `https://bandcamp.com/{username}` HTML `data-blob`. */

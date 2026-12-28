@@ -25,8 +25,9 @@ import {
     normalizeBandcampUrl,
     parseBandcampElasticSearchJson,
     parseBandcampFuzzySearchJson,
+    parseBandcampJsonObject,
     parseBandcampSearchHtml,
-    parseCollectionSummary,
+    parseCollectionSummaryObject,
     parseDiscoverResponse,
     parseDiscoverV3Response,
     parseFanCollectionItems,
@@ -399,14 +400,29 @@ const fetchCollectionSummary = async (
         },
         includeAuth: true,
     });
+    if (isBandcampFastlyChallengeHtml(res.bodyText)) {
+        throw bandcampError('network', 'Bandcamp account request blocked by Fastly challenge', {
+            httpStatus: res.status || undefined,
+        });
+    }
     if (!res.ok) {
-        if (res.status === 401 || res.status === 403) {
+        if (res.status === 401) {
+            cachedSummary = null;
+            return null;
+        }
+        if (res.status === 403 && parseBandcampJsonObject(res.bodyText) !== null) {
             cachedSummary = null;
             return null;
         }
         throw bandcampError('network', res.errorMessage || `Bandcamp account request failed (${res.status})`, { httpStatus: res.status || undefined });
     }
-    const summary = parseCollectionSummary(res.bodyText);
+    const payload = parseBandcampJsonObject(res.bodyText);
+    if (!payload) {
+        throw bandcampError('network', 'Bandcamp account response was not valid JSON', {
+            httpStatus: res.status || undefined,
+        });
+    }
+    const summary = parseCollectionSummaryObject(payload);
     if (summary && !summary.avatarUrl && summary.username) {
         const avatarUrl = await fetchFanProfileAvatar(summary.username);
         if (avatarUrl) {
@@ -432,6 +448,7 @@ interface BandcampFanStreamState {
 interface BandcampUserAlbumsSession {
     userId: string;
     fetchedAt: number;
+    initialized: boolean;
     collection: BandcampFanStreamState;
     wishlist: BandcampFanStreamState;
     inflightAdvance: Promise<void> | null;
@@ -477,6 +494,7 @@ const createFanStreamState = (
 const createUserAlbumsSession = (userId: string, now: number): BandcampUserAlbumsSession => ({
     userId,
     fetchedAt: now,
+    initialized: false,
     collection: createFanStreamState('collection_items', 'collection', now),
     wishlist: createFanStreamState('wishlist_items', 'wishlist', now),
     inflightAdvance: null,
@@ -559,12 +577,23 @@ const fetchNextFanItemsPage = async (
         }),
         includeAuth: true,
     });
+    if (isBandcampFastlyChallengeHtml(res.bodyText)) {
+        throw bandcampError('network', `Bandcamp ${stream.group} request blocked by Fastly challenge`, {
+            httpStatus: res.status || undefined,
+        });
+    }
     if (!res.ok) {
         if (res.status === 401 || res.status === 403) {
             throw bandcampError('auth-required', 'Bandcamp sign-in expired', { httpStatus: res.status });
         }
-        stream.hasMore = false;
-        return;
+        throw bandcampError('network', res.errorMessage || `Bandcamp ${stream.group} request failed (${res.status})`, {
+            httpStatus: res.status || undefined,
+        });
+    }
+    if (!parseBandcampJsonObject(res.bodyText)) {
+        throw bandcampError('network', `Bandcamp ${stream.group} response was not valid JSON`, {
+            httpStatus: res.status || undefined,
+        });
     }
 
     stream.pagesFetched += 1;
@@ -650,7 +679,7 @@ const ensureAlbumSessionTarget = async (
         try {
             await step;
         } catch (error) {
-            if (cachedAlbumSession === session && (collection.pagesFetched === 0 && wishlist.pagesFetched === 0 || (error as { code?: string } | null)?.code === 'auth-required')) {
+            if (cachedAlbumSession === session && (!session.initialized || (error as { code?: string } | null)?.code === 'auth-required')) {
                 cachedAlbumSession = null;
             }
             throw error;
@@ -956,7 +985,8 @@ export const createBandcampSource = (): FoliumSourceDef => ({
             async searchSongs(query, limit, offset): Promise<FoliumSourcePage<FoliumSourceSong>> {
                 const cleanQuery = query.trim();
                 if (!cleanQuery) return { items: [], hasMore: false, nextOffset: offset };
-                const pageNo = Math.floor(Math.max(0, offset) / Math.max(1, limit)) + 1;
+                const pageSize = Math.max(1, limit);
+                const pageNo = Math.floor(Math.max(0, offset) / pageSize) + 1;
                 const transport = requireTransport();
                 const res = await transport.request({
                     method: 'GET',
@@ -995,18 +1025,19 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                     throw bandcampError('network', res.errorMessage || `Bandcamp search failed (${res.status})`, { httpStatus: res.status || undefined });
                 }
                 rememberSongs(parsed.songs);
-                const sliced = parsed.songs.slice(0, limit);
+                const sliced = parsed.songs.slice(0, Math.max(0, limit));
                 return {
                     items: sliced,
-                    hasMore: parsed.hasMore,
-                    nextOffset: offset + sliced.length,
+                    hasMore: parsed.hasMore && sliced.length > 0,
+                    nextOffset: sliced.length > 0 ? pageNo * pageSize : offset,
                 };
             },
 
             async searchAlbums(query, limit, offset): Promise<FoliumSourcePage<FoliumSourceCollection>> {
                 const cleanQuery = query.trim();
                 if (!cleanQuery) return { items: [], hasMore: false, nextOffset: offset };
-                const pageNo = Math.floor(Math.max(0, offset) / Math.max(1, limit)) + 1;
+                const pageSize = Math.max(1, limit);
+                const pageNo = Math.floor(Math.max(0, offset) / pageSize) + 1;
                 const transport = requireTransport();
                 const res = await transport.request({
                     method: 'GET',
@@ -1036,11 +1067,11 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                     throw bandcampError('network', res.errorMessage || `Bandcamp album search failed (${res.status})`, { httpStatus: res.status || undefined });
                 }
                 rememberCollections(parsed.albums);
-                const sliced = parsed.albums.slice(0, limit);
+                const sliced = parsed.albums.slice(0, Math.max(0, limit));
                 return {
                     items: sliced,
-                    hasMore: parsed.hasMore,
-                    nextOffset: offset + sliced.length,
+                    hasMore: parsed.hasMore && sliced.length > 0,
+                    nextOffset: sliced.length > 0 ? pageNo * pageSize : offset,
                 };
             },
         },
@@ -1284,6 +1315,7 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                 const targetCount = safeOffset + safeLimit;
                 const hadFetchedBefore = session.collection.pagesFetched > 0 || session.wishlist.pagesFetched > 0;
                 await ensureAlbumSessionTarget(session, targetCount);
+                session.initialized = true;
 
                 const purchased = annotateStreamItems(fanId, session.collection);
                 const wishlist = annotateStreamItems(fanId, session.wishlist);
