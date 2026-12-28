@@ -1,0 +1,257 @@
+import { useEffect } from 'react';
+import type { RefObject } from 'react';
+import type { MotionValue } from 'framer-motion';
+import type { SongResult } from '../../types';
+import type { AutomixDeckId } from '../../services/automix/automixSession';
+import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl, getSongDurationMs } from '../../services/onlineMusic/songMetadata';
+import { getSizedCoverUrl } from '../../utils/coverUrl';
+import type {
+    AndroidMediaRepeatMode,
+    AndroidMediaShuffleMode,
+    AndroidMediaStatePayload,
+} from '../../utils/android/nativePlugin';
+import type { AndroidBridgeRuntime, AndroidBridgeSharedRefs } from './bridgeContext';
+import {
+    buildAndroidMediaQueuePayload,
+    isLocalAndroidCoverUrl,
+    MAX_INLINE_COVER_DATA_URL_LENGTH,
+    resolveAndroidLocalCoverDataUrl,
+    resolveSongMediaId,
+    resolveTrackRequiresNetwork,
+    SUPPORTED_INLINE_COVER_PREFIX,
+} from './mediaResolution';
+
+// Synchronizes active track metadata, artwork, queue window, and playback progress heartbeats to Android MediaPlaybackService.
+
+const POSITION_SYNC_INTERVAL_MS = 10000;
+
+export interface UseAndroidMediaStateSyncParams {
+    runtime: AndroidBridgeRuntime;
+    refs: AndroidBridgeSharedRefs;
+    currentSong: SongResult | null;
+    cachedCoverUrl: string | null;
+    duration: number;
+    currentTime: MotionValue<number>;
+    audioRef?: RefObject<HTMLAudioElement | null>;
+    getDisplayAudioElement?: () => HTMLAudioElement | null;
+    activeDeck?: AutomixDeckId;
+    isShowingTail?: boolean;
+    unknownArtistLabel: string;
+    isPlaying: boolean;
+    isBuffering: boolean;
+    effectiveIsPlaying: boolean;
+    effectiveRepeatMode: AndroidMediaRepeatMode;
+    effectiveShuffleMode: AndroidMediaShuffleMode;
+    playQueue: SongResult[];
+    storeAudioSrc: string | null;
+    dismissalRecoveryTick: number;
+}
+
+export const useAndroidMediaStateSync = ({
+    runtime,
+    refs,
+    currentSong,
+    cachedCoverUrl,
+    duration,
+    currentTime,
+    audioRef,
+    getDisplayAudioElement,
+    activeDeck,
+    isShowingTail,
+    unknownArtistLabel,
+    isPlaying,
+    isBuffering,
+    effectiveIsPlaying,
+    effectiveRepeatMode,
+    effectiveShuffleMode,
+    playQueue,
+    storeAudioSrc,
+    dismissalRecoveryTick,
+}: UseAndroidMediaStateSyncParams): void => {
+    // Push track metadata and playback state to Android 14 MediaPlaybackService.
+    // Mirror live playback state and artwork to native MediaPlaybackService.
+    useEffect(() => {
+        if (!runtime.isAndroidApp()) return undefined;
+        const plugin = runtime.getAndroidNativePlugin();
+        if (!plugin) return undefined;
+
+        const dismissalController = refs.dismissalControllerRef.current;
+        if (!dismissalController) return undefined;
+        if (!currentSong) {
+            dismissalController.syncWithPlayback({ hasSong: false, effectiveIsPlaying: false });
+            refs.pushMediaStateRef.current = null;
+            refs.stopPositionSyncTimerRef.current = null;
+            refs.localCoverCacheRef.current = null;
+            refs.lastSyncedMediaStructureRef.current = null;
+            void plugin.clearMediaState().catch((error: unknown) => console.warn('[AndroidBridge] Failed to clear media state', error));
+            return undefined;
+        }
+
+        const dismissalSync = dismissalController.syncWithPlayback({ hasSong: true, effectiveIsPlaying });
+        if (!dismissalSync.allowSync) {
+            refs.pushMediaStateRef.current = null;
+            refs.stopPositionSyncTimerRef.current = null;
+            refs.lastSyncedMediaStructureRef.current = null;
+            return undefined;
+        }
+
+        const rawCover = cachedCoverUrl || getSongCoverUrl(currentSong) || '';
+        // Share the 600px player/Monet/expanded-poster bucket so song switches avoid an extra 512px fetch/decode.
+        let resolvedCoverUrl = '';
+        let needsLocalCoverResolve = false;
+        if (rawCover.startsWith('https://')) {
+            resolvedCoverUrl = getSizedCoverUrl(rawCover, 600);
+        } else if (SUPPORTED_INLINE_COVER_PREFIX.test(rawCover) && rawCover.length <= MAX_INLINE_COVER_DATA_URL_LENGTH) {
+            resolvedCoverUrl = rawCover;
+        } else if (isLocalAndroidCoverUrl(rawCover)) {
+            if (refs.localCoverCacheRef.current?.rawCover === rawCover) {
+                resolvedCoverUrl = refs.localCoverCacheRef.current.dataUrl;
+            } else {
+                needsLocalCoverResolve = true;
+            }
+        }
+
+        const mediaId = resolveSongMediaId(currentSong);
+        const queue = buildAndroidMediaQueuePayload(playQueue, currentSong, unknownArtistLabel);
+        const queueSignature = queue
+            .map(item => `${item.mediaId}|${item.title}|${item.artist}|${item.album}|${item.coverUrl ?? ''}|${item.durationMs ?? 0}|${item.requiresNetwork ? 1 : 0}`)
+            .join('\n');
+
+        let lastStatePushAtMs = 0;
+
+        const pushState = (overridePositionSec?: number, options?: { progressOnly?: boolean }) => {
+            if (dismissalController.getState() !== 'none') return;
+            lastStatePushAtMs = Date.now();
+            const displayAudioEl = getDisplayAudioElement?.() ?? audioRef?.current;
+            const signalPos = currentTime.get();
+            const audioPos = displayAudioEl?.currentTime;
+            const audioDur = displayAudioEl?.duration;
+            const posSec = typeof overridePositionSec === 'number' && Number.isFinite(overridePositionSec)
+                ? overridePositionSec
+                : (Number.isFinite(signalPos) && signalPos > 0)
+                    ? signalPos
+                    : (typeof audioPos === 'number' && Number.isFinite(audioPos) && audioPos > 0 ? audioPos : signalPos);
+            const providerDurMs = getSongDurationMs(currentSong);
+            const fallbackDurMs = providerDurMs > 0
+                ? providerDurMs
+                : (typeof currentSong.durationMs === 'number' && Number.isFinite(currentSong.durationMs)
+                    ? currentSong.durationMs
+                    : 0);
+            const safeDurMs = Number.isFinite(duration) && duration > 0
+                ? Math.round(duration * 1000)
+                : (typeof audioDur === 'number' && Number.isFinite(audioDur) && audioDur > 0
+                    ? Math.round(audioDur * 1000)
+                    : Math.max(0, Math.round(fallbackDurMs)));
+            const rawPosMs = Number.isFinite(posSec) && posSec > 0 ? Math.round(posSec * 1000) : 0;
+            const safePosMs = safeDurMs > 0 ? Math.min(rawPosMs, safeDurMs) : rawPosMs;
+            const activeAudioSrc = displayAudioEl?.currentSrc || displayAudioEl?.src || storeAudioSrc;
+            const requiresNetwork = resolveTrackRequiresNetwork(currentSong, activeAudioSrc);
+            const activeMediaStreamCount = isPlaying || isBuffering
+                ? (isShowingTail ? 2 : 1)
+                : 0;
+            const prevSynced = refs.lastSyncedMediaStructureRef.current;
+            const isSameSyncedTrack = prevSynced !== null && prevSynced.mediaId === mediaId;
+            const omitCover = Boolean(options?.progressOnly && isSameSyncedTrack && prevSynced.coverUrl === resolvedCoverUrl);
+            const omitQueue = Boolean(options?.progressOnly && isSameSyncedTrack && prevSynced.queueSignature === queueSignature);
+            const payload: AndroidMediaStatePayload = {
+                title: currentSong.name || 'Folia',
+                artist: getSongArtistLabel(currentSong) || unknownArtistLabel,
+                album: getSongAlbumLabel(currentSong) || '',
+                isPlaying,
+                isBuffering,
+                activeMediaStreamCount,
+                requiresNetwork,
+                mediaId,
+                durationMs: safeDurMs,
+                positionMs: safePosMs,
+                repeatMode: effectiveRepeatMode,
+                shuffleMode: effectiveShuffleMode,
+            };
+            if (!omitCover) {
+                payload.coverUrl = resolvedCoverUrl;
+            }
+            if (!omitQueue) {
+                payload.queue = queue;
+            }
+            if (refs.lastCloseGenerationRef.current > 0) {
+                payload.closeAckGeneration = refs.lastCloseGenerationRef.current;
+            }
+            refs.lastSyncedMediaStructureRef.current = {
+                mediaId,
+                coverUrl: resolvedCoverUrl,
+                queueSignature,
+            };
+            void plugin.updateMediaState(payload).catch((error: unknown) => console.warn('[AndroidBridge] Failed to sync media state', error));
+        };
+
+        let cancelled = false;
+        refs.pushMediaStateRef.current = pushState;
+        pushState();
+
+        if (needsLocalCoverResolve) {
+            void resolveAndroidLocalCoverDataUrl(rawCover).then(dataUrl => {
+                if (cancelled) return;
+                refs.localCoverCacheRef.current = { rawCover, dataUrl };
+                if (dataUrl && dismissalController.getState() === 'none') {
+                    resolvedCoverUrl = dataUrl;
+                    pushState();
+                }
+            });
+        }
+
+        const displayAudioEl = getDisplayAudioElement?.() ?? audioRef?.current;
+        const handleAudioSeeked = () => {
+            if (!displayAudioEl || dismissalController.getState() !== 'none') return;
+            const nextPos = displayAudioEl.currentTime;
+            if (Number.isFinite(nextPos)) {
+                pushState(Math.max(0, nextPos), { progressOnly: true });
+            }
+        };
+        const handleAudioDurationReady = () => {
+            if (!displayAudioEl || dismissalController.getState() !== 'none') return;
+            if (Number.isFinite(displayAudioEl.duration) && displayAudioEl.duration > 0) {
+                pushState(undefined, { progressOnly: true });
+            }
+        };
+        const handleAudioTimeUpdate = () => {
+            if (!effectiveIsPlaying || !displayAudioEl || dismissalController.getState() !== 'none') return;
+            if (Date.now() - lastStatePushAtMs < POSITION_SYNC_INTERVAL_MS) return;
+            pushState(undefined, { progressOnly: true });
+        };
+        if (displayAudioEl && typeof displayAudioEl.addEventListener === 'function') {
+            displayAudioEl.addEventListener('seeked', handleAudioSeeked);
+            displayAudioEl.addEventListener('loadedmetadata', handleAudioDurationReady);
+            displayAudioEl.addEventListener('durationchange', handleAudioDurationReady);
+            displayAudioEl.addEventListener('timeupdate', handleAudioTimeUpdate);
+        }
+
+        let timer: number | null = null;
+        const stopTimer = () => {
+            if (timer !== null) {
+                window.clearInterval(timer);
+                timer = null;
+            }
+        };
+        if (effectiveIsPlaying) {
+            timer = window.setInterval(() => pushState(undefined, { progressOnly: true }), POSITION_SYNC_INTERVAL_MS);
+        }
+        refs.stopPositionSyncTimerRef.current = stopTimer;
+
+        return () => {
+            cancelled = true;
+            stopTimer();
+            if (displayAudioEl && typeof displayAudioEl.removeEventListener === 'function') {
+                displayAudioEl.removeEventListener('seeked', handleAudioSeeked);
+                displayAudioEl.removeEventListener('loadedmetadata', handleAudioDurationReady);
+                displayAudioEl.removeEventListener('durationchange', handleAudioDurationReady);
+                displayAudioEl.removeEventListener('timeupdate', handleAudioTimeUpdate);
+            }
+            if (refs.pushMediaStateRef.current === pushState) {
+                refs.pushMediaStateRef.current = null;
+            }
+            if (refs.stopPositionSyncTimerRef.current === stopTimer) {
+                refs.stopPositionSyncTimerRef.current = null;
+            }
+        };
+    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, effectiveRepeatMode, effectiveShuffleMode, getDisplayAudioElement, isBuffering, isPlaying, isShowingTail, playQueue, refs, runtime, storeAudioSrc, unknownArtistLabel]);
+};
