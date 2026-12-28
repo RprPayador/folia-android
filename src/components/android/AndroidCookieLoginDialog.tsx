@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -16,6 +16,7 @@ import {
     X,
 } from 'lucide-react';
 import type { LibraryAccountController } from '../../library/core/account/account.contract';
+import type { Theme } from '../../types';
 import type { OnlineProviderId } from '../../types/onlineMusic';
 import {
     ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
@@ -24,6 +25,7 @@ import {
 } from '../../platform/runtime';
 import { omni } from '../../services/onlineMusic/omni';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
+import { useSettingsKitTheme } from '../modal/settings/kit/kitTheme';
 import { useDialogA11y } from '../shared/useDialogA11y';
 import { copyText, readText } from '../../utils/system/clipboard';
 import {
@@ -54,6 +56,7 @@ interface AndroidCookieLoginDialogProps {
     providerId: OnlineProviderId;
     account: LibraryAccountController;
     isDaylight: boolean;
+    theme?: Theme;
     onClose: () => void;
     onTriggerWebLogin?: (
         providerId: OnlineProviderId,
@@ -71,6 +74,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     providerId,
     account,
     isDaylight,
+    theme: themeProp,
     onClose,
     onTriggerWebLogin,
     isWebLoginBusy = false,
@@ -80,6 +84,17 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     onClearLoginError,
 }) => {
     const { t } = useTranslation();
+    const { theme: contextTheme } = useSettingsKitTheme();
+    const activeTheme = themeProp ?? contextTheme;
+    const portalThemeVars = useMemo((): CSSProperties => {
+        if (!activeTheme) return {};
+        const vars: Record<string, string> = {};
+        if (activeTheme.backgroundColor) vars['--bg-color'] = activeTheme.backgroundColor;
+        if (activeTheme.primaryColor) vars['--text-primary'] = activeTheme.primaryColor;
+        if (activeTheme.secondaryColor) vars['--text-secondary'] = activeTheme.secondaryColor;
+        if (activeTheme.accentColor) vars['--text-accent'] = activeTheme.accentColor;
+        return vars as CSSProperties;
+    }, [activeTheme]);
     const [cookieInput, setCookieInput] = useState('');
     const [verifyLinkInput, setVerifyLinkInput] = useState('');
     const [showMasked, setShowMasked] = useState(false);
@@ -375,6 +390,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
             data-provider-id={providerId}
             className={`android-surface-tokens${isDaylight ? ' is-daylight' : ''} android-sheet-backdrop fixed inset-0 z-[260] flex items-center justify-center`}
             style={{
+                ...portalThemeVars,
                 paddingTop: 'calc(var(--folia-safe-top, 0px) + 16px)',
                 paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 16px)',
                 paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',

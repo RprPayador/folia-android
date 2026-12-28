@@ -441,5 +441,18 @@ describe('SongNotePinHost and SongNoteMarks on Android', () => {
         expect(androidCss).toContain('.song-note-mark-tip.is-interactive.android-surface-tokens');
         expect(androidCss).toContain('.song-note-pin-drawer.android-surface-tokens.is-daylight');
         expect(androidCss).toMatch(/\.song-note-pin-drawer\.android-surface-tokens,\s*\.song-note-mark-tip\.is-interactive\.android-surface-tokens\s*\{[^}]*backdrop-filter:\s*none;/);
+
+        const songNoteSupportsMatch = androidCss.match(
+            /@supports \(color: color-mix\(in srgb, #000, #fff\)\)\s*\{\s*\.song-note-pin-drawer\.android-surface-tokens,\s*\.song-note-mark-tip\.is-interactive\.android-surface-tokens\s*\{([\s\S]*?)\}\s*\.song-note-pin-drawer\.android-surface-tokens\.is-daylight,\s*\.song-note-mark-tip\.is-interactive\.android-surface-tokens\.is-daylight\s*\{([\s\S]*?)\}\s*\}/,
+        );
+        expect(songNoteSupportsMatch).not.toBeNull();
+        const darkNoteSupports = songNoteSupportsMatch?.[1] ?? '';
+        const daylightNoteSupports = songNoteSupportsMatch?.[2] ?? '';
+        expect(darkNoteSupports).toContain('backdrop-filter: none;');
+        expect(darkNoteSupports).toContain('color-mix(in srgb, var(--android-paper) 96%, transparent)');
+        expect(darkNoteSupports).toContain('color: var(--android-ink);');
+        expect(daylightNoteSupports).toContain('backdrop-filter: none;');
+        expect(daylightNoteSupports).toContain('color-mix(in srgb, var(--android-paper) 96%, transparent)');
+        expect(daylightNoteSupports).toContain('color: var(--android-ink);');
     });
 });
