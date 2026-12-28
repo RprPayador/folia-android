@@ -2586,6 +2586,21 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     }
 }
 
+/* 书本态左半屏底栏模式（整屏 680–900px 宽，不命中 max-width: 519px）：启用紧凑短文案与可横向滑动二级页签。 */
+.android-touch-home[data-android-fold-posture="book"] .android-mobile-subtabs-strip .android-subtabs.is-compact .android-tab-full {
+    display: none;
+}
+
+.android-touch-home[data-android-fold-posture="book"] .android-mobile-subtabs-strip .android-subtabs.is-compact .android-tab-short {
+    display: inline;
+}
+
+.android-touch-home[data-android-fold-posture="book"] .android-mobile-subtabs-strip .android-subtabs.is-compact .android-subtab {
+    min-height: 44px;
+    padding: 0 6px;
+    letter-spacing: normal;
+}
+
 /* 手机横屏（如 844x390）：收紧顶栏垂直内边距与子标签宽度，优先启用短文案避免触发堆叠换行。 */
 .android-touch-home[data-android-viewport="phone-landscape"] .android-home-header {
     gap: 0 4px;
@@ -3149,11 +3164,35 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     pointer-events: none;
 }
 
+.android-detail-header {
+    z-index: 2;
+    transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.android-detail:not(.is-split) .android-detail-header.is-scrolled {
+    background-color: var(--bg-color, #070707);
+    box-shadow: inset 0 -1px var(--android-rule);
+}
+
+.android-touch-home.is-daylight .android-detail:not(.is-split) .android-detail-header.is-scrolled {
+    background-color: var(--bg-color, #f7f5f1);
+}
+
+@supports (color: color-mix(in srgb, #000, #fff)) {
+    .android-detail:not(.is-split) .android-detail-header.is-scrolled {
+        background: var(--android-wall);
+    }
+
+    .android-touch-home .android-detail:not(.is-split) .android-detail-header.is-scrolled {
+        background: var(--library-page);
+    }
+}
+
 .android-detail-hero {
     display: flex;
-    align-items: flex-end;
+    align-items: flex-start;
     gap: 20px;
-    padding: 4px 0 24px;
+    padding: 12px 0 24px;
 }
 
 .android-detail-cover {

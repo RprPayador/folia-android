@@ -338,12 +338,16 @@ export const resolveAndroidGridColumns = (
     height: number,
     hasDetailPane: boolean,
     fold?: AndroidFoldPostureState | null,
+    hasLeftRail = true,
 ): number => {
     const foldLayout = resolveAndroidFoldLayout(width, height, fold);
     if (foldLayout.isBookSplitEligible) {
         if (hasDetailPane) {
-            const leftAvailable = Math.max(240, foldLayout.leftPaneWidth - 216);
-            if (leftAvailable >= 520) return 3;
+            const leftAvailable = hasLeftRail
+                ? Math.max(0, foldLayout.leftPaneWidth - 216)
+                : foldLayout.leftPaneWidth;
+            if (leftAvailable < 320) return 1;
+            if (leftAvailable >= 560) return 3;
             return 2;
         }
         // Prefer an even column count in unopened book posture so the grid gutter aligns near the

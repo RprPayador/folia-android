@@ -217,6 +217,40 @@ describe('resolveAndroidFoldLayout & resolveAndroidGridColumns', () => {
 
         // Unopened book posture prefers even columns to avoid bisecting a center card on the hinge.
         expect(resolveAndroidGridColumns(900, 840, false, BOOK_FOLD)).toBe(4);
+        expect(resolveAndroidGridColumns(900, 840, false, BOOK_FOLD, false)).toBe(4);
+
+        // Opened book split calculates columns from actual left-pane available width with/without 216px rail.
+        expect(resolveAndroidGridColumns(900, 840, true, BOOK_FOLD, true)).toBe(1); // 430 - 216 = 214 < 320
+        expect(resolveAndroidGridColumns(900, 840, true, BOOK_FOLD, false)).toBe(2); // 430 in [320, 559]
+        expect(resolveAndroidGridColumns(680, 760, true, {
+            ...BOOK_FOLD,
+            left: 332,
+            right: 348,
+            width: 16,
+            bottom: 760,
+            height: 760,
+        }, false)).toBe(2); // 332 in [320, 559]
+
+        const wideBookFold: AndroidFoldPostureState = {
+            ...BOOK_FOLD,
+            left: 600,
+            right: 620,
+            width: 20,
+        };
+        expect(resolveAndroidGridColumns(1220, 840, true, wideBookFold, true)).toBe(2); // 600 - 216 = 384
+        expect(resolveAndroidGridColumns(1220, 840, true, wideBookFold, false)).toBe(3); // 600 >= 560
+
+        const extraWideBookFold: AndroidFoldPostureState = {
+            ...BOOK_FOLD,
+            left: 800,
+            right: 820,
+            width: 20,
+        };
+        expect(resolveAndroidGridColumns(1620, 900, true, extraWideBookFold, true)).toBe(3); // 800 - 216 = 584 >= 560
+
+        // SM-X900 tablet landscape remains 6/4 regardless of hasLeftRail argument.
+        expect(resolveAndroidGridColumns(1480, 924, false, DEFAULT_ANDROID_FOLD_POSTURE, false)).toBe(6);
+        expect(resolveAndroidGridColumns(1480, 924, true, DEFAULT_ANDROID_FOLD_POSTURE, false)).toBe(4);
     });
 
     it('enables tabletop split only when top stage and bottom controls are both >= 220px', () => {
@@ -455,6 +489,109 @@ describe('AndroidHomeSurface & AndroidPlayerOverlay multi-posture layouts', () =
         expect(flatDetailSlot.style.width).toContain('436px');
         expect(flatDetailSlot.getAttribute('data-fold-aligned')).toBeNull();
         expect(container.querySelector('[data-testid="android-fold-hinge-gap"]')).toBeNull();
+        expect(container.querySelector('[data-testid="android-left-rail"]')).not.toBeNull();
+    });
+
+    it('switches to left-pane-constrained bottom nav and mini-player when book left pane < 576px, and retains left rail when >= 576px', async () => {
+        const collection: ProviderCollection = {
+            id: 'pl-narrow-book',
+            providerId: 'netease',
+            type: 'playlist',
+            name: 'Narrow Book Split',
+            trackCount: 8,
+        };
+        useAndroidUiStore.setState({ selectedCollection: collection });
+
+        // Fold6 book split (884x737, leftPaneWidth = 434 < 576) -> switches to bottom nav + constrains right edge.
+        const fold6Book: AndroidFoldPostureState = {
+            posture: 'book',
+            orientation: 'vertical',
+            isSeparating: true,
+            occlusionType: 'none',
+            left: 434,
+            top: 0,
+            right: 450,
+            bottom: 737,
+            width: 16,
+            height: 737,
+        };
+        setWindowSize(884, 737);
+        applyFoldDomState(fold6Book);
+
+        await act(async () => {
+            root.render(React.createElement(AndroidHomeSurface, {
+                account: makeAccountController(),
+                homeResources: makeHomeResources(),
+                user: null,
+                playlists: [collection],
+                localSongs: [],
+                localPlaylists: [],
+                currentTrack: makeSong(),
+                onRefreshLocalPlaylists: vi.fn(),
+                onRefreshLocalSongs: vi.fn(),
+                onPlaySong: vi.fn(),
+                onTogglePlayback: vi.fn(),
+                onBackToPlayer: vi.fn(),
+                onRefreshUser: vi.fn(),
+            }));
+        });
+
+        expect(container.querySelector('[data-testid="android-left-rail"]')).toBeNull();
+        const bottomNav = container.querySelector<HTMLElement>('.android-bottom-nav');
+        expect(bottomNav).not.toBeNull();
+        expect(bottomNav?.getAttribute('data-fold-constrained')).toBe('book');
+        expect(bottomNav?.style.right).toBe('calc(450px)');
+
+        const miniPlayer = container.querySelector<HTMLElement>('[data-testid="android-mini-player"]');
+        expect(miniPlayer).not.toBeNull();
+        expect(miniPlayer?.style.left).toBe('calc(var(--folia-safe-left) + 16px)');
+        expect(miniPlayer?.style.right).toMatch(/^calc\((450px \+ 16px|466px)\)$/);
+        expect(miniPlayer?.style.bottom).toBe('calc(var(--folia-safe-bottom) + 62px)');
+
+        // Wide book split (leftPaneWidth = 600 >= 576) -> preserves left rail.
+        await act(async () => {
+            root.unmount();
+        });
+        root = createRoot(container);
+        clearFoldDomState();
+        const wideBook: AndroidFoldPostureState = {
+            posture: 'book',
+            orientation: 'vertical',
+            isSeparating: true,
+            occlusionType: 'none',
+            left: 600,
+            top: 0,
+            right: 620,
+            bottom: 840,
+            width: 20,
+            height: 840,
+        };
+        setWindowSize(1220, 840);
+        applyFoldDomState(wideBook);
+
+        await act(async () => {
+            root.render(React.createElement(AndroidHomeSurface, {
+                account: makeAccountController(),
+                homeResources: makeHomeResources(),
+                user: null,
+                playlists: [collection],
+                localSongs: [],
+                localPlaylists: [],
+                currentTrack: makeSong(),
+                onRefreshLocalPlaylists: vi.fn(),
+                onRefreshLocalSongs: vi.fn(),
+                onPlaySong: vi.fn(),
+                onTogglePlayback: vi.fn(),
+                onBackToPlayer: vi.fn(),
+                onRefreshUser: vi.fn(),
+            }));
+        });
+
+        expect(container.querySelector('[data-testid="android-left-rail"]')).not.toBeNull();
+        expect(container.querySelector('.android-bottom-nav')).toBeNull();
+
+        const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
+        expect(css).toContain('.android-touch-home[data-android-fold-posture="book"] .android-mobile-subtabs-strip .android-subtabs.is-compact .android-tab-short');
     });
 
     it('aligns AndroidPlayerOverlay split-landscape to fold-left in book mode and switches to tabletop lower deck in tabletop mode', async () => {

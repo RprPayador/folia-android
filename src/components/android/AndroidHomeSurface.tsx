@@ -125,6 +125,7 @@ const FoliaBrandMark: React.FC<{ isDaylight: boolean; compact?: boolean }> = ({ 
 
 const MINI_COVER_PX = 96;
 const LEFT_RAIL_WIDTH_PX = 216;
+const BOOK_SPLIT_LEFT_RAIL_MIN_PANE_WIDTH_PX = LEFT_RAIL_WIDTH_PX + 360;
 const SPLIT_PANE_WIDTH_PX = 436;
 const MINI_PLAYER_RAIL_GAP_PX = 24;
 const MINI_PLAYER_EDGE_GAP_PX = 16;
@@ -575,8 +576,11 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const isPhoneLandscape = viewport.profile === 'phone-landscape';
     const isSplitOpen = useSplitPane && selectedCollection !== null;
     const isFullscreenCollectionOpen = !useSplitPane && selectedCollection !== null;
-    const useLeftRail = viewport.isTablet || viewport.isLandscape;
-    const columns = resolveAndroidGridColumns(viewport.width, viewport.height, isSplitOpen, viewport.fold);
+    const canFitBookSplitLeftRail = !isBookSplit || foldLayout.leftPaneWidth >= BOOK_SPLIT_LEFT_RAIL_MIN_PANE_WIDTH_PX;
+    const useLeftRail = (viewport.isTablet || viewport.isLandscape) && canFitBookSplitLeftRail;
+    const isBookSplitBottomMode = isBookSplit && isSplitOpen && !useLeftRail;
+    const isCompactHeader = isPhoneLandscape || (isBookSplit && !useLeftRail);
+    const columns = resolveAndroidGridColumns(viewport.width, viewport.height, isSplitOpen, viewport.fold, useLeftRail);
 
     const mobileStreamingPanelRef = useRef<HTMLDivElement | null>(null);
     const mobileStreamingTitleId = useId();
@@ -1231,10 +1235,10 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 data-testid="android-header-search-btn"
                                 aria-label={t('home.searchButton')}
                                 title={t('home.searchButton')}
-                                className={`android-chrome-button is-icon${isPhoneLandscape ? '' : ' is-wide-sm'}`}
+                                className={`android-chrome-button is-icon${isCompactHeader ? '' : ' is-wide-sm'}`}
                             >
                                 <Search size={18} />
-                                {!isPhoneLandscape && <span className="hidden sm:inline">{t('home.searchButton')}</span>}
+                                {!isCompactHeader && <span className="hidden sm:inline">{t('home.searchButton')}</span>}
                             </button>
                             <button
                                 type="button"
@@ -1302,7 +1306,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     style={{
                                         top: mobileSheetTop,
                                         left: `calc(var(--folia-safe-left) + ${MOBILE_SHEET_EDGE_GAP_PX}px)`,
-                                        right: `calc(var(--folia-safe-right) + ${MOBILE_SHEET_EDGE_GAP_PX}px)`,
+                                        right: isBookSplitBottomMode
+                                            ? `${MOBILE_SHEET_EDGE_GAP_PX}px`
+                                            : `calc(var(--folia-safe-right) + ${MOBILE_SHEET_EDGE_GAP_PX}px)`,
                                         maxHeight: `calc(100% - ${mobileSheetTopOffset} - var(--folia-safe-bottom) - ${MOBILE_SHEET_BOTTOM_CLEARANCE_PX}px)`,
                                     }}
                                     className="android-sheet absolute z-50 px-4 pb-2 pt-1"
@@ -1421,13 +1427,19 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                 )}
             </div>
 
-            {/* Phone Portrait Bottom Navigation Bar */}
+            {/* Phone Portrait / Narrow Book-Split Bottom Navigation Bar */}
             {!useLeftRail && (
                 <nav
                     aria-label={t('home.navMenu')}
+                    data-fold-constrained={isBookSplitBottomMode ? 'book' : undefined}
                     inert={isFullscreenCollectionOpen || undefined}
                     className="android-bottom-nav fixed inset-x-0 bottom-0 z-30 flex items-stretch justify-around px-1"
-                    style={{ paddingBottom: 'calc(var(--folia-safe-bottom) + 2px)' }}
+                    style={{
+                        right: isBookSplitBottomMode
+                            ? `calc(${foldLayout.rightPaneWidth + foldLayout.hingeGapWidth}px)`
+                            : undefined,
+                        paddingBottom: 'calc(var(--folia-safe-bottom) + 2px)',
+                    }}
                 >
                     {topNavItems.map(item => {
                         const active = activeSection === item.id;

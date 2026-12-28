@@ -193,6 +193,10 @@
     box-shadow: 0 -1px var(--android-rule);
 }
 
+.android-touch-home[data-android-fold-posture="book"] > .android-bottom-nav[data-fold-constrained="book"] {
+    padding-inline: calc(4px + var(--folia-safe-left)) 4px;
+}
+
 .android-touch-home > .android-bottom-nav > .android-bottom-nav-item {
     min-width: 44px;
     min-height: 48px;
@@ -230,7 +234,8 @@
     box-shadow: inset 0 -1px var(--android-rule);
 }
 
-.android-touch-home[data-android-viewport="phone-portrait"][data-android-section="streaming"] .android-catalog > .android-home-header {
+.android-touch-home[data-android-viewport="phone-portrait"][data-android-section="streaming"] .android-catalog > .android-home-header,
+.android-touch-home[data-android-fold-posture="book"][data-android-section="streaming"] .android-catalog > .android-home-header:not(.has-subtabs) {
     padding-block: 2px 0;
     box-shadow: none;
 }
@@ -289,6 +294,10 @@
     height: 2px;
     background: var(--library-mark);
     content: '';
+}
+
+.android-touch-home[data-android-fold-posture="book"] .android-catalog > .android-mobile-subtabs-strip .android-subtab.is-active::after {
+    inset: auto 8px 0;
 }
 
 .android-touch-home .android-catalog > .android-sheet {
