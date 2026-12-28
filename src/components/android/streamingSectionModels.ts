@@ -61,6 +61,18 @@ export const resolveSectionDisplayCount = (
         : section.items.length
 );
 
+/** Returns whether cards inside a section should repeat the provider name in their eyebrow badge. */
+export const shouldShowSectionCardSourceBadge = (
+    section: Pick<StreamingSectionBlock, 'providerId' | 'providerLabel' | 'items'>,
+    showSourceBadges: boolean,
+): boolean => {
+    if (!showSourceBadges) return false;
+    const hasSectionProviderHeading = section.providerLabel.trim().length > 0;
+    const allItemsMatchSectionProvider = section.items.every(item => item.providerId === section.providerId);
+    if (hasSectionProviderHeading && allItemsMatchSectionProvider) return false;
+    return true;
+};
+
 /** Feed sections re-read on their own: SoundCloud's activity Feed and Bandcamp's Music Feed. */
 export const isProviderFeedSection = (section: Pick<StreamingSectionBlock, 'id'>): boolean => (
     section.id.endsWith('-feed')

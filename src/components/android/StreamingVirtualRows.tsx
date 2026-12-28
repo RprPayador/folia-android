@@ -59,7 +59,7 @@ export const VirtualTrackRow = React.memo(function VirtualTrackRow({
 });
 
 export type StreamingVirtualRow =
-    | { kind: 'section-head'; section: StreamingSectionBlock; height: number }
+    | { kind: 'section-head'; section: StreamingSectionBlock; height: number; measureKey: string }
     | { kind: 'notice-signin'; section: StreamingSectionBlock; height: number; measureKey: string }
     | { kind: 'notice-loading'; section: StreamingSectionBlock; height: number; measureKey: string }
     | { kind: 'notice-error'; section: StreamingSectionBlock; height: number; measureKey: string }
@@ -249,7 +249,13 @@ export function StreamingVirtualListRow({
                     data-testid={`android-source-section-${row.section.providerId}`}
                     data-section-id={row.section.id}
                 >
-                    {renderSectionHead(row.section)}
+                    <MeasuredVariableRow
+                        measureKey={row.measureKey}
+                        onMeasureRowHeight={onMeasureRowHeight}
+                        className="pb-3.5"
+                    >
+                        {renderSectionHead(row.section)}
+                    </MeasuredVariableRow>
                 </div>
             );
 

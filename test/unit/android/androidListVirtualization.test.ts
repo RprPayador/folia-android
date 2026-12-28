@@ -718,4 +718,169 @@ describe('Android library virtualization and memoization', () => {
             rootEl.style.removeProperty('--android-safe-bottom');
         }
     });
+
+    it('dynamically measures wrapped single-mode section-head height above 52px so first card row never overlaps', () => {
+        const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+        const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            if (this.querySelector('.android-section-head')) {
+                return { top: 0, left: 0, right: 358, bottom: 84, width: 358, height: 84, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+            }
+            return origGetBoundingClientRect.call(this);
+        });
+
+        try {
+            const wrappedSection: StreamingSectionBlock = {
+                id: 'bandcamp-long-title',
+                providerId: 'bandcamp',
+                providerLabel: 'Bandcamp',
+                providerMark: { color: '#1da0c3', letter: 'B' },
+                title: 'Very Long Wrapped Section Title That Exceeds Single Line Height On 390px Portrait',
+                items: Array.from({ length: 4 }, (_, i) => ({
+                    collection: makeCollection(i),
+                    providerId: 'bandcamp',
+                    providerLabel: 'Bandcamp',
+                    providerMark: { color: '#1da0c3', letter: 'B' },
+                    subtitle: `Artist ${i + 1}`,
+                    groupTag: 'album',
+                })),
+                totalCount: 4,
+                isLoading: false,
+                error: false,
+                signedIn: true,
+                needsSignIn: false,
+            };
+
+            act(() => {
+                root.render(
+                    React.createElement(AndroidStreamingSectionList, {
+                        sections: [wrappedSection],
+                        columns: 2,
+                        layoutMode: 'accordion',
+                        expandedCarouselSectionId: null,
+                        onExpandedCarouselSectionChange: vi.fn(),
+                        hasMiniPlayer: false,
+                        useLeftRail: false,
+                        showSourceBadges: true,
+                        selectedCollection: null,
+                        onSelectCollection: vi.fn(),
+                        onTriggerWebLogin: vi.fn(),
+                        onTriggerQrLogin: vi.fn(),
+                        onTriggerCookieLogin: vi.fn(),
+                        onRefresh: vi.fn(),
+                    }),
+                );
+            });
+
+            const headRow = container.querySelector<HTMLElement>('[data-testid="android-source-section-bandcamp"]');
+            expect(headRow).not.toBeNull();
+            expect(parseFloat(headRow!.style.height)).toBe(84);
+
+            const firstCardRow = container.querySelector<HTMLElement>('.android-gallery-grid')?.parentElement;
+            expect(firstCardRow).not.toBeNull();
+            const topOffset = parseFloat(firstCardRow!.style.top || '0')
+                || Number(firstCardRow!.style.transform.match(/translateY\(([-\d.]+)px\)/)?.[1] ?? '0');
+            expect(topOffset).toBeGreaterThanOrEqual(84);
+        } finally {
+            rectSpy.mockRestore();
+        }
+    });
+
+    it('binds singleScrollRef on carousel overview container so songs-only FeedSongList attaches scroll windowing', () => {
+        const cardSection: StreamingSectionBlock = {
+            id: 'netease-playlists',
+            providerId: 'netease',
+            providerLabel: 'NetEase',
+            providerMark: { color: '#e60026', letter: 'N' },
+            title: 'Playlists',
+            items: [
+                {
+                    collection: { ...makeCollection(0), providerId: 'netease' },
+                    providerId: 'netease',
+                    providerLabel: 'NetEase',
+                    providerMark: { color: '#e60026', letter: 'N' },
+                    subtitle: 'Creator',
+                    groupTag: 'playlist',
+                },
+            ],
+            totalCount: 1,
+            isLoading: false,
+            error: false,
+            signedIn: true,
+            needsSignIn: false,
+        };
+        const soundcloudFeedSection: StreamingSectionBlock = {
+            id: 'rec:soundcloud:soundcloud-feed',
+            providerId: 'soundcloud',
+            providerLabel: 'SoundCloud',
+            providerMark: { color: '#ff5500', letter: 'S' },
+            title: 'Feed',
+            items: [],
+            songs: Array.from({ length: 120 }, (_, i) => ({
+                song: makeSong(i),
+                subtitle: `Artist ${i + 1} posted`,
+            })),
+            totalCount: 120,
+            isLoading: false,
+            error: false,
+            signedIn: true,
+            needsSignIn: false,
+        };
+
+        let scrollTop = 0;
+        const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+        const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            if (this.getAttribute('data-layout-mode') === 'carousel') {
+                return { top: 0, left: 0, right: 390, bottom: 600, width: 390, height: 600, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+            }
+            if (this.getAttribute('data-testid') === `android-feed-track-list-${soundcloudFeedSection.id}`) {
+                return { top: -scrollTop, left: 0, right: 390, bottom: 120 * 66 - scrollTop, width: 390, height: 120 * 66, x: 0, y: -scrollTop, toJSON: () => ({}) } as DOMRect;
+            }
+            return origGetBoundingClientRect.call(this);
+        });
+
+        try {
+            act(() => {
+                root.render(
+                    React.createElement(AndroidStreamingSectionList, {
+                        sections: [cardSection, soundcloudFeedSection],
+                        columns: 2,
+                        layoutMode: 'carousel',
+                        expandedCarouselSectionId: null,
+                        onExpandedCarouselSectionChange: vi.fn(),
+                        hasMiniPlayer: false,
+                        useLeftRail: false,
+                        showSourceBadges: true,
+                        selectedCollection: null,
+                        onSelectCollection: vi.fn(),
+                        onTriggerWebLogin: vi.fn(),
+                        onTriggerQrLogin: vi.fn(),
+                        onTriggerCookieLogin: vi.fn(),
+                        onRefresh: vi.fn(),
+                    }),
+                );
+            });
+
+            const carouselScroller = container.querySelector<HTMLElement>('[data-layout-mode="carousel"]');
+            expect(carouselScroller).not.toBeNull();
+            Object.defineProperty(carouselScroller!, 'clientHeight', { value: 600, configurable: true });
+
+            const initialRows = container.querySelectorAll('[data-testid="android-feed-track-row"]');
+            expect(initialRows.length).toBeGreaterThan(0);
+            expect(initialRows.length).toBeLessThan(40);
+            expect(initialRows[0]?.getAttribute('data-song-id')).toBe('song-0');
+
+            // Dispatch scroll on carousel outer container -> FeedSongList updates visible window via singleScrollRef.
+            scrollTop = 30 * 66;
+            act(() => {
+                carouselScroller!.dispatchEvent(new Event('scroll'));
+            });
+
+            const scrolledRows = Array.from(container.querySelectorAll('[data-testid="android-feed-track-row"]'));
+            expect(scrolledRows.length).toBeGreaterThan(0);
+            expect(scrolledRows.some(row => row.getAttribute('data-song-id') === 'song-30')).toBe(true);
+            expect(scrolledRows.some(row => row.getAttribute('data-song-id') === 'song-0')).toBe(false);
+        } finally {
+            rectSpy.mockRestore();
+        }
+    });
 });
