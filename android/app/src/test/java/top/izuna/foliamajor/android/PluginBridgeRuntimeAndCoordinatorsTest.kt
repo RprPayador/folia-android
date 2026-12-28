@@ -1,0 +1,402 @@
+package top.izuna.foliamajor.android
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import com.getcapacitor.JSObject
+import com.getcapacitor.PluginCall
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
+import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
+import top.izuna.foliamajor.android.ai.KeyValueStorage
+import top.izuna.foliamajor.android.local.SafDirectoryInfo
+import top.izuna.foliamajor.android.local.SafLocalLibraryClient
+import top.izuna.foliamajor.android.local.SafScanResult
+import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
+import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
+import java.io.IOException
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import javax.crypto.KeyGenerator
+
+// PluginBridgeRuntime 与 6 个业务域协作者独立构造注入、结构化日志及双错误契约的 JVM 单元测试。
+class PluginBridgeRuntimeAndCoordinatorsTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private data class LogRecord(
+        val level: String,
+        val tag: String,
+        val message: String,
+    )
+
+    private class CapturingPluginCall(
+        methodName: String,
+        data: JSObject = JSObject(),
+        private val throwOnResolve: Boolean = false,
+        private val throwOnReject: Boolean = false,
+    ) : PluginCall(null, "FoliaAndroid", "cb-unit", methodName, data) {
+        val resolvedLatch = CountDownLatch(1)
+        val rejectedLatch = CountDownLatch(1)
+        val resolveCount = AtomicInteger(0)
+        val rejectCount = AtomicInteger(0)
+        val resolvedData = AtomicReference<JSObject?>()
+        val rejectedMessage = AtomicReference<String?>()
+
+        override fun resolve() {
+            if (throwOnResolve) throw IllegalStateException("bridge already torn down")
+            resolveCount.incrementAndGet()
+            resolvedLatch.countDown()
+        }
+
+        override fun resolve(data: JSObject?) {
+            if (throwOnResolve) throw IllegalStateException("bridge already torn down")
+            resolveCount.incrementAndGet()
+            resolvedData.set(data)
+            resolvedLatch.countDown()
+        }
+
+        override fun reject(msg: String?) {
+            if (throwOnReject) throw IllegalStateException("bridge already torn down")
+            rejectCount.incrementAndGet()
+            rejectedMessage.set(msg)
+            rejectedLatch.countDown()
+        }
+
+        override fun reject(msg: String?, ex: Exception?) {
+            if (throwOnReject) throw IllegalStateException("bridge already torn down")
+            rejectCount.incrementAndGet()
+            rejectedMessage.set(msg)
+            rejectedLatch.countDown()
+        }
+    }
+
+    private class FailingStorage(private val failureMessage: String) : KeyValueStorage {
+        override fun getString(key: String): String? = throw IOException(failureMessage)
+        override fun putString(key: String, value: String) = throw IOException(failureMessage)
+        override fun remove(key: String) = throw IOException(failureMessage)
+    }
+
+    private class InMemoryStorage : KeyValueStorage {
+        private val map = LinkedHashMap<String, String>()
+        override fun getString(key: String): String? = map[key]
+        override fun putString(key: String, value: String) {
+            map[key] = value
+        }
+        override fun remove(key: String) {
+            map.remove(key)
+        }
+    }
+
+    private fun newCipher(): InMemoryAesGcmCipher {
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        return InMemoryAesGcmCipher(key)
+    }
+
+    private fun newRuntime(
+        logs: CopyOnWriteArrayList<LogRecord>,
+        notifyListenersInvoker: (String, JSObject, Boolean) -> Unit = { _, _, _ -> },
+    ): PluginBridgeRuntime = PluginBridgeRuntime(
+        notifyListenersInvoker = notifyListenersInvoker,
+        warnLogger = { tag, message -> logs.add(LogRecord("W", tag, message)) },
+        errorLogger = { tag, message -> logs.add(LogRecord("E", tag, message)) },
+    ).apply {
+        isOnMainThreadOverride = { true }
+        mainThreadPosterOverride = { it.run() }
+    }
+
+    @Test
+    fun runtimeStructuredLoggingFormatsPrefixAndDoesNotLeakExceptionSecretMessage() {
+        val logs = CopyOnWriteArrayList<LogRecord>()
+        val runtime = newRuntime(logs)
+        try {
+            val secretToken = "sk-live-super-secret-9999"
+            runtime.logWarn("oauthCallback", "Ignored malformed callback", IllegalArgumentException("token=$secretToken"))
+            runtime.logError("aiHttpRequest", "Proxy failed", IOException("Bearer $secretToken"))
+
+            assertEquals(2, logs.size)
+            assertEquals("W", logs[0].level)
+            assertEquals(PluginBridgeRuntime.TAG, logs[0].tag)
+            assertEquals(
+                "[FoliaAndroidPlugin] [oauthCallback] Ignored malformed callback (IllegalArgumentException)",
+                logs[0].message,
+            )
+            assertFalse(logs[0].message.contains(secretToken))
+
+            assertEquals("E", logs[1].level)
+            assertEquals(
+                "[FoliaAndroidPlugin] [aiHttpRequest] Proxy failed (IOException)",
+                logs[1].message,
+            )
+            assertFalse(logs[1].message.contains(secretToken))
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun runtimeDualErrorContractsResolveFailedPayloadAndSafeReject() {
+        val logs = CopyOnWriteArrayList<LogRecord>()
+        val runtime = newRuntime(logs)
+        try {
+            // Contract A: resolveFailedPayload -> { status: "failed", reason, message, ...extras }
+            val exportCall = CapturingPluginCall("exportFile")
+            runtime.resolveFailedPayload(
+                call = exportCall,
+                operation = "exportFile",
+                reason = "write-failed",
+                message = "Disk full",
+                err = IOException("ENOSPC"),
+            ) {
+                put("persisted", false)
+            }
+            assertEquals(1, exportCall.resolveCount.get())
+            assertEquals(0, exportCall.rejectCount.get())
+            val resolved = exportCall.resolvedData.get()
+            assertNotNull(resolved)
+            assertEquals("failed", resolved?.getString("status"))
+            assertEquals("write-failed", resolved?.getString("reason"))
+            assertEquals("Disk full", resolved?.getString("message"))
+            assertEquals(false, resolved?.getBoolean("persisted"))
+            assertTrue(logs.any { it.level == "E" && it.message.contains("[exportFile]") && it.message.contains("IOException") })
+
+            // Contract B: safeReject logs error and rejects standard method
+            val standardCall = CapturingPluginCall("getAppInfo")
+            runtime.safeReject(standardCall, "Failed to read package info", IllegalStateException("boom"), "getAppInfo")
+            assertEquals(1, standardCall.rejectCount.get())
+            assertEquals("Failed to read package info", standardCall.rejectedMessage.get())
+            assertTrue(logs.any { it.level == "E" && it.message.contains("[getAppInfo]") && it.message.contains("IllegalStateException") })
+
+            // Teardown exceptions during resolve/reject are logged as warnings, never silently swallowed
+            val throwingResolveCall = CapturingPluginCall("test", throwOnResolve = true)
+            runtime.safeResolve(throwingResolveCall, JSObject(), "testResolve")
+            assertTrue(logs.any { it.level == "W" && it.message.contains("[testResolve]") })
+
+            val throwingRejectCall = CapturingPluginCall("test", throwOnReject = true)
+            runtime.safeReject(throwingRejectCall, "err", null, "testReject")
+            assertTrue(logs.any { it.level == "W" && it.message.contains("[testReject]") && it.message.contains("IllegalStateException") })
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun runtimeDispatchWebViewEventLogsListenerFailuresInsteadOfSwallowing() {
+        val logs = CopyOnWriteArrayList<LogRecord>()
+        val runtime = newRuntime(
+            logs = logs,
+            notifyListenersInvoker = { _, _, _ -> throw RuntimeException("listener registry torn down") },
+        )
+        try {
+            runtime.dispatchWebViewEvent(
+                operation = "emitBackgroundState",
+                eventName = "appBackgroundChanged",
+                payload = JSObject().put("background", true),
+                script = "window.dispatchEvent(new CustomEvent('test'))",
+            )
+            assertTrue(
+                logs.any {
+                    it.level == "W" &&
+                        it.message.contains("[emitBackgroundState]") &&
+                        it.message.contains("appBackgroundChanged") &&
+                        it.message.contains("RuntimeException")
+                },
+            )
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun aiBridgeHandlerConstructorInjectionWorksAndScrubsApiKeyFromErrorLogs() {
+        val logs = CopyOnWriteArrayList<LogRecord>()
+        val runtime = newRuntime(logs)
+        try {
+            val secretApiKey = "AIzaSy-very-sensitive-key-12345"
+            val failingStore = AndroidKeystoreSecretStore(
+                storage = FailingStorage("keystore write failed for $secretApiKey"),
+                cipher = newCipher(),
+            )
+            val handler = PluginAiBridgeHandler(runtime = runtime, aiSecretStoreOverride = failingStore)
+
+            val saveCall = CapturingPluginCall(
+                "saveAiApiKey",
+                JSObject().apply {
+                    put("keyName", "GEMINI_API_KEY")
+                    put("apiKey", secretApiKey)
+                },
+            )
+            handler.saveAiApiKey(saveCall)
+            assertTrue(saveCall.rejectedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals("Failed to encrypt and save AI API key", saveCall.rejectedMessage.get())
+            assertTrue(logs.any { it.level == "E" && it.message.contains("[saveAiApiKey]") && it.message.contains("IOException") })
+            assertTrue(logs.none { it.message.contains(secretApiKey) })
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun safLibraryHandlerConstructorInjectionPreservesContractsAndLogsFailures() {
+        val logs = CopyOnWriteArrayList<LogRecord>()
+        val runtime = newRuntime(logs).apply {
+            startActivityForResultOverride = { _, _, _ -> throw ActivityNotFoundException("no document tree activity") }
+        }
+        val fakeClient = object : SafLocalLibraryClient {
+            override fun persistTreePermission(treeUri: Uri): Boolean = true
+            override fun resolveTreeDisplayName(treeUri: Uri): String = "Music"
+            override fun listAuthorizedDirectories(): List<SafDirectoryInfo> = throw IOException("storage error")
+            override fun checkTreePermission(treeUriString: String): SafDirectoryInfo =
+                SafDirectoryInfo(treeUriString, "Music", true)
+            override fun releaseTreePermission(treeUriString: String): Boolean = true
+            override fun scanTree(
+                treeUriString: String,
+                rootFolderNameOverride: String?,
+                ignoredFolderPaths: Set<String>,
+                knownSignatures: Map<String, String>,
+                isCancelled: () -> Boolean,
+                onProgress: (completed: Int, total: Int, folderName: String) -> Unit,
+            ): SafScanResult = throw CancellationException("cancelled by user")
+        }
+        val handler = PluginSafLibraryHandler(runtime = runtime, safLocalLibraryOverride = fakeClient)
+        try {
+            // Contract A: pickLocalDirectory -> failed payload + warn log
+            val pickCall = CapturingPluginCall("pickLocalDirectory")
+            handler.pickLocalDirectory(pickCall)
+            assertEquals(1, pickCall.resolveCount.get())
+            assertEquals("failed", pickCall.resolvedData.get()?.getString("status"))
+            assertEquals("picker-unavailable", pickCall.resolvedData.get()?.getString("reason"))
+            assertTrue(logs.any { it.level == "W" && it.message.contains("[pickLocalDirectory]") && it.message.contains("ActivityNotFoundException") })
+
+            // Contract B: listLocalDirectories -> reject + error log
+            val listCall = CapturingPluginCall("listLocalDirectories")
+            handler.listLocalDirectories(listCall)
+            assertTrue(listCall.rejectedLatch.await(5, TimeUnit.SECONDS))
+            assertTrue(logs.any { it.level == "E" && it.message.contains("[listLocalDirectories]") && it.message.contains("IOException") })
+
+            // CancellationException -> warn log + reject
+            val scanCall = CapturingPluginCall("scanLocalDirectory", JSObject().put("treeUri", "content://tree/music"))
+            handler.scanLocalDirectory(scanCall)
+            assertTrue(scanCall.rejectedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals("Local directory scan cancelled", scanCall.rejectedMessage.get())
+            assertTrue(logs.any { it.level == "W" && it.message.contains("[scanLocalDirectory]") && it.message.contains("CancellationException") })
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun systemBridgeHandlerLogsFallbacksAndScrubsSensitiveUrlAndClipboard() {
+        val logs = CopyOnWriteArrayList<LogRecord>()
+        val launchedIntents = ArrayList<Intent>()
+        val runtime = newRuntime(logs).apply {
+            packageNameOverride = "top.izuna.foliamajor.android"
+            startActivityOverride = { intent ->
+                launchedIntents.add(intent)
+                if (launchedIntents.size == 1) {
+                    throw ActivityNotFoundException("vendor removed battery settings")
+                }
+            }
+        }
+        val sensitiveQuery = "https://example.com/auth?access_token=secret-token-xyz"
+        val handler = PluginSystemBridgeHandler(
+            runtime = runtime,
+            uriParserOverride = { throw IllegalArgumentException("bad uri: $sensitiveQuery") },
+            clipboardReadOverride = { throw SecurityException("clipboard denied for secret-clipboard-text") },
+        )
+        try {
+            val urlCall = CapturingPluginCall("openExternalUrl", JSObject().put("url", sensitiveQuery))
+            handler.openExternalUrl(urlCall)
+            assertEquals(1, urlCall.rejectCount.get())
+            assertTrue(logs.any { it.level == "W" && it.message.contains("[openExternalUrl]") && it.message.contains("IllegalArgumentException") })
+            assertTrue(logs.none { it.message.contains("secret-token-xyz") })
+
+            val settingsCall = CapturingPluginCall("openAppSettings", JSObject().put("target", "battery"))
+            handler.openAppSettings(settingsCall)
+            assertEquals(1, settingsCall.resolveCount.get())
+            assertEquals(2, launchedIntents.size)
+            assertTrue(logs.any { it.level == "W" && it.message.contains("[openAppSettings]") && it.message.contains("ActivityNotFoundException") })
+
+            val clipCall = CapturingPluginCall("readClipboardText")
+            handler.readClipboardText(clipCall)
+            assertEquals(1, clipCall.rejectCount.get())
+            assertTrue(logs.any { it.level == "E" && it.message.contains("[readClipboardText]") && it.message.contains("SecurityException") })
+            assertTrue(logs.none { it.message.contains("secret-clipboard-text") })
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun exportAndSourceAndMediaCoordinatorsLogUnexpectedFailuresWithDirectDi() {
+        val logs = CopyOnWriteArrayList<LogRecord>()
+        val cacheDir = tempFolder.newFolder("coord-cache")
+        val runtime = newRuntime(logs).apply {
+            cacheDirOverride = { cacheDir }
+            packageInfoOverride = { pkg -> throw RuntimeException("pm failed for $pkg") }
+        }
+        try {
+            // Export coordinator: beginStagedExport oversize resolves failed payload (Contract A)
+            val exportCoordinator = PluginExportCacheCoordinator(runtime = runtime)
+            val oversizeCall = CapturingPluginCall(
+                "beginStagedExport",
+                JSObject().put("expectedBytes", AndroidFileExportHelper.MAX_EXPORT_PAYLOAD_BYTES + 1L),
+            )
+            exportCoordinator.beginStagedExport(oversizeCall)
+            assertEquals(1, oversizeCall.resolveCount.get())
+            assertEquals("payload-too-large", oversizeCall.resolvedData.get()?.getString("reason"))
+
+            // SourceAuth coordinator: getSourceExternalApps logs warn on package lookup failure, saveSourceCookie scrubs cookie
+            val secretCookie = "oauth_token=super-secret-cookie-value"
+            val sourceStore = AndroidSourceSecretStore(
+                storage = FailingStorage("failed storing $secretCookie"),
+                cipher = newCipher(),
+            )
+            val sourceProxy = AndroidSourceHttpProxy(secretStore = AndroidSourceSecretStore(InMemoryStorage(), newCipher()))
+            val sourceCoordinator = PluginSourceAuthCoordinator(
+                runtime = runtime,
+                sourceSecretStoreOverride = sourceStore,
+                sourceHttpProxyOverride = sourceProxy,
+            )
+            val appsCall = CapturingPluginCall("getSourceExternalApps")
+            sourceCoordinator.getSourceExternalApps(appsCall)
+            assertTrue(appsCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertTrue(logs.any { it.level == "W" && it.message.contains("[isPackageInstalled]") && it.message.contains("RuntimeException") })
+
+            val cookieCall = CapturingPluginCall(
+                "saveSourceCookie",
+                JSObject().apply {
+                    put("sourceId", "bandcamp")
+                    put("cookie", secretCookie)
+                },
+            )
+            sourceCoordinator.saveSourceCookie(cookieCall)
+            assertTrue(cookieCall.rejectedLatch.await(5, TimeUnit.SECONDS))
+            assertTrue(logs.any { it.level == "E" && it.message.contains("[saveSourceCookie:bandcamp]") && it.message.contains("IOException") })
+            assertTrue(logs.none { it.message.contains(secretCookie) })
+
+            // Media handler: updateMediaState failure logs error and rejects
+            val mediaHandler = PluginMediaBridgeHandler(
+                runtime = runtime,
+                mediaStateDispatcherOverride = { throw IllegalStateException("service bind failed") },
+            )
+            val mediaCall = CapturingPluginCall("updateMediaState", JSObject().put("title", "Song"))
+            mediaHandler.updateMediaState(mediaCall)
+            assertEquals(1, mediaCall.rejectCount.get())
+            assertTrue(logs.any { it.level == "E" && it.message.contains("[updateMediaState]") && it.message.contains("IllegalStateException") })
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+}

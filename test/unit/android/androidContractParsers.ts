@@ -602,20 +602,66 @@ export const extractKotlinFunctionBody = (source: string, functionName: string):
     return source.slice(openBrace, closeBrace + 1);
 };
 
+const PLUGIN_COLLABORATOR_FILES = [
+    'FoliaAndroidPlugin.kt',
+    'PluginBridgeRuntime.kt',
+    'PluginMediaBridgeHandler.kt',
+    'PluginSystemBridgeHandler.kt',
+    'PluginAiBridgeHandler.kt',
+    'PluginExportCacheCoordinator.kt',
+    'PluginSourceAuthCoordinator.kt',
+    'PluginSafLibraryHandler.kt',
+] as const;
+
+const PLUGIN_DELEGATE_FIELD_TO_FILE: Readonly<Record<string, string>> = {
+    runtime: 'PluginBridgeRuntime.kt',
+    mediaBridgeHandler: 'PluginMediaBridgeHandler.kt',
+    systemBridgeHandler: 'PluginSystemBridgeHandler.kt',
+    aiBridgeHandler: 'PluginAiBridgeHandler.kt',
+    exportCacheCoordinator: 'PluginExportCacheCoordinator.kt',
+    sourceAuthCoordinator: 'PluginSourceAuthCoordinator.kt',
+    safLibraryHandler: 'PluginSafLibraryHandler.kt',
+};
+
 /** Extracts a function body from a specific `FileName.kt` or `FileName.kt::ClassName.fnName` reference. */
 export const extractKotlinSnippetByRef = (sources: KotlinFileSources, ref: string): string => {
-    const [fileName, target] = ref.includes('::') ? ref.split('::') : ['FoliaAndroidPlugin.kt', ref];
-    const fileSource = sources.files.get(fileName ?? '');
-    if (fileSource === undefined) {
-        throw new Error(`Kotlin file "${fileName ?? ''}" not loaded`);
+    if (ref.includes('::')) {
+        const [fileName, target] = ref.split('::');
+        const fileSource = sources.files.get(fileName ?? '');
+        if (fileSource === undefined) {
+            throw new Error(`Kotlin file "${fileName ?? ''}" not loaded`);
+        }
+        const cleanTarget = target ?? '';
+        if (cleanTarget.includes('.')) {
+            const [className, fnName] = cleanTarget.split('.');
+            const classBody = extractKotlinClassBody(fileSource, className ?? '');
+            return extractKotlinFunctionBody(classBody, fnName ?? '');
+        }
+        return extractKotlinFunctionBody(fileSource, cleanTarget);
     }
-    const cleanTarget = target ?? '';
-    if (cleanTarget.includes('.')) {
-        const [className, fnName] = cleanTarget.split('.');
-        const classBody = extractKotlinClassBody(fileSource, className ?? '');
-        return extractKotlinFunctionBody(classBody, fnName ?? '');
+
+    const fnPattern = new RegExp(`\\bfun\\s+${ref}\\s*\\(`);
+    for (const fileName of PLUGIN_COLLABORATOR_FILES) {
+        const fileSource = sources.files.get(fileName);
+        if (!fileSource || !fnPattern.test(fileSource)) continue;
+        // Skip 1-line facade expression delegations in FoliaAndroidPlugin.kt so we resolve the actual implementation.
+        if (fileName === 'FoliaAndroidPlugin.kt') {
+            const match = fnPattern.exec(fileSource);
+            if (match) {
+                const openParen = match.index + match[0].length - 1;
+                const closeParen = findMatchingDelimiter(fileSource, openParen, '(', ')');
+                if (closeParen >= 0) {
+                    const tail = fileSource.slice(closeParen + 1, closeParen + 160).trimStart();
+                    if (/^(?::\s*[^={\n]+)?=/.test(tail)) {
+                        continue;
+                    }
+                }
+            }
+        }
+        return extractKotlinFunctionBody(fileSource, ref);
     }
-    return extractKotlinFunctionBody(fileSource, cleanTarget);
+
+    throw new Error(`Kotlin function "${ref}" not found in plugin files`);
 };
 
 /** Extracts the `JSObject().apply { ... }` or `JSONObject().apply { ... }` block immediately following an anchor regex. */
@@ -661,14 +707,32 @@ const stripNestedJsonApplyBlocks = (body: string): string => {
     return result;
 };
 
-/** Parses all `@PluginMethod` declarations and their bodies from FoliaAndroidPlugin.kt. */
-export const parseKotlinPluginMethods = (source: string): Map<string, string> => {
+/** Parses all `@PluginMethod` declarations and their bodies from FoliaAndroidPlugin.kt (following 1-line collaborator delegations). */
+export const parseKotlinPluginMethods = (sourceOrSources: string | KotlinFileSources): Map<string, string> => {
+    const source = typeof sourceOrSources === 'string'
+        ? sourceOrSources
+        : (sourceOrSources.files.get('FoliaAndroidPlugin.kt') ?? '');
+    const sources = typeof sourceOrSources === 'string' ? null : sourceOrSources;
     const methods = new Map<string, string>();
     const regex = /@PluginMethod\s+(?:(?:public|internal|private|override)\s+)*fun\s+(\w+)\s*\(/g;
     let match: RegExpExecArray | null = regex.exec(source);
     while (match) {
         const name = match[1];
         if (name) {
+            const openParen = match.index + match[0].length - 1;
+            const closeParen = findMatchingDelimiter(source, openParen, '(', ')');
+            const afterSig = closeParen >= 0 ? source.slice(closeParen + 1, closeParen + 240).trimStart() : '';
+            const delegateMatch = afterSig.match(/^=\s*(\w+)\.(\w+)\s*\(/);
+            if (delegateMatch && sources) {
+                const [, fieldName, targetFn] = delegateMatch;
+                const delegateFile = fieldName ? PLUGIN_DELEGATE_FIELD_TO_FILE[fieldName] : undefined;
+                const delegateSource = delegateFile ? sources.files.get(delegateFile) : undefined;
+                if (delegateSource && targetFn) {
+                    methods.set(name, extractKotlinFunctionBody(delegateSource, targetFn));
+                    match = regex.exec(source);
+                    continue;
+                }
+            }
             methods.set(name, extractKotlinFunctionBody(source, name));
         }
         match = regex.exec(source);
@@ -676,15 +740,23 @@ export const parseKotlinPluginMethods = (source: string): Map<string, string> =>
     return methods;
 };
 
-/** Parses all `notifyListeners("<event>", ...)` event names from Kotlin source. */
-export const parseKotlinNotifyListenerEvents = (source: string): Set<string> => {
+/** Parses all `notifyListeners("<event>", ...)` event names from Kotlin source(s). */
+export const parseKotlinNotifyListenerEvents = (sourceOrSources: string | KotlinFileSources): Set<string> => {
     const events = new Set<string>();
-    const regex = /\bnotifyListeners\s*\(\s*"([^"]+)"/g;
-    let match: RegExpExecArray | null = regex.exec(source);
-    while (match) {
-        const eventName = match[1];
-        if (eventName) events.add(eventName);
-        match = regex.exec(source);
+    const targets: string[] = typeof sourceOrSources === 'string'
+        ? [sourceOrSources]
+        : PLUGIN_COLLABORATOR_FILES
+            .map(fileName => sourceOrSources.files.get(fileName))
+            .filter((src): src is string => src !== undefined);
+    const regex = /\b(?:notifyListeners\s*\(\s*"([^"]+)"|dispatchWebViewEvent\s*\([^)]*\beventName\s*=\s*"([^"]+)")/g;
+    for (const source of targets) {
+        regex.lastIndex = 0;
+        let match: RegExpExecArray | null = regex.exec(source);
+        while (match) {
+            const eventName = match[1] ?? match[2];
+            if (eventName) events.add(eventName);
+            match = regex.exec(source);
+        }
     }
     return events;
 };
@@ -777,9 +849,18 @@ export const extractKotlinStringConstants = (source: string): Map<string, string
 /** Extracts all native-injected `CustomEvent(...)` names across the loaded Kotlin source files. */
 export const extractKotlinCustomEvents = (sources: KotlinFileSources): Map<string, string[]> => {
     const eventToFiles = new Map<string, string[]>();
+    const sharedConstants = new Map<string, string>();
+    for (const source of sources.files.values()) {
+        for (const [k, v] of extractKotlinStringConstants(source).entries()) {
+            sharedConstants.set(k, v);
+        }
+    }
 
     for (const [fileName, source] of sources.files.entries()) {
-        const constants = extractKotlinStringConstants(source);
+        const constants = new Map(sharedConstants);
+        for (const [k, v] of extractKotlinStringConstants(source).entries()) {
+            constants.set(k, v);
+        }
         const regex = /new\s+CustomEvent\s*\(\s*'([^']+)'/g;
         let match: RegExpExecArray | null = regex.exec(source);
         while (match) {
@@ -834,9 +915,11 @@ export const extractKotlinWindowGlobals = (sources: KotlinFileSources): Map<stri
 export const kotlinResolvesEmpty = (body: string): boolean =>
     /\b(?:call\.resolve|safeResolve)\s*\(\s*(?:call\s*)?\)/.test(body);
 
-/** Checks whether a Kotlin method body resolves a payload object (`call.resolve(x)` or `safeResolve(call, x)`). */
+/** Checks whether a Kotlin method body resolves a payload object (`call.resolve(x)`, `safeResolve(call, x)`, or `resolveFailedPayload(call, ...)`). */
 export const kotlinResolvesPayload = (body: string): boolean =>
-    /\bcall\.resolve\s*\(\s*[^)\s]/.test(body) || /\bsafeResolve\s*\(\s*call\s*,/.test(body);
+    /\bcall\.resolve\s*\(\s*[^)\s]/.test(body)
+    || /\bsafeResolve\s*\(\s*call\s*,/.test(body)
+    || /\bresolveFailedPayload\s*\(\s*call\s*,/.test(body);
 
 /** Extracts all double-quoted string literals inside a Kotlin snippet (for enum literal checks). */
 export const extractKotlinStringLiterals = (snippet: string): Set<string> => {

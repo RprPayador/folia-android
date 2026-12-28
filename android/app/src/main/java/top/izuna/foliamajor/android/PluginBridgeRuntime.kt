@@ -1,0 +1,512 @@
+package top.izuna.foliamajor.android
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.getcapacitor.Bridge
+import com.getcapacitor.JSObject
+import com.getcapacitor.PluginCall
+import java.io.File
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+// 共享插件桥接运行时：统一管理线程池、主线程调度、生命周期状态、WebView 事件派发以及结构化日志与双错误返回契约。
+internal class PluginBridgeRuntime(
+    private val bridgeProvider: () -> Bridge? = { null },
+    private val contextProvider: () -> Context? = { bridgeProvider()?.context },
+    private val activityProvider: () -> Activity? = { bridgeProvider()?.activity },
+    private val startActivityForResultInvoker: (PluginCall, Intent, String) -> Unit = { _, _, _ ->
+        throw IllegalStateException("startActivityForResult is unavailable")
+    },
+    private val notifyListenersInvoker: (String, JSObject, Boolean) -> Unit = { _, _, _ -> },
+    private val warnLogger: (tag: String, message: String) -> Unit = { tag, message -> Log.w(tag, message) },
+    private val errorLogger: (tag: String, message: String) -> Unit = { tag, message -> Log.e(tag, message) },
+) {
+    companion object {
+        const val TAG = "FoliaAndroidPlugin"
+        const val LOG_PREFIX = "[FoliaAndroidPlugin]"
+
+        internal fun createBoundedExecutor(
+            namePrefix: String,
+            corePoolSize: Int,
+            maxPoolSize: Int,
+            queueCapacity: Int = 64,
+        ): ThreadPoolExecutor {
+            val threadSeq = AtomicInteger(0)
+            return ThreadPoolExecutor(
+                corePoolSize,
+                maxPoolSize,
+                30L,
+                TimeUnit.SECONDS,
+                LinkedBlockingQueue(queueCapacity),
+                ThreadFactory { runnable ->
+                    Thread(runnable, "$namePrefix-${threadSeq.incrementAndGet()}").apply {
+                        isDaemon = true
+                    }
+                },
+            ).apply {
+                allowCoreThreadTimeOut(true)
+            }
+        }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    val isDestroyed = AtomicBoolean(false)
+    val httpScopeTag = Any()
+
+    val aiExecutor: ThreadPoolExecutor = createBoundedExecutor(
+        namePrefix = "folia-plugin-net",
+        corePoolSize = 2,
+        maxPoolSize = 6,
+        queueCapacity = 64,
+    )
+    val pluginIoExecutor: ThreadPoolExecutor = createBoundedExecutor(
+        namePrefix = "folia-plugin-io",
+        corePoolSize = 2,
+        maxPoolSize = 4,
+        queueCapacity = 64,
+    )
+    val stagedExportExecutor: ThreadPoolExecutor = createBoundedExecutor(
+        namePrefix = "folia-plugin-export",
+        corePoolSize = 1,
+        maxPoolSize = 2,
+        queueCapacity = 8,
+    )
+
+    var sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER
+    var mainThreadPosterOverride: ((Runnable) -> Unit)? = null
+    var mainThreadDelayedPosterOverride: ((Runnable, Long) -> Unit)? = null
+    var mainThreadRemoveCallbackOverride: ((Runnable) -> Unit)? = null
+    var mainThreadClearOverride: (() -> Unit)? = null
+    var isOnMainThreadOverride: (() -> Boolean)? = null
+    var isChangingConfigurationsOverride: (() -> Boolean)? = null
+    var cacheDirOverride: (() -> File?)? = null
+    var filesDirOverride: (() -> File?)? = null
+    var clockMsOverride: (() -> Long)? = null
+    var packageManagerOverride: PackageManager? = null
+    var packageNameOverride: String? = null
+    var packageInfoOverride: ((String) -> PackageInfo)? = null
+    var startActivityOverride: ((Intent) -> Unit)? = null
+    var startActivityForResultOverride: ((PluginCall, Intent, String) -> Unit)? = null
+
+    /**
+     * 格式化结构化日志行，仅包含操作名、脱敏描述与异常类名，严禁输出明文凭据、Token、Cookie、完整剪贴板文本或敏感 URL 查询参数。
+     */
+    private fun formatLogMessage(operation: String, message: String, err: Throwable?): String {
+        val suffix = err?.let { " (${it.javaClass.simpleName})" }.orEmpty()
+        return "$LOG_PREFIX [$operation] $message$suffix"
+    }
+
+    /** 记录预期内的可恢复降级、清理忽略或生命周期竞态告警。 */
+    fun logWarn(operation: String, message: String, err: Throwable? = null) {
+        warnLogger(TAG, formatLogMessage(operation, message, err))
+    }
+
+    /** 记录非预期的原生执行故障。 */
+    fun logError(operation: String, message: String, err: Throwable? = null) {
+        errorLogger(TAG, formatLogMessage(operation, message, err))
+    }
+
+    fun markLoaded() {
+        isDestroyed.set(false)
+    }
+
+    fun markDestroyed() {
+        isDestroyed.set(true)
+    }
+
+    fun shutdownExecutors() {
+        aiExecutor.shutdownNow()
+        pluginIoExecutor.shutdownNow()
+        stagedExportExecutor.shutdownNow()
+    }
+
+    fun resolveBridge(): Bridge? = bridgeProvider()
+
+    fun resolveBridgeContext(): Context? = try {
+        bridgeProvider()?.context
+    } catch (err: Exception) {
+        logWarn("resolveBridgeContext", "Failed to access bridge context", err)
+        null
+    }
+
+    fun resolveContext(): Context? = try {
+        contextProvider()
+    } catch (err: Exception) {
+        logWarn("resolveContext", "Failed to access Android context", err)
+        null
+    }
+
+    fun requireContext(): Context =
+        resolveContext() ?: throw IllegalStateException("Android context is unavailable")
+
+    fun resolveActivity(): Activity? = try {
+        activityProvider()
+    } catch (err: Exception) {
+        logWarn("resolveActivity", "Failed to access host Activity", err)
+        null
+    }
+
+    fun isActivityChangingConfigurations(): Boolean {
+        isChangingConfigurationsOverride?.let { return it.invoke() }
+        return try {
+            bridgeProvider()?.activity?.isChangingConfigurations == true
+        } catch (err: Exception) {
+            logWarn("isActivityChangingConfigurations", "Failed to inspect Activity configuration state", err)
+            false
+        }
+    }
+
+    fun resolveCacheDir(): File? {
+        cacheDirOverride?.let { return it.invoke() }
+        return try {
+            bridgeProvider()?.context?.cacheDir ?: contextProvider()?.cacheDir
+        } catch (err: Exception) {
+            logWarn("resolveCacheDir", "Failed to resolve Android cacheDir", err)
+            null
+        }
+    }
+
+    fun resolveFilesDir(): File? {
+        filesDirOverride?.let { return it.invoke() }
+        return try {
+            bridgeProvider()?.context?.filesDir ?: contextProvider()?.filesDir
+        } catch (err: Exception) {
+            logWarn("resolveFilesDir", "Failed to resolve Android filesDir", err)
+            null
+        }
+    }
+
+    fun resolvePackageManager(): PackageManager =
+        packageManagerOverride ?: requireContext().packageManager
+
+    fun resolvePackageName(): String =
+        packageNameOverride ?: requireContext().packageName
+
+    fun currentTimeMs(): Long = clockMsOverride?.invoke() ?: System.currentTimeMillis()
+
+    fun launchActivity(intent: Intent) {
+        val override = startActivityOverride
+        if (override != null) {
+            override.invoke(intent)
+        } else {
+            requireContext().startActivity(intent)
+        }
+    }
+
+    fun launchActivityForResult(call: PluginCall, intent: Intent, callbackName: String) {
+        val override = startActivityForResultOverride
+        if (override != null) {
+            override.invoke(call, intent, callbackName)
+        } else {
+            startActivityForResultInvoker(call, intent, callbackName)
+        }
+    }
+
+    fun notifyListeners(eventName: String, payload: JSObject, retainUntilConsumed: Boolean) {
+        notifyListenersInvoker(eventName, payload, retainUntilConsumed)
+    }
+
+    fun isOnMainThread(): Boolean =
+        isOnMainThreadOverride?.invoke() ?: run {
+            val mainLooper = Looper.getMainLooper()
+            mainLooper != null && Looper.myLooper() == mainLooper
+        }
+
+    fun postToMainHandler(runnable: Runnable) {
+        val override = mainThreadPosterOverride
+        if (override != null) {
+            override.invoke(runnable)
+        } else {
+            mainHandler.post(runnable)
+        }
+    }
+
+    fun postDelayedToMainHandler(runnable: Runnable, delayMs: Long) {
+        val override = mainThreadDelayedPosterOverride
+        if (override != null) {
+            override.invoke(runnable, delayMs)
+        } else {
+            mainHandler.postDelayed(runnable, delayMs)
+        }
+    }
+
+    fun removeMainHandlerCallback(runnable: Runnable) {
+        val override = mainThreadRemoveCallbackOverride
+        if (override != null) {
+            override.invoke(runnable)
+        } else {
+            mainHandler.removeCallbacks(runnable)
+        }
+    }
+
+    fun clearMainHandlerCallbacks() {
+        val override = mainThreadClearOverride
+        if (override != null) {
+            override.invoke()
+        } else {
+            mainHandler.removeCallbacksAndMessages(null)
+        }
+    }
+
+    fun runOnMainThread(block: () -> Unit) {
+        if (isDestroyed.get()) return
+        val guarded = Runnable {
+            if (isDestroyed.get()) return@Runnable
+            block()
+        }
+        if (isOnMainThread()) {
+            guarded.run()
+        } else {
+            postToMainHandler(guarded)
+        }
+    }
+
+    /**
+     * 统一双通道事件派发：在主线程依次向 WebView `window.dispatchEvent` 与 Capacitor `notifyListeners` 投递事件。
+     * WebView 通道失败时记告警并降级至 Capacitor 监听通道，避免静默吞错。
+     */
+    fun dispatchWebViewEvent(
+        operation: String,
+        eventName: String,
+        payload: JSObject,
+        script: String,
+        retainUntilConsumed: Boolean = false,
+    ) {
+        if (isDestroyed.get()) return
+        val deliver = Runnable {
+            if (isDestroyed.get()) return@Runnable
+            try {
+                bridgeProvider()?.webView?.evaluateJavascript(script, null)
+            } catch (err: Exception) {
+                logWarn(operation, "WebView evaluateJavascript failed for event=$eventName; falling back to Capacitor listeners", err)
+            }
+            try {
+                notifyListenersInvoker(eventName, payload, retainUntilConsumed)
+            } catch (err: Exception) {
+                logWarn(operation, "notifyListeners failed for event=$eventName", err)
+            }
+        }
+        if (isOnMainThread()) {
+            deliver.run()
+        } else {
+            postToMainHandler(deliver)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 跨端错误返回契约说明（前端消费方强依赖以下两类契约，请勿混用）：
+    //
+    // 契约 A（resolveFailedPayload / buildFailedPayload）：
+    //   仅用于文件导出链路（exportFile、beginStagedExport、commitStagedExport、
+    //   handleExportFileResult、shareStagedExportFile）与 SAF 目录选择
+    //   （pickLocalDirectory、handlePickLocalDirectoryResult）。
+    //   这些方法在业务失败时通过 `resolve({ status: "failed", reason, message, ... })`
+    //   返回结构化结果，供 `src/utils/system/fileExport.ts` 与
+    //   `src/services/androidLocalMusicBridge.ts` 按 `status`/`reason` 分支处理。
+    //
+    // 契约 B（safeResolve / safeReject）：
+    //   用于其余所有标准 `@PluginMethod`，失败时通过 `call.reject(message, err?)`
+    //   拒绝 Promise。
+    // -------------------------------------------------------------------------
+
+    /** 构建契约 A 所需的 `{ status: "failed", reason, message }` 载荷。 */
+    fun buildFailedPayload(
+        reason: String,
+        message: String,
+        extras: (JSObject.() -> Unit)? = null,
+    ): JSObject = JSObject().apply {
+        put("status", "failed")
+        put("reason", reason)
+        put("message", message)
+        extras?.invoke(this)
+    }
+
+    /**
+     * 契约 A 辅助：记录结构化日志并通过 `resolve` 返回 `{ status: "failed", reason, message }` 载荷。
+     * 仅适用于导出与 `pickLocalDirectory` 链路。
+     */
+    fun resolveFailedPayload(
+        call: PluginCall,
+        operation: String,
+        reason: String,
+        message: String,
+        err: Throwable? = null,
+        isWarning: Boolean = false,
+        respectDestroyed: Boolean = true,
+        extras: (JSObject.() -> Unit)? = null,
+    ) {
+        if (err != null) {
+            if (isWarning) {
+                logWarn(operation, "Resolving failed payload reason=$reason", err)
+            } else {
+                logError(operation, "Resolving failed payload reason=$reason", err)
+            }
+        }
+        val payload = buildFailedPayload(reason, message, extras)
+        if (respectDestroyed) {
+            safeResolve(call, payload, operation)
+        } else {
+            try {
+                call.resolve(payload)
+            } catch (resolveErr: Exception) {
+                logWarn(operation, "call.resolve failed for failed payload reason=$reason", resolveErr)
+            }
+        }
+    }
+
+    /** 契约 B 成功返回辅助：在插件未销毁时安全 resolve，桥接销毁异常记录告警。 */
+    fun safeResolve(
+        call: PluginCall,
+        payload: JSObject? = null,
+        operation: String = "safeResolve",
+    ) {
+        if (isDestroyed.get()) return
+        try {
+            if (payload != null) {
+                call.resolve(payload)
+            } else {
+                call.resolve()
+            }
+        } catch (err: Exception) {
+            logWarn(operation, "call.resolve failed during bridge teardown", err)
+        }
+    }
+
+    /** 契约 B 错误返回辅助：在插件未销毁时安全 reject 并记录结构化日志。 */
+    fun safeReject(
+        call: PluginCall,
+        message: String,
+        err: Exception? = null,
+        operation: String = "safeReject",
+    ) {
+        if (err != null) {
+            logError(operation, message, err)
+        } else {
+            logWarn(operation, message)
+        }
+        if (isDestroyed.get()) return
+        try {
+            if (err != null) {
+                call.reject(message, err)
+            } else {
+                call.reject(message)
+            }
+        } catch (rejectErr: Exception) {
+            logWarn(operation, "call.reject failed during bridge teardown", rejectErr)
+        }
+    }
+
+    /** 即使插件已标记销毁也尽力 reject 挂起调用（用于销毁清理与拒绝后置提交），异常时记告警。 */
+    fun rejectCallSafelyIgnoringDestroyed(
+        call: PluginCall,
+        message: String,
+        operation: String,
+    ) {
+        try {
+            call.reject(message)
+        } catch (err: Exception) {
+            logWarn(operation, "call.reject failed during teardown", err)
+        }
+    }
+
+    fun submitNetworkTask(
+        call: PluginCall? = null,
+        rejectedMessage: String = "Plugin is destroyed",
+        task: () -> Unit,
+    ): Boolean = submitToExecutor(aiExecutor, "submitNetworkTask", call, rejectedMessage, task)
+
+    fun submitIoTask(
+        call: PluginCall? = null,
+        rejectedMessage: String = "Plugin is destroyed",
+        task: () -> Unit,
+    ): Boolean = submitToExecutor(pluginIoExecutor, "submitIoTask", call, rejectedMessage, task)
+
+    private fun submitToExecutor(
+        executor: ExecutorService,
+        operation: String,
+        call: PluginCall?,
+        rejectedMessage: String,
+        task: () -> Unit,
+    ): Boolean {
+        if (isDestroyed.get()) {
+            if (call != null) {
+                logWarn(operation, "Rejected task because plugin is destroyed")
+                rejectCallSafelyIgnoringDestroyed(call, rejectedMessage, operation)
+            }
+            return false
+        }
+        return try {
+            executor.execute {
+                if (isDestroyed.get()) return@execute
+                task()
+            }
+            true
+        } catch (err: RejectedExecutionException) {
+            logWarn(operation, "Executor rejected task", err)
+            if (call != null) {
+                rejectCallSafelyIgnoringDestroyed(call, rejectedMessage, operation)
+            }
+            false
+        }
+    }
+
+    fun submitBackgroundTask(
+        onRejected: (() -> Unit)? = null,
+        task: () -> Unit,
+    ): Boolean {
+        if (isDestroyed.get() || pluginIoExecutor.isShutdown) {
+            onRejected?.invoke()
+            return false
+        }
+        return try {
+            pluginIoExecutor.execute {
+                if (isDestroyed.get()) {
+                    onRejected?.invoke()
+                    return@execute
+                }
+                task()
+            }
+            true
+        } catch (err: RejectedExecutionException) {
+            logWarn("submitBackgroundTask", "Background IO executor rejected task", err)
+            onRejected?.invoke()
+            false
+        }
+    }
+
+    fun submitStagedExportTask(
+        onRejected: (() -> Unit)? = null,
+        task: () -> Unit,
+    ): Boolean {
+        if (isDestroyed.get() || stagedExportExecutor.isShutdown) {
+            onRejected?.invoke()
+            return false
+        }
+        return try {
+            stagedExportExecutor.execute {
+                if (isDestroyed.get()) {
+                    onRejected?.invoke()
+                    return@execute
+                }
+                task()
+            }
+            true
+        } catch (err: RejectedExecutionException) {
+            logWarn("submitStagedExportTask", "Staged export executor rejected task", err)
+            onRejected?.invoke()
+            false
+        }
+    }
+}

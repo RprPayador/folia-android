@@ -381,8 +381,8 @@ const collectManifestCompletenessIssues = (
 };
 
 describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-platform contract', () => {
-    const kotlinMethods = parseKotlinPluginMethods(pluginKtSource);
-    const kotlinNotifyEvents = parseKotlinNotifyListenerEvents(pluginKtSource);
+    const kotlinMethods = parseKotlinPluginMethods(kotlinSources);
+    const kotlinNotifyEvents = parseKotlinNotifyListenerEvents(kotlinSources);
     const kotlinCustomEvents = extractKotlinCustomEvents(kotlinSources);
     const kotlinWindowGlobals = extractKotlinWindowGlobals(kotlinSources);
     const tsModel = parseTsContractFile(tsSource);
@@ -473,8 +473,8 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-plat
 });
 
 describe('negative contract guardrails', () => {
-    const kotlinMethods = parseKotlinPluginMethods(pluginKtSource);
-    const kotlinNotifyEvents = parseKotlinNotifyListenerEvents(pluginKtSource);
+    const kotlinMethods = parseKotlinPluginMethods(kotlinSources);
+    const kotlinNotifyEvents = parseKotlinNotifyListenerEvents(kotlinSources);
     const kotlinCustomEvents = extractKotlinCustomEvents(kotlinSources);
     const kotlinWindowGlobals = extractKotlinWindowGlobals(kotlinSources);
     const tsModel = parseTsContractFile(tsSource);
@@ -497,9 +497,10 @@ describe('negative contract guardrails', () => {
 
     it('detects dual-channel payload key drift between notifyListeners and evaluateJavascript', () => {
         const mutatedFiles = new Map(kotlinSources.files);
+        const mediaHandlerSource = kotlinSources.files.get('PluginMediaBridgeHandler.kt') ?? pluginKtSource;
         mutatedFiles.set(
-            'FoliaAndroidPlugin.kt',
-            pluginKtSource.replace('put("dataSaver", snapshot.dataSaver)', '// removed dataSaver from evaluateJavascript'),
+            'PluginMediaBridgeHandler.kt',
+            mediaHandlerSource.replace('put("dataSaver", snapshot.dataSaver)', '// removed dataSaver from evaluateJavascript'),
         );
         const mutatedSources: KotlinFileSources = { files: mutatedFiles };
 
