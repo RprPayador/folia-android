@@ -330,6 +330,8 @@ class FoliaAndroidPlugin : Plugin() {
             title: String? = null,
             artist: String? = null,
             album: String? = null,
+            repeatMode: String? = null,
+            shuffleMode: String? = null,
         ): String {
             val detail = JSONObject().apply {
                 put("seq", seq)
@@ -342,6 +344,8 @@ class FoliaAndroidPlugin : Plugin() {
                 if (!title.isNullOrBlank()) put("title", title)
                 if (!artist.isNullOrBlank()) put("artist", artist)
                 if (!album.isNullOrBlank()) put("album", album)
+                if (!repeatMode.isNullOrBlank()) put("repeatMode", repeatMode)
+                if (!shuffleMode.isNullOrBlank()) put("shuffleMode", shuffleMode)
             }
             return "(function(){window.dispatchEvent(new CustomEvent('$MEDIA_ACTION_BROWSER_EVENT',{detail:$detail}));})();"
         }
@@ -908,6 +912,8 @@ class FoliaAndroidPlugin : Plugin() {
         val title: String? = null,
         val artist: String? = null,
         val album: String? = null,
+        val repeatMode: String? = null,
+        val shuffleMode: String? = null,
     )
 
     private val mediaBridgeReady = AtomicBoolean(false)
@@ -993,6 +999,20 @@ class FoliaAndroidPlugin : Plugin() {
                 album = request.album,
             )
         }
+        MediaPlaybackService.modeActionListener = { action, mode ->
+            when (action) {
+                "setRepeatMode" -> dispatchMediaAction(
+                    action = action,
+                    positionMs = null,
+                    repeatMode = mode,
+                )
+                "setShuffleMode" -> dispatchMediaAction(
+                    action = action,
+                    positionMs = null,
+                    shuffleMode = mode,
+                )
+            }
+        }
         MediaPlaybackService.audioInterruptionListener = { event ->
             dispatchAudioInterruption(event)
         }
@@ -1067,6 +1087,7 @@ class FoliaAndroidPlugin : Plugin() {
             MediaPlaybackService.onFrontendBridgeDetached()
             MediaPlaybackService.actionListener = null
             MediaPlaybackService.searchActionListener = null
+            MediaPlaybackService.modeActionListener = null
             MediaPlaybackService.audioInterruptionListener = null
         }
         mediaBridgeReady.set(false)
@@ -1091,6 +1112,8 @@ class FoliaAndroidPlugin : Plugin() {
         title: String? = null,
         artist: String? = null,
         album: String? = null,
+        repeatMode: String? = null,
+        shuffleMode: String? = null,
     ): JSObject = JSObject().apply {
         put("seq", seq)
         put("action", action)
@@ -1102,6 +1125,8 @@ class FoliaAndroidPlugin : Plugin() {
         if (!title.isNullOrBlank()) put("title", title)
         if (!artist.isNullOrBlank()) put("artist", artist)
         if (!album.isNullOrBlank()) put("album", album)
+        if (!repeatMode.isNullOrBlank()) put("repeatMode", repeatMode)
+        if (!shuffleMode.isNullOrBlank()) put("shuffleMode", shuffleMode)
     }
 
     internal fun dispatchMediaAction(
@@ -1113,6 +1138,8 @@ class FoliaAndroidPlugin : Plugin() {
         title: String? = null,
         artist: String? = null,
         album: String? = null,
+        repeatMode: String? = null,
+        shuffleMode: String? = null,
     ) {
         if (isDestroyed.get()) return
         val normalizedMediaId = mediaId?.trim()?.takeIf { it.isNotEmpty() }
@@ -1121,6 +1148,8 @@ class FoliaAndroidPlugin : Plugin() {
         val normalizedTitle = title?.trim()?.takeIf { it.isNotEmpty() }
         val normalizedArtist = artist?.trim()?.takeIf { it.isNotEmpty() }
         val normalizedAlbum = album?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedRepeatMode = repeatMode?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedShuffleMode = shuffleMode?.trim()?.takeIf { it.isNotEmpty() }
         val seq = nextMediaActionSeq()
         val closeGen = if (action == "close") {
             MediaPlaybackService.currentCloseGeneration().takeIf { it > 0L }
@@ -1141,6 +1170,8 @@ class FoliaAndroidPlugin : Plugin() {
                         title = normalizedTitle,
                         artist = normalizedArtist,
                         album = normalizedAlbum,
+                        repeatMode = normalizedRepeatMode,
+                        shuffleMode = normalizedShuffleMode,
                     )
                     val existing = pendingMediaAction
                     if (existing == null || !(isGenericPlayAction(incoming) && isSpecificResumeAction(existing))) {
@@ -1161,6 +1192,8 @@ class FoliaAndroidPlugin : Plugin() {
             title = normalizedTitle,
             artist = normalizedArtist,
             album = normalizedAlbum,
+            repeatMode = normalizedRepeatMode,
+            shuffleMode = normalizedShuffleMode,
         )
         val script = buildMediaActionDispatchScript(
             seq = seq,
@@ -1173,6 +1206,8 @@ class FoliaAndroidPlugin : Plugin() {
             title = normalizedTitle,
             artist = normalizedArtist,
             album = normalizedAlbum,
+            repeatMode = normalizedRepeatMode,
+            shuffleMode = normalizedShuffleMode,
         )
         val deliver = Runnable {
             if (isDestroyed.get()) return@Runnable
@@ -1310,6 +1345,8 @@ class FoliaAndroidPlugin : Plugin() {
                 title = it.title,
                 artist = it.artist,
                 album = it.album,
+                repeatMode = it.repeatMode,
+                shuffleMode = it.shuffleMode,
             )
         }
     }
@@ -1572,6 +1609,12 @@ class FoliaAndroidPlugin : Plugin() {
         val rawQueue = call.getArray("queue")
         val queueProvided = rawQueue != null && call.data.has("queue") && !call.data.isNull("queue")
         val queue = parseMediaQueueItems(rawQueue)
+        val repeatMode = MediaPlaybackService.mapSessionRepeatModeToLoopMode(
+            MediaPlaybackService.mapLoopModeToSessionRepeatMode(call.getString("repeatMode")),
+        )
+        val shuffleMode = MediaPlaybackService.mapSessionShuffleModeToWire(
+            MediaPlaybackService.mapShuffleModeToSessionShuffleMode(call.getString("shuffleMode")),
+        )
         updateActiveExternalAudioFromMediaState(mediaId, queue.map { it.mediaId }, queueProvided = queueProvided)
 
         val snapshot = MediaPlaybackStateSnapshot(
@@ -1590,6 +1633,8 @@ class FoliaAndroidPlugin : Plugin() {
             queueProvided = queueProvided,
             activeMediaStreamCount = activeMediaStreamCount,
             coverProvided = coverProvided,
+            repeatMode = repeatMode,
+            shuffleMode = shuffleMode,
         )
 
         val act = resolveActivity()

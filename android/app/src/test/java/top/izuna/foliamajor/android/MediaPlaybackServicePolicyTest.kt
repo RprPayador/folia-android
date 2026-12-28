@@ -261,6 +261,8 @@ class MediaPlaybackServicePolicyTest {
         val delayedTasks = mutableListOf<DelayedTask>()
         val events = mutableListOf<String>()
         val playbackStates = mutableListOf<PlaybackStateCompat>()
+        val repeatModes = mutableListOf<Int>()
+        val shuffleModes = mutableListOf<Int>()
         val sessionActiveChanges = mutableListOf<Boolean>()
         var startForegroundFailure: Exception? = null
         var startForegroundCount: Int = 0
@@ -468,6 +470,16 @@ class MediaPlaybackServicePolicyTest {
         override fun performSetPlaybackState(state: PlaybackStateCompat) {
             playbackStates.add(state)
             events.add("setPlaybackState")
+        }
+
+        override fun performSetRepeatMode(repeatMode: Int) {
+            repeatModes.add(repeatMode)
+            events.add("setRepeatMode:$repeatMode")
+        }
+
+        override fun performSetShuffleMode(shuffleMode: Int) {
+            shuffleModes.add(shuffleMode)
+            events.add("setShuffleMode:$shuffleMode")
         }
 
         override fun performSetMediaSessionActive(active: Boolean) {
@@ -3803,6 +3815,393 @@ class MediaPlaybackServicePolicyTest {
         } finally {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.pendingForegroundStart = previousPending
+        }
+    }
+
+    private class RecordingAudioInterruptionObserver : top.izuna.foliamajor.android.media.AudioInterruptionObserver(
+        context = null,
+        mainHandler = null,
+        onEvent = {},
+    ) {
+        var pauseDrainGraceCount: Int = 0
+        val playbackActiveTransitions = mutableListOf<Boolean>()
+
+        override fun markPauseDrainGrace(durationMs: Long) {
+            pauseDrainGraceCount++
+            super.markPauseDrainGrace(durationMs)
+        }
+
+        override fun onAppPlaybackStateChanged(isActive: Boolean) {
+            playbackActiveTransitions.add(isActive)
+            super.onAppPlaybackStateChanged(isActive)
+        }
+    }
+
+    @Test
+    fun optimisticPlayAndPlayFromMediaIdRollBackToPausedOnConfirmTimeout() {
+        val previousActionListener = MediaPlaybackService.actionListener
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+
+            for (action in listOf("play", "playFromMediaId")) {
+                lateinit var service: TestMediaPlaybackService
+                val fakeWake = FakeWakeLockHandle { service.elapsedRealtimeMs }
+                val fakeWifi = FakeWifiLockHandle()
+                val observer = RecordingAudioInterruptionObserver()
+                service = TestMediaPlaybackService().apply {
+                    elapsedRealtimeMs = 20_000L
+                    useRealLockPolicy = true
+                    testWakeLockHandle = fakeWake
+                    testWifiLockHandle = fakeWifi
+                    audioInterruptionObserver = observer
+                    sdkIntProvider = { Build.VERSION_CODES.O }
+                }
+                val dispatched = mutableListOf<Triple<String, Long?, String?>>()
+                MediaPlaybackService.actionListener = { a, pos, id ->
+                    dispatched.add(Triple(a, pos, id))
+                }
+
+                service.handleControlAction(
+                    rawAction = action,
+                    requestedMediaId = if (action == "playFromMediaId") "netease:42" else null,
+                )
+
+                assertTrue("$action should optimistically set isPlaying=true", service.isPlaying)
+                assertTrue("$action should arm optimistic play watchdog", service.awaitingOptimisticPlayConfirm)
+                assertTrue(fakeWake.isHeld)
+                assertTrue(fakeWifi.isHeld)
+                assertEquals(1, dispatched.size)
+                assertEquals(action, dispatched.single().first)
+
+                // Watchdog fires after OPTIMISTIC_PLAY_CONFIRM_TIMEOUT_MS with no frontend applyStateUpdate.
+                service.runDueDelayedTasks(service.elapsedRealtimeMs + MediaPlaybackService.OPTIMISTIC_PLAY_CONFIRM_TIMEOUT_MS)
+                assertFalse("$action should roll back isPlaying=false on timeout", service.isPlaying)
+                assertFalse(service.isBuffering)
+                assertFalse(service.awaitingOptimisticPlayConfirm)
+                assertEquals(PlaybackStateCompat.STATE_PAUSED, service.playbackStates.last().state)
+                assertTrue("Observer must receive pause drain grace", observer.pauseDrainGraceCount >= 1)
+                assertEquals(false, observer.playbackActiveTransitions.lastOrNull())
+                // After pause grace window, WakeLock & WifiLock release and foreground detaches.
+                service.runDueDelayedTasks(service.elapsedRealtimeMs + MediaPlaybackService.LOCK_RELEASE_GRACE_MS)
+                assertFalse("WakeLock must release after pause grace", fakeWake.isHeld)
+                assertFalse("WifiLock must release after pause grace", fakeWifi.isHeld)
+                assertEquals(1, service.detachForegroundCount)
+                assertFalse(service.isForeground)
+            }
+        } finally {
+            MediaPlaybackService.actionListener = previousActionListener
+            MediaPlaybackService.pendingForegroundStart = previousPending
+            MediaPlaybackService.resetCloseDismissal()
+        }
+    }
+
+    @Test
+    fun optimisticPlayWatchdogCancelsOnFrontendConfirmationOrControlActions() {
+        val previousActionListener = MediaPlaybackService.actionListener
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.actionListener = { _, _, _ -> }
+
+            // 1. Confirmed by applyStateUpdate (playing) -> watchdog cancelled, stays playing past timeout.
+            val playingService = TestMediaPlaybackService().apply { elapsedRealtimeMs = 10_000L }
+            playingService.handleControlAction("play")
+            assertTrue(playingService.awaitingOptimisticPlayConfirm)
+            playingService.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Song A",
+                    artist = "Artist A",
+                    album = "Album A",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 180_000L,
+                    positionMs = 1_000L,
+                ),
+            )
+            assertFalse(playingService.awaitingOptimisticPlayConfirm)
+            playingService.runDueDelayedTasks(playingService.elapsedRealtimeMs + MediaPlaybackService.OPTIMISTIC_PLAY_CONFIRM_TIMEOUT_MS + 1_000L)
+            assertTrue("Confirmed playing state must not roll back", playingService.isPlaying)
+
+            // 2. Confirmed by applyStateUpdate (buffering) -> watchdog cancelled, remains buffering.
+            val bufferingService = TestMediaPlaybackService().apply { elapsedRealtimeMs = 10_000L }
+            bufferingService.handleControlAction("play")
+            bufferingService.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Song B",
+                    artist = "Artist B",
+                    album = "Album B",
+                    coverUrl = "",
+                    isPlaying = false,
+                    isBuffering = true,
+                    durationMs = 180_000L,
+                    positionMs = 0L,
+                ),
+            )
+            assertFalse(bufferingService.awaitingOptimisticPlayConfirm)
+            bufferingService.runDueDelayedTasks(bufferingService.elapsedRealtimeMs + MediaPlaybackService.OPTIMISTIC_PLAY_CONFIRM_TIMEOUT_MS)
+            assertTrue(bufferingService.isBuffering)
+
+            // 3. Cancelled by pause/stop/next/previous/close before timeout.
+            for (cancelAction in listOf("pause", "stop", "next", "previous", "close")) {
+                MediaPlaybackService.resetCloseDismissal()
+                val svc = TestMediaPlaybackService().apply { elapsedRealtimeMs = 10_000L }
+                svc.handleControlAction("play")
+                assertTrue(svc.awaitingOptimisticPlayConfirm)
+                svc.handleControlAction(cancelAction)
+                assertFalse("$cancelAction must cancel optimistic play watchdog", svc.awaitingOptimisticPlayConfirm)
+            }
+        } finally {
+            MediaPlaybackService.actionListener = previousActionListener
+            MediaPlaybackService.resetCloseDismissal()
+        }
+    }
+
+    @Test
+    fun rollbackFailedForegroundPromotionNotifiesAudioInterruptionObserverAndKeepsFocusContract() {
+        val previousActionListener = MediaPlaybackService.actionListener
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.pendingForegroundStart = false
+            val dispatched = mutableListOf<String>()
+            MediaPlaybackService.actionListener = { action, _, _ -> dispatched.add(action) }
+
+            val observer = RecordingAudioInterruptionObserver()
+            val service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 15_000L
+                audioInterruptionObserver = observer
+                startForegroundFailure = IllegalStateException("ForegroundServiceStartNotAllowed")
+            }
+
+            service.handleControlAction("play")
+
+            assertFalse(MediaPlaybackService.MANAGES_NATIVE_AUDIO_FOCUS)
+            assertFalse(service.isPlaying)
+            assertFalse(service.isBuffering)
+            assertFalse(service.awaitingOptimisticPlayConfirm)
+            assertTrue("rollbackFailedForegroundPromotion must call markPauseDrainGrace", observer.pauseDrainGraceCount >= 1)
+            assertEquals(false, observer.playbackActiveTransitions.lastOrNull())
+            assertEquals(listOf("pause"), dispatched)
+        } finally {
+            MediaPlaybackService.actionListener = previousActionListener
+            MediaPlaybackService.pendingForegroundStart = previousPending
+            MediaPlaybackService.resetCloseDismissal()
+        }
+    }
+
+    @Test
+    fun advertisesAndMapsRepeatAndShuffleModesBidirectionally() {
+        val actions = MediaPlaybackService.SUPPORTED_PLAYBACK_ACTIONS
+        assertTrue((actions and PlaybackStateCompat.ACTION_SET_REPEAT_MODE) != 0L)
+        assertTrue((actions and PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE) != 0L)
+
+        val service = TestMediaPlaybackService()
+        val playbackState = service.buildPlaybackState(updateTimeMs = 1_000L)
+        assertTrue((playbackState.actions and PlaybackStateCompat.ACTION_SET_REPEAT_MODE) != 0L)
+        assertTrue((playbackState.actions and PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE) != 0L)
+
+        // Repeat mode mapping & normalization
+        assertEquals(PlaybackStateCompat.REPEAT_MODE_NONE, MediaPlaybackService.mapLoopModeToSessionRepeatMode("off"))
+        assertEquals(PlaybackStateCompat.REPEAT_MODE_ALL, MediaPlaybackService.mapLoopModeToSessionRepeatMode("all"))
+        assertEquals(PlaybackStateCompat.REPEAT_MODE_ONE, MediaPlaybackService.mapLoopModeToSessionRepeatMode("one"))
+        assertEquals(PlaybackStateCompat.REPEAT_MODE_ALL, MediaPlaybackService.mapLoopModeToSessionRepeatMode("group"))
+        assertEquals(PlaybackStateCompat.REPEAT_MODE_NONE, MediaPlaybackService.mapLoopModeToSessionRepeatMode("invalid"))
+        assertEquals(PlaybackStateCompat.REPEAT_MODE_NONE, MediaPlaybackService.mapLoopModeToSessionRepeatMode(null))
+
+        assertEquals("off", MediaPlaybackService.mapSessionRepeatModeToLoopMode(PlaybackStateCompat.REPEAT_MODE_NONE))
+        assertEquals("all", MediaPlaybackService.mapSessionRepeatModeToLoopMode(PlaybackStateCompat.REPEAT_MODE_ALL))
+        assertEquals("all", MediaPlaybackService.mapSessionRepeatModeToLoopMode(PlaybackStateCompat.REPEAT_MODE_GROUP))
+        assertEquals("one", MediaPlaybackService.mapSessionRepeatModeToLoopMode(PlaybackStateCompat.REPEAT_MODE_ONE))
+        assertEquals("off", MediaPlaybackService.mapSessionRepeatModeToLoopMode(PlaybackStateCompat.REPEAT_MODE_INVALID))
+
+        // Shuffle mode mapping & normalization
+        assertEquals(PlaybackStateCompat.SHUFFLE_MODE_NONE, MediaPlaybackService.mapShuffleModeToSessionShuffleMode("none"))
+        assertEquals(PlaybackStateCompat.SHUFFLE_MODE_ALL, MediaPlaybackService.mapShuffleModeToSessionShuffleMode("all"))
+        assertEquals(PlaybackStateCompat.SHUFFLE_MODE_ALL, MediaPlaybackService.mapShuffleModeToSessionShuffleMode("group"))
+        assertEquals(PlaybackStateCompat.SHUFFLE_MODE_NONE, MediaPlaybackService.mapShuffleModeToSessionShuffleMode("bogus"))
+        assertEquals(PlaybackStateCompat.SHUFFLE_MODE_ALL, MediaPlaybackService.mapShuffleEnabledToSessionShuffleMode(true))
+        assertEquals(PlaybackStateCompat.SHUFFLE_MODE_NONE, MediaPlaybackService.mapShuffleEnabledToSessionShuffleMode(false))
+
+        assertEquals("none", MediaPlaybackService.mapSessionShuffleModeToWire(PlaybackStateCompat.SHUFFLE_MODE_NONE))
+        assertEquals("all", MediaPlaybackService.mapSessionShuffleModeToWire(PlaybackStateCompat.SHUFFLE_MODE_ALL))
+        assertEquals("all", MediaPlaybackService.mapSessionShuffleModeToWire(PlaybackStateCompat.SHUFFLE_MODE_GROUP))
+        assertEquals("none", MediaPlaybackService.mapSessionShuffleModeToWire(PlaybackStateCompat.SHUFFLE_MODE_INVALID))
+    }
+
+    @Test
+    fun syncsRepeatAndShuffleModesOnStateUpdateAndColdStartIntent() {
+        val previousInstance = MediaPlaybackService.activeInstance
+        val previousPending = MediaPlaybackService.pendingForegroundStart
+        val previousServiceStart = MediaPlaybackService.pendingServiceStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = null
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.pendingServiceStart = false
+
+            // 1. Cold-start dispatchStateUpdate preserves repeatMode & shuffleMode in Intent extras.
+            val capturedExtras = mutableMapOf<String, Any?>()
+            val fakeIntent = object : Intent() {
+                override fun putExtra(name: String?, value: String?): Intent {
+                    if (name != null) capturedExtras[name] = value
+                    return this
+                }
+
+                override fun putExtra(name: String?, value: Boolean): Intent {
+                    if (name != null) capturedExtras[name] = value
+                    return this
+                }
+
+                override fun putExtra(name: String?, value: Long): Intent {
+                    if (name != null) capturedExtras[name] = value
+                    return this
+                }
+
+                override fun putExtra(name: String?, value: Int): Intent {
+                    if (name != null) capturedExtras[name] = value
+                    return this
+                }
+
+                override fun getStringExtra(name: String?): String? = capturedExtras[name] as? String
+                override fun getBooleanExtra(name: String?, defaultValue: Boolean): Boolean =
+                    (capturedExtras[name] as? Boolean) ?: defaultValue
+                override fun getLongExtra(name: String?, defaultValue: Long): Long =
+                    (capturedExtras[name] as? Long) ?: defaultValue
+                override fun getIntExtra(name: String?, defaultValue: Int): Int =
+                    (capturedExtras[name] as? Int) ?: defaultValue
+                override fun getAction(): String? = MediaPlaybackService.ACTION_UPDATE
+            }
+
+            val snapshot = MediaPlaybackStateSnapshot(
+                title = "Cold Start Track",
+                artist = "Artist",
+                album = "Album",
+                coverUrl = "",
+                isPlaying = true,
+                durationMs = 200_000L,
+                positionMs = 5_000L,
+                repeatMode = "one",
+                shuffleMode = "all",
+            )
+            var startedIntent: Intent? = null
+            val ok = MediaPlaybackService.dispatchStateUpdate(
+                context = ContextWrapper(null),
+                state = snapshot,
+                sdkIntProvider = { Build.VERSION_CODES.O },
+                foregroundServiceStarter = { _, intent -> startedIntent = intent },
+                intentFactory = { fakeIntent },
+            )
+            assertTrue(ok)
+            assertNotNull(startedIntent)
+            assertEquals("one", capturedExtras[MediaPlaybackService.EXTRA_REPEAT_MODE])
+            assertEquals("all", capturedExtras[MediaPlaybackService.EXTRA_SHUFFLE_MODE])
+
+            // 2. Service onStartCommand(ACTION_UPDATE) restores repeat & shuffle modes and deduplicates identical updates.
+            val service = TestMediaPlaybackService()
+            service.onStartCommand(fakeIntent, 0, 1)
+            assertEquals(listOf(PlaybackStateCompat.REPEAT_MODE_ONE), service.repeatModes)
+            assertEquals(listOf(PlaybackStateCompat.SHUFFLE_MODE_ALL), service.shuffleModes)
+
+            service.applyStateUpdate(snapshot)
+            assertEquals("Duplicate repeatMode must not re-invoke performSetRepeatMode", 1, service.repeatModes.size)
+            assertEquals("Duplicate shuffleMode must not re-invoke performSetShuffleMode", 1, service.shuffleModes.size)
+
+            service.applyStateUpdate(snapshot.copy(repeatMode = "all", shuffleMode = "none"))
+            assertEquals(
+                listOf(PlaybackStateCompat.REPEAT_MODE_ONE, PlaybackStateCompat.REPEAT_MODE_ALL),
+                service.repeatModes,
+            )
+            assertEquals(
+                listOf(PlaybackStateCompat.SHUFFLE_MODE_ALL, PlaybackStateCompat.SHUFFLE_MODE_NONE),
+                service.shuffleModes,
+            )
+        } finally {
+            MediaPlaybackService.activeInstance = previousInstance
+            MediaPlaybackService.pendingForegroundStart = previousPending
+            MediaPlaybackService.pendingServiceStart = previousServiceStart
+            MediaPlaybackService.resetCloseDismissal()
+        }
+    }
+
+    @Test
+    fun mediaSessionCallbackHandlesRepeatAndShuffleModesAndIgnoresWhenDetachedOrDismissed() {
+        val previousActionListener = MediaPlaybackService.actionListener
+        val previousModeListener = MediaPlaybackService.modeActionListener
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.actionListener = null
+            MediaPlaybackService.modeActionListener = null
+
+            // 1. No frontend listener -> safely ignored without stopping service or launching host.
+            val detachedService = TestMediaPlaybackService()
+            val detachedCallback = detachedService.createMediaSessionCallback()
+            detachedCallback.onSetRepeatMode(PlaybackStateCompat.REPEAT_MODE_ALL)
+            detachedCallback.onSetShuffleMode(PlaybackStateCompat.SHUFFLE_MODE_ALL)
+            assertEquals(0, detachedService.stopSelfCount)
+            assertTrue(detachedService.launchedResumeMediaIds.isEmpty())
+            assertTrue(detachedService.repeatModes.isEmpty())
+            assertTrue(detachedService.shuffleModes.isEmpty())
+
+            // 2. Active frontend listener -> updates session and forwards normalized wire values.
+            val modeEvents = mutableListOf<Pair<String, String>>()
+            MediaPlaybackService.modeActionListener = { action, mode ->
+                modeEvents.add(action to mode)
+            }
+            val activeService = TestMediaPlaybackService()
+            val activeCallback = activeService.createMediaSessionCallback()
+            activeCallback.onSetRepeatMode(PlaybackStateCompat.REPEAT_MODE_GROUP)
+            activeCallback.onSetShuffleMode(PlaybackStateCompat.SHUFFLE_MODE_GROUP)
+            assertEquals(listOf(PlaybackStateCompat.REPEAT_MODE_ALL), activeService.repeatModes)
+            assertEquals(listOf(PlaybackStateCompat.SHUFFLE_MODE_ALL), activeService.shuffleModes)
+            assertEquals(
+                listOf("setRepeatMode" to "all", "setShuffleMode" to "all"),
+                modeEvents,
+            )
+
+            // 3. Dismissed state -> safely ignored without invoking listener.
+            modeEvents.clear()
+            MediaPlaybackService.dismissedByUser = true
+            activeCallback.onSetRepeatMode(PlaybackStateCompat.REPEAT_MODE_ONE)
+            activeCallback.onSetShuffleMode(PlaybackStateCompat.SHUFFLE_MODE_NONE)
+            assertTrue(modeEvents.isEmpty())
+
+            // 4. FoliaAndroidPlugin dispatch script includes repeatMode and shuffleMode fields.
+            val repeatScript = FoliaAndroidPlugin.buildMediaActionDispatchScript(
+                seq = 77L,
+                action = "setRepeatMode",
+                positionMs = null,
+                repeatMode = "one",
+            )
+            val repeatDetail = JSONObject(
+                repeatScript.substring(
+                    repeatScript.indexOf("{detail:") + "{detail:".length,
+                    repeatScript.lastIndexOf("}));"),
+                ),
+            )
+            assertEquals("setRepeatMode", repeatDetail.getString("action"))
+            assertEquals("one", repeatDetail.getString("repeatMode"))
+            assertFalse(repeatDetail.has("shuffleMode"))
+
+            val shuffleScript = FoliaAndroidPlugin.buildMediaActionDispatchScript(
+                seq = 78L,
+                action = "setShuffleMode",
+                positionMs = null,
+                shuffleMode = "all",
+            )
+            val shuffleDetail = JSONObject(
+                shuffleScript.substring(
+                    shuffleScript.indexOf("{detail:") + "{detail:".length,
+                    shuffleScript.lastIndexOf("}));"),
+                ),
+            )
+            assertEquals("setShuffleMode", shuffleDetail.getString("action"))
+            assertEquals("all", shuffleDetail.getString("shuffleMode"))
+            assertFalse(shuffleDetail.has("repeatMode"))
+        } finally {
+            MediaPlaybackService.actionListener = previousActionListener
+            MediaPlaybackService.modeActionListener = previousModeListener
+            MediaPlaybackService.resetCloseDismissal()
         }
     }
 }

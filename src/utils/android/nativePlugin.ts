@@ -102,6 +102,9 @@ export interface AndroidMediaQueueItemPayload {
     requiresNetwork?: boolean;
 }
 
+export type AndroidMediaRepeatMode = 'off' | 'all' | 'one';
+export type AndroidMediaShuffleMode = 'none' | 'all';
+
 export interface AndroidMediaStatePayload {
     title: string;
     artist: string;
@@ -115,11 +118,24 @@ export interface AndroidMediaStatePayload {
     durationMs: number;
     positionMs: number;
     closeAckGeneration?: number;
+    repeatMode?: AndroidMediaRepeatMode;
+    shuffleMode?: AndroidMediaShuffleMode;
     queue?: AndroidMediaQueueItemPayload[];
 }
 
 export interface AndroidMediaActionEvent {
-    action: 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'seekTo' | 'close' | 'playFromMediaId' | 'playFromSearch';
+    action:
+        | 'play'
+        | 'pause'
+        | 'toggle'
+        | 'next'
+        | 'previous'
+        | 'seekTo'
+        | 'close'
+        | 'playFromMediaId'
+        | 'playFromSearch'
+        | 'setRepeatMode'
+        | 'setShuffleMode';
     positionMs?: number;
     mediaId?: string;
     query?: string;
@@ -127,6 +143,8 @@ export interface AndroidMediaActionEvent {
     title?: string;
     artist?: string;
     album?: string;
+    repeatMode?: AndroidMediaRepeatMode;
+    shuffleMode?: AndroidMediaShuffleMode;
     closeGeneration?: number;
     seq?: number;
 }
