@@ -310,23 +310,36 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
     );
 };
 
+/** Horizontal safe-area padding for the StudioWindow right column (Tabs + StudioColumnBody) on Android. */
+export const useStudioColumnSafeHorizontalStyle = (): React.CSSProperties | undefined => {
+    const isAndroid = isAndroidRuntime();
+    const isCompactLandscape = useMediaQuery('(min-width: 768px) and (max-height: 500px)');
+    const isWideTwoColumn = useMediaQuery('(min-width: 1024px)');
+    if (!isAndroid) {
+        return undefined;
+    }
+    if (isCompactLandscape) {
+        return { paddingLeft: '16px', paddingRight: 'calc(var(--folia-safe-right, 0px) + 12px)' };
+    }
+    if (isWideTwoColumn) {
+        return { paddingLeft: '24px', paddingRight: 'calc(var(--folia-safe-right, 0px) + 12px)' };
+    }
+    return {
+        paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
+        paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
+    };
+};
+
 /** The part of the column under its tabs: it holds the open tab's groups and scrolls where the window is wide enough for two columns. */
 export const StudioColumnBody: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const isAndroid = isAndroidRuntime();
     const isCompactLandscape = useMediaQuery('(min-width: 768px) and (max-height: 500px)');
-    const isWideTwoColumn = useMediaQuery('(min-width: 1024px)');
     const isAndroidCompactLandscape = isAndroid && isCompactLandscape;
-    const isAndroidTwoColumn = isAndroid && (isCompactLandscape || isWideTwoColumn);
+    const safeHorizontalStyle = useStudioColumnSafeHorizontalStyle();
     return (
         <div
             className={`st-scroll px-4 sm:pl-6 sm:pr-3 ${isAndroidCompactLandscape ? 'min-h-0 flex-1 overflow-y-scroll' : 'lg:min-h-0 lg:flex-1 lg:overflow-y-scroll'} ${isAndroid ? 'android-scroll pb-[calc(var(--folia-safe-bottom,0px)+28px)]' : 'pb-10'}`}
-            style={isAndroid ? (
-                isAndroidCompactLandscape
-                    ? { paddingLeft: '16px', paddingRight: 'calc(var(--folia-safe-right, 0px) + 12px)' }
-                    : isAndroidTwoColumn
-                        ? { paddingLeft: '24px', paddingRight: 'calc(var(--folia-safe-right, 0px) + 12px)' }
-                        : { paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)', paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)' }
-            ) : undefined}
+            style={safeHorizontalStyle}
         >
             {children}
         </div>

@@ -19,6 +19,7 @@ vi.mock('react-i18next', async (importOriginal) => {
         ...actual,
         useTranslation: () => ({
             t: (key: string) => key,
+            i18n: { language: 'en' },
         }),
     };
 });
@@ -60,7 +61,12 @@ vi.mock('framer-motion', async (importOriginal) => {
 
 import StudioWindow, { StudioColumnBody } from '../../../src/components/shared/StudioWindow';
 import { PageHeader } from '../../../src/components/modal/settings/kit/PageHeader';
+import { Tabs } from '../../../src/components/modal/settings/kit/Tabs';
 import { ThemeParkHeaderActions, ThemeParkHeaderSlot } from '../../../src/components/modal/theme-park/ThemeParkHeader';
+import SceneWindow from '../../../src/components/scenes/settings/SceneWindow';
+import VisPlaygroundSettingsPanel from '../../../src/components/visualizer/window/VisPlaygroundSettingsPanel';
+import type { VisualizerRegistryEntry } from '../../../src/components/visualizer/registry';
+import type { Theme } from '../../../src/types';
 
 const setAndroidRuntime = (enabled: boolean) => {
     const win = window as Window & {
@@ -263,5 +269,155 @@ describe('Android fullscreen modal safe-area and narrow layout contracts', () =>
 
         const lyricFilterSource = readFileSync(resolve(process.cwd(), 'src/components/modal/LyricFilterSettingsModal.tsx'), 'utf8');
         expect(lyricFilterSource).toContain('flex-col gap-0.5 px-4 pb-1.5 pt-2.5 text-[13px] text-[color:var(--st-t2)] sm:px-6 lg:flex-row lg:items-baseline lg:justify-between lg:gap-4');
+    });
+
+    it('forwards left safe-area style to .st-tabs-strip and right safe-area style to .st-tabs-action when action is present', async () => {
+        await act(async () => {
+            root.render(React.createElement(Tabs, {
+                tabs: [{ id: 'a', label: 'Tab A' }, { id: 'b', label: 'Tab B' }],
+                activeId: 'a',
+                onSelect: () => {},
+                style: {
+                    paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
+                    paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
+                },
+                action: React.createElement('button', { type: 'button' }, 'Default'),
+            }));
+        });
+
+        const strip = host.querySelector<HTMLElement>('.st-tabs-strip');
+        const actionEl = host.querySelector<HTMLElement>('.st-tabs-action');
+        expect(strip?.style.paddingLeft).toContain('--folia-safe-left');
+        expect(strip?.style.paddingRight).toBe('');
+        expect(actionEl?.style.paddingRight).toContain('--folia-safe-right');
+        expect(actionEl?.style.paddingLeft).toBe('');
+    });
+
+    it('applies Android safe-area padding to SceneWindow and VisPlaygroundSettingsPanel Tabs and Default action while keeping desktop unchanged', async () => {
+        const mockTheme: Theme = {
+            name: 'Test',
+            backgroundColor: '#000',
+            primaryColor: '#fff',
+            secondaryColor: '#999',
+            accentColor: '#38bdf8',
+            fontStyle: 'sans',
+            animationIntensity: 'normal',
+        };
+        const mockVisEntry = {
+            mode: 'minimal',
+            labelKey: 'options.visMinimal',
+            beatEffects: [],
+        } as unknown as VisualizerRegistryEntry;
+        const visProps = {
+            activeSection: 'visualizer' as const,
+            onSectionChange: () => {},
+            t: (key: string) => key,
+            isDaylight: false,
+            theme: mockTheme,
+            visualizerMode: 'minimal' as const,
+            visualizerEntry: mockVisEntry,
+            styleDraft: { tuning: {}, change: () => {}, reset: () => {} },
+            settings: {} as never,
+            controlCardBg: 'transparent',
+            rangeInputClass: '',
+            visualizerOpacity: 1,
+            previewPlaceholderId: 'default' as const,
+            previewPlaceholderOptions: [{ label: 'Default', value: 'default' as const }],
+            onPreviewPlaceholderChange: () => {},
+            fontStyleValue: 'sans' as const,
+            fontStyleOptions: [{ label: 'Sans', value: 'sans' as const }],
+            subtitleFontStyleOptions: [{ label: 'Sans', value: 'sans' as const }],
+            onFontStyleChange: () => {},
+            customFontFamily: null,
+            currentFontLabel: 'Sans',
+            fontScale: 1,
+            fontScaleOptions: [{ label: '100%', value: 1 }],
+            onFontScaleChange: () => {},
+            subtitleFontScale: 1,
+            onSubtitleFontScaleChange: () => {},
+            fontWeight: null,
+            fontWeightOptions: [{ label: '400', value: 400 }],
+            onFontWeightChange: () => {},
+            onFontWeightFollowChange: () => {},
+            hideTranslationSubtitle: false,
+            subtitleContentMode: 'translation' as const,
+            subtitleOverlayLayout: 'current' as const,
+            subtitleOverlayOpacity: 1,
+            subtitleOverlayBackground: false,
+            subtitleUpcomingLyricsBlur: false,
+            showHarmonySubtitle: false,
+            harmonySubtitleBackground: false,
+            subtitleFontInheritsLyrics: true,
+            subtitleFontStyle: 'sans' as const,
+            subtitleFontWeight: null,
+        };
+
+        // Android portrait: both left and right safe-area padding applied to Tabs strip & Default action.
+        setAndroidRuntime(true);
+        mockMatchMedia(() => false);
+        await act(async () => {
+            root.render(React.createElement(
+                React.Fragment,
+                null,
+                React.createElement(SceneWindow, { isDaylight: false, theme: mockTheme, onClose: () => {} }),
+                React.createElement('div', { 'data-testid': 'vis-panel-host' }, React.createElement(VisPlaygroundSettingsPanel, visProps)),
+            ));
+        });
+
+        const stripsPortrait = host.querySelectorAll<HTMLElement>('.st-tabs-strip');
+        const actionsPortrait = host.querySelectorAll<HTMLElement>('.st-tabs-action');
+        expect(stripsPortrait.length).toBe(2);
+        expect(actionsPortrait.length).toBe(2);
+        for (const strip of stripsPortrait) {
+            expect(strip.style.paddingLeft).toContain('--folia-safe-left');
+        }
+        for (const actionEl of actionsPortrait) {
+            expect(actionEl.style.paddingRight).toContain('--folia-safe-right');
+            expect(actionEl.firstElementChild?.className ?? '').not.toContain('pr-3');
+        }
+
+        // Android compact landscape (844x390): right column uses 16px left and safe-right on .st-tabs-action.
+        mockMatchMedia(query => query === '(min-width: 768px) and (max-height: 500px)');
+        await act(async () => {
+            root.render(React.createElement(
+                React.Fragment,
+                null,
+                React.createElement(SceneWindow, { isDaylight: false, theme: mockTheme, onClose: () => {} }),
+                React.createElement('div', { 'data-testid': 'vis-panel-host' }, React.createElement(VisPlaygroundSettingsPanel, visProps)),
+            ));
+        });
+
+        const stripsLandscape = host.querySelectorAll<HTMLElement>('.st-tabs-strip');
+        const actionsLandscape = host.querySelectorAll<HTMLElement>('.st-tabs-action');
+        for (const strip of stripsLandscape) {
+            expect(strip.style.paddingLeft).toBe('16px');
+            expect(strip.style.paddingLeft).not.toContain('--folia-safe-left');
+        }
+        for (const actionEl of actionsLandscape) {
+            expect(actionEl.style.paddingRight).toContain('--folia-safe-right');
+        }
+
+        // Desktop: no inline safe-area padding and original pr-3 sm:pr-4 wrapper preserved.
+        setAndroidRuntime(false);
+        mockMatchMedia(() => false);
+        await act(async () => {
+            root.render(React.createElement(
+                React.Fragment,
+                null,
+                React.createElement(SceneWindow, { isDaylight: false, theme: mockTheme, onClose: () => {} }),
+                React.createElement('div', { 'data-testid': 'vis-panel-host' }, React.createElement(VisPlaygroundSettingsPanel, visProps)),
+            ));
+        });
+
+        const stripsDesktop = host.querySelectorAll<HTMLElement>('.st-tabs-strip');
+        const actionsDesktop = host.querySelectorAll<HTMLElement>('.st-tabs-action');
+        for (const strip of stripsDesktop) {
+            expect(strip.style.paddingLeft).toBe('');
+            expect(strip.style.paddingRight).toBe('');
+        }
+        for (const actionEl of actionsDesktop) {
+            expect(actionEl.style.paddingRight).toBe('');
+            expect(actionEl.firstElementChild?.className).toContain('pr-3 sm:pr-4');
+        }
     });
 });

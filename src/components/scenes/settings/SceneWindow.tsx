@@ -4,7 +4,7 @@ import { CircleOff, Clapperboard } from 'lucide-react';
 import type { Theme } from '../../../types';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { Button, Group, PictureGrid, Row, Segmented, Tabs, type SettingsGroupDef } from '../../modal/settings/kit';
-import StudioWindow, { StudioColumnBody } from '../../shared/StudioWindow';
+import StudioWindow, { StudioColumnBody, useStudioColumnSafeHorizontalStyle } from '../../shared/StudioWindow';
 import { SHELF_COLUMNS } from '../../visualizer/window/VisPlayground';
 import { FoliumParamFields, type FoliumParamFieldToken } from '../../../mods/params/FoliumParamFields';
 import { mergeFoliumParamValues } from '../../../mods/params/params';
@@ -122,6 +122,7 @@ const SceneWindow: React.FC<SceneWindowProps> = ({ isDaylight, theme, onClose })
     const hasOwnOptions = useSceneSettingsStore(state => Object.keys((manifest && state.sceneOptions[manifest.id]) ?? {}).length > 0);
     const [tab, setTab] = useState<Tab>('scene');
     const isWideWindow = useMediaQuery('(min-width: 1024px)');
+    const tabsSafeStyle = useStudioColumnSafeHorizontalStyle();
     const choices = [
         { value: NO_SCENE, label: t('ui.sceneNone') },
         ...scenes.map(scene => ({ value: scene.manifest.id, label: sceneLabel(scene.manifest, i18n.language) })),
@@ -180,8 +181,9 @@ const SceneWindow: React.FC<SceneWindowProps> = ({ isDaylight, theme, onClose })
                 onSelect={id => setTab(id as Tab)}
                 label={t('ui.scene')}
                 className="px-4 pt-2 sm:px-6"
+                style={tabsSafeStyle}
                 action={(
-                    <span className="pr-3 sm:pr-4">
+                    <span className={tabsSafeStyle ? undefined : 'pr-3 sm:pr-4'}>
                         <Button variant="quiet" disabled={!resetScene} onClick={() => resetScene?.()}>{t('ui.default')}</Button>
                     </span>
                 )}
