@@ -5,7 +5,9 @@ import { motionValue } from 'framer-motion';
 import { DEFAULT_LUMIERE_TUNING, type AudioBands, type Line, type Theme } from '@/types';
 import { LUMIERE_PROFILES } from '@/components/visualizer/lumiere/catalog';
 import { createLumiereCredits } from '@/components/visualizer/lumiere/credits';
+import { createCrossBurst } from '@/components/visualizer/lumiere/light/crossBurst';
 import { lightAt, resolveBeams } from '@/components/visualizer/lumiere/light/rig';
+import { fromParams, type TransformParams } from '@/components/visualizer/lumiere/lumiereKernel';
 import { compileLumiereProgram } from '@/components/visualizer/lumiere/lumiereProgram';
 import { createLumiereScene, mapLumiereRigToSafeArea } from '@/components/visualizer/lumiere/scene';
 import {
@@ -336,6 +338,150 @@ const boxesOverlap = (
     b: { left: number; right: number; top: number; bottom: number },
 ) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
+const createFullSceneFakePixi = () => {
+    const geometries: Array<{ aPosition: number[] }> = [];
+    const uniformGroups: Array<Record<string, Float32Array>> = [];
+    const textInstances: Array<{ text: string; style: { wordWrapWidth?: number }; position: { x: number; y: number } }> = [];
+
+    class FakeSceneContainer {
+        children: unknown[] = [];
+        x = 0;
+        y = 0;
+        visible = true;
+        renderable = true;
+        alpha = 1;
+        rotation = 0;
+        tint = 0xffffff;
+        width = 0;
+        height = 0;
+        filters: unknown[] = [];
+        filterArea: { x: number; y: number; width: number; height: number } | null = null;
+        label = '';
+        parent: FakeSceneContainer | null = null;
+        position = {
+            x: 0,
+            y: 0,
+            set: (x: number, y: number) => {
+                this.position.x = x;
+                this.position.y = y;
+                this.x = x;
+                this.y = y;
+            },
+        };
+        pivot = { x: 0, y: 0, set: (x: number, y: number) => { this.pivot.x = x; this.pivot.y = y; } };
+        scale = { x: 1, y: 1, set: (x: number, y = x) => { this.scale.x = x; this.scale.y = y; } };
+        skew = { x: 0, y: 0, set: (x: number, y = 0) => { this.skew.x = x; this.skew.y = y; } };
+        anchor = { set: () => undefined };
+        addChild(...items: unknown[]) {
+            items.forEach(item => { (item as FakeSceneContainer).parent = this; });
+            this.children.push(...items);
+            return items[0];
+        }
+        addChildAt(item: unknown, index: number) {
+            (item as FakeSceneContainer).parent = this;
+            this.children.splice(index, 0, item);
+            return item;
+        }
+        removeChild(item: unknown) {
+            const index = this.children.indexOf(item);
+            if (index >= 0) this.children.splice(index, 1);
+            (item as FakeSceneContainer).parent = null;
+            return item;
+        }
+        removeChildren() {
+            const removed = [...this.children];
+            removed.forEach(item => { (item as FakeSceneContainer).parent = null; });
+            this.children = [];
+            return removed;
+        }
+        destroy(options?: boolean | { children?: boolean; context?: boolean }) {
+            if (options === true || (typeof options === 'object' && options.children)) {
+                this.children.forEach(item => (item as FakeSceneContainer).destroy(options));
+            }
+            this.children = [];
+        }
+    }
+
+    class FakeSceneSprite extends FakeSceneContainer {
+        constructor(public texture?: unknown) { super(); }
+    }
+
+    class FakeSceneGraphics extends FakeSceneContainer {
+        context = { unload: vi.fn() };
+        clear() { return this; }
+        moveTo() { return this; }
+        lineTo() { return this; }
+        stroke() { return this; }
+        rect() { return this; }
+        fill() { return this; }
+    }
+
+    class FakeRectangle {
+        constructor(public x: number, public y: number, public width: number, public height: number) {}
+    }
+
+    class FakeGeometry {
+        constructor(options: { attributes: { aPosition: number[] } }) {
+            geometries.push({ aPosition: options.attributes.aPosition });
+        }
+        destroy() { return undefined; }
+    }
+
+    class FakeUniformGroup {
+        uniforms: Record<string, Float32Array> = {};
+        constructor(entries: Record<string, { value: Float32Array }>) {
+            for (const [key, entry] of Object.entries(entries)) {
+                this.uniforms[key] = entry.value;
+            }
+            uniformGroups.push(this.uniforms);
+        }
+        update() { return undefined; }
+    }
+
+    class FakeShader {
+        destroy() { return undefined; }
+    }
+
+    class FakeMesh extends FakeSceneContainer {}
+
+    class FakeTextStyle {
+        wordWrapWidth?: number;
+        constructor(options: { wordWrapWidth?: number }) {
+            this.wordWrapWidth = options.wordWrapWidth;
+        }
+    }
+
+    class FakeText extends FakeSceneContainer {
+        text: string;
+        style: FakeTextStyle;
+        constructor(options: { text: string; style: FakeTextStyle }) {
+            super();
+            this.text = options.text;
+            this.style = options.style;
+            textInstances.push(this);
+        }
+    }
+
+    return {
+        pixi: {
+            Container: FakeSceneContainer,
+            Sprite: FakeSceneSprite,
+            Graphics: FakeSceneGraphics,
+            Rectangle: FakeRectangle,
+            Geometry: FakeGeometry,
+            UniformGroup: FakeUniformGroup,
+            Shader: FakeShader,
+            Mesh: FakeMesh,
+            GlProgram: { from: () => ({}) },
+            TextStyle: FakeTextStyle,
+            Text: FakeText,
+        } as unknown as typeof Pixi,
+        geometries,
+        uniformGroups,
+        textInstances,
+    };
+};
+
 describe('绘光分屏全屏出血背景与右侧安全区前景对齐', () => {
     const originalResizeObserver = globalThis.ResizeObserver;
 
@@ -373,150 +519,6 @@ describe('绘光分屏全屏出血背景与右侧安全区前景对齐', () => {
                 Object.defineProperty(host, 'clientWidth', { configurable: true, get: () => nextW });
                 Object.defineProperty(host, 'clientHeight', { configurable: true, get: () => nextH });
             },
-        };
-    };
-
-    const createFullSceneFakePixi = () => {
-        const geometries: Array<{ aPosition: number[] }> = [];
-        const uniformGroups: Array<Record<string, Float32Array>> = [];
-        const textInstances: Array<{ text: string; style: { wordWrapWidth?: number }; position: { x: number; y: number } }> = [];
-
-        class FakeSceneContainer {
-            children: unknown[] = [];
-            x = 0;
-            y = 0;
-            visible = true;
-            renderable = true;
-            alpha = 1;
-            rotation = 0;
-            tint = 0xffffff;
-            width = 0;
-            height = 0;
-            filters: unknown[] = [];
-            filterArea: { x: number; y: number; width: number; height: number } | null = null;
-            label = '';
-            parent: FakeSceneContainer | null = null;
-            position = {
-                x: 0,
-                y: 0,
-                set: (x: number, y: number) => {
-                    this.position.x = x;
-                    this.position.y = y;
-                    this.x = x;
-                    this.y = y;
-                },
-            };
-            pivot = { x: 0, y: 0, set: (x: number, y: number) => { this.pivot.x = x; this.pivot.y = y; } };
-            scale = { x: 1, y: 1, set: (x: number, y = x) => { this.scale.x = x; this.scale.y = y; } };
-            skew = { x: 0, y: 0, set: (x: number, y = 0) => { this.skew.x = x; this.skew.y = y; } };
-            anchor = { set: () => undefined };
-            addChild(...items: unknown[]) {
-                items.forEach(item => { (item as FakeSceneContainer).parent = this; });
-                this.children.push(...items);
-                return items[0];
-            }
-            addChildAt(item: unknown, index: number) {
-                (item as FakeSceneContainer).parent = this;
-                this.children.splice(index, 0, item);
-                return item;
-            }
-            removeChild(item: unknown) {
-                const index = this.children.indexOf(item);
-                if (index >= 0) this.children.splice(index, 1);
-                (item as FakeSceneContainer).parent = null;
-                return item;
-            }
-            removeChildren() {
-                const removed = [...this.children];
-                removed.forEach(item => { (item as FakeSceneContainer).parent = null; });
-                this.children = [];
-                return removed;
-            }
-            destroy(options?: boolean | { children?: boolean; context?: boolean }) {
-                if (options === true || (typeof options === 'object' && options.children)) {
-                    this.children.forEach(item => (item as FakeSceneContainer).destroy(options));
-                }
-                this.children = [];
-            }
-        }
-
-        class FakeSceneSprite extends FakeSceneContainer {
-            constructor(public texture?: unknown) { super(); }
-        }
-
-        class FakeSceneGraphics extends FakeSceneContainer {
-            context = { unload: vi.fn() };
-            clear() { return this; }
-            moveTo() { return this; }
-            lineTo() { return this; }
-            stroke() { return this; }
-            rect() { return this; }
-            fill() { return this; }
-        }
-
-        class FakeRectangle {
-            constructor(public x: number, public y: number, public width: number, public height: number) {}
-        }
-
-        class FakeGeometry {
-            constructor(options: { attributes: { aPosition: number[] } }) {
-                geometries.push({ aPosition: options.attributes.aPosition });
-            }
-            destroy() { return undefined; }
-        }
-
-        class FakeUniformGroup {
-            uniforms: Record<string, Float32Array> = {};
-            constructor(entries: Record<string, { value: Float32Array }>) {
-                for (const [key, entry] of Object.entries(entries)) {
-                    this.uniforms[key] = entry.value;
-                }
-                uniformGroups.push(this.uniforms);
-            }
-            update() { return undefined; }
-        }
-
-        class FakeShader {
-            destroy() { return undefined; }
-        }
-
-        class FakeMesh extends FakeSceneContainer {}
-
-        class FakeTextStyle {
-            wordWrapWidth?: number;
-            constructor(options: { wordWrapWidth?: number }) {
-                this.wordWrapWidth = options.wordWrapWidth;
-            }
-        }
-
-        class FakeText extends FakeSceneContainer {
-            text: string;
-            style: FakeTextStyle;
-            constructor(options: { text: string; style: FakeTextStyle }) {
-                super();
-                this.text = options.text;
-                this.style = options.style;
-                textInstances.push(this);
-            }
-        }
-
-        return {
-            pixi: {
-                Container: FakeSceneContainer,
-                Sprite: FakeSceneSprite,
-                Graphics: FakeSceneGraphics,
-                Rectangle: FakeRectangle,
-                Geometry: FakeGeometry,
-                UniformGroup: FakeUniformGroup,
-                Shader: FakeShader,
-                Mesh: FakeMesh,
-                GlProgram: { from: () => ({}) },
-                TextStyle: FakeTextStyle,
-                Text: FakeText,
-            } as unknown as typeof Pixi,
-            geometries,
-            uniformGroups,
-            textInstances,
         };
     };
 
@@ -979,5 +981,309 @@ describe('窄画幅 crossed 排版防碰撞与交接/暂停帧压暗保护', () 
         expect(snapshotB).toEqual(snapshotA);
 
         window.destroy();
+    });
+});
+
+describe('分屏前景几何收敛与左边界软淡出双保险回归', () => {
+    const FULL_W = 2960;
+    const FULL_H = 1848;
+    const SAFE_LEFT = Math.round(FULL_W * 0.42);
+    const SAFE_WIDTH = FULL_W - SAFE_LEFT;
+    const SAFE_ASPECT = SAFE_WIDTH / FULL_H;
+
+    const ULTRA_WIDE_LINES: Line[] = [
+        makeFastEnglishLine('Short lead line before ultra wide chorus arrives', 1.0, 2.0),
+        makeFastEnglishLine(
+            'Extraordinarily sprawling horizontal lyric line stretching across the split screen safe area boundary with relentless momentum tonight',
+            3.5,
+            2.5,
+        ),
+        makeFastEnglishLine(
+            'Another super wide continuous horizontal sentence crafted specifically to trigger wrap transition and breathing extent convergence',
+            6.5,
+            2.5,
+        ),
+        makeFastEnglishLine('Closing calm line after the wide passage fades away', 9.5, 2.0),
+    ];
+
+    const worldXOf = (stageX: number, stageY: number, camera?: TransformParams) => {
+        if (!camera) return stageX;
+        const m = fromParams(camera);
+        return m.a * stageX + m.c * stageY + m.tx;
+    };
+
+    it('超宽横排行与 w≈0.49 折行过渡帧在分屏态下前景可见字形不越过 safeLeft（越界处 alpha 归 0）', () => {
+        const profile = LUMIERE_PROFILES[0]!;
+        const heroPx = profile.heroSize * FULL_H;
+        for (const typography of ['horizontal', 'crossed'] as const) {
+            const window = createLyricWindow(fakePixi, {
+                width: SAFE_WIDTH,
+                height: FULL_H,
+                safeLeft: SAFE_LEFT,
+                lines: ULTRA_WIDE_LINES,
+                font: 'sans-serif',
+                weight: 500,
+                resolution: 1,
+                region: {
+                    cx: profile.region.cx * SAFE_ASPECT,
+                    cy: profile.region.cy,
+                    w: profile.region.w * SAFE_ASPECT,
+                    h: profile.region.h,
+                },
+                heroPx,
+                neighbors: 2,
+                typography,
+                decay: { ...profile.decay, strength: profile.decay.strength * 1.2 },
+                drift: 1,
+                seed: `ultra-wide-${typography}`,
+                sprites: fakeSprites,
+                letterSpacing: 0.04,
+            });
+
+            // 覆盖折行过渡期（含 w≈0.49，位于 startTime - LEAD + SLIDE * 0.5 附近）与稳态落定帧
+            let visibleCount = 0;
+            for (let time = 1.8; time <= 9.2; time += 0.08) {
+                window.update(frameAt(time));
+                for (const glyph of readInk(window, heroPx)) {
+                    const worldX = glyph.x + SAFE_LEFT;
+                    const half = glyph.size * 0.5;
+                    if (worldX - half <= SAFE_LEFT) {
+                        expect(glyph.alpha, `${typography} t=${time.toFixed(2)} line=${glyph.line}`).toBe(0);
+                    } else if (glyph.alpha > 0.003) {
+                        visibleCount += 1;
+                        expect(worldX - half, `${typography} t=${time.toFixed(2)} line=${glyph.line}`).toBeGreaterThan(SAFE_LEFT);
+                    }
+                }
+            }
+            expect(visibleCount).toBeGreaterThan(0);
+            window.destroy();
+        }
+    });
+
+    it('长 age 横排邻行在分屏态下漂移被水平钳位不越过 safeLeft，非分屏态（safeLeft=0）跳过左边界软淡出与分屏钳位', () => {
+        const profile = LUMIERE_PROFILES[0]!;
+        const heroPx = profile.heroSize * FULL_H;
+        const band = frameBand(SAFE_WIDTH, FULL_H);
+        const longAgeLines: Line[] = [
+            makeFastEnglishLine('Early drifting neighbor line with long elapsed age', 0.5, 1.5),
+            makeFastEnglishLine('Second long lived horizontal line waiting in the queue', 28.0, 2.0),
+            makeFastEnglishLine('Third line far ahead to keep neighbor alive for long age drift', 56.0, 2.0),
+        ];
+
+        const splitWindow = createLyricWindow(fakePixi, {
+            width: SAFE_WIDTH,
+            height: FULL_H,
+            safeLeft: SAFE_LEFT,
+            lines: longAgeLines,
+            font: 'sans-serif',
+            weight: 500,
+            resolution: 1,
+            region: {
+                cx: profile.region.cx * SAFE_ASPECT,
+                cy: profile.region.cy,
+                w: profile.region.w * SAFE_ASPECT,
+                h: profile.region.h,
+            },
+            heroPx,
+            neighbors: 2,
+            typography: 'horizontal',
+            decay: { strength: 0, delay: 99 },
+            drift: 1,
+            seed: 'long-age-split-drift',
+            sprites: fakeSprites,
+            letterSpacing: 0.04,
+        });
+
+        // 在第 1 行成为当前行时（t = 29.0），第 0 行的 age 达到 +28.5s，第 2 行的 age 达到 -27.0s
+        const checkTime = 29.0;
+        splitWindow.update(frameAt(checkTime));
+        for (const lineIndex of [0, 1, 2]) {
+            const anchor = splitWindow.lineAnchor(lineIndex, checkTime);
+            expect(anchor.x).toBeGreaterThanOrEqual(band.left * FULL_H);
+            expect(anchor.x).toBeLessThanOrEqual(band.right * FULL_H);
+        }
+        for (const glyph of readInk(splitWindow, heroPx)) {
+            const worldX = glyph.x + SAFE_LEFT;
+            const half = glyph.size * 0.5;
+            if (worldX - half <= SAFE_LEFT) {
+                expect(glyph.alpha).toBe(0);
+            }
+        }
+        splitWindow.destroy();
+
+        // 非分屏态（safeLeft = 0）：即使推近并左移的 camera 把字推到画布左缘，也不触发 safeLeft 软淡出
+        const fullWindow = createLyricWindow(fakePixi, {
+            width: FULL_W,
+            height: FULL_H,
+            safeLeft: 0,
+            lines: ULTRA_WIDE_LINES,
+            font: 'sans-serif',
+            weight: 500,
+            resolution: 1,
+            region: {
+                cx: 0.12 * (FULL_W / FULL_H),
+                cy: profile.region.cy,
+                w: profile.region.w * (FULL_W / FULL_H),
+                h: profile.region.h,
+            },
+            heroPx,
+            neighbors: 2,
+            typography: 'horizontal',
+            decay: { strength: 0, delay: 99 },
+            drift: 0,
+            seed: 'non-split-no-fade',
+            sprites: fakeSprites,
+            letterSpacing: 0.04,
+        });
+        const leftShiftCamera: TransformParams = {
+            x: FULL_W / 2 - 600,
+            y: FULL_H / 2,
+            pivotX: FULL_W / 2,
+            pivotY: FULL_H / 2,
+            scale: 1.15,
+            rotation: 0,
+        };
+        fullWindow.update({ ...frameAt(4.5), camera: leftShiftCamera });
+        const fullInk = readInk(fullWindow, heroPx);
+        expect(fullInk.length).toBeGreaterThan(0);
+        expect(fullInk.some(g => g.alpha > 0.1)).toBe(true);
+        fullWindow.destroy();
+    });
+
+    it('camera 推近与偏移下前景歌词字形与十字爆闪对越过 safeLeft 的像素执行软淡出归 0', () => {
+        const profile = LUMIERE_PROFILES[0]!;
+        const heroPx = profile.heroSize * FULL_H;
+        const window = createLyricWindow(fakePixi, {
+            width: SAFE_WIDTH,
+            height: FULL_H,
+            safeLeft: SAFE_LEFT,
+            lines: ULTRA_WIDE_LINES,
+            font: 'sans-serif',
+            weight: 500,
+            resolution: 1,
+            region: {
+                cx: 0.12 * SAFE_ASPECT,
+                cy: profile.region.cy,
+                w: profile.region.w * SAFE_ASPECT,
+                h: profile.region.h,
+            },
+            heroPx,
+            neighbors: 2,
+            typography: 'horizontal',
+            decay: { strength: 0, delay: 99 },
+            drift: 0,
+            seed: 'camera-push-window',
+            sprites: fakeSprites,
+            letterSpacing: 0.04,
+        });
+
+        // 模拟运镜大幅推近并左偏，使原本位于 safeArea 左缘附近的字在屏幕世界坐标中越过 SAFE_LEFT
+        const zoomLeftCamera: TransformParams = {
+            x: FULL_W / 2 - 220,
+            y: FULL_H / 2,
+            pivotX: FULL_W / 2,
+            pivotY: FULL_H / 2,
+            scale: 1.18,
+            rotation: 0.02,
+        };
+        window.update({ ...frameAt(4.5), camera: zoomLeftCamera });
+        const ink = readInk(window, heroPx);
+        let crossedCount = 0;
+        for (const glyph of ink) {
+            const worldX = worldXOf(glyph.x + SAFE_LEFT, glyph.y, zoomLeftCamera);
+            const worldHalf = (glyph.size * 0.5) * zoomLeftCamera.scale;
+            if (worldX - worldHalf <= SAFE_LEFT) {
+                crossedCount += 1;
+                expect(glyph.alpha).toBe(0);
+            }
+        }
+        expect(crossedCount).toBeGreaterThan(0);
+        window.destroy();
+
+        // 十字爆闪：右侧安全区内部正常显示；越过 safeLeft（含 camera 推近偏移）时各组件 alpha 归 0
+        const burst = createCrossBurst(fakePixi, {
+            sprites: fakeSprites,
+            safeLeft: SAFE_LEFT,
+            safeWidth: SAFE_WIDTH,
+        });
+        burst.update(
+            [
+                { age: 0.06, x: SAFE_LEFT + 700, y: FULL_H * 0.5, length: 180, color: [1, 0.9, 0.7] },
+                { age: 0.06, x: SAFE_LEFT + 40, y: FULL_H * 0.5, length: 180, color: [1, 0.9, 0.7] },
+            ],
+            zoomLeftCamera,
+        );
+        const insideHolder = burst.view.children[0] as unknown as FakeContainer;
+        const crossedHolder = burst.view.children[1] as unknown as FakeContainer;
+        expect(insideHolder.visible).toBe(true);
+        expect((insideHolder.children as unknown as Array<{ alpha: number }>).every(s => s.alpha > 0)).toBe(true);
+        expect(crossedHolder.visible).toBe(true);
+        expect((crossedHolder.children as unknown as Array<{ alpha: number }>).every(s => s.alpha === 0)).toBe(true);
+        burst.destroy();
+
+        // 非分屏态（safeLeft = 0）十字爆闪不触发左侧软淡出
+        const fullBurst = createCrossBurst(fakePixi, { sprites: fakeSprites, safeLeft: 0, safeWidth: FULL_W });
+        fullBurst.update([{ age: 0.06, x: 10, y: FULL_H * 0.5, length: 180, color: [1, 0.9, 0.7] }], zoomLeftCamera);
+        const fullHolder = fullBurst.view.children[0] as unknown as FakeContainer;
+        expect((fullHolder.children as unknown as Array<{ alpha: number }>).every(s => s.alpha > 0)).toBe(true);
+        fullBurst.destroy();
+    });
+
+    it('完整分屏场景中超宽横排行与爆闪不越过 safeLeft，且 sceneLayer 无硬遮罩、背景光场保持 100% 全屏宽', () => {
+        const burstProfile = LUMIERE_PROFILES.find(p => p.burst) ?? LUMIERE_PROFILES[0]!;
+        const fake = createFullSceneFakePixi();
+        const scene = createLumiereScene(fake.pixi, {
+            width: FULL_W,
+            height: FULL_H,
+            safeArea: { left: SAFE_LEFT, width: SAFE_WIDTH },
+            resolution: 1,
+            seed: 'split-scene-wide-burst',
+            theme: makeTheme('#d8b46a'),
+            tuning: { ...DEFAULT_LUMIERE_SCENE_TUNING, lineArt: true, echo: 1 },
+            lines: ULTRA_WIDE_LINES,
+            shots: [{ profile: burstProfile, startTime: 0, endTime: 14, lines: ULTRA_WIDE_LINES.map((_, i) => i) }],
+            startTime: 0,
+            endTime: 14,
+            sprites: fakeSprites,
+            opening: false,
+            typography: 'horizontal',
+        });
+
+        // 1. 保持全屏光场几何且无硬遮罩
+        const overscan = Math.ceil(Math.max(FULL_W, FULL_H) * 0.02);
+        const pos = fake.geometries[0]?.aPosition ?? [];
+        expect(pos[0]).toBe(-overscan);
+        expect(pos[2]).toBe(FULL_W + overscan);
+        expect((scene.view as unknown as { mask?: unknown }).mask ?? null).toBeNull();
+        expect((scene.graphics as unknown as { mask?: unknown }).mask ?? null).toBeNull();
+        expect((scene.text as unknown as { mask?: unknown }).mask ?? null).toBeNull();
+
+        // 2. 在多个时刻（含折行过渡与爆闪触发时刻）更新场景，前景字形不越过 safeLeft
+        const heroPx = burstProfile.heroSize * FULL_H;
+        const sampleTimes = [2.4, 3.0, 4.2, 5.8, 7.2, ...(scene.burstTimes.slice(0, 3).map(t => t + 0.05))];
+        const windowView = scene.text.children.at(-1) as unknown as FakeContainer;
+        const glyphLayer = windowView.children[3] as unknown as FakeContainer;
+        for (const time of sampleTimes) {
+            scene.update(time);
+            const cam = scene.camera(time);
+            for (const holderItem of glyphLayer.children) {
+                const holder = holderItem as FakeContainer;
+                if (!holder.visible) continue;
+                const cos = Math.cos(holder.rotation);
+                const sin = Math.sin(holder.rotation);
+                for (const item of holder.children) {
+                    const glyph = item as FakeContainer;
+                    if (!glyph.visible || glyph.alpha <= 0.003) continue;
+                    const lx = glyph.position.x * holder.scale.x;
+                    const ly = glyph.position.y * holder.scale.x;
+                    const stageX = holder.position.x + lx * cos - ly * sin + SAFE_LEFT;
+                    const stageY = holder.position.y + lx * sin + ly * cos;
+                    const worldX = worldXOf(stageX, stageY, cam);
+                    const fontPx = heroPx * holder.scale.x * glyph.scale.x * 1.32;
+                    expect(worldX - (fontPx * 0.5) * cam.scale).toBeGreaterThan(SAFE_LEFT);
+                }
+            }
+        }
+        scene.destroy();
     });
 });

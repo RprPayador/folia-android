@@ -338,6 +338,7 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
     const window = createLyricWindow(pixi, {
         width: safeWidth,
         height: safeHeight,
+        safeLeft,
         lines: options.lines,
         font: resolveThemeFontStack(options.theme),
         weight: resolveThemeFontWeight(options.theme, 500),
@@ -371,7 +372,7 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
             return { ...trigger, size: trigger.size * spec.size, color: keyword ? keywordBurstColor(color, palette.light, keyword) : color };
         });
     }).sort((a, b) => a.time - b.time);
-    const burst = burstTriggers.length > 0 ? createCrossBurst(pixi, { sprites }) : null;
+    const burst = burstTriggers.length > 0 ? createCrossBurst(pixi, { sprites, safeLeft, safeWidth }) : null;
     const text = new pixi.Container();
     if (burst) text.addChild(burst.view);
     text.addChild(window.view);
@@ -465,7 +466,7 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
         }
         // 一串小十字连着炸时提亮会叠加，封个顶。
         boost = Math.min(boost, 0.45);
-        burst?.update(events);
+        burst?.update(events, transform);
 
         // 光位：当前镜头的光束渐强、上一个镜头的渐弱，两套都进光场（超过上限时留最亮的）。
         const audio = options.audioAt?.(time) ?? { bass: 0, treble: 0, power: 0 };
@@ -544,6 +545,7 @@ export const createLumiereScene = (pixi: PixiModule, options: LumiereSceneOption
             unlitAlpha: tuning.unlitOpacity,
             intensity: smooth(local / 0.6) * exit,
             hideTrails: tuning.hideTrails,
+            camera: transform,
         });
     };
 
