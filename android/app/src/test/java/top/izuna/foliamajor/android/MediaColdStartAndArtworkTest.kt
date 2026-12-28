@@ -71,6 +71,10 @@ class MediaColdStartAndArtworkTest {
         var currentBrowserPackageNameOverride: String? = null
         val platformSignatureChecks = mutableListOf<String>()
         var platformSignatureResolver: ((String) -> Boolean)? = null
+        var artworkCallFactoryOverride: okhttp3.Call.Factory? = null
+
+        override fun artworkCallFactory(): okhttp3.Call.Factory =
+            artworkCallFactoryOverride ?: super.artworkCallFactory()
 
         override fun isOnMainThread(): Boolean = true
         override fun currentElapsedRealtimeMs(): Long = elapsedRealtimeMs
@@ -1369,6 +1373,209 @@ class MediaColdStartAndArtworkTest {
             plugin.aiExecutor.shutdownNow()
             plugin.pluginIoExecutor.shutdownNow()
             plugin.stagedExportExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun coldStartProgressOnlyIntentPreservesCoverAndLongQueueWhileExplicitEmptyClearsThem() {
+        val previousActive = MediaPlaybackService.activeInstance
+        val previousDismissed = MediaPlaybackService.dismissedByUser
+        val previousPendingFg = MediaPlaybackService.pendingForegroundStart
+        val previousPendingSvc = MediaPlaybackService.pendingServiceStart
+        try {
+            MediaPlaybackService.activeInstance = null
+            MediaPlaybackService.dismissedByUser = false
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.pendingServiceStart = false
+            MediaPlaybackService.clearPendingColdStartQueue()
+
+            val padding = "x".repeat(1600)
+            val longQueue = (1..RecentPlaybackStore.MAX_QUEUE_ITEMS).map { idx ->
+                RecentPlaybackTrack(
+                    mediaId = "netease:long-$idx",
+                    title = "Long Cold Start Queue Track $idx $padding",
+                    artist = "Artist $idx",
+                    album = "Album $idx",
+                    coverUrl = "https://p1.music.126.net/cover-long-queue-item-$idx-600x600.jpg",
+                    durationMs = 210_000L,
+                    requiresNetwork = true,
+                )
+            }
+            val capturedIntents = mutableListOf<Intent>()
+            val fakeContext = object : ContextWrapper(null) {
+                override fun startService(service: Intent?): android.content.ComponentName? {
+                    if (service != null) capturedIntents.add(service)
+                    return null
+                }
+            }
+            val coverUrl = "https://p1.music.126.net/cold-start-cover.jpg"
+
+            // 1. Cold-start full update (with cover + long queue exceeding Intent JSON cap)
+            val firstDispatched = MediaPlaybackService.dispatchStateUpdate(
+                context = fakeContext,
+                state = MediaPlaybackStateSnapshot(
+                    title = "Long Cold Start Queue Track 1 $padding",
+                    artist = "Artist 1",
+                    album = "Album 1",
+                    coverUrl = coverUrl,
+                    coverProvided = true,
+                    isPlaying = true,
+                    durationMs = 210_000L,
+                    positionMs = 1_000L,
+                    mediaId = "netease:long-1",
+                    queue = longQueue,
+                    queueProvided = true,
+                ),
+                foregroundServiceStarter = { _, intent -> capturedIntents.add(intent) },
+                intentFactory = { RecordingIntent() },
+            )
+            assertTrue(firstDispatched)
+
+            // 2. Immediate progressOnly incremental update while service is still cold-starting
+            // (coverProvided = false, queueProvided = false).
+            val secondDispatched = MediaPlaybackService.dispatchStateUpdate(
+                context = fakeContext,
+                state = MediaPlaybackStateSnapshot(
+                    title = "Long Cold Start Queue Track 1 $padding",
+                    artist = "Artist 1",
+                    album = "Album 1",
+                    coverUrl = "",
+                    coverProvided = false,
+                    isPlaying = true,
+                    durationMs = 210_000L,
+                    positionMs = 3_500L,
+                    mediaId = "netease:long-1",
+                    queue = emptyList(),
+                    queueProvided = false,
+                ),
+                foregroundServiceStarter = { _, intent -> capturedIntents.add(intent) },
+                intentFactory = { RecordingIntent() },
+            )
+            assertTrue(secondDispatched)
+            assertEquals(2, capturedIntents.size)
+            assertTrue(capturedIntents[0].getBooleanExtra(MediaPlaybackService.EXTRA_COVER_PROVIDED, false))
+            assertFalse(capturedIntents[1].getBooleanExtra(MediaPlaybackService.EXTRA_COVER_PROVIDED, true))
+            val fallbackSerializedCount = MediaPlaybackService.deserializeBoundedQueueFromIntent(
+                capturedIntents[0].getStringExtra(MediaPlaybackService.EXTRA_QUEUE_JSON),
+            ).size
+            assertTrue(
+                "Expected Intent JSON fallback ($fallbackSerializedCount) to be truncated below full queue (${longQueue.size})",
+                fallbackSerializedCount < longQueue.size,
+            )
+
+            // 3. Deliver both Intents to onStartCommand in order: cover and full MAX_QUEUE_ITEMS queue survive.
+            val store = RecentPlaybackStore(InMemoryRecentStorage())
+            val noOpCallFactory = okhttp3.Call.Factory { request ->
+                object : okhttp3.Call {
+                    private var canceled = false
+                    override fun request(): okhttp3.Request = request
+                    override fun execute(): okhttp3.Response = throw UnsupportedOperationException("No network in unit test")
+                    override fun enqueue(responseCallback: okhttp3.Callback) {}
+                    override fun cancel() { canceled = true }
+                    override fun isExecuted(): Boolean = false
+                    override fun isCanceled(): Boolean = canceled
+                    override fun timeout(): okio.Timeout = okio.Timeout.NONE
+                    override fun clone(): okhttp3.Call = this
+                }
+            }
+            val service = HarnessMediaPlaybackService().apply {
+                testRecentStore = store
+                artworkCallFactoryOverride = noOpCallFactory
+            }
+            MediaPlaybackService.activeInstance = service
+            service.onStartCommand(capturedIntents[0], 0, 1)
+            service.onStartCommand(capturedIntents[1], 0, 2)
+
+            assertEquals(coverUrl, service.currentCoverUrl)
+            assertEquals(RecentPlaybackStore.MAX_QUEUE_ITEMS, service.currentQueueItems.size)
+            assertEquals("netease:long-${RecentPlaybackStore.MAX_QUEUE_ITEMS}", service.currentQueueItems.last().mediaId)
+
+            // 4. Explicit empty cover (coverProvided = true, coverUrl = "") clears cover properly.
+            MediaPlaybackService.activeInstance = null
+            capturedIntents.clear()
+            assertTrue(
+                MediaPlaybackService.dispatchStateUpdate(
+                    context = fakeContext,
+                    state = MediaPlaybackStateSnapshot(
+                        title = "Long Cold Start Queue Track 1 $padding",
+                        artist = "Artist 1",
+                        album = "Album 1",
+                        coverUrl = "",
+                        coverProvided = true,
+                        isPlaying = true,
+                        durationMs = 210_000L,
+                        positionMs = 4_000L,
+                        mediaId = "netease:long-1",
+                        queue = emptyList(),
+                        queueProvided = false,
+                    ),
+                    foregroundServiceStarter = { _, intent -> capturedIntents.add(intent) },
+                    intentFactory = { RecordingIntent() },
+                ),
+            )
+            MediaPlaybackService.activeInstance = service
+            service.onStartCommand(capturedIntents.single(), 0, 3)
+            assertEquals("", service.currentCoverUrl)
+            assertNull(service.currentArtwork)
+
+            // 5. Explicit empty queue (queueProvided = true, queue = emptyList()) during cold start
+            // clears pendingColdStartQueue so stale queue does not leak.
+            MediaPlaybackService.activeInstance = null
+            capturedIntents.clear()
+            assertTrue(
+                MediaPlaybackService.dispatchStateUpdate(
+                    context = fakeContext,
+                    state = MediaPlaybackStateSnapshot(
+                        title = "Track",
+                        artist = "Artist",
+                        album = "Album",
+                        coverUrl = "",
+                        coverProvided = false,
+                        isPlaying = true,
+                        durationMs = 180_000L,
+                        positionMs = 0L,
+                        mediaId = "netease:long-1",
+                        queue = longQueue,
+                        queueProvided = true,
+                    ),
+                    foregroundServiceStarter = { _, intent -> capturedIntents.add(intent) },
+                    intentFactory = { RecordingIntent() },
+                ),
+            )
+            assertTrue(
+                MediaPlaybackService.dispatchStateUpdate(
+                    context = fakeContext,
+                    state = MediaPlaybackStateSnapshot(
+                        title = "Track",
+                        artist = "Artist",
+                        album = "Album",
+                        coverUrl = "",
+                        coverProvided = false,
+                        isPlaying = true,
+                        durationMs = 180_000L,
+                        positionMs = 500L,
+                        mediaId = "netease:long-1",
+                        queue = emptyList(),
+                        queueProvided = true,
+                    ),
+                    foregroundServiceStarter = { _, intent -> capturedIntents.add(intent) },
+                    intentFactory = { RecordingIntent() },
+                ),
+            )
+            assertEquals(2, capturedIntents.size)
+            val freshService = HarnessMediaPlaybackService().apply {
+                testRecentStore = RecentPlaybackStore(InMemoryRecentStorage())
+            }
+            MediaPlaybackService.activeInstance = freshService
+            freshService.onStartCommand(capturedIntents[0], 0, 4)
+            freshService.onStartCommand(capturedIntents[1], 0, 5)
+            assertTrue(freshService.currentQueueItems.isEmpty())
+        } finally {
+            MediaPlaybackService.clearPendingColdStartQueue()
+            MediaPlaybackService.activeInstance = previousActive
+            MediaPlaybackService.dismissedByUser = previousDismissed
+            MediaPlaybackService.pendingForegroundStart = previousPendingFg
+            MediaPlaybackService.pendingServiceStart = previousPendingSvc
         }
     }
 }

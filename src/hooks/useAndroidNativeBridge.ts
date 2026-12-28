@@ -317,6 +317,7 @@ export const useAndroidNativeBridge = ({
     useAndroidMediaStateSync({
         runtime: ANDROID_BRIDGE_RUNTIME,
         refs: sharedRefs,
+        isPlaybackHydrated,
         currentSong,
         cachedCoverUrl,
         duration,

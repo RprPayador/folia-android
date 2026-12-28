@@ -599,6 +599,15 @@ class FoliaAndroidPluginMethodsTest {
             assertEquals(1, failingMediaCall.rejectCount.get())
             assertEquals("Failed to update media service", failingMediaCall.rejectedMessage.get())
 
+            val earlyClearCall = CapturingPluginCall("clearMediaState")
+            plugin.clearMediaState(earlyClearCall)
+            assertEquals(0, clearedMedia.get())
+            assertEquals(1, earlyClearCall.resolveCount.get())
+
+            val readyCall = CapturingPluginCall("notifyMediaBridgeReady")
+            plugin.notifyMediaBridgeReady(readyCall)
+            assertEquals(1, readyCall.resolveCount.get())
+
             val clearCall = CapturingPluginCall("clearMediaState")
             plugin.clearMediaState(clearCall)
             assertEquals(1, clearedMedia.get())

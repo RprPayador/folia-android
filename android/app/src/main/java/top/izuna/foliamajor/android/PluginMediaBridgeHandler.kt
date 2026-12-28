@@ -742,6 +742,10 @@ internal class PluginMediaBridgeHandler(
     }
 
     fun clearMediaState(call: PluginCall) {
+        if (!isMediaBridgeReady()) {
+            call.resolve()
+            return
+        }
         clearActiveExternalAudioIds()
         val clearer = mediaClearDispatcherOverride
         if (clearer != null) {

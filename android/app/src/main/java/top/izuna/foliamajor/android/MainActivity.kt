@@ -1014,6 +1014,7 @@ class MainActivity : BridgeActivity() {
         onResetMediaBridge: () -> Unit = { FoliaAndroidPlugin.resetActiveMediaBridgeForPageReload() },
         onResetStagedExport: () -> Unit = { FoliaAndroidPlugin.resetActiveStagedExportForPageReload() },
     ) {
+        webViewPageLoaded = false
         resetBackInterceptionForPageReload()
         clearGestureExclusionRects()
         onResetMediaBridge()
