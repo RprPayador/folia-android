@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { List, useListRef } from 'react-window';
 import type { SongResult } from '../../../types';
 import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
-import { computeAndroidQueueListHeight } from '../../../utils/androidRuntime';
+import { computeAndroidQueueListHeight } from '../../../utils/android/viewport';
 import { useDialogA11y } from '../../shared/useDialogA11y';
 import { AndroidPlayerBottomSheet } from './AndroidPlayerBottomSheet';
 import { QueueDrawerRow, type QueueDrawerRowProps } from './QueueDrawerRow';

@@ -10,7 +10,7 @@ import {
     type LatentBackgroundTuning,
     type Theme,
 } from '../../../../types';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 import { hasExplicitStoredLatentDisplayMode } from './tuning';
 import { extractRepresentativeColors } from '../../../../utils/colorExtractor';
 import { getSizedCoverUrl } from '../../../../utils/coverUrl';
@@ -179,7 +179,7 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
     const tuning = tuningOverride ?? DEFAULT_LATENT_BACKGROUND_TUNING;
     const effectiveDisplayMode = resolveEffectiveLatentDisplayMode(
         tuning.displayMode,
-        isAndroidApp(),
+        isAndroidRuntime(),
         hasExplicitStoredLatentDisplayMode(),
     );
     const showDithering = effectiveDisplayMode !== 'mesh';
@@ -331,7 +331,7 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
 
         let animationFrame = 0;
         let cancelled = false;
-        const isAndroid = isAndroidApp();
+        const isAndroid = isAndroidRuntime();
         // The full-screen layers' last written styles: once the smoothed audio settles (paused,
         // silence) the strings stop changing, and the layers are left alone instead of being
         // handed the same filter every frame.

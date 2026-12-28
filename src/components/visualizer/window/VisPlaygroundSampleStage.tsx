@@ -10,7 +10,7 @@ import {
     PLAYER_SUBTITLE_BOTTOM_PX,
     resolveUnscaledSubtitleBarOffset,
 } from '../../../utils/playerBottomBarLayout';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 
 // src/components/visualizer/window/VisPlaygroundSampleStage.tsx
 // The stage of the big sample in the lyric style window, and of Theme Park's sample. Several
@@ -40,7 +40,7 @@ export const SampleBox: React.FC<SampleBoxProps> = ({ room, className, style, re
     // On Android portrait phones, mirroring 9:19.5 inside a compact top stage shrinks the card to a narrow strip
     // where preview chrome collides; clamping the sample box ratio keeps the preview full-width and legible.
     const rawRatio = width / Math.max(1, height);
-    const ratio = isAndroidApp() && rawRatio < 1 ? Math.max(rawRatio, 1.45) : rawRatio;
+    const ratio = isAndroidRuntime() && rawRatio < 1 ? Math.max(rawRatio, 1.45) : rawRatio;
     return (
         <div className={`grid place-items-center [container-type:size] ${room}`}>
             <div ref={ref} className={className} style={{ ...style, aspectRatio: `${ratio}`, width: `min(100cqw, 100cqh * ${ratio})` }}>

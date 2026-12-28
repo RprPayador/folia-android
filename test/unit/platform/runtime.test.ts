@@ -6,13 +6,17 @@ import {
     getElectronBridgeWithMethods,
     getElectronMethod,
     getRuntimePlatform,
+    hasAndroidLocalLibraryBridge,
     hasElectronMethod,
     hasElectronMethods,
     isAndroidRuntime,
     isCapacitorNativeAndroid,
     isElectronRuntime,
     isWebRuntime,
+    resolveAndroidDevicePixelRatioCap,
     resolveAndroidNativeSourceApiBase,
+    supportsPonder,
+    supportsScratchpad,
 } from '../../../src/platform/runtime';
 
 // Verifies runtime platform precedence (Electron > Android > Web), SSR safety, and bridge helpers.
@@ -152,5 +156,55 @@ describe('src/platform/runtime', () => {
         expect(getRuntimePlatform()).toBe('electron');
         expect(isAndroidRuntime()).toBe(false);
         expect(resolveAndroidNativeSourceApiBase('netease')).toBe('');
+    });
+
+    it('gates supportsPonder, supportsScratchpad, resolveAndroidDevicePixelRatioCap, and hasAndroidLocalLibraryBridge behind Electron > Android > Web precedence', () => {
+        const originalDpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 });
+
+        try {
+            // Standard Web runtime
+            vi.stubEnv('MODE', 'production');
+            vi.stubEnv('VITE_ANDROID_APP', '');
+            expect(supportsPonder()).toBe(true);
+            expect(supportsScratchpad()).toBe(true);
+            expect(resolveAndroidDevicePixelRatioCap()).toBe(3);
+            expect(hasAndroidLocalLibraryBridge()).toBe(false);
+
+            // Native Capacitor Android runtime with SAF local library bridge
+            const plugin = {
+                pickLocalDirectory: vi.fn(),
+                scanLocalDirectory: vi.fn(),
+            };
+            (window as unknown as { Capacitor?: unknown }).Capacitor = {
+                isNativePlatform: () => true,
+                getPlatform: () => 'android',
+                Plugins: {
+                    FoliaAndroid: plugin,
+                },
+            };
+            expect(isAndroidRuntime()).toBe(true);
+            expect(supportsPonder()).toBe(false);
+            expect(supportsScratchpad()).toBe(false);
+            expect(resolveAndroidDevicePixelRatioCap()).toBe(2);
+            expect(hasAndroidLocalLibraryBridge()).toBe(true);
+
+            // Electron + Android signals simultaneously present: Electron MUST win
+            const bridge = { getSettings: vi.fn() } as unknown as NonNullable<Window['electron']>;
+            (window as unknown as { electron?: NonNullable<Window['electron']> }).electron = bridge;
+            vi.stubEnv('VITE_ANDROID_APP', 'true');
+
+            expect(getRuntimePlatform()).toBe('electron');
+            expect(isElectronRuntime()).toBe(true);
+            expect(isAndroidRuntime()).toBe(false);
+            expect(supportsPonder()).toBe(true);
+            expect(supportsScratchpad()).toBe(true);
+            expect(resolveAndroidDevicePixelRatioCap()).toBe(3);
+            expect(hasAndroidLocalLibraryBridge()).toBe(false);
+        } finally {
+            if (originalDpr) {
+                Object.defineProperty(window, 'devicePixelRatio', originalDpr);
+            }
+        }
     });
 });

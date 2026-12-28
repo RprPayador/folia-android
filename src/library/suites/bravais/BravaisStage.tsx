@@ -10,7 +10,8 @@ import { useLatticeSettingsStore } from '../../../stores/useLatticeSettingsStore
 import { useLibraryWallLookStore } from '../../../stores/useLibraryWallLookStore';
 import type { LibrarySuiteStageProps } from '../../core/suite/suite.contract';
 import { BRAVAIS_METRICS, BRAVAIS_SEAM_ACRYLIC_BLUR, resolveBravaisOverscan } from './bravaisConstants';
-import { cancelAndroidWebViewMemoryTrim, isAndroidApp, registerAndroidBackHandler, scheduleAndroidWebViewMemoryTrim } from '../../../utils/androidRuntime';
+import { isAndroidRuntime, registerAndroidBackHandler } from '../../../platform/runtime';
+import { cancelAndroidWebViewMemoryTrim, scheduleAndroidWebViewMemoryTrim } from '../../../utils/android/memoryTrim';
 import { useLoginWindowStore } from '../../../components/login/loginWindowStore';
 import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
 import { trimWallPosterArtworkCache } from '../../../components/wall/useWallPosterArtwork';
@@ -135,7 +136,7 @@ export const useBravaisStageAndroidBack = ({
     const hasInternalBackStep = active && (backStep === 'panel' || backStep === 'form');
 
     useEffect(() => {
-        if (!isAndroidApp() || !hasInternalBackStep) return undefined;
+        if (!isAndroidRuntime() || !hasInternalBackStep) return undefined;
         return registerAndroidBackHandler(() => {
             if (useSettingsModalStore.getState().settingsModalState.isOpen || useLoginWindowStore.getState().isOpen) {
                 return false;
@@ -305,7 +306,7 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
         }
     }, []);
     const handleWallMotionChange = useCallback((moving: boolean) => {
-        if (!isAndroidApp()) return;
+        if (!isAndroidRuntime()) return;
         if (scrollDecorTimerRef.current !== null) {
             window.clearTimeout(scrollDecorTimerRef.current);
             scrollDecorTimerRef.current = null;
@@ -420,7 +421,7 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
     });
     refreshFiniteRangeRef.current = refreshFiniteRange;
     const shape = display?.shape ?? BRAVAIS_BLOCK_SHAPE;
-    const bravaisOverscan = resolveBravaisOverscan(isAndroidApp());
+    const bravaisOverscan = resolveBravaisOverscan(isAndroidRuntime());
     const slots = useMemo<readonly WallSlot[]>(() => (
         camera.bounds ? collectShapeSlots(shape, expandBounds(camera.bounds, bravaisOverscan), FLIP_MAX_TILES) : []
     ), [bravaisOverscan, camera.bounds, shape]);
@@ -531,15 +532,15 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
         if (seamLevel === 'hidden' || navigation.depth > 0) setBravaisSearchOpen(false);
     }, [navigation.depth, seamLevel]);
     useEffect(() => {
-        if (isAndroidApp()) cancelAndroidWebViewMemoryTrim();
+        if (isAndroidRuntime()) cancelAndroidWebViewMemoryTrim();
         return () => {
             if (scrollDecorTimerRef.current !== null) {
                 window.clearTimeout(scrollDecorTimerRef.current);
                 scrollDecorTimerRef.current = null;
             }
-            if (isAndroidApp()) setScrollDecorActive(false);
+            if (isAndroidRuntime()) setScrollDecorActive(false);
             setBravaisSearchOpen(false);
-            if (isAndroidApp()) {
+            if (isAndroidRuntime()) {
                 trimWallPosterArtworkCache();
                 scheduleAndroidWebViewMemoryTrim();
             }

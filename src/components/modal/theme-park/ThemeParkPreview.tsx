@@ -27,7 +27,7 @@ import type { LivePreviewContent } from '../../visualizer/preview/livePreviewFee
 import { Tooltip } from '../settings/kit';
 import { SAMPLE_COLOR_MOTION_CLASS, ThemeSampleButton, ThemeSampleCard, themeSampleVars } from './ThemeSample';
 import type { EditableMode } from './themeParkDraft';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 
 // src/components/modal/theme-park/ThemeParkPreview.tsx
 // The sample of the Theme Park editor: the draft theme through the same VisualizerRenderer the
@@ -141,7 +141,7 @@ const ThemePreview: React.FC<{
     boxRef,
 }) => {
         const { t } = useTranslation();
-        const isAndroid = isAndroidApp();
+        const isAndroid = isAndroidRuntime();
         const pauseLabel = isPaused ? t('ui.playPreview') : t('ui.pausePreview');
 
         return (

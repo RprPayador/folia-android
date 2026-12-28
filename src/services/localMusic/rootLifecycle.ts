@@ -12,7 +12,7 @@ import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { removeCachedCover } from '../coverCache';
 import { getLocalLibraryAvailability } from '../localLibraryAvailability';
 import { normalizeLocalFolderPath, runLocalFolderMutation, setLocalFolderIgnored } from '../localLibraryFolderIgnore';
-import { hasAndroidLocalLibraryBridge } from '../../utils/androidRuntime';
+import { hasAndroidLocalLibraryBridge } from '../../platform/runtime';
 import {
     getAndroidLocalRoots,
     importAndroidLocalFolder,

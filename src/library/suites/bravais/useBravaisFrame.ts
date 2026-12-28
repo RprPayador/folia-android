@@ -1,6 +1,6 @@
 import { useCallback, useRef, type RefObject } from 'react';
 import { formatWorldTransform, type WallView, type WallViewCenter } from '../../../components/wall/wallView';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { computeBravaisFrame, posterSafeArea, seamTiltInsets, seamTransforms, wallHintRowSpan, wallHintSpan, withTilt } from './bravaisFrame';
 
 // src/library/suites/bravais/useBravaisFrame.ts
@@ -138,7 +138,7 @@ export const useBravaisFrame = (refs: BravaisFrameRefs) => {
         hintHeight: '',
     });
 
-    const androidWall = isAndroidApp();
+    const androidWall = isAndroidRuntime();
 
     const renderFrame = useCallback(() => {
         const state = stateRef.current;

@@ -1,14 +1,39 @@
 import {
+    ANDROID_APP_VERSION,
+    ANDROID_BUILD_VERSION_CODE,
+    getAndroidBackHandlerCount,
     isAndroidApp,
     isCapacitorNativeAndroid,
+    registerAndroidBackHandler,
     resolveAndroidNativeSourceApiBase as resolveRawAndroidNativeSourceApiBase,
+    resolveAndroidVersionSnapshot,
+    runAndroidBackHandlers,
+    subscribeAndroidBackHandlerCount,
+    type AndroidVersionSnapshot,
 } from '../utils/android/environment';
 import {
+    ANDROID_AUDIO_INTERRUPTION_EVENT,
+    ANDROID_BACK_EVENT,
+    ANDROID_BACKGROUND_EVENT,
+    ANDROID_EXTERNAL_AUDIO_TREE_URI,
+    ANDROID_EXTERNAL_INTENT_EVENT,
+    ANDROID_FOLD_POSTURE_CHANGED_EVENT,
+    ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT,
+    ANDROID_INSETS_CHANGED_EVENT,
+    ANDROID_LOCAL_MEDIA_PROXY_PATH,
+    ANDROID_LOCAL_MEDIA_QUERY_PARAMS,
+    ANDROID_LOCAL_SCAN_PROGRESS_EVENT,
+    ANDROID_MEDIA_ACTION_EVENT,
+    ANDROID_NETWORK_CHANGED_EVENT,
+    ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL,
+    ANDROID_PENDING_SHARED_CONTENT_GLOBAL,
+    ANDROID_SHARED_CONTENT_EVENT,
+    ANDROID_SOURCE_AUTH_CHANGED_EVENT,
+    ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
     ANDROID_SYSTEM_THEME_CHANGED_EVENT,
+    buildAndroidLocalMediaUrl,
     getAndroidNativePlugin,
-    type AndroidPluginListenerHandle,
-    type AndroidSystemThemeState,
-    type FoliaAndroidNativePlugin,
+    hasAndroidLocalLibraryBridge as hasRawAndroidLocalLibraryBridge,
 } from '../utils/android/nativePlugin';
 
 // Single source of truth for runtime platform detection and type-safe native bridge access.
@@ -78,10 +103,60 @@ export const getRuntimePlatform = (): RuntimePlatform => {
 /** True when running in the standard Web runtime (neither Electron nor Android). */
 export const isWebRuntime = (): boolean => getRuntimePlatform() === 'web';
 
+/** True when the current runtime mounts PonderHost and supports interactive Ponder tutorials (Electron > Android > Web). */
+export const supportsPonder = (): boolean => !isAndroidRuntime();
+
+/** True when the current runtime mounts ScratchpadHost and supports the scratchpad drawer (Electron > Android > Web). */
+export const supportsScratchpad = (): boolean => !isAndroidRuntime();
+
+/** Caps canvas/WebGL devicePixelRatio on Android to sustain 60fps and limit thermal load (never caps Electron). */
+export const resolveAndroidDevicePixelRatioCap = (): number => {
+    if (typeof window === 'undefined') return 1;
+    const dpr = window.devicePixelRatio || 1;
+    if (!isAndroidRuntime()) return dpr;
+    return Math.min(dpr, 2);
+};
+
+/** True when the installed Android APK exposes the native SAF local music library bridge (never active in Electron). */
+export const hasAndroidLocalLibraryBridge = (): boolean => (
+    isAndroidRuntime() && hasRawAndroidLocalLibraryBridge()
+);
+
 /** Same-origin native source API path on Android, strictly gated by `isAndroidRuntime()` (never active in Electron). */
 export const resolveAndroidNativeSourceApiBase = (sourceId: string): string => (
     isAndroidRuntime() ? resolveRawAndroidNativeSourceApiBase(sourceId) : ''
 );
 
-export { ANDROID_SYSTEM_THEME_CHANGED_EVENT, getAndroidNativePlugin, isCapacitorNativeAndroid };
-export type { AndroidPluginListenerHandle, AndroidSystemThemeState, FoliaAndroidNativePlugin };
+export {
+    ANDROID_APP_VERSION,
+    ANDROID_AUDIO_INTERRUPTION_EVENT,
+    ANDROID_BACK_EVENT,
+    ANDROID_BACKGROUND_EVENT,
+    ANDROID_BUILD_VERSION_CODE,
+    ANDROID_EXTERNAL_AUDIO_TREE_URI,
+    ANDROID_EXTERNAL_INTENT_EVENT,
+    ANDROID_FOLD_POSTURE_CHANGED_EVENT,
+    ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT,
+    ANDROID_INSETS_CHANGED_EVENT,
+    ANDROID_LOCAL_MEDIA_PROXY_PATH,
+    ANDROID_LOCAL_MEDIA_QUERY_PARAMS,
+    ANDROID_LOCAL_SCAN_PROGRESS_EVENT,
+    ANDROID_MEDIA_ACTION_EVENT,
+    ANDROID_NETWORK_CHANGED_EVENT,
+    ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL,
+    ANDROID_PENDING_SHARED_CONTENT_GLOBAL,
+    ANDROID_SHARED_CONTENT_EVENT,
+    ANDROID_SOURCE_AUTH_CHANGED_EVENT,
+    ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
+    ANDROID_SYSTEM_THEME_CHANGED_EVENT,
+    buildAndroidLocalMediaUrl,
+    getAndroidBackHandlerCount,
+    getAndroidNativePlugin,
+    isCapacitorNativeAndroid,
+    registerAndroidBackHandler,
+    resolveAndroidVersionSnapshot,
+    runAndroidBackHandlers,
+    subscribeAndroidBackHandlerCount,
+};
+export type { AndroidVersionSnapshot };
+export type * from '../utils/android/nativePlugin';

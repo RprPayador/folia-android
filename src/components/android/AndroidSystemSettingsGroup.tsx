@@ -10,7 +10,7 @@ import {
     type AndroidBackgroundEvent,
     type AndroidSystemHealthStatus,
     type AndroidSystemSettingsTarget,
-} from '../../utils/androidRuntime';
+} from '../../platform/runtime';
 import { shareAndroidText } from '../../utils/androidShare';
 import { Button, Group, Row, Status, type SettingsGroupDef } from '../modal/settings/kit';
 

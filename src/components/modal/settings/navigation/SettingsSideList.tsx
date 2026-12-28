@@ -1,7 +1,7 @@
 import React from 'react';
 import { CircleHelp, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 import SettingsSearchField from './SettingsSearchField';
 import type { SettingsNavGroup, SettingsSectionId } from './settingsNavModel';
 // src/components/modal/settings/navigation/SettingsSideList.tsx
@@ -35,7 +35,7 @@ export const SettingsSideList: React.FC<SettingsSideListProps> = ({
     showSearch = true,
 }) => {
     const { t } = useTranslation();
-    const isAndroid = isAndroidApp();
+    const isAndroid = isAndroidRuntime();
 
     const renderItem = (id: SettingsSectionId | 'help', Icon: LucideIcon, label: string, onSelect: () => void) => {
         const isActive = activeId === id;

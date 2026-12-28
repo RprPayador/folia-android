@@ -82,9 +82,13 @@ vi.mock('@/components/scenes/registry', () => ({
     useChosenScene: () => hoisted.chosenSceneRef.current,
 }));
 
-vi.mock('@/utils/androidRuntime', () => ({
-    isAndroidApp: () => false,
-}));
+vi.mock('@/platform/runtime', async (importOriginal) => {
+    const actual = await importOriginal<Record<string, unknown>>();
+    return {
+        ...actual,
+        isAndroidRuntime: () => false,
+    };
+});
 
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';

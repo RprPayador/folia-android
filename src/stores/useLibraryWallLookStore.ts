@@ -6,7 +6,7 @@ import {
 } from '../utils/libraryWallLook';
 import { normalizeLibraryWallSeamStyle, type LibraryWallSeamStyle } from '../utils/libraryWallSeamStyle';
 import { normalizeLibraryWallSeamDirection, type LibraryWallSeamDirection } from '../utils/libraryWallSeamDirection';
-import { isAndroidApp } from '../utils/androidRuntime';
+import { isAndroidRuntime } from '../platform/runtime';
 
 // src/stores/useLibraryWallLookStore.ts
 // bravais 资料库界面的墙面偏好：「透光」档位 look（实色 / 部分透明 / 全透明，默认实色）与部分透明时每块的窗数
@@ -78,7 +78,7 @@ const readStoredFlag = (key: string): boolean => readStored(key) === 'true';
  */
 const readStoredSeamClear = (): boolean => {
     const stored = readStored(LIBRARY_WALL_SEAM_CLEAR_KEY);
-    if (isAndroidApp()) return stored === 'true';
+    if (isAndroidRuntime()) return stored === 'true';
     return stored !== 'false';
 };
 const readStoredSeamStyle = (): LibraryWallSeamStyle => normalizeLibraryWallSeamStyle(readStored(LIBRARY_WALL_SEAM_STYLE_KEY));

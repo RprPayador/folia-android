@@ -1,5 +1,5 @@
 import Hls, { type ErrorData, type HlsConfig } from 'hls.js';
-import { isAndroidApp, isCapacitorNativeAndroid } from '../utils/androidRuntime';
+import { isAndroidRuntime, isCapacitorNativeAndroid } from '../platform/runtime';
 
 // Clean hls.js audio playback adapter with strict per-deck lifecycle cleanup and Android native proxy fallback.
 
@@ -236,7 +236,7 @@ const attachMseHlsInstance = (
     const hls = new HlsClass({
         // Keep demuxing on the main thread on Android WebView to avoid blob-worker CSP/sandbox issues;
         // audio-only TS/MP3/AAC segments use negligible CPU.
-        enableWorker: !isAndroidApp(),
+        enableWorker: !isAndroidRuntime(),
         lowLatencyMode: false,
         backBufferLength: 60,
         maxBufferLength: 30,
@@ -346,7 +346,7 @@ export const syncHlsDeckElement = (
     const HlsClass = options.HlsClass ?? (Hls as unknown as HlsAdapterConstructor);
     const cleanUrl = stripHlsMarkerFragment(url);
     const preferProxy = options.preferProxy ?? isCapacitorNativeAndroid();
-    const allowProxyFallback = options.allowProxyFallback ?? isAndroidApp();
+    const allowProxyFallback = options.allowProxyFallback ?? isAndroidRuntime();
 
     element.setAttribute?.(HLS_DECK_SRC_ATTR, url);
 

@@ -5,7 +5,7 @@ import { useLibrarySuiteStore } from '../../../library/core/suite/useLibrarySuit
 import { useAppViewStore, type AppView } from '../../../stores/useAppViewStore';
 import { resolveReducedMotion, useMotionSettingsStore } from '../../../stores/useMotionSettingsStore';
 import { useWallHandoffStore } from '../../../stores/useWallHandoffStore';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { useAndroidUiStore } from '../../android/androidUiStore';
 
 // src/components/app/presentation/wallHandoffDirector.ts
@@ -42,7 +42,7 @@ export const handleWallHandoffViewChange = (from: AppView, to: AppView) => {
     if (from === 'lattice' && to === 'home') {
         // Android Touch Library (AndroidHomeSurface) does not mount BravaisStage; starting a
         // from-lattice handoff would stall Lattice on screen waiting for a homePeer that never mounts.
-        const returnsToAndroidTouchHome = isAndroidApp() && !useAndroidUiStore.getState().useClassicGrid;
+        const returnsToAndroidTouchHome = isAndroidRuntime() && !useAndroidUiStore.getState().useClassicGrid;
         if (returnsToAndroidTouchHome || !store.latticePeer || !libraryStageHandsOffWall(useLibrarySuiteStore.getState().suite)) return;
         store.begin({
             direction: 'from-lattice',

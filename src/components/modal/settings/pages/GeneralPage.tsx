@@ -8,7 +8,7 @@ import { usePlayerChromeSettingsStore } from '../../../../stores/usePlayerChrome
 import { selectPonderSettingsSnapshot, usePonderStore } from '../../../../stores/usePonderStore';
 import { useSettingsModalStore } from '../../../../stores/useSettingsModalStore';
 import { Button, Group, Reveal, Row, Segmented, Select, Toggle, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
-import { isAndroidApp, supportsPonder } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime, supportsPonder } from '../../../../platform/runtime';
 import { AndroidSystemSettingsGroup } from '../../../android/AndroidSystemSettingsGroup';
 import { AndroidUpdateSection } from '../../../android/AndroidUpdateSection';
 import { FoundUpdateRow } from './FoundUpdateRow';
@@ -30,7 +30,7 @@ const O = {
     language: option(LANGUAGE, 'appLanguage', 'options.appLanguage'),
     autoPlay: option(LAUNCH, 'autoPlayOnLaunch', 'options.autoPlayOnLaunch'),
     openPlayer: option(LAUNCH, 'openPlayerOnLaunch', 'options.openPlayerOnLaunch', { electronOnly: true, androidSupported: true }),
-    titlebarButtons: option(LAUNCH, 'alwaysShowMainWindowTitlebar', 'options.alwaysShowMainWindowTitlebar', { available: () => !isAndroidApp() }),
+    titlebarButtons: option(LAUNCH, 'alwaysShowMainWindowTitlebar', 'options.alwaysShowMainWindowTitlebar', { available: () => !isAndroidRuntime() }),
     updateCheck: option(UPDATE, 'enableUpdateCheck', 'options.enableUpdateCheck'),
     autoUpdate: option(UPDATE, 'enableAutoUpdate', 'options.enableAutoUpdate'),
     updateChannel: option(UPDATE, 'updateChannel', 'options.updateChannel'),

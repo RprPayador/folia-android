@@ -1,4 +1,4 @@
-import type { AndroidAudioInterruptionEvent } from '../utils/androidRuntime';
+import type { AndroidAudioInterruptionEvent } from '../platform/runtime';
 
 // Tracks passive Android audio interruptions (calls, external playback, becoming noisy) for playback coordination.
 

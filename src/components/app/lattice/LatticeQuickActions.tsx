@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { collectToScratchpad } from '../../../stores/useScratchpadStore';
 import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../../stores/useAddToPlaylistStore';
 import { isStagePlaybackSong } from '../../../utils/appPlaybackGuards';
-import { supportsScratchpad } from '../../../utils/androidRuntime';
+import { supportsScratchpad } from '../../../platform/runtime';
 import type { LatticeSongTile } from './latticeModel';
 
 // src/components/app/lattice/LatticeQuickActions.tsx

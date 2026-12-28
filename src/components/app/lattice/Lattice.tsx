@@ -31,7 +31,8 @@ import { beginWallTrip, WallTripLog } from './wallTripLog';
 import { LATTICE_WALL_ATTR } from '../../collectionFlight';
 import { registerLatticeLyricWallHost } from './lyrics/prewarmLatticeLyrics';
 import { trimWallPosterArtworkCache } from '../../wall/useWallPosterArtwork';
-import { cancelAndroidWebViewMemoryTrim, isAndroidApp, scheduleAndroidWebViewMemoryTrim } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
+import { cancelAndroidWebViewMemoryTrim, scheduleAndroidWebViewMemoryTrim } from '../../../utils/android/memoryTrim';
 
 // The wall's display layer. It renders the play queue and never mutates it; opened from the
 // explore tab (`latticeSource` in useAppViewStore) it renders the explore page's entries in the
@@ -44,7 +45,7 @@ import { cancelAndroidWebViewMemoryTrim, isAndroidApp, scheduleAndroidWebViewMem
 /** 解析 Lattice 左上角返回按钮文案：Android 触控端使用简洁无快捷键提示，桌面端填入平台修饰键避免 {{mod}} 泄漏。 */
 export const resolveLatticeBackLabel = (
     t: (key: string, options?: Record<string, unknown>) => string,
-    androidApp: boolean = isAndroidApp(),
+    androidApp: boolean = isAndroidRuntime(),
     modLabel: string = PRIMARY_MODIFIER_LABEL,
 ): string => (
     androidApp
@@ -113,11 +114,11 @@ export default function Lattice({
     countRender('Lattice');
     const { t } = useTranslation();
     useEffect(() => {
-        if (isAndroidApp()) cancelAndroidWebViewMemoryTrim();
+        if (isAndroidRuntime()) cancelAndroidWebViewMemoryTrim();
         const unregisterLyricHost = registerLatticeLyricWallHost();
         return () => {
             unregisterLyricHost();
-            if (isAndroidApp()) {
+            if (isAndroidRuntime()) {
                 trimWallPosterArtworkCache();
                 scheduleAndroidWebViewMemoryTrim();
             }

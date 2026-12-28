@@ -1,5 +1,9 @@
-import { getAndroidNativePlugin, isCapacitorNativeAndroid } from '../platform/runtime';
-import type { AndroidNetworkStateEvent, AndroidNetworkTransportKind } from '../utils/androidRuntime';
+import {
+    getAndroidNativePlugin,
+    isCapacitorNativeAndroid,
+    type AndroidNetworkStateEvent,
+    type AndroidNetworkTransportKind,
+} from '../platform/runtime';
 
 // Tracks native Android ConnectivityManager and browser online/offline transitions for playback recovery.
 

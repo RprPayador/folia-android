@@ -3,9 +3,9 @@ import {
     getElectronBridge,
     hasElectronMethod,
     isCapacitorNativeAndroid,
+    type AndroidExternalUrlLaunchResult,
 } from '../../platform/runtime';
 import { normalizeAndroidBridgeError } from '../androidBridgeError';
-import type { AndroidExternalUrlLaunchResult } from '../androidRuntime';
 import { copyText } from './clipboard';
 
 // src/utils/system/outsideLink.ts

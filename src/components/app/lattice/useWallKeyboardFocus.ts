@@ -18,7 +18,7 @@ import {
     type WallDirection,
 } from '../../wall/wallNavigation';
 import { hasBlockingWindow } from '../../../utils/keyboardTargets';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { useLatticePosterSelection } from './useLatticePosterSelection';
 import type { LatticeTile } from './latticeModel';
 import type { ActiveLatticePoster } from './useLatticePlaybackFocus';
@@ -74,7 +74,7 @@ export const useWallKeyboardFocus = ({
     // focusing posters inside `.lattice-world` forces synchronous style recalc (~50ms on switch)
     // and triggers React DOM `restoreSelection` forced layouts whenever scroll reculls unmount tiles.
     // Hardware keyboard presses still enable full DOM focus management immediately.
-    const keyboardFocusActiveRef = useRef(!isAndroidApp());
+    const keyboardFocusActiveRef = useRef(!isAndroidRuntime());
     const previousTilesRef = useRef(tiles);
     // Read through a ref: a queue edit must not give this a new identity. It is the root of the
     // per-poster handler chain, and 50+ memoised posters all re-render when that identity moves.
@@ -192,7 +192,7 @@ export const useWallKeyboardFocus = ({
     // On touch Android, keep the wall unfocused until a hardware keyboard is used so React DOM's
     // `restoreSelection` does not force synchronous layout on every scroll recull commit.
     useEffect(() => {
-        if (isAndroidApp()) return;
+        if (isAndroidRuntime()) return;
         containerRef.current?.focus({ preventScroll: true });
     }, [containerRef]);
 

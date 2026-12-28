@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { usePlayerBottomBarLayoutStore } from '../stores/usePlayerBottomBarLayoutStore';
 import { closeSettings } from '../stores/useSettingsModalStore';
-import { isAndroidApp } from '../utils/androidRuntime';
+import { isAndroidRuntime } from '../platform/runtime';
 
 // src/hooks/usePlayerBottomBarPositioningEntry.ts
 // App alone owns navigation while settings and commands only emit a positioning request.
@@ -18,7 +18,7 @@ export const usePlayerBottomBarPositioningEntry = (navigateToPlayer: () => void)
             return;
         }
         handledSeqRef.current = seq;
-        if (isAndroidApp()) {
+        if (isAndroidRuntime()) {
             return;
         }
         closeSettings();

@@ -10,7 +10,7 @@ import { createLatticeTimeline, stepLatticeSpring } from './latticeLyricTimeline
 import { createLatticeLyricFrameLoop } from './latticeLyricFrameLoop';
 import type { LatticeLyricInput, LatticeLyricRuntime } from './types';
 import { resolveSingleTrackSubtitleMode } from '../../../../utils/lyrics/alternateText';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 import { resolveThemeFontStack, resolveThemeFontWeight, resolveThemeTranslationFontStack } from '../../../../utils/fontStacks';
 
 // src/components/app/lattice/lyrics/createLatticeLyricRuntime.ts
@@ -139,7 +139,7 @@ function attachRuntime(pixi: typeof import('pixi.js'), app: import('pixi.js').Ap
     let lastEntries: MonetVisibleLineEntry[] | null = null;
     let pendingEntries: MonetVisibleLineEntry[] = [];
     let dirty = true;
-    const staggerSecondaryLines = isAndroidApp();
+    const staggerSecondaryLines = isAndroidRuntime();
     const tracks = new Map<string, Track>();
     const uncacheTrack = (track: Track) => {
         if (!track.cached) return;

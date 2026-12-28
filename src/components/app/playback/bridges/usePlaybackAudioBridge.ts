@@ -17,7 +17,7 @@ import {
     registerPlaybackFadeGraph,
     wasExplicitlyPausedSince,
 } from '../../../../services/playbackFade';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 import {
     isExternalTransientInterruptionActive,
     isNonTransientAutoRetryBlocked,
@@ -139,7 +139,7 @@ export function usePlaybackAudioBridge({
         [audioEqualizerSettings, modCurve, modCurveSuspended],
     );
     const shouldAttachWebAudio = shouldAttachWebAudioOnAndroid({
-        isAndroid: isAndroidApp(),
+        isAndroid: isAndroidRuntime(),
         equalizerEnabled: heardEqualizerSettings.enabled,
         replayGainMode,
         automixEnabled,
@@ -354,7 +354,7 @@ export function usePlaybackAudioBridge({
     // DSP feature mid-playback, attach Web Audio reactively without interrupting the active element.
     useEffect(() => {
         const getContext = (): AudioContext | null => audioContextRef.current;
-        if (!isAndroidApp() || !shouldAttachWebAudio || getContext()) return;
+        if (!isAndroidRuntime() || !shouldAttachWebAudio || getContext()) return;
         const audioElement = audioRef.current;
         const hasActiveAudio = Boolean(
             audioElement && (!audioElement.paused || playerState === PlayerState.PLAYING || Boolean(audioSrc)),
@@ -469,7 +469,7 @@ export function usePlaybackAudioBridge({
             // source runs this effect again, and that run is the one meant to start it.
             if (audioRef.current.error) return;
 
-            const isHiddenAndroid = isAndroidApp()
+            const isHiddenAndroid = isAndroidRuntime()
                 && typeof document !== 'undefined'
                 && document.visibilityState === 'hidden';
             if (shouldAutoPlayRef.current && (!isLyricsLoading || isHiddenAndroid)) {
@@ -502,7 +502,7 @@ export function usePlaybackAudioBridge({
 
                 // Do not start playback into an active external phone/VoIP/alarm interruption or right after
                 // headphone disconnect (ACTION_AUDIO_BECOMING_NOISY) to prevent speaker leakage or focus fighting.
-                if (isAndroidApp()) {
+                if (isAndroidRuntime()) {
                     if (isNonTransientAutoRetryBlocked()) {
                         setPlayerState(PlayerState.PAUSED);
                         return;
@@ -547,7 +547,7 @@ export function usePlaybackAudioBridge({
                                 });
                             }
                             if (
-                                isAndroidApp()
+                                isAndroidRuntime()
                                 && typeof document !== 'undefined'
                                 && document.visibilityState === 'hidden'
                                 && typeof targetAudio.addEventListener === 'function'

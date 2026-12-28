@@ -52,7 +52,7 @@ import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import { useAppViewStore } from '../../stores/useAppViewStore';
 import { useSettingsModalStore } from '../../stores/useSettingsModalStore';
 import { useLoginWindowStore } from '../../components/login/loginWindowStore';
-import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
+import { isAndroidRuntime, registerAndroidBackHandler } from '../../platform/runtime';
 import { countRender } from '../../dev/renderCount';
 import { useLibraryBackdrop } from './useLibraryBackdrop';
 import { useLibrarySuiteStore } from '../core/suite/useLibrarySuiteStore';
@@ -471,7 +471,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
     const hasOpenCollection = Boolean(selectedCollection);
     // Android hardware/gesture Back pops the Classic Grid collection stack before backgrounding or leaving Home.
     useEffect(() => {
-        if (!isAndroidApp() || !hasOpenCollection || !isInteractive) {
+        if (!isAndroidRuntime() || !hasOpenCollection || !isInteractive) {
             return undefined;
         }
         return registerAndroidBackHandler(() => {

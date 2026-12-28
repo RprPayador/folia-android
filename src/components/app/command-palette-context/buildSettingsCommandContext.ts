@@ -36,7 +36,7 @@ import { usePlayerBottomBarLayoutStore } from '../../../stores/usePlayerBottomBa
 import type { SongResult } from '../../../types';
 import { cycleSubtitleContentMode } from '../../../utils/lyrics/alternateText';
 import { withRemoteLyricPairs } from '../../../utils/remoteLyricLayout';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 
 // src/components/app/command-palette-context/buildSettingsCommandContext.ts
 // The `settings` namespace of the palette context.
@@ -148,7 +148,7 @@ export const buildSettingsCommandContext = (
             home.handleToggleRememberHomeCardPosition(!home.rememberHomeCardPosition);
         },
         startPlayerBottomBarPositioning: usePlayerBottomBarLayoutStore.getState().requestPositioning,
-        canStartPlayerBottomBarPositioning: !isAndroidApp() && Boolean(deps.currentSong) && !chrome.hidePlayerProgressBar,
+        canStartPlayerBottomBarPositioning: !isAndroidRuntime() && Boolean(deps.currentSong) && !chrome.hidePlayerProgressBar,
         toggleAlwaysShowPlayerBackButton: () => chrome.handleToggleAlwaysShowPlayerBackButton(
             !usePlayerChromeSettingsStore.getState().alwaysShowPlayerBackButton,
         ),

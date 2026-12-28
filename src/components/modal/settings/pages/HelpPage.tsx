@@ -9,7 +9,7 @@ import { QQ_COMMUNITY_GROUP_NUMBER } from '../../../shared/qqCommunity';
 import { HELP_TAB_PLAYER_CONTROLS, HELP_TAB_PRIMARY_SHORTCUTS } from '../../userGuideContent';
 import { Button, CopyButton, CopyValue, Group, Keys, Row, type SettingsGroupDef } from '../kit';
 import { openOutsideLink } from '../../../../utils/system/outsideLink';
-import { isAndroidApp, supportsPonder, supportsScratchpad } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime, supportsPonder, supportsScratchpad } from '../../../../platform/runtime';
 import { ANDROID_REPO_SLUG, ANDROID_REPO_URL } from '../../../../services/androidUpdateService';
 import { AndroidUpdateSection } from '../../../android/AndroidUpdateSection';
 import { useAndroidVersionInfo } from '../../../android/androidVersionStore';
@@ -103,7 +103,7 @@ type HelpPageProps = {
 
 const HelpPage: React.FC<HelpPageProps> = ({ onOpenReleaseNotes, onOpenAiHelp, onProjectLabelClick }) => {
     const { t } = useTranslation();
-    const androidBuild = isAndroidApp();
+    const androidBuild = isAndroidRuntime();
     const ponderSupported = supportsPonder();
     const scratchpadSupported = supportsScratchpad();
     const primaryShortcuts = scratchpadSupported

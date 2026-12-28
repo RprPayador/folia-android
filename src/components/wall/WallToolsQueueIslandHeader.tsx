@@ -14,7 +14,7 @@ import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
 import { useReducedMotionFor } from '../../hooks/useReducedMotionFor';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { openScratchpadQueueCanvas } from '../../stores/useScratchpadStore';
-import { supportsScratchpad } from '../../utils/androidRuntime';
+import { supportsScratchpad } from '../../platform/runtime';
 import type { WallToolsHost } from './wallToolsHost';
 
 // src/components/wall/WallToolsQueueIslandHeader.tsx

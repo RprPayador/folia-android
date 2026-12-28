@@ -45,10 +45,9 @@ import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/
 import {
     ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
     isCapacitorNativeAndroid,
-    resolveAndroidGridColumns,
     type AndroidSourceAuthChangedEvent,
-} from '../../utils/androidRuntime';
-import { resolveAndroidFoldLayout } from '../../utils/android/viewport';
+} from '../../platform/runtime';
+import { resolveAndroidFoldLayout, resolveAndroidGridColumns } from '../../utils/android/viewport';
 import { AndroidCollectionDetail } from './AndroidCollectionDetail';
 import { isAccountReadVerified } from './androidSourceAuthHelpers';
 import {

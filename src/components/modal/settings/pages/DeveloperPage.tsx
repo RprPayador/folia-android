@@ -10,7 +10,7 @@ import {
     type DebugLogMode,
 } from '../../../../services/debug/debugModule';
 import { setStatusMessage } from '../../../../stores/useStatusMessageStore';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 import { redactSensitiveLogText, shareAndroidText } from '../../../../utils/androidShare';
 import { formatConsoleLog, getConsoleLogEntries, isConsoleCaptureEnabled, setConsoleCaptureEnabled, subscribeToConsoleLog } from '../../../../utils/consoleLogBuffer';
 import { Button, Group, Keys, Reveal, Row, Segmented, Toggle, option, useSettingsKitTheme, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
@@ -27,9 +27,9 @@ const TOOLS: SettingsGroupDef = { id: 'developerTools', titleKey: 'options.devel
 
 const O = {
     sessionLog: option(TOOLS, 'consoleLogCapture', 'options.consoleLogCapture'),
-    logToFile: option(TOOLS, 'debugLogsToFile', 'options.debugLogsToFile', { available: () => !isAndroidApp() }),
-    memoryMonitor: option(TOOLS, 'memoryMonitor', 'options.memoryMonitor', { available: () => !isAndroidApp() }),
-    memoryInterval: option(TOOLS, 'memoryMonitorInterval', 'options.memoryMonitorInterval', { available: () => !isAndroidApp() }),
+    logToFile: option(TOOLS, 'debugLogsToFile', 'options.debugLogsToFile', { available: () => !isAndroidRuntime() }),
+    memoryMonitor: option(TOOLS, 'memoryMonitor', 'options.memoryMonitor', { available: () => !isAndroidRuntime() }),
+    memoryInterval: option(TOOLS, 'memoryMonitorInterval', 'options.memoryMonitorInterval', { available: () => !isAndroidRuntime() }),
 };
 
 export const OPTIONS: SettingsOptionDef[] = Object.values(O);

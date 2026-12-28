@@ -6,7 +6,7 @@ import {
     type AndroidSourceProxyRequest,
     type AndroidSourceProxyResponse,
     type AndroidSourceWebLoginResult,
-} from '../utils/androidRuntime';
+} from '../platform/runtime';
 
 // Client facade for the generic Android native streaming-source HTTP proxy and WebView login.
 // On native Android APKs, requests and session cookies stay inside native OkHttp + Android Keystore.

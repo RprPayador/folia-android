@@ -3,7 +3,7 @@ import { motion, useIsPresent } from 'framer-motion';
 import { ChevronLeft } from 'lucide-react';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import type { Theme } from '../../types';
-import { isAndroidApp, registerAndroidBackHandler } from '../../utils/androidRuntime';
+import { isAndroidRuntime, registerAndroidBackHandler } from '../../platform/runtime';
 import { Tooltip } from '../modal/settings/kit';
 import { SettingsKitThemeContext, settingsTokens } from '../modal/settings/kit/kitTheme';
 import { kitMotionTokens, kitTransition, useKitReducedMotion } from '../modal/settings/kit/motion';
@@ -63,7 +63,7 @@ const LEAVE_TO = { opacity: 0, y: 8, scale: 0.99 };
 export const StudioWindow: React.FC<StudioWindowProps> = ({
     title, onBack, backLabel, slot, actions, stage, children, over, onOverClose, isDaylight, theme, ponderId,
 }) => {
-    const isAndroid = isAndroidApp();
+    const isAndroid = isAndroidRuntime();
     const isCompactLandscape = useMediaQuery('(min-width: 768px) and (max-height: 500px)');
     const isAndroidCompactLandscape = isAndroid && isCompactLandscape;
     const reduced = useKitReducedMotion();
@@ -279,7 +279,7 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
 
 /** The part of the column under its tabs: it holds the open tab's groups and scrolls where the window is wide enough for two columns. */
 export const StudioColumnBody: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-    const isAndroid = isAndroidApp();
+    const isAndroid = isAndroidRuntime();
     const isCompactLandscape = useMediaQuery('(min-width: 768px) and (max-height: 500px)');
     const isAndroidCompactLandscape = isAndroid && isCompactLandscape;
     return (

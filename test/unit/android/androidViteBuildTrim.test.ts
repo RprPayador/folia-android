@@ -259,7 +259,7 @@ describe('Android Vite build trimming & module isolation contract', () => {
         expect(dialogsSource).toMatch(/!isAndroidRuntime\(\)/);
 
         const overlaysSource = fs.readFileSync(path.join(REPO_ROOT, 'src', 'components/app/overlays/AppOverlays.tsx'), 'utf8');
-        expect(overlaysSource).toMatch(/!isAndroidApp\(\)\s*&&\s*<HifiSignalPathPanel\s*\/>/);
+        expect(overlaysSource).toMatch(/!isAndroidRuntime\(\)\s*&&\s*<HifiSignalPathPanel\s*\/>/);
     });
 
     it('configures vite.config.ts to trim HTML entries and omit VitePWA on VITE_ANDROID_APP=true', async () => {

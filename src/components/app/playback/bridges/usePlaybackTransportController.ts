@@ -15,7 +15,7 @@ import { onlineFailureToast } from '../source/onlineFailureToast';
 import { hifiTransport, isHifiRoute } from '../../../../services/hifi/hifiPlayback';
 import { resumeHifiPlayback } from '../../../hifi/hifiRouteTransport';
 import { isExternalRoute, pauseExternalPlayback, resumeExternalPlayback } from '../../../../services/onlineMusic/externalPlayback';
-import { isCapacitorNativeAndroid } from '../../../../utils/androidRuntime';
+import { isCapacitorNativeAndroid } from '../../../../platform/runtime';
 import { clearTransientInterruptionResume } from '../../../../services/androidAudioInterruption';
 import { hasActiveHlsBinding, isHlsAudioUrl } from '../../../../services/hlsAudioPlayback';
 import {

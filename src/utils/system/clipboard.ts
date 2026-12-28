@@ -1,4 +1,4 @@
-import { getAndroidNativePlugin } from '../androidRuntime';
+import { getAndroidNativePlugin } from '../../platform/runtime';
 
 // src/utils/system/clipboard.ts
 // Putting and reading text on the clipboard, the one place that knows how: through the native

@@ -17,7 +17,7 @@ import { reduceMotionSurface } from '../surfaces/reduceMotionSurface';
 import { librarySuitePickerSurface } from '../surfaces/librarySuitePickerSurface';
 import { libraryWallLookCommands } from './libraryWallLookCommands';
 import { openCurrentPagePonder } from '../../../services/ponder/pagePonderTarget';
-import { isAndroidApp, supportsPonder } from '../../../utils/androidRuntime';
+import { isAndroidRuntime, supportsPonder } from '../../../platform/runtime';
 import { copyText } from '../../../utils/system/clipboard';
 
 // src/components/command-palette/commands/settingsCommands.ts
@@ -150,11 +150,11 @@ export const settingsCommands: CommandPaletteCommand[] = [
     }),
     // bravais 的透光档位与每块窗数：只在生效 suite 是 bravais 时可用（与设置分区同一个谓词）。
     ...libraryWallLookCommands,
-    createSettingsAnchorCommand('settings-pinned-commands', 'Pinned command slots', 'Choose the three commands pinned in the palette', ['pinned commands', 'quick slots', '固定命令'], 'pinnedCommands', { isAvailable: () => !isAndroidApp() }),
-    createSettingsCommand('settings-interaction', 'Interaction settings', 'Open keyboard, shortcut and grid interaction settings', ['interaction', 'keyboard', 'hotkey', '交互', '快捷键设置'], 'options', 'interaction', { isAvailable: () => !isAndroidApp() }),
+    createSettingsAnchorCommand('settings-pinned-commands', 'Pinned command slots', 'Choose the three commands pinned in the palette', ['pinned commands', 'quick slots', '固定命令'], 'pinnedCommands', { isAvailable: () => !isAndroidRuntime() }),
+    createSettingsCommand('settings-interaction', 'Interaction settings', 'Open keyboard, shortcut and grid interaction settings', ['interaction', 'keyboard', 'hotkey', '交互', '快捷键设置'], 'options', 'interaction', { isAvailable: () => !isAndroidRuntime() }),
     createSettingsAnchorCommand('settings-global-shortcuts', 'Global shortcuts', 'Jump to the system-wide shortcuts for playback and mod commands', ['global hotkey', 'system shortcut', 'media keys', '全局快捷键', '系统快捷键'], 'globalShortcuts', { platform: ['electron'] }),
-    createSettingsAnchorCommand('settings-custom-shortcut', 'Custom shortcuts', 'Jump to the custom keyboard shortcut bindings', ['keybinding', 'rebind', 'hotkey', '自定义快捷键'], 'customShortcut', { isAvailable: () => !isAndroidApp() }),
-    createSettingsAnchorCommand('settings-grid-action-button', 'Grid action button', 'Jump to what the grid action button slides to', ['grid button', 'action button', '海报墙按钮'], 'gridActionButton', { isAvailable: context => !isAndroidApp() && isGridOnlyCommandAvailable(context) }),
+    createSettingsAnchorCommand('settings-custom-shortcut', 'Custom shortcuts', 'Jump to the custom keyboard shortcut bindings', ['keybinding', 'rebind', 'hotkey', '自定义快捷键'], 'customShortcut', { isAvailable: () => !isAndroidRuntime() }),
+    createSettingsAnchorCommand('settings-grid-action-button', 'Grid action button', 'Jump to what the grid action button slides to', ['grid button', 'action button', '海报墙按钮'], 'gridActionButton', { isAvailable: context => !isAndroidRuntime() && isGridOnlyCommandAvailable(context) }),
     createSettingsCommand('settings-playback', 'Playback settings', 'Open playback behavior settings', ['playback', '播放', '播放设置'], 'options', 'playback'),
     createSettingsAnchorCommand('settings-queue-behavior', 'Queue behavior', 'Jump to how the play queue is built and kept', ['queue settings', 'queue behaviour', '队列行为'], 'queueSettings'),
     createSettingsAnchorCommand('settings-netease-scrobble', 'NetEase listening report', 'Jump to whether finished plays are reported to NetEase Cloud Music', ['scrobble', 'netease scrobble', 'listening report', 'play count', '听歌打卡', '打卡', '听歌排行'], 'scrobbleSettings'),
@@ -638,9 +638,9 @@ export const settingsCommands: CommandPaletteCommand[] = [
             'bottom bar height', 'move progress bar', 'player bar position',
             '底部控制条位置', '进度条高度', '调整底部高度', '移动进度条',
         ],
-        isAvailable: context => !isAndroidApp() && (context ? context.settings.canStartPlayerBottomBarPositioning : true),
+        isAvailable: context => !isAndroidRuntime() && (context ? context.settings.canStartPlayerBottomBarPositioning : true),
         execute: (_input, context) => {
-            if (isAndroidApp() || !context.settings.canStartPlayerBottomBarPositioning) return false;
+            if (isAndroidRuntime() || !context.settings.canStartPlayerBottomBarPositioning) return false;
             context.settings.startPlayerBottomBarPositioning();
             return true;
         },
@@ -665,7 +665,7 @@ export const settingsCommands: CommandPaletteCommand[] = [
             '进度条按钮', '播放按钮自定义', '按钮槽位',
         ],
         'bottomUiSettings',
-        { isAvailable: () => !isAndroidApp() },
+        { isAvailable: () => !isAndroidRuntime() },
     ),
     createSettingsCommand('settings-visualizer', 'Visualizer settings', 'Open lyrics animation workbench', ['visualizer workbench', '可视化', '歌词动画', 'donghua'], 'options', 'visualizer'),
     createSettingsCommand('settings-theme-park', 'Color', 'Open theme editor', ['theme park', 'theme', '配色', '主题', '主题公园', '主题乐园'], 'options', 'themePark', { executeShortcut: 't' }),

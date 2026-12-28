@@ -37,7 +37,7 @@ import {
     setLatticeWallScrolling,
 } from '../../../stores/useLatticeControlsStore';
 import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { useDevicePixelRatio } from '../../../hooks/useMediaQuery';
 import { useReducedMotionFor } from '../../../hooks/useReducedMotionFor';
 import { EXPANSION_SPAN } from '../../wall/blockTemplates';
@@ -171,7 +171,7 @@ export default function PosterWall({
     const entranceSuppressed = useWallHandoffStore(state => resolveWallHandoffRole(state.session, 'lattice') === 'in');
     const devicePixelRatio = useDevicePixelRatio();
     const pixelScale = cameraScale * devicePixelRatio;
-    const androidWall = isAndroidApp();
+    const androidWall = isAndroidRuntime();
     const wallOverscan = androidWall ? ANDROID_OVERSCAN : OVERSCAN;
     const wallCullEdgeMargin = androidWall ? ANDROID_CULL_EDGE_MARGIN : CULL_EDGE_MARGIN;
     // On Android, defer heavy PixiJS WebGL lyric canvas initialization past the opening wave drop so

@@ -4,7 +4,7 @@ import { useWallPosterArtwork } from '../../../components/wall/useWallPosterArtw
 import { parseWallSlotKey } from '../../../components/wall/wallSlots';
 import { isWallDoubleClickOn, noteWallPress } from '../../../components/wall/wallDoubleClick';
 import { countRender } from '../../../dev/renderCount';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { getSizedCoverUrl, resolveWallPosterCoverSizePx } from '../../../utils/coverUrl';
 import {
     BRAVAIS_ALBUM_COVER_PX,
@@ -246,7 +246,7 @@ function BravaisTile({
         // On Android, empty hairline wall frames (`kind === 'wall'`) skip 48+ individual WAAPI
         // scale/translate GPU layer promotions when switching onto an empty wall (e.g. empty Local library).
         inAnimationRef.current?.cancel();
-        if (isAndroidApp() && pending.waveGap !== null && latestFaceRef.current.kind === 'wall' && !latestFaceRef.current.item) {
+        if (isAndroidRuntime() && pending.waveGap !== null && latestFaceRef.current.kind === 'wall' && !latestFaceRef.current.item) {
             inAnimationRef.current = null;
             return;
         }
@@ -281,7 +281,7 @@ function BravaisTile({
         if (entrance.mountsOnly && entrance.token !== mountEntranceTokenRef.current) return;
         // On Android, empty hairline wall frames have no artwork/copy to wave in; skipping per-tile
         // WAAPI promotion avoids 50+ transient GPU layers when entering an empty local library wall.
-        if (isAndroidApp() && latestFaceRef.current.kind === 'wall' && !latestFaceRef.current.item) return;
+        if (isAndroidRuntime() && latestFaceRef.current.kind === 'wall' && !latestFaceRef.current.item) return;
         const now = performance.now();
         if (now >= entrance.until) return;
         const stagger = entrance.reduced ? 0 : getWaveStagger(rect, entrance.corner, BRAVAIS_METRICS);
@@ -307,7 +307,7 @@ function BravaisTile({
     const isHeading = face.kind === 'heading';
     const isExpanded = expanded && isTrack;
     // 透着的磁贴不画封面（2026-10-09 起连封面底条也不画），不取图；聚焦卡与普通磁贴按自己的尺寸取图。
-    const coverSizePx = resolveWallPosterCoverSizePx(rect.width, rect.height, pixelScale, isExpanded, isAndroidApp());
+    const coverSizePx = resolveWallPosterCoverSizePx(rect.width, rect.height, pixelScale, isExpanded, isAndroidRuntime());
     const coverUrl = useWallPosterArtwork(
         face.seeThrough ? undefined : display?.coverUrl,
         coverSizePx,
@@ -347,7 +347,7 @@ function BravaisTile({
     const artUrl = useWallPosterArtwork(
         art?.url,
         (art?.mode === 'mosaic' ? BRAVAIS_ALBUM_MOSAIC_PX : Math.max(rect.width, rect.height) * 2.75) * pixelScale,
-        { keepOriginal: art?.mode === 'mosaic' && !isAndroidApp() },
+        { keepOriginal: art?.mode === 'mosaic' && !isAndroidRuntime() },
     );
     // 拼贴的大图到之前垫一张海报封面那档（已经在缓存里，放大后是糊的）：两层背景，大图解码完就盖住它。
     const artStandIn = art?.mode === 'mosaic' ? getSizedCoverUrl(art.url, BRAVAIS_ALBUM_COVER_PX) : '';

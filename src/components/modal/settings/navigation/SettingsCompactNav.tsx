@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Menu as MenuIcon, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useReducedMotionFor } from '../../../../hooks/useReducedMotionFor';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 import { useDialogA11y } from '../../../shared/useDialogA11y';
 import { kitTransition } from '../kit/motion';
 import SettingsSearchField from './SettingsSearchField';
@@ -47,7 +47,7 @@ export const SettingsCompactNav: React.FC<SettingsCompactNavProps> = ({
     closeLabel,
 }) => {
     const { t } = useTranslation();
-    const isAndroid = isAndroidApp();
+    const isAndroid = isAndroidRuntime();
     const calm = useReducedMotionFor('uiMicroMotion');
     const [isOpen, setIsOpen] = useState(false);
     const menuRef = useRef<HTMLButtonElement>(null);

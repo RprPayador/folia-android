@@ -7,7 +7,7 @@ import { AndroidSystemSettingsGroup } from '../../../src/components/android/Andr
 import { useAndroidVersionStore } from '../../../src/components/android/androidVersionStore';
 import { ANDROID_RELEASES_URL, type AndroidReleaseInfo, type AndroidUpdateCheckErrorCode } from '../../../src/services/androidUpdateService';
 import * as outsideLink from '../../../src/utils/system/outsideLink';
-import * as androidRuntime from '../../../src/utils/androidRuntime';
+import * as platformRuntime from '../../../src/platform/runtime';
 import * as androidShare from '../../../src/utils/androidShare';
 import { useStatusMessageStore } from '../../../src/stores/useStatusMessageStore';
 
@@ -206,10 +206,10 @@ describe('AndroidSystemSettingsGroup', () => {
 
     it('dispatches openAppSettings for notifications, battery, and app targets when native plugin is present', async () => {
         const openAppSettings = vi.fn().mockResolvedValue(undefined);
-        vi.spyOn(androidRuntime, 'isCapacitorNativeAndroid').mockReturnValue(true);
-        vi.spyOn(androidRuntime, 'getAndroidNativePlugin').mockReturnValue({
+        vi.spyOn(platformRuntime, 'isCapacitorNativeAndroid').mockReturnValue(true);
+        vi.spyOn(platformRuntime, 'getAndroidNativePlugin').mockReturnValue({
             openAppSettings,
-        } as unknown as ReturnType<typeof androidRuntime.getAndroidNativePlugin>);
+        } as unknown as ReturnType<typeof platformRuntime.getAndroidNativePlugin>);
 
         await act(async () => {
             root.render(React.createElement(AndroidSystemSettingsGroup));
@@ -238,8 +238,8 @@ describe('AndroidSystemSettingsGroup', () => {
     });
 
     it('falls back to status message when non-native or when openAppSettings throws, and renders web preview footer', async () => {
-        vi.spyOn(androidRuntime, 'isCapacitorNativeAndroid').mockReturnValue(false);
-        const pluginSpy = vi.spyOn(androidRuntime, 'getAndroidNativePlugin').mockReturnValue(null);
+        vi.spyOn(platformRuntime, 'isCapacitorNativeAndroid').mockReturnValue(false);
+        const pluginSpy = vi.spyOn(platformRuntime, 'getAndroidNativePlugin').mockReturnValue(null);
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
         await act(async () => {
@@ -262,7 +262,7 @@ describe('AndroidSystemSettingsGroup', () => {
         useStatusMessageStore.setState({ message: null });
         pluginSpy.mockReturnValue({
             openAppSettings: vi.fn().mockRejectedValue(new Error('Intent failed')),
-        } as unknown as ReturnType<typeof androidRuntime.getAndroidNativePlugin>);
+        } as unknown as ReturnType<typeof platformRuntime.getAndroidNativePlugin>);
 
         const batteryBtn = container.querySelector<HTMLButtonElement>('[data-testid="android-open-battery-btn"]');
         await act(async () => {
@@ -277,7 +277,7 @@ describe('AndroidSystemSettingsGroup', () => {
     });
 
     it('reports clipboard and failed share outcomes via setStatusMessage', async () => {
-        vi.spyOn(androidRuntime, 'isCapacitorNativeAndroid').mockReturnValue(false);
+        vi.spyOn(platformRuntime, 'isCapacitorNativeAndroid').mockReturnValue(false);
         const shareSpy = vi.spyOn(androidShare, 'shareAndroidText');
 
         await act(async () => {
@@ -310,7 +310,7 @@ describe('AndroidSystemSettingsGroup', () => {
 
     it('renders health diagnostics, routes media channel repair button, and refreshes on foreground return', async () => {
         const openAppSettings = vi.fn().mockResolvedValue(undefined);
-        const mutedAndRestricted: androidRuntime.AndroidSystemHealthStatus = {
+        const mutedAndRestricted: platformRuntime.AndroidSystemHealthStatus = {
             sdkInt: 34,
             ignoringBatteryOptimizations: false,
             powerSaveMode: true,
@@ -322,7 +322,7 @@ describe('AndroidSystemSettingsGroup', () => {
             notificationsUsable: false,
             hasBatteryRestriction: true,
         };
-        const healthySnapshot: androidRuntime.AndroidSystemHealthStatus = {
+        const healthySnapshot: platformRuntime.AndroidSystemHealthStatus = {
             sdkInt: 34,
             ignoringBatteryOptimizations: true,
             powerSaveMode: false,
@@ -335,15 +335,15 @@ describe('AndroidSystemSettingsGroup', () => {
             hasBatteryRestriction: false,
         };
 
-        const getSystemHealthStatus = vi.fn<() => Promise<androidRuntime.AndroidSystemHealthStatus>>()
+        const getSystemHealthStatus = vi.fn<() => Promise<platformRuntime.AndroidSystemHealthStatus>>()
             .mockResolvedValueOnce(mutedAndRestricted)
             .mockResolvedValueOnce(healthySnapshot);
 
-        vi.spyOn(androidRuntime, 'isCapacitorNativeAndroid').mockReturnValue(true);
-        vi.spyOn(androidRuntime, 'getAndroidNativePlugin').mockReturnValue({
+        vi.spyOn(platformRuntime, 'isCapacitorNativeAndroid').mockReturnValue(true);
+        vi.spyOn(platformRuntime, 'getAndroidNativePlugin').mockReturnValue({
             openAppSettings,
             getSystemHealthStatus,
-        } as unknown as ReturnType<typeof androidRuntime.getAndroidNativePlugin>);
+        } as unknown as ReturnType<typeof platformRuntime.getAndroidNativePlugin>);
 
         await act(async () => {
             root.render(React.createElement(AndroidSystemSettingsGroup));
@@ -372,7 +372,7 @@ describe('AndroidSystemSettingsGroup', () => {
 
         // Returning to foreground via native background event triggers automatic re-probe and clears warnings.
         await act(async () => {
-            window.dispatchEvent(new CustomEvent(androidRuntime.ANDROID_BACKGROUND_EVENT, { detail: { background: false } }));
+            window.dispatchEvent(new CustomEvent(platformRuntime.ANDROID_BACKGROUND_EVENT, { detail: { background: false } }));
             await Promise.resolve();
         });
 
@@ -385,7 +385,7 @@ describe('AndroidSystemSettingsGroup', () => {
     });
 
     it('renders permission denied and app notifications disabled diagnostics and refreshes on focus/visibilitychange', async () => {
-        const permissionDenied: androidRuntime.AndroidSystemHealthStatus = {
+        const permissionDenied: platformRuntime.AndroidSystemHealthStatus = {
             sdkInt: 33,
             ignoringBatteryOptimizations: true,
             powerSaveMode: false,
@@ -397,21 +397,21 @@ describe('AndroidSystemSettingsGroup', () => {
             notificationsUsable: false,
             hasBatteryRestriction: false,
         };
-        const appDisabled: androidRuntime.AndroidSystemHealthStatus = {
+        const appDisabled: platformRuntime.AndroidSystemHealthStatus = {
             ...permissionDenied,
             notificationPermissionGranted: true,
             notificationsEnabled: false,
         };
 
-        const getSystemHealthStatus = vi.fn<() => Promise<androidRuntime.AndroidSystemHealthStatus>>()
+        const getSystemHealthStatus = vi.fn<() => Promise<platformRuntime.AndroidSystemHealthStatus>>()
             .mockResolvedValueOnce(permissionDenied)
             .mockResolvedValueOnce(appDisabled);
 
-        vi.spyOn(androidRuntime, 'isCapacitorNativeAndroid').mockReturnValue(true);
-        vi.spyOn(androidRuntime, 'getAndroidNativePlugin').mockReturnValue({
+        vi.spyOn(platformRuntime, 'isCapacitorNativeAndroid').mockReturnValue(true);
+        vi.spyOn(platformRuntime, 'getAndroidNativePlugin').mockReturnValue({
             openAppSettings: vi.fn().mockResolvedValue(undefined),
             getSystemHealthStatus,
-        } as unknown as ReturnType<typeof androidRuntime.getAndroidNativePlugin>);
+        } as unknown as ReturnType<typeof platformRuntime.getAndroidNativePlugin>);
 
         await act(async () => {
             root.render(React.createElement(AndroidSystemSettingsGroup));
@@ -434,11 +434,11 @@ describe('AndroidSystemSettingsGroup', () => {
 
     it('degrades gracefully without error badges when getSystemHealthStatus rejects', async () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        vi.spyOn(androidRuntime, 'isCapacitorNativeAndroid').mockReturnValue(true);
-        vi.spyOn(androidRuntime, 'getAndroidNativePlugin').mockReturnValue({
+        vi.spyOn(platformRuntime, 'isCapacitorNativeAndroid').mockReturnValue(true);
+        vi.spyOn(platformRuntime, 'getAndroidNativePlugin').mockReturnValue({
             openAppSettings: vi.fn().mockResolvedValue(undefined),
             getSystemHealthStatus: vi.fn().mockRejectedValue(new Error('probe failed')),
-        } as unknown as ReturnType<typeof androidRuntime.getAndroidNativePlugin>);
+        } as unknown as ReturnType<typeof platformRuntime.getAndroidNativePlugin>);
 
         await act(async () => {
             root.render(React.createElement(AndroidSystemSettingsGroup));

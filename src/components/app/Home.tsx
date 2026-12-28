@@ -12,7 +12,7 @@ import { useFoliumHomeNavigation } from './home/useFoliumHomeNavigation';
 import { closeFoliumHomeTab } from '../../mods/folium/registries/homeTabs';
 import { FoliumHomePage } from './home/FoliumHomePage';
 import { countRender } from '../../dev/renderCount';
-import { isAndroidApp } from '../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../platform/runtime';
 import { useAndroidUiStore } from '../android/androidUiStore';
 import { AndroidTouchLibraryReturnButton } from '../android/AndroidTouchLibraryReturnButton';
 
@@ -29,7 +29,7 @@ type AppHomeProps = {
 
 const Home: React.FC<AppHomeProps> = ({ model, isHomeFullyHidden, isInteractive = true }) => {
     countRender('Home');
-    const isAndroid = isAndroidApp();
+    const isAndroid = isAndroidRuntime();
     const useClassicGrid = useAndroidUiStore(state => state.useClassicGrid);
     const setUseClassicGrid = useAndroidUiStore(state => state.setUseClassicGrid);
     // 模组的首页页面：外壳只订阅生成扩展页签必需的条目与选中态；页面自己要的订阅随 FoliumHomePage 挂载。

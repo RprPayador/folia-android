@@ -7,7 +7,7 @@ import { resolveThemeFontStack, resolveThemeTranslationFontStack, resolveThemeFo
 import { useDevicePixelRatio } from '../../../../hooks/useMediaQuery';
 import { DEFAULT_THEME } from '../../../../services/baseThemes';
 import { isLatticeLyricHostMounted } from './prewarmLatticeLyrics';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 import { isLatticeWallScrolling, subscribeLatticeWallScrolling } from '../../../../stores/useLatticeControlsStore';
 
 // src/components/app/lattice/lyrics/useLatticeLyricCanvas.ts
@@ -149,7 +149,7 @@ export function useLatticeLyricCanvas(hostRef: RefObject<HTMLDivElement | null>,
             return;
         }
         let active = true;
-        const androidWall = isAndroidApp();
+        const androidWall = isAndroidRuntime();
         // On desktop, seed initial viewport visibility synchronously so an attached runtime renders
         // on the next frame; on Android, skip synchronous getBoundingClientRect/clientWidth reads
         // inside mount effects (which force a ~40ms layout on song switch) and let ResizeObserver +

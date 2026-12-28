@@ -6,7 +6,7 @@ import {
     type AndroidExternalUrlLaunchResult,
     type AndroidOfficialAppLaunchResult,
     type AndroidSourceExternalAppsMap,
-} from '../../utils/androidRuntime';
+} from '../../platform/runtime';
 import { openAndroidExternalBrowserUrl } from '../../utils/system/outsideLink';
 
 // Helpers for Android streaming source external browser login, official companion app detection,

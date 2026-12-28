@@ -5,7 +5,7 @@ import { collectToScratchpad, toggleScratchpad } from '../../../stores/useScratc
 import { isStagePlaybackSong } from '../../../utils/appPlaybackGuards';
 import { selectDisplaySong, usePlaybackStore } from '../../../stores/usePlaybackStore';
 import { useScratchpadSettingsStore } from '../../../stores/useScratchpadSettingsStore';
-import { supportsScratchpad } from '../../../utils/androidRuntime';
+import { supportsScratchpad } from '../../../platform/runtime';
 
 // src/components/command-palette/commands/scratchpadCommands.ts
 // 速记簿的命令：开合左边的抽屉，把正在播的这首记进去（不动队列），这两条都能绑全局快捷键；

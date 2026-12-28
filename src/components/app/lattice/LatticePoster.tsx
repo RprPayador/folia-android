@@ -24,7 +24,7 @@ import { buildLatticeEntranceKeyframes, trackPosterWaapiAnimation, type LiveRefl
 import { useFlightBackTo } from './wallFlight';
 import { isWallDoubleClickOn, noteWallPress } from '../../wall/wallDoubleClick';
 import { useWallChromeIdle } from '../../wall/useWallChromeIdle';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { resolveWallPosterCoverSizePx } from '../../../utils/coverUrl';
 
 // Renders one poster and its expanded Player Chrome controls. A poster of the explore page that
@@ -165,7 +165,7 @@ function LatticePoster({
     const chrome = useLatticeChromeDisclosure(expanded);
     const controlsRef = useRef<HTMLDivElement>(null);
     // 展开卡里播放条的空闲时钟：空闲后挂 is-idle，Android 壳下由样式隐去并置为 inert（歌名留着），焦点驻留时暂停计时。
-    const isAndroid = isAndroidApp();
+    const isAndroid = isAndroidRuntime();
     const chromeIdle = useWallChromeIdle(expanded, undefined, { pauseOnFocusWithin: controlsRef });
     const controlsInert = isAndroid && chromeIdle;
     // The open card is already the foreground and carries the lyric canvas, so it never pops.
@@ -181,7 +181,7 @@ function LatticePoster({
     // The artwork only has to cover the card's own box, and a square cover is scaled to the longer
     // edge. Both inputs are discrete - gears are integer spans and the camera only rescales on a
     // breakpoint - so this is not a per-frame value even while the card animates towards the size.
-    const coverSizePx = resolveWallPosterCoverSizePx(rect.width, rect.height, pixelScale, expanded, isAndroidApp());
+    const coverSizePx = resolveWallPosterCoverSizePx(rect.width, rect.height, pixelScale, expanded, isAndroidRuntime());
     const coverUrl = useWallPosterArtwork(tile.coverUrl, coverSizePx);
     const backgroundImage = coverUrl ? `url("${coverUrl}")` : fallbackBackground(tile.id);
     const latestBackgroundRef = useRef(backgroundImage);

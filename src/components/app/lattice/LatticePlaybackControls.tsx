@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import ProgressBar from '../../ProgressBar';
 import { PlayerState } from '../../../types';
 import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { useLatticeTransport } from './LatticeTransportContext';
 import type { LatticeSongTile } from './latticeModel';
 import LatticeChromeTime from './LatticeChromeTime';
@@ -83,7 +83,7 @@ export default function LatticePlaybackControls({
                     disabled={!canControlCurrent}
                     chorusMarker={canControlCurrent}
                     edgeStyle="square"
-                    minUpdateIntervalMs={isAndroidApp() ? 500 : 0}
+                    minUpdateIntervalMs={isAndroidRuntime() ? 500 : 0}
                 />
             </div>
         </div>

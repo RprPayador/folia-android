@@ -16,7 +16,7 @@ import {
     type PlayerControlSlotSide,
 } from '../../../../../types/playerControlSlots';
 import { Menu, kitTransition, useKitReducedMotion, type MenuItem } from '../../kit';
-import { isAndroidApp } from '../../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../../platform/runtime';
 
 // src/components/modal/settings/pages/player/PlayerControlLayoutEditor.tsx
 // 进度条上的按钮怎么摆：右侧两个槽位和指针停在胶囊上时浮出的那一排（浮岛）合在一起编辑，像 iOS 控制中心那样拖。
@@ -117,7 +117,7 @@ const PlayerControlLayoutEditor: React.FC = () => {
         observer.observe(element);
         return () => observer.disconnect();
     }, []);
-    const isAndroid = isAndroidApp();
+    const isAndroid = isAndroidRuntime();
     const TILE = isAndroid ? ANDROID_TILE : tileFor(width);
     const GAP = isAndroid ? ANDROID_GAP : DESKTOP_GAP;
     const PITCH = TILE + GAP;

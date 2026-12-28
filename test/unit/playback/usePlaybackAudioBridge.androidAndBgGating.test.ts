@@ -34,11 +34,11 @@ const mockEqualizerGraphDispose = vi.fn();
 const mockEffectChainApply = vi.fn();
 const mockEffectChainDispose = vi.fn();
 
-vi.mock('@/utils/androidRuntime', async (importOriginal) => {
+vi.mock('@/platform/runtime', async (importOriginal) => {
     const actual = await importOriginal<Record<string, unknown>>();
     return {
         ...actual,
-        isAndroidApp: () => mockIsAndroidApp(),
+        isAndroidRuntime: () => mockIsAndroidApp(),
     };
 });
 
