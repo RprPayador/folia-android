@@ -55,8 +55,11 @@ const pushCurrentSettings = async () => {
 
     const updatedAt = new Date().toISOString();
     const record = buildSyncedSettingsRecord(readSyncableSettingsState(), updatedAt);
-    setLocalSettingsUpdatedAt(updatedAt);
-    return await pushRemoteSettings(record);
+    const pushed = await pushRemoteSettings(record);
+    if (pushed) {
+        setLocalSettingsUpdatedAt(updatedAt);
+    }
+    return pushed;
 };
 
 export const initializeSyncCoordinator = () => {
@@ -134,7 +137,7 @@ export const syncNow = async (options: { syncThemes?: boolean; applyRemoteSettin
         if (options.applyRemoteSettings) {
             appliedRemoteSettings = await pullRemoteVisualSettings(remoteState);
         }
-        if (options.pushSettings) {
+        if (options.pushSettings && !appliedRemoteSettings) {
             pushedLocalSettings = await pushCurrentSettings();
         }
         setSyncStatus({ state: 'success', lastSyncAt: new Date().toISOString(), lastError: null });

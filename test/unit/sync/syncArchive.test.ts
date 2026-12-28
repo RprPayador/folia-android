@@ -41,6 +41,39 @@ describe('sync archive', () => {
         expect(parsed.themes[0].fingerprint).toBe('netease:id:123');
     });
 
+    it('round-trips smartBeat visual settings through a sync zip export', async () => {
+        const exportedAt = '2026-07-08T00:00:00.000Z';
+        const bundle: SyncLibraryExportBundle = {
+            ...sampleBundle(exportedAt),
+            settings: {
+                schemaVersion: SYNC_SCHEMA_VERSION,
+                updatedAt: exportedAt,
+                data: {
+                    visualizerMode: 'classic',
+                    smartBeat: {
+                        mode: 'on',
+                        enabled: true,
+                        effects: {
+                            'sonnet.lensTear': { on: true, strength: 1.5, parts: { flash: 0.9 } },
+                        },
+                    },
+                },
+            },
+        };
+
+        const blob = createSyncLibraryZipBlob(bundle);
+        const file = new File([blob], 'folia-sync-smart-beat.zip', { type: 'application/zip' });
+        const parsed = await readSyncLibraryZipFile(file);
+
+        expect(parsed.settings?.data.smartBeat).toEqual({
+            mode: 'on',
+            enabled: true,
+            effects: {
+                'sonnet.lensTear': { on: true, strength: 1.5, parts: { flash: 0.9 } },
+            },
+        });
+    });
+
     it('accepts optional empty directory entries alongside expected archive files', async () => {
         const exportedAt = '2026-07-08T00:00:00.000Z';
         const zipped = zipSync({

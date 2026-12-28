@@ -1,6 +1,10 @@
 import { normalizeRandomVisualizerModes } from '../../utils/randomVisualizerModes';
 import { sanitizeDualTheme } from '../themeSanitizer';
 import { parseSubtitleOverlayLayout } from '../../utils/lyrics/subtitleOverlayLayout';
+import {
+    resolveSmartBeatSettings,
+    toStoredSmartBeat,
+} from '../beatFx/smartBeatSettings';
 // 背景模式没有 mod 投稿通道，静态清单与活注册表在任何时刻都等价。
 import { isBuiltinVisualizerBackgroundMode } from '../../types/visualizerModes';
 import {
@@ -93,6 +97,11 @@ const parseSyncedVisualSettings = (value: Record<string, unknown>): SyncedVisual
     if (value.monetTuning !== undefined) settings.monetTuning = value.monetTuning;
     if (value.pendoloTuning !== undefined) settings.pendoloTuning = value.pendoloTuning;
     if (value.sonnetTuning !== undefined) settings.sonnetTuning = value.sonnetTuning;
+    if (isRecord(value.smartBeat)) {
+        settings.smartBeat = toStoredSmartBeat(
+            resolveSmartBeatSettings(value.smartBeat),
+        );
+    }
     if (value.temperaTuning !== undefined) settings.temperaTuning = value.temperaTuning;
     if (value.lumiereTuning !== undefined) settings.lumiereTuning = value.lumiereTuning;
     if (Array.isArray(value.urlBackgroundList)) settings.urlBackgroundList = value.urlBackgroundList;

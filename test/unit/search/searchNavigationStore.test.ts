@@ -790,5 +790,154 @@ describe('useSearchNavigationStore', () => {
             expect(Object.keys(useSearchNavigationStore.getState().searchCache).length).toBeLessThanOrEqual(SEARCH_CACHE_MAX_ENTRIES);
             nowSpy.mockRestore();
         });
+
+        it('discards stale in-flight submitSearch results after source or global cache invalidation without polluting cache', async () => {
+            getNavidromeConfigMock.mockReturnValue({
+                serverUrl: 'https://navi.test',
+                username: 'alice',
+                passwordHash: 'hash',
+            } as unknown as ReturnType<typeof getNavidromeConfig>);
+            toNavidromeSongMock.mockImplementation((_config, song) => ({
+                id: song.id,
+                isNavidrome: true,
+            }) as unknown as ReturnType<typeof navidromeApi.toNavidromeSong>);
+
+            let resolveFirstSearch: (value: Awaited<ReturnType<typeof navidromeApi.search>>) => void = () => undefined;
+            navidromeSearchMock.mockImplementationOnce(() => new Promise((resolve) => {
+                resolveFirstSearch = resolve;
+            }));
+
+            const pendingSourceInvalidated = useSearchNavigationStore.getState().submitSearch({
+                query: 'stale-track',
+                sourceTab: 'navidrome',
+                deps,
+            });
+            expect(useSearchNavigationStore.getState().isSearching).toBe(true);
+
+            // Invalidate the same source while submitSearch is in flight.
+            useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
+            resolveFirstSearch({ song: [{ id: 'deleted-song' }] } as unknown as Awaited<ReturnType<typeof navidromeApi.search>>);
+
+            await expect(pendingSourceInvalidated).resolves.toBe(false);
+            expect(useSearchNavigationStore.getState()).toMatchObject({
+                isSearching: false,
+                searchResults: null,
+                collectionResults: null,
+                searchCache: {},
+            });
+
+            // Scrolling must not create a dirty cache entry after the stale response was dropped.
+            useSearchNavigationStore.getState().setSearchScrollTop(120);
+            expect(useSearchNavigationStore.getState().searchCache).toEqual({});
+
+            // Subsequent navigation actions must not hit any stale cache entry.
+            expect(useSearchNavigationStore.getState().selectSearchSource('navidrome').shouldSearch).toBe(true);
+            expect(useSearchNavigationStore.getState().selectSearchKind('song').shouldSearch).toBe(true);
+            useSearchNavigationStore.getState().restoreSearch({ query: 'stale-track', sourceTab: 'navidrome', kind: 'song' });
+            expect(useSearchNavigationStore.getState().searchResults).toBeNull();
+            useSearchNavigationStore.getState().openSearchOverlay('netease');
+            useSearchNavigationStore.getState().openSearchOverlay('navidrome');
+            expect(useSearchNavigationStore.getState().searchResults).toBeNull();
+
+            // Global invalidation while in flight (including error branch) also discards cleanly.
+            let rejectGlobalInvalidated: (reason?: unknown) => void = () => undefined;
+            navidromeSearchMock.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+                rejectGlobalInvalidated = reject;
+            }));
+            const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const pendingGlobalInvalidated = useSearchNavigationStore.getState().submitSearch({
+                query: 'global-stale',
+                sourceTab: 'navidrome',
+                deps,
+            });
+            useSearchNavigationStore.getState().invalidateSearchCache();
+            rejectGlobalInvalidated(new Error('network reset'));
+
+            await expect(pendingGlobalInvalidated).resolves.toBe(false);
+            expect(useSearchNavigationStore.getState()).toMatchObject({
+                isSearching: false,
+                searchResults: null,
+                collectionResults: null,
+                searchError: null,
+                searchCache: {},
+            });
+            errorSpy.mockRestore();
+        });
+
+        it('discards stale in-flight loadMoreSearchResults after cache invalidation without appending or writing cache', async () => {
+            getNavidromeConfigMock.mockReturnValue({
+                serverUrl: 'https://navi.test',
+                username: 'alice',
+                passwordHash: 'hash',
+            } as unknown as ReturnType<typeof getNavidromeConfig>);
+            toNavidromeSongMock.mockImplementation((_config, song) => ({
+                id: song.id,
+                isNavidrome: true,
+            }) as unknown as ReturnType<typeof navidromeApi.toNavidromeSong>);
+
+            const firstPage = Array.from({ length: 30 }, (_, index) => ({ id: `song-${index}` }));
+            let resolveLoadMore: (value: Awaited<ReturnType<typeof navidromeApi.search>>) => void = () => undefined;
+            navidromeSearchMock
+                .mockResolvedValueOnce({ song: firstPage } as unknown as Awaited<ReturnType<typeof navidromeApi.search>>)
+                .mockImplementationOnce(() => new Promise((resolve) => {
+                    resolveLoadMore = resolve;
+                }));
+
+            await useSearchNavigationStore.getState().submitSearch({
+                query: 'ambient',
+                sourceTab: 'navidrome',
+                deps,
+            });
+            expect(useSearchNavigationStore.getState().searchResults).toHaveLength(30);
+            expect(useSearchNavigationStore.getState().hasMore).toBe(true);
+
+            const loadMorePromise = useSearchNavigationStore.getState().loadMoreSearchResults({ deps });
+            expect(useSearchNavigationStore.getState().isLoadingMore).toBe(true);
+
+            useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
+            resolveLoadMore({ song: [{ id: 'stale-page-2' }] } as unknown as Awaited<ReturnType<typeof navidromeApi.search>>);
+            await loadMorePromise;
+
+            expect(useSearchNavigationStore.getState()).toMatchObject({
+                isLoadingMore: false,
+                offset: 30,
+                searchCache: {},
+            });
+            expect(useSearchNavigationStore.getState().searchResults).toHaveLength(30);
+        });
+
+        it('keeps in-flight search valid when cache invalidation targets an unrelated source', async () => {
+            let resolveNetease: (value: Awaited<ReturnType<typeof neteaseApi.cloudSearch>>) => void = () => undefined;
+            cloudSearchMock.mockImplementationOnce(() => new Promise((resolve) => {
+                resolveNetease = resolve;
+            }));
+
+            const pendingNetease = useSearchNavigationStore.getState().submitSearch({
+                query: 'jay',
+                sourceTab: 'netease',
+                deps,
+            });
+            expect(useSearchNavigationStore.getState().isSearching).toBe(true);
+
+            // Invalidating navidrome must not abort or discard an in-flight netease search.
+            useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
+            resolveNetease({
+                result: {
+                    songs: [{
+                        id: 901,
+                        name: 'Valid Track',
+                        ar: [{ id: 1, name: 'Artist' }],
+                        al: { id: 10, name: 'Album', picUrl: '' },
+                        dt: 180_000,
+                    }],
+                    songCount: 1,
+                },
+            } as unknown as Awaited<ReturnType<typeof neteaseApi.cloudSearch>>);
+
+            await expect(pendingNetease).resolves.toBe(true);
+            expect(useSearchNavigationStore.getState().isSearching).toBe(false);
+            expect(useSearchNavigationStore.getState().searchResults).toHaveLength(1);
+            expect(Object.keys(useSearchNavigationStore.getState().searchCache)).toHaveLength(1);
+        });
     });
 });
