@@ -2331,11 +2331,12 @@ class AndroidSourceProxyTest {
     }
 
     @Test
-    fun openCoverMediaUnderDataSaverServesCachedCoverAndReturns504OnMissWithoutNetworkRequests() {
+    fun openCoverMediaUnderDataSaverAllowsForegroundFetchAndBlocksBackgroundOrLowPriorityPrefetchOnMiss() {
         val (store, _) = createStore()
         val tempCacheDir = Files.createTempDirectory("folia-datasaver-cover-cache-test").toFile()
         val networkHits = AtomicInteger(0)
         val dataSaverEnabled = AtomicBoolean(false)
+        val appInForeground = AtomicBoolean(true)
         val expectedBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x11, 0x22, 0x33)
 
         val cache = okhttp3.Cache(tempCacheDir, 2L * 1024L * 1024L)
@@ -2392,11 +2393,14 @@ class AndroidSourceProxyTest {
             coverClient = cachedCoverClient,
             isNetworkOnline = { true },
             isDataSaverEnabled = { dataSaverEnabled.get() },
+            isAppInForeground = { appInForeground.get() },
         )
 
         try {
             val cachedUrl = "https://p1.music.126.net/datasaver-cached-cover.jpg"
-            val uncachedUrl = "https://p1.music.126.net/datasaver-uncached-cover.jpg"
+            val fgUncachedUrl = "https://p1.music.126.net/datasaver-fg-uncached-cover.jpg"
+            val bgUncachedUrl = "https://p1.music.126.net/datasaver-bg-uncached-cover.jpg"
+            val lowPriorityUncachedUrl = "https://p1.music.126.net/datasaver-low-uncached-cover.jpg"
 
             // Populate OkHttp disk cache while Data Saver is off.
             val warmRes = proxy.openCoverMedia(cachedUrl)
@@ -2405,20 +2409,45 @@ class AndroidSourceProxyTest {
             assertEquals(expectedBytes.toList(), warmRes.stream.use { it.readBytes().toList() })
             assertEquals(1, networkHits.get())
 
-            // Enable Data Saver: cached cover must be served from disk cache with zero upstream requests.
+            // Enable Data Saver while in foreground:
             dataSaverEnabled.set(true)
-            val cacheHitRes = proxy.openCoverMedia(cachedUrl)
-            assertTrue(cacheHitRes.ok)
-            assertEquals(200, cacheHitRes.status)
-            assertEquals(expectedBytes.toList(), cacheHitRes.stream.use { it.readBytes().toList() })
-            assertEquals(1, networkHits.get())
+            appInForeground.set(true)
 
-            // Cache miss under Data Saver must return 504 immediately with zero upstream requests.
-            val cacheMissRes = proxy.openCoverMedia(uncachedUrl)
-            assertFalse(cacheMissRes.ok)
-            assertEquals(504, cacheMissRes.status)
-            assertEquals(0, cacheMissRes.stream.use { it.readBytes().size })
-            assertEquals(1, networkHits.get())
+            // 1) Foreground active display of uncached cover is allowed to fetch upstream (200).
+            val fgMissRes = proxy.openCoverMedia(fgUncachedUrl, isBackgroundPrefetch = false)
+            assertTrue(fgMissRes.ok)
+            assertEquals(200, fgMissRes.status)
+            assertEquals(expectedBytes.toList(), fgMissRes.stream.use { it.readBytes().toList() })
+            assertEquals(2, networkHits.get())
+
+            // 2) Foreground low-priority prefetch serves cached cover with zero upstream requests,
+            //    and returns 504 on miss with zero upstream requests.
+            val lowCacheHit = proxy.openCoverMedia(cachedUrl, isBackgroundPrefetch = true)
+            assertTrue(lowCacheHit.ok)
+            assertEquals(200, lowCacheHit.status)
+            assertEquals(expectedBytes.toList(), lowCacheHit.stream.use { it.readBytes().toList() })
+            assertEquals(2, networkHits.get())
+
+            val lowCacheMiss = proxy.openCoverMedia(lowPriorityUncachedUrl, isBackgroundPrefetch = true)
+            assertFalse(lowCacheMiss.ok)
+            assertEquals(504, lowCacheMiss.status)
+            assertEquals(0, lowCacheMiss.stream.use { it.readBytes().size })
+            assertEquals(2, networkHits.get())
+
+            // 3) App in background under Data Saver: cached cover serves from cache (0 hits),
+            //    uncached cover returns 504 immediately with 0 upstream hits.
+            appInForeground.set(false)
+            val bgCacheHit = proxy.openCoverMedia(cachedUrl)
+            assertTrue(bgCacheHit.ok)
+            assertEquals(200, bgCacheHit.status)
+            assertEquals(expectedBytes.toList(), bgCacheHit.stream.use { it.readBytes().toList() })
+            assertEquals(2, networkHits.get())
+
+            val bgCacheMiss = proxy.openCoverMedia(bgUncachedUrl)
+            assertFalse(bgCacheMiss.ok)
+            assertEquals(504, bgCacheMiss.status)
+            assertEquals(0, bgCacheMiss.stream.use { it.readBytes().size })
+            assertEquals(2, networkHits.get())
         } finally {
             cache.close()
             tempCacheDir.deleteRecursively()

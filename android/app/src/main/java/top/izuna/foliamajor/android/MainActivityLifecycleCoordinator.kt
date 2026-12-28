@@ -1,6 +1,7 @@
 package top.izuna.foliamajor.android
 
 // MainActivity 的纯 Kotlin 生命周期与交互协作者：冷启动待交接缓存、Edge-to-Edge 安全区转发、返回键决策及清理分发。
+import android.os.Build
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SourceWebLoginPolicy
@@ -509,14 +510,20 @@ internal object MainActivityWindowResyncCoordinator {
     }
 }
 
-/** 封装 `MainActivity` 恢复态网络计量属性与流量节省模式的差分刷新决策。 */
+/** 封装 `MainActivity` 恢复态与省流广播下网络计量属性及流量节省模式的差分刷新决策。 */
 internal object MainActivityNetworkPolicyCoordinator {
     const val REASON_RESUME_POLICY = "resume-policy"
+    const val REASON_DATA_SAVER_BROADCAST = "data-saver-broadcast"
 
-    fun refreshPolicyOnResume(
+    fun shouldRegisterDataSaverReceiver(
+        sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
+    ): Boolean = isAtLeastSdk(Build.VERSION_CODES.N, sdkIntProvider)
+
+    fun refreshPolicy(
         tracker: NetworkTransitionTracker,
         dataSaver: Boolean,
         resolveConnectedMetered: () -> Boolean,
+        reason: String = REASON_RESUME_POLICY,
     ): NetworkTransitionDecision? {
         val current = tracker.current()
         val metered = if (current.connected) {
@@ -532,9 +539,38 @@ internal object MainActivityNetworkPolicyCoordinator {
             validated = current.validated,
             transport = current.transport,
             networkHandle = current.networkHandle,
-            reason = REASON_RESUME_POLICY,
+            reason = reason,
             metered = metered,
             dataSaver = dataSaver,
+        )
+    }
+
+    fun refreshPolicyOnResume(
+        tracker: NetworkTransitionTracker,
+        dataSaver: Boolean,
+        resolveConnectedMetered: () -> Boolean,
+    ): NetworkTransitionDecision? = refreshPolicy(
+        tracker = tracker,
+        dataSaver = dataSaver,
+        resolveConnectedMetered = resolveConnectedMetered,
+        reason = REASON_RESUME_POLICY,
+    )
+
+    fun handleDataSaverBroadcast(
+        action: String?,
+        expectedAction: String,
+        tracker: NetworkTransitionTracker,
+        dataSaver: Boolean,
+        resolveConnectedMetered: () -> Boolean,
+    ): NetworkTransitionDecision? {
+        if (action != expectedAction) {
+            return null
+        }
+        return refreshPolicy(
+            tracker = tracker,
+            dataSaver = dataSaver,
+            resolveConnectedMetered = resolveConnectedMetered,
+            reason = REASON_DATA_SAVER_BROADCAST,
         )
     }
 }

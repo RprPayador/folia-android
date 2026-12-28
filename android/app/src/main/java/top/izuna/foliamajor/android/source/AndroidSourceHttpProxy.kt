@@ -421,6 +421,7 @@ class AndroidSourceHttpProxy(
     private val isNetworkOnline: () -> Boolean = { true },
     private val currentNetworkHandleProvider: () -> Long = { 0L },
     private val isDataSaverEnabled: () -> Boolean = { false },
+    private val isAppInForeground: () -> Boolean = { true },
 ) {
     private class ActiveMediaStream(
         val id: Long,
@@ -1072,7 +1073,11 @@ class AndroidSourceHttpProxy(
      * Enforces cover allowlists on every redirect hop, NetEase raster MIME validation, 16 MiB size cap
      * on both known-length and chunked bodies, and a concurrency cap so cover grids cannot starve audio streams.
      */
-    fun openCoverMedia(rawUrl: String, isHead: Boolean = false): SourceStreamResponse {
+    fun openCoverMedia(
+        rawUrl: String,
+        isHead: Boolean = false,
+        isBackgroundPrefetch: Boolean = false,
+    ): SourceStreamResponse {
         val initialUri = registry.parseHttpsUri(rawUrl)
             ?: return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
         if (!registry.isCoverUrlAllowed(rawUrl)) {
@@ -1142,7 +1147,9 @@ class AndroidSourceHttpProxy(
         return try {
             var hops = 0
             while (hops <= MAX_REDIRECTS) {
-                val res = if (!isNetworkOnline() || isDataSaverEnabled()) {
+                val cacheOnly = !isNetworkOnline() ||
+                    (isDataSaverEnabled() && (isBackgroundPrefetch || !isAppInForeground()))
+                val res = if (cacheOnly) {
                     tryOpenStaleCachedCover(currentUri)
                         ?: return SourceStreamResponse(false, 504, "text/plain", ByteArrayInputStream(ByteArray(0)))
                 } else {

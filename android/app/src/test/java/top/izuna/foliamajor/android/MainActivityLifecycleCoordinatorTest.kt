@@ -828,4 +828,101 @@ class MainActivityLifecycleCoordinatorTest {
             offlineDataSaverDisabled?.snapshot?.reason,
         )
     }
+
+    @Test
+    fun networkPolicyCoordinatorHandlesDataSaverBroadcastDeduplicationOfflineAndApiGuard() {
+        // 1. API version guard: API 23 does not register receiver, API 24+ does.
+        assertFalse(MainActivityNetworkPolicyCoordinator.shouldRegisterDataSaverReceiver { 23 })
+        assertTrue(MainActivityNetworkPolicyCoordinator.shouldRegisterDataSaverReceiver { 24 })
+        assertTrue(MainActivityNetworkPolicyCoordinator.shouldRegisterDataSaverReceiver { 34 })
+
+        val tracker = NetworkTransitionTracker()
+        tracker.onNetworkState(
+            connected = true,
+            validated = true,
+            transport = NetworkTransportKind.WIFI,
+            networkHandle = 88L,
+            reason = "initial",
+            metered = false,
+            dataSaver = false,
+        )
+        val expectedAction = "android.net.conn.RESTRICT_BACKGROUND_CHANGED"
+
+        // 2. Unrelated broadcast action is ignored.
+        val ignoredAction = MainActivityNetworkPolicyCoordinator.handleDataSaverBroadcast(
+            action = "android.net.conn.CONNECTIVITY_CHANGE",
+            expectedAction = expectedAction,
+            tracker = tracker,
+            dataSaver = true,
+            resolveConnectedMetered = { false },
+        )
+        assertNull(ignoredAction)
+        assertEquals(1L, tracker.current().seq)
+
+        // 3. Quick Settings toggles Data Saver ON -> emits data-saver-broadcast.
+        val enabledDecision = MainActivityNetworkPolicyCoordinator.handleDataSaverBroadcast(
+            action = expectedAction,
+            expectedAction = expectedAction,
+            tracker = tracker,
+            dataSaver = true,
+            resolveConnectedMetered = { false },
+        )
+        assertEquals(true, enabledDecision?.snapshot?.dataSaver)
+        assertEquals(false, enabledDecision?.snapshot?.metered)
+        assertEquals(
+            MainActivityNetworkPolicyCoordinator.REASON_DATA_SAVER_BROADCAST,
+            enabledDecision?.snapshot?.reason,
+        )
+        assertTrue(enabledDecision?.shouldNotifyWeb == true)
+
+        // 4. Duplicate broadcast with unchanged state is deduplicated (returns null, seq unchanged).
+        val seqAfterEnable = tracker.current().seq
+        val duplicateDecision = MainActivityNetworkPolicyCoordinator.handleDataSaverBroadcast(
+            action = expectedAction,
+            expectedAction = expectedAction,
+            tracker = tracker,
+            dataSaver = true,
+            resolveConnectedMetered = { false },
+        )
+        assertNull(duplicateDecision)
+        assertEquals(seqAfterEnable, tracker.current().seq)
+
+        // 5. Quick Settings toggles Data Saver OFF -> emits data-saver-broadcast.
+        val disabledDecision = MainActivityNetworkPolicyCoordinator.handleDataSaverBroadcast(
+            action = expectedAction,
+            expectedAction = expectedAction,
+            tracker = tracker,
+            dataSaver = false,
+            resolveConnectedMetered = { false },
+        )
+        assertEquals(false, disabledDecision?.snapshot?.dataSaver)
+        assertEquals(
+            MainActivityNetworkPolicyCoordinator.REASON_DATA_SAVER_BROADCAST,
+            disabledDecision?.snapshot?.reason,
+        )
+        assertTrue(disabledDecision?.shouldNotifyWeb == true)
+
+        // 6. Offline state: toggling Data Saver updates dataSaver without probing connected metered.
+        tracker.onNetworkLost(lostNetworkHandle = 88L, reason = "lost", dataSaver = false)
+        var meteredProbes = 0
+        val offlineEnabled = MainActivityNetworkPolicyCoordinator.handleDataSaverBroadcast(
+            action = expectedAction,
+            expectedAction = expectedAction,
+            tracker = tracker,
+            dataSaver = true,
+            resolveConnectedMetered = {
+                meteredProbes += 1
+                true
+            },
+        )
+        assertEquals(0, meteredProbes)
+        assertEquals(false, offlineEnabled?.snapshot?.connected)
+        assertEquals(false, offlineEnabled?.snapshot?.metered)
+        assertEquals(true, offlineEnabled?.snapshot?.dataSaver)
+        assertEquals(
+            MainActivityNetworkPolicyCoordinator.REASON_DATA_SAVER_BROADCAST,
+            offlineEnabled?.snapshot?.reason,
+        )
+        assertTrue(offlineEnabled?.shouldNotifyWeb == true)
+    }
 }

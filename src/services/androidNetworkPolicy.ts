@@ -12,6 +12,7 @@ export interface AndroidNetworkPolicy {
     readonly allowRemoteAutomixAnalysis: boolean;
     readonly allowPlayedTrackAudioCache: boolean;
     readonly allowPlayedTrackCoverCache: boolean;
+    readonly allowAutoAiTheme: boolean;
 }
 
 const UNMETERED_POLICY: AndroidNetworkPolicy = Object.freeze({
@@ -22,6 +23,7 @@ const UNMETERED_POLICY: AndroidNetworkPolicy = Object.freeze({
     allowRemoteAutomixAnalysis: true,
     allowPlayedTrackAudioCache: true,
     allowPlayedTrackCoverCache: true,
+    allowAutoAiTheme: true,
 });
 
 const METERED_POLICY: AndroidNetworkPolicy = Object.freeze({
@@ -32,6 +34,7 @@ const METERED_POLICY: AndroidNetworkPolicy = Object.freeze({
     allowRemoteAutomixAnalysis: false,
     allowPlayedTrackAudioCache: false,
     allowPlayedTrackCoverCache: false,
+    allowAutoAiTheme: false,
 });
 
 const DATA_SAVER_POLICY: AndroidNetworkPolicy = Object.freeze({
@@ -42,6 +45,7 @@ const DATA_SAVER_POLICY: AndroidNetworkPolicy = Object.freeze({
     allowRemoteAutomixAnalysis: false,
     allowPlayedTrackAudioCache: false,
     allowPlayedTrackCoverCache: false,
+    allowAutoAiTheme: false,
 });
 
 /** Resolves the active Android network throttling tier; non-Android runtimes stay `unmetered`. */

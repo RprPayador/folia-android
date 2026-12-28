@@ -54,6 +54,7 @@ const DEFAULT_MAX_DELAY_MS = 1500;
 const DEFAULT_JITTER_RATIO = 0.3;
 
 const COVER_PROXY_PATH_MARKER = '/api/lyric-proxy';
+export const COVER_PROXY_PRIORITY_HEADER = 'X-Folia-Cover-Priority';
 
 /** Returns true when a request URL targets the same-origin `/api/lyric-proxy` endpoint. */
 export const isCoverProxyUrl = (url: string): boolean => {
@@ -217,6 +218,9 @@ export const createCoverProxyQueue = (options: CoverProxyQueueOptions = {}): Cov
 
         const fetchFn = options.fetchImpl ?? globalThis.fetch;
         const init: RequestInit = task.signal ? { mode: 'cors', signal: task.signal } : { mode: 'cors' };
+        if (startedAsLow && isCoverProxyUrl(task.url)) {
+            init.headers = { [COVER_PROXY_PRIORITY_HEADER]: 'low' };
+        }
 
         let fetchPromise: Promise<Response>;
         try {

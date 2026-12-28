@@ -1,6 +1,8 @@
 // @builtin-sources
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
+    ANDROID_DATA_SAVER_COVER_MAX_SIZE,
+    ANDROID_DATA_SAVER_WALL_COVER_SIZE_STEPS,
     ANDROID_WALL_COVER_MAX_SIZE,
     ANDROID_WALL_COVER_SIZE_STEPS,
     COVER_MAX_SIZE,
@@ -15,6 +17,10 @@ import {
     resolveWallCoverSizeSteps,
     resolveWallPosterCoverSizePx,
 } from '@/utils/coverUrl';
+import {
+    recordAndroidNetworkState,
+    resetAndroidNetworkStateForTests,
+} from '@/services/androidNetworkState';
 
 // test/unit/utils/coverUrl.test.ts
 
@@ -311,6 +317,63 @@ describe('coverUrl utilities', () => {
                 .toBe('https://lh3.googleusercontent.com/abc=s0');
             expect(getOriginalCoverUrl('https://img1.kuwo.cn/star/albumcover/240/1.jpg'))
                 .toBe('https://img1.kuwo.cn/star/albumcover/1200/1.jpg');
+        });
+    });
+
+    describe('Android Data Saver downsampling', () => {
+        afterEach(() => {
+            resetAndroidNetworkStateForTests();
+        });
+
+        it('caps remote cover requests and Android wall size ladder to 256px while Data Saver is enabled', () => {
+            const netease = 'https://p1.music.126.net/abc/109951.jpg';
+            const kugou = 'https://imge.kugou.com/stdmusic/400/20251014/cover.jpg';
+            const navidrome = 'https://music.test/rest/getCoverArt.view?id=cover-1';
+            const localCover = `folia-cover://asset/sha256%3A${'a'.repeat(64)}`;
+
+            // Warm cache while Data Saver is off.
+            expect(getSizedCoverUrl(netease, 600)).toBe('https://p1.music.126.net/abc/109951.jpg?param=600y600');
+
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'cellular',
+                metered: true,
+                dataSaver: true,
+                reason: 'data-saver-broadcast',
+            });
+
+            // Remote covers above 256px clamp to 256px; smaller requests stay untouched.
+            expect(getSizedCoverUrl(netease, 600)).toBe('https://p1.music.126.net/abc/109951.jpg?param=256y256');
+            expect(getSizedCoverUrl(netease, 120)).toBe('https://p1.music.126.net/abc/109951.jpg?param=120y120');
+            expect(getSizedCoverUrl(kugou, 1024)).toBe('https://imge.kugou.com/stdmusic/256/20251014/cover.jpg');
+            expect(getSizedCoverUrl(navidrome, 512)).toBe('https://music.test/rest/getCoverArt.view?id=cover-1&size=256');
+            // Local covers on disk are not throttled by Data Saver.
+            expect(getSizedCoverUrl(localCover, 1024)).toBe(`${localCover}?size=1024`);
+
+            // Android wall size ladder converges to 256px; desktop remains unchanged.
+            expect(resolveWallCoverSizeSteps(true)).toBe(ANDROID_DATA_SAVER_WALL_COVER_SIZE_STEPS);
+            expect(resolveWallCoverMaxSize(true)).toBe(ANDROID_DATA_SAVER_COVER_MAX_SIZE);
+            expect(resolveWallCoverSizeStep(608, true)).toBe(256);
+            expect(resolveWallCoverSizeStep(1200, true)).toBe(256);
+            expect(resolveWallCoverSizeSteps(false)).toBe(COVER_SIZE_STEPS);
+            expect(resolveWallCoverMaxSize(false)).toBe(COVER_MAX_SIZE);
+
+            // Disabling Data Saver immediately restores full sizes without stale cache hits.
+            recordAndroidNetworkState({
+                seq: 2,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                metered: false,
+                dataSaver: false,
+                reason: 'data-saver-broadcast',
+            });
+            expect(getSizedCoverUrl(netease, 600)).toBe('https://p1.music.126.net/abc/109951.jpg?param=600y600');
+            expect(resolveWallCoverSizeSteps(true)).toBe(ANDROID_WALL_COVER_SIZE_STEPS);
+            expect(resolveWallCoverMaxSize(true)).toBe(ANDROID_WALL_COVER_MAX_SIZE);
+            expect(resolveWallCoverSizeStep(608, true)).toBe(384);
         });
     });
 });

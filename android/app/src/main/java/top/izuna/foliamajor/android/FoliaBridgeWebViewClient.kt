@@ -268,7 +268,7 @@ open class FoliaBridgeWebViewClient(
                             "Access-Control-Allow-Origin" to corsOrigin,
                             "Access-Control-Allow-Credentials" to "true",
                             "Access-Control-Allow-Methods" to "GET, HEAD, OPTIONS",
-                            "Access-Control-Allow-Headers" to "Range, Accept, Content-Type",
+                            "Access-Control-Allow-Headers" to "Range, Accept, Content-Type, X-Folia-Cover-Priority",
                             "Access-Control-Expose-Headers" to "Content-Range, Content-Length, Accept-Ranges",
                             "Access-Control-Max-Age" to "3600",
                             "Vary" to "Origin",
@@ -336,7 +336,12 @@ open class FoliaBridgeWebViewClient(
                             body = ByteArray(0),
                         )
                     }
-                    val cover = sourceHttpProxy.openCoverMedia(targetUrl, isHead)
+                    val isBackgroundPrefetch = isBackgroundCoverRequest(encodedQuery, requestHeaders)
+                    val cover = sourceHttpProxy.openCoverMedia(
+                        rawUrl = targetUrl,
+                        isHead = isHead,
+                        isBackgroundPrefetch = isBackgroundPrefetch,
+                    )
                     val headers = buildMediaCorsHeaders(
                         ok = cover.ok,
                         isPlaylist = false,
@@ -356,6 +361,7 @@ open class FoliaBridgeWebViewClient(
                         415 -> "Unsupported Media Type"
                         502 -> "Bad Gateway"
                         503 -> "Service Unavailable"
+                        504 -> "Gateway Timeout"
                         else -> "Response"
                     }
                     LocalInterceptResponse(
@@ -369,6 +375,24 @@ open class FoliaBridgeWebViewClient(
                 }
             }
             return null
+        }
+
+        internal fun isBackgroundCoverRequest(
+            encodedQuery: String?,
+            requestHeaders: Map<String, String>?,
+        ): Boolean {
+            val bgParam = extractEncodedQueryParam(encodedQuery, "bg")?.trim()?.lowercase(Locale.US)
+            if (bgParam == "1" || bgParam == "true") {
+                return true
+            }
+            val priorityParam = extractEncodedQueryParam(encodedQuery, "priority")?.trim()?.lowercase(Locale.US)
+            if (priorityParam == "low") {
+                return true
+            }
+            val priorityHeader = findHeaderIgnoreCase(requestHeaders, "X-Folia-Cover-Priority")
+                ?.trim()
+                ?.lowercase(Locale.US)
+            return priorityHeader == "low"
         }
 
         internal fun shouldTriggerPageReloadStarted(url: String?): Boolean {

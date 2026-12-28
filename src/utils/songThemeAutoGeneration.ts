@@ -13,6 +13,8 @@ export type SongThemeAutoGenerationDecisionInput = {
     hasCachedTheme: boolean;
     // Cover-derived themes read the artwork, not the lyrics, so they need no prompt source.
     requiresPromptSource?: boolean;
+    // Android metered/data-saver network policy gate for automatic background AI theme requests.
+    allowAutoAiTheme?: boolean;
 };
 
 export const getSongThemeAutoGenerationKey = (song: SongResult | null) => (
@@ -41,8 +43,9 @@ export const shouldRequestSongThemeAutoGeneration = ({
     hasAttempted,
     hasCachedTheme,
     requiresPromptSource = true,
+    allowAutoAiTheme = true,
 }: SongThemeAutoGenerationDecisionInput) => {
-    if (!enabled || !currentSong || isLyricsLoading || hasAttempted || hasCachedTheme) {
+    if (!enabled || !allowAutoAiTheme || !currentSong || isLyricsLoading || hasAttempted || hasCachedTheme) {
         return false;
     }
 

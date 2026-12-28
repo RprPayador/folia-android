@@ -3,8 +3,10 @@ package top.izuna.foliamajor.android
 import android.Manifest
 import android.app.SearchManager
 import android.app.UiModeManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
@@ -117,6 +119,8 @@ class MainActivity : BridgeActivity() {
         get() = networkTracker.current()
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var dataSaverReceiver: BroadcastReceiver? = null
+    private val appInForeground = AtomicBoolean(false)
 
     private val coverSourceProxyInitialized = AtomicBoolean(false)
     private val coverSourceProxy: AndroidSourceHttpProxy by lazy {
@@ -128,6 +132,7 @@ class MainActivity : BridgeActivity() {
             requestTag = httpScopeTag,
             isNetworkOnline = { currentNetworkSnapshot.connected },
             isDataSaverEnabled = { currentNetworkSnapshot.dataSaver },
+            isAppInForeground = { appInForeground.get() },
             currentNetworkHandleProvider = { currentNetworkSnapshot.networkHandle },
         )
     }
@@ -201,6 +206,7 @@ class MainActivity : BridgeActivity() {
         configureWebView()
         installBackHandler()
         registerNetworkCallback()
+        registerDataSaverReceiver()
         handleIncomingIntent(intent, isRestoredFromSavedState = savedInstanceState != null)
     }
 
@@ -1314,6 +1320,7 @@ class MainActivity : BridgeActivity() {
 
     override fun onStart() {
         super.onStart()
+        appInForeground.set(true)
         bridge?.webView?.resumeTimers()
         FoliaAndroidPlugin.activeInstance?.emitBackgroundState(false)
         if (resolveEffectiveImmersive()) {
@@ -1327,6 +1334,7 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onStop() {
+        appInForeground.set(false)
         unregisterFoldablePostureListener()
         MediaPlaybackService.ensureForegroundForBackground()
         FoliaAndroidPlugin.activeInstance?.emitBackgroundState(true)
@@ -1361,9 +1369,13 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun refreshNetworkPolicyOnResume() {
+        refreshNetworkPolicy(MainActivityNetworkPolicyCoordinator.REASON_RESUME_POLICY)
+    }
+
+    private fun refreshNetworkPolicy(reason: String) {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val dataSaver = readDataSaverRestricted(cm)
-        val decision = MainActivityNetworkPolicyCoordinator.refreshPolicyOnResume(
+        val decision = MainActivityNetworkPolicyCoordinator.refreshPolicy(
             tracker = networkTracker,
             dataSaver = dataSaver,
             resolveConnectedMetered = {
@@ -1379,9 +1391,65 @@ class MainActivity : BridgeActivity() {
                 }
                 NetworkTransitionTracker.resolveMetered(activeCapabilities, readActiveNetworkMetered(cm))
             },
+            reason = reason,
         )
         if (decision != null) {
             applyNetworkDecision(decision)
+        }
+    }
+
+    private fun registerDataSaverReceiver() {
+        if (dataSaverReceiver != null) return
+        if (!MainActivityNetworkPolicyCoordinator.shouldRegisterDataSaverReceiver(sdkIntProvider)) {
+            return
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+                val decision = MainActivityNetworkPolicyCoordinator.handleDataSaverBroadcast(
+                    action = intent?.action,
+                    expectedAction = ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED,
+                    tracker = networkTracker,
+                    dataSaver = readDataSaverRestricted(cm),
+                    resolveConnectedMetered = {
+                        val activeNetwork = try {
+                            cm.activeNetwork
+                        } catch (_: Exception) {
+                            null
+                        }
+                        val activeCapabilities = try {
+                            activeNetwork?.let { cm.getNetworkCapabilities(it) }
+                        } catch (_: Exception) {
+                            null
+                        }
+                        NetworkTransitionTracker.resolveMetered(activeCapabilities, readActiveNetworkMetered(cm))
+                    },
+                )
+                if (decision != null) {
+                    applyNetworkDecision(decision)
+                }
+            }
+        }
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                IntentFilter(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            dataSaverReceiver = receiver
+        } catch (_: Exception) {
+            dataSaverReceiver = null
+        }
+    }
+
+    private fun unregisterDataSaverReceiver() {
+        val receiver = dataSaverReceiver ?: return
+        dataSaverReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (_: Exception) {
+            // Ignore cleanup errors on shutdown.
         }
     }
 
@@ -1522,6 +1590,7 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onDestroy() {
+        unregisterDataSaverReceiver()
         unregisterNetworkCallback()
         externalAudioStagingExecutor.shutdownNow()
         MainActivityLifecycleCleanup.handleDestroy(

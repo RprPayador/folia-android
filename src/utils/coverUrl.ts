@@ -1,6 +1,11 @@
+import { isAndroidDataSaverEnabled } from '../services/androidNetworkState';
+
 // src/utils/coverUrl.ts
 
 const NON_RESIZABLE_COVER_PROTOCOLS = new Set(['blob:', 'data:', 'file:', 'filesystem:']);
+const isLocalCoverUrl = (trimmedUrl: string): boolean => (
+    trimmedUrl.startsWith('folia-cover:') || trimmedUrl.startsWith('/__folia_cover/')
+);
 // Apple's artwork CDN names the box in the file name (`…/512x512bb.jpg`) and renders any size into it.
 const APPLE_COVER_HOST_PATTERN = /(?:^|\.)mzstatic\.com$/i;
 const APPLE_COVER_PATH_PATTERN = /\/(\d+)x(\d+)([a-z]{2})?\.(jpe?g|png|webp)$/i;
@@ -189,7 +194,10 @@ export const getSizedCoverUrl = (url: string | null | undefined, size: number): 
     const trimmedUrl = url?.trim() ?? '';
     if (!trimmedUrl) return '';
 
-    const normalizedSize = Math.max(1, Math.round(size));
+    const rawSize = Math.max(1, Math.round(size));
+    const normalizedSize = !isLocalCoverUrl(trimmedUrl) && isAndroidDataSaverEnabled()
+        ? Math.min(rawSize, ANDROID_DATA_SAVER_COVER_MAX_SIZE)
+        : rawSize;
     const cacheKey = `${normalizedSize}\0${trimmedUrl}`;
     const cached = sizedCoverUrlCache.get(cacheKey);
     if (cached !== undefined) return cached;
@@ -264,6 +272,8 @@ export const resolveCoverSizeStep = (size: number): number => (
  * substantially and eliminates duplicate multi-size texture uploads.
  */
 export const ANDROID_WALL_COVER_SIZE_STEPS = [256, 384] as const;
+export const ANDROID_DATA_SAVER_COVER_MAX_SIZE = 256;
+export const ANDROID_DATA_SAVER_WALL_COVER_SIZE_STEPS = [ANDROID_DATA_SAVER_COVER_MAX_SIZE] as const;
 export const ANDROID_WALL_COVER_MAX_SIZE = 600;
 export const ANDROID_MOSAIC_COVER_MAX_SIZE = 1024;
 const ANDROID_WALL_256_THRESHOLD = 440;
@@ -272,13 +282,15 @@ const ANDROID_WALL_384_THRESHOLD = 900;
 // below ANDROID_WALL_256_THRESHOLD and downgrade 3×3 / 4×4 tiles to 256px).
 const ANDROID_WALL_RESTING_COVER_CAP = ANDROID_WALL_384_THRESHOLD;
 
-export const resolveWallCoverSizeSteps = (isAndroid: boolean): readonly number[] => (
-    isAndroid ? ANDROID_WALL_COVER_SIZE_STEPS : COVER_SIZE_STEPS
-);
+export const resolveWallCoverSizeSteps = (isAndroid: boolean): readonly number[] => {
+    if (!isAndroid) return COVER_SIZE_STEPS;
+    return isAndroidDataSaverEnabled() ? ANDROID_DATA_SAVER_WALL_COVER_SIZE_STEPS : ANDROID_WALL_COVER_SIZE_STEPS;
+};
 
-export const resolveWallCoverMaxSize = (isAndroid: boolean): number => (
-    isAndroid ? ANDROID_WALL_COVER_MAX_SIZE : COVER_MAX_SIZE
-);
+export const resolveWallCoverMaxSize = (isAndroid: boolean): number => {
+    if (!isAndroid) return COVER_MAX_SIZE;
+    return isAndroidDataSaverEnabled() ? ANDROID_DATA_SAVER_COVER_MAX_SIZE : ANDROID_WALL_COVER_MAX_SIZE;
+};
 
 /**
  * Computes the physical pixel target for a poster tile's artwork. Desktop uses the full longest
@@ -304,6 +316,7 @@ export const resolveWallPosterCoverSizePx = (
  */
 export const resolveWallCoverSizeStep = (size: number, isAndroid: boolean): number => {
     if (!isAndroid) return resolveCoverSizeStep(size);
+    if (isAndroidDataSaverEnabled()) return ANDROID_DATA_SAVER_COVER_MAX_SIZE;
     if (size <= ANDROID_WALL_256_THRESHOLD) return 256;
     if (size <= ANDROID_WALL_384_THRESHOLD) return 384;
     return Number.POSITIVE_INFINITY;

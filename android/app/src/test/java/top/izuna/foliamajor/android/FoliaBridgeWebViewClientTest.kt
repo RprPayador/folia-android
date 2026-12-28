@@ -148,4 +148,26 @@ class FoliaBridgeWebViewClientTest {
             response.headers,
         )
     }
+
+    @Test
+    fun isBackgroundCoverRequestParsesQueryAndHeaderMarkers() {
+        assertEquals(false, FoliaBridgeWebViewClient.isBackgroundCoverRequest("url=https%3A%2F%2Fp1.music.126.net%2Fa.jpg", null))
+        assertEquals(true, FoliaBridgeWebViewClient.isBackgroundCoverRequest("url=https%3A%2F%2Fp1.music.126.net%2Fa.jpg&bg=1", null))
+        assertEquals(true, FoliaBridgeWebViewClient.isBackgroundCoverRequest("url=https%3A%2F%2Fp1.music.126.net%2Fa.jpg&bg=true", null))
+        assertEquals(true, FoliaBridgeWebViewClient.isBackgroundCoverRequest("url=https%3A%2F%2Fp1.music.126.net%2Fa.jpg&priority=low", null))
+        assertEquals(
+            true,
+            FoliaBridgeWebViewClient.isBackgroundCoverRequest(
+                "url=https%3A%2F%2Fp1.music.126.net%2Fa.jpg",
+                mapOf("x-folia-cover-priority" to "low"),
+            ),
+        )
+        assertEquals(
+            false,
+            FoliaBridgeWebViewClient.isBackgroundCoverRequest(
+                "url=https%3A%2F%2Fp1.music.126.net%2Fa.jpg",
+                mapOf("X-Folia-Cover-Priority" to "high"),
+            ),
+        )
+    }
 }
