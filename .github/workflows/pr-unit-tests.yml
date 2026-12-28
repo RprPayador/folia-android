@@ -105,6 +105,19 @@ jobs:
         if: steps.node-modules.outputs.cache-hit != 'true'
         run: npm ci
 
+      # sync-server 已纳入类型感知 ESLint，需恢复其独立依赖供 projectService 解析服务端类型。
+      - name: Restore sync-server node_modules
+        id: sync-server-node-modules
+        uses: actions/cache@v4
+        with:
+          path: sync-server/node_modules
+          key: sync-server-node-modules-ubuntu-latest-node24-${{ hashFiles('sync-server/package-lock.json') }}
+
+      - name: Install sync-server dependencies
+        if: steps.sync-server-node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+        working-directory: ./sync-server
+
       # ESLint 装在隔离环境里（钉 TypeScript 6.0，项目的 TypeScript 7 没有 typescript-eslint 要的编译器 API）。
       - name: Restore lint runtime
         id: lint-runtime
@@ -155,6 +168,10 @@ jobs:
 
       - name: Run sync-server typecheck
         run: npm run build:node
+        working-directory: ./sync-server
+
+      - name: Run sync-server unit tests
+        run: npm test
         working-directory: ./sync-server
 
   android-ui-tests:

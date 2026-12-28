@@ -38,6 +38,70 @@ compose up -d --wait
 curl --fail --silent --show-error "http://127.0.0.1:$FOLIA_HTTP_PORT/healthz" >/dev/null
 curl --fail --silent --show-error "http://127.0.0.1:$FOLIA_HTTP_PORT/api/healthz" >/dev/null
 curl --fail --silent --show-error "http://127.0.0.1:$FOLIA_SYNC_PORT/health" >/dev/null
+
+# 校验 sync-server 的 SYNC_TOKEN 鉴权门禁以及 /state、/settings、/themes 业务读写持久化。
+sync_base_url="http://127.0.0.1:$FOLIA_SYNC_PORT"
+
+unauth_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$sync_base_url/state")"
+if [ "$unauth_status" != "401" ]; then
+  echo "sync-server /state without Authorization expected 401, got $unauth_status" >&2
+  exit 1
+fi
+
+wrong_token_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+  -H 'Authorization: Bearer wrong-smoke-token' "$sync_base_url/state")"
+if [ "$wrong_token_status" != "401" ]; then
+  echo "sync-server /state with wrong token expected 401, got $wrong_token_status" >&2
+  exit 1
+fi
+
+state_body="$(curl --fail --silent --show-error \
+  -H "Authorization: Bearer $SYNC_TOKEN" "$sync_base_url/state")"
+if ! printf '%s' "$state_body" | grep -q '"schemaVersion":1'; then
+  echo "sync-server /state did not return schemaVersion: $state_body" >&2
+  exit 1
+fi
+
+put_settings_body="$(curl --fail --silent --show-error \
+  -X PUT \
+  -H "Authorization: Bearer $SYNC_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"schemaVersion":1,"updatedAt":"2026-01-01T00:00:00.000Z","data":{"smokeTest":true}}' \
+  "$sync_base_url/settings")"
+if ! printf '%s' "$put_settings_body" | grep -q '"ok":true'; then
+  echo "sync-server PUT /settings failed: $put_settings_body" >&2
+  exit 1
+fi
+
+get_settings_body="$(curl --fail --silent --show-error \
+  -H "Authorization: Bearer $SYNC_TOKEN" "$sync_base_url/settings")"
+if ! printf '%s' "$get_settings_body" | grep -q '"smokeTest":true'; then
+  echo "sync-server GET /settings did not return persisted settings: $get_settings_body" >&2
+  exit 1
+fi
+
+put_themes_body="$(curl --fail --silent --show-error \
+  -X POST \
+  -H "Authorization: Bearer $SYNC_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"themes":[{"fingerprint":"smoke-fp-1","theme":{"accent":"#123456"},"source":"manual","updatedAt":"2026-01-01T00:00:01.000Z"}]}' \
+  "$sync_base_url/themes/put")"
+if ! printf '%s' "$put_themes_body" | grep -q '"savedCount":1'; then
+  echo "sync-server POST /themes/put failed: $put_themes_body" >&2
+  exit 1
+fi
+
+get_themes_body="$(curl --fail --silent --show-error \
+  -X POST \
+  -H "Authorization: Bearer $SYNC_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"fingerprints":["smoke-fp-1"]}' \
+  "$sync_base_url/themes/get")"
+if ! printf '%s' "$get_themes_body" | grep -q '"fingerprint":"smoke-fp-1"' \
+  || ! printf '%s' "$get_themes_body" | grep -q '"accent":"#123456"'; then
+  echo "sync-server POST /themes/get did not return persisted theme: $get_themes_body" >&2
+  exit 1
+fi
 curl --fail --silent --show-error "http://127.0.0.1:$FOLIA_HTTP_PORT/" | grep -q '<div id="root"></div>'
 curl --fail --silent --show-error "http://127.0.0.1:$FOLIA_HTTP_PORT/runtime-config.js" | grep -q 'aiProvider:"gemini",deployment:"docker"'
 # 冒烟环境不填 NAVIDROME_*：端点必须可达且明确返回未配置。

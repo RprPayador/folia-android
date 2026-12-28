@@ -10965,27 +10965,6 @@
       "count": 2
     }
   },
-  "sync-server/src/app.ts": {
-    "@stylistic/indent": {
-      "count": 201
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "sync-server/src/d1-emulator.ts": {
-    "@stylistic/indent": {
-      "count": 41
-    }
-  },
-  "sync-server/src/node.ts": {
-    "@stylistic/indent": {
-      "count": 33
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 2
-    }
-  },
   "tailwind.config.js": {
     "@stylistic/indent": {
       "count": 9
