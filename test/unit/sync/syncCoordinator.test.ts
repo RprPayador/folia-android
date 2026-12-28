@@ -208,3 +208,109 @@ describe('syncCoordinator importSyncLibraryBundle', () => {
         await expect(importSyncLibraryBundle(createBundle(false), { pushRemote: false })).resolves.toBe(true);
     });
 });
+
+describe('syncCoordinator syncNow settings timestamp and push ordering', () => {
+    let localStorage: ReturnType<typeof createLocalStorageMock>;
+    let dispatchEvent: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+        vi.resetModules();
+        vi.clearAllMocks();
+        localStorage = createLocalStorageMock();
+        dispatchEvent = vi.fn();
+        vi.stubGlobal('window', { localStorage, dispatchEvent });
+        vi.stubGlobal('localStorage', localStorage);
+
+        syncConfigMocks.isSyncConfigured.mockReturnValue(true);
+        repoMocks.fetchRemoteSyncState.mockResolvedValue({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            settingsUpdatedAt: null,
+            themesUpdatedAt: null,
+            themeCount: 0,
+        });
+        repoMocks.fetchRemoteSettingsIfNewer.mockResolvedValue(null);
+        settingsMocks.buildSyncedSettingsRecord.mockImplementation((_state: unknown, updatedAt: string) => ({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            updatedAt,
+            data: { visualizerMode: 'classic' },
+        }));
+    });
+
+    it('keeps local settings updatedAt untouched when remote push throws or returns false', async () => {
+        const previousUpdatedAt = '2026-07-01T00:00:00.000Z';
+        localStorage.setItem(LOCAL_SETTINGS_UPDATED_AT_KEY, previousUpdatedAt);
+
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        repoMocks.pushRemoteSettings.mockRejectedValueOnce(new Error('Network timeout'));
+
+        const { syncNow } = await import('@/services/sync/syncCoordinator');
+        await expect(syncNow({ syncThemes: false, applyRemoteSettings: false, pushSettings: true })).resolves.toBeNull();
+        expect(localStorage.getItem(LOCAL_SETTINGS_UPDATED_AT_KEY)).toBe(previousUpdatedAt);
+
+        repoMocks.pushRemoteSettings.mockResolvedValueOnce(false);
+        const falsePushResult = await syncNow({ syncThemes: false, applyRemoteSettings: false, pushSettings: true });
+        expect(falsePushResult?.pushedLocalSettings).toBe(false);
+        expect(localStorage.getItem(LOCAL_SETTINGS_UPDATED_AT_KEY)).toBe(previousUpdatedAt);
+        errorSpy.mockRestore();
+    });
+
+    it('commits local settings updatedAt only after remote push succeeds', async () => {
+        const previousUpdatedAt = '2026-07-01T00:00:00.000Z';
+        localStorage.setItem(LOCAL_SETTINGS_UPDATED_AT_KEY, previousUpdatedAt);
+
+        let updatedAtDuringPush: string | null = null;
+        repoMocks.pushRemoteSettings.mockImplementationOnce(async () => {
+            updatedAtDuringPush = localStorage.getItem(LOCAL_SETTINGS_UPDATED_AT_KEY);
+            return true;
+        });
+
+        const { syncNow } = await import('@/services/sync/syncCoordinator');
+        const result = await syncNow({ syncThemes: false, applyRemoteSettings: false, pushSettings: true });
+
+        expect(result?.pushedLocalSettings).toBe(true);
+        expect(updatedAtDuringPush).toBe(previousUpdatedAt);
+        const committedUpdatedAt = localStorage.getItem(LOCAL_SETTINGS_UPDATED_AT_KEY);
+        expect(committedUpdatedAt).not.toBeNull();
+        expect(committedUpdatedAt).not.toBe(previousUpdatedAt);
+    });
+
+    it('pulls newer remote settings after an earlier failed push and skips pushing them back', async () => {
+        const previousUpdatedAt = '2026-07-01T00:00:00.000Z';
+        const remoteUpdatedAt = '2026-07-08T12:00:00.000Z';
+        localStorage.setItem(LOCAL_SETTINGS_UPDATED_AT_KEY, previousUpdatedAt);
+
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        repoMocks.pushRemoteSettings.mockRejectedValueOnce(new Error('401 Unauthorized'));
+
+        const { syncNow } = await import('@/services/sync/syncCoordinator');
+        await expect(syncNow({ syncThemes: false, applyRemoteSettings: true, pushSettings: true })).resolves.toBeNull();
+        expect(localStorage.getItem(LOCAL_SETTINGS_UPDATED_AT_KEY)).toBe(previousUpdatedAt);
+        errorSpy.mockRestore();
+
+        // Next sync sees remote has newer settings, applies them, and does not push back over remote.
+        const remoteRecord = {
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            updatedAt: remoteUpdatedAt,
+            data: { visualizerMode: 'monet' },
+        };
+        repoMocks.fetchRemoteSyncState.mockResolvedValueOnce({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            settingsUpdatedAt: remoteUpdatedAt,
+            themesUpdatedAt: null,
+            themeCount: 0,
+        });
+        repoMocks.fetchRemoteSettingsIfNewer.mockImplementationOnce(async (localUpdatedAt: string | null) => (
+            localUpdatedAt === previousUpdatedAt ? remoteRecord : null
+        ));
+        repoMocks.pushRemoteSettings.mockClear();
+
+        const recovered = await syncNow({ syncThemes: false, applyRemoteSettings: true, pushSettings: true });
+        expect(recovered).toMatchObject({
+            appliedRemoteSettings: true,
+            pushedLocalSettings: false,
+        });
+        expect(settingsMocks.applySyncedVisualSettings).toHaveBeenCalledWith({ mockState: true }, remoteRecord.data);
+        expect(localStorage.getItem(LOCAL_SETTINGS_UPDATED_AT_KEY)).toBe(remoteUpdatedAt);
+        expect(repoMocks.pushRemoteSettings).not.toHaveBeenCalled();
+    });
+});

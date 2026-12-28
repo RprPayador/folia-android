@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LEGACY_BEAT_LIST_EFFECT_IDS } from '@/services/beatFx/beatEffects';
 import { buildThemeBucketSummaries, getThemeBucketId } from '@/services/sync/syncMerkle';
 import {
     parseSyncRemoteState,
@@ -8,6 +9,7 @@ import {
     parseSyncedThemeRecord,
     parseSyncedThemeRecords,
 } from '@/services/sync/syncSchema';
+import { DEFAULT_SMART_BEAT_SETTINGS } from '@/types';
 
 // test/unit/sync/syncSchema.test.ts
 // Guards sync schema parsing against malformed sync server responses.
@@ -155,6 +157,112 @@ describe('sync schema parsing', () => {
 
         expect(record?.data.visualizerBackgroundMode).toBe('latent');
         expect(record?.data.latentBackgroundTuning).toEqual(latentBackgroundTuning);
+    });
+
+    it('preserves valid smartBeat settings and sanitizes malformed or legacy payloads', () => {
+        const validRecord = parseSyncedSettingsRecord({
+            schemaVersion: 1,
+            updatedAt: '2026-07-08T00:00:00.000Z',
+            data: {
+                smartBeat: {
+                    mode: 'cached',
+                    enabled: false,
+                    effects: {
+                        'classic.pulse': { on: true, strength: 1.4, parts: { bg: 0.75 } },
+                    },
+                },
+            },
+        });
+        expect(validRecord?.data.smartBeat).toEqual({
+            mode: 'cached',
+            enabled: false,
+            effects: {
+                'classic.pulse': { on: true, strength: 1.4, parts: { bg: 0.75 } },
+            },
+        });
+
+        const sanitizedRecord = parseSyncedSettingsRecord({
+            schemaVersion: 1,
+            updatedAt: '2026-07-08T00:00:00.000Z',
+            data: {
+                smartBeat: {
+                    mode: 'invalid-mode',
+                    extraInjectedField: 'drop-me',
+                    effects: {
+                        'classic.pulse': { on: false, strength: 99, parts: { bg: -5, 'bad.part': 1 } },
+                        'bad_id_without_dot': { on: true, strength: 1 },
+                        'a.b.c': { on: true, strength: 1 },
+                    },
+                },
+            },
+        });
+        expect(sanitizedRecord?.data.smartBeat).toEqual({
+            mode: DEFAULT_SMART_BEAT_SETTINGS.mode,
+            enabled: DEFAULT_SMART_BEAT_SETTINGS.mode === 'on',
+            effects: {
+                'classic.pulse': { on: false, strength: 2, parts: { bg: 0 } },
+            },
+        });
+
+        const legacyRecord = parseSyncedSettingsRecord({
+            schemaVersion: 1,
+            updatedAt: '2026-07-08T00:00:00.000Z',
+            data: {
+                smartBeat: {
+                    enabled: true,
+                    beatIntensity: 1.2,
+                    downbeatIntensity: 1.6,
+                },
+            },
+        });
+        const expectedLegacyEffects = Object.fromEntries(
+            LEGACY_BEAT_LIST_EFFECT_IDS.map(id => [id, { on: true, strength: 1.4 }]),
+        );
+        expect(legacyRecord?.data.smartBeat).toEqual({
+            mode: 'on',
+            enabled: true,
+            effects: expectedLegacyEffects,
+        });
+
+        for (const nonRecord of [null, true, 'on', 42, []]) {
+            const ignored = parseSyncedSettingsRecord({
+                schemaVersion: 1,
+                updatedAt: '2026-07-08T00:00:00.000Z',
+                data: { smartBeat: nonRecord },
+            });
+            expect(ignored?.data.smartBeat).toBeUndefined();
+        }
+    });
+
+    it('preserves sanitized smartBeat settings inside sync library export bundles', () => {
+        const exportedAt = '2026-07-08T00:00:00.000Z';
+        const bundle = parseSyncLibraryExportBundle({
+            kind: 'folia-sync-export',
+            schemaVersion: 1,
+            exportedAt,
+            settings: {
+                schemaVersion: 1,
+                updatedAt: exportedAt,
+                data: {
+                    smartBeat: {
+                        mode: 'on',
+                        effects: {
+                            'sonnet.lensTear': { on: true, strength: 1.8 },
+                            'invalid': { on: true, strength: 1 },
+                        },
+                    },
+                },
+            },
+            themes: [],
+        });
+
+        expect(bundle?.settings?.data.smartBeat).toEqual({
+            mode: 'on',
+            enabled: true,
+            effects: {
+                'sonnet.lensTear': { on: true, strength: 1.8 },
+            },
+        });
     });
 
     it('parses theme records and normalizes invalid sources', () => {

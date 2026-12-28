@@ -87,6 +87,28 @@ type SearchCacheEpochs = {
     bySource: Partial<Record<SearchSource, number>>;
 };
 
+type SearchCacheEpochSnapshot = {
+    global: number;
+    source: number;
+};
+
+const captureSearchCacheEpochSnapshot = (
+    epochs: SearchCacheEpochs,
+    sourceTab: SearchSource,
+): SearchCacheEpochSnapshot => ({
+    global: epochs.global,
+    source: epochs.bySource[sourceTab] ?? 0,
+});
+
+const isSearchCacheEpochSnapshotCurrent = (
+    epochs: SearchCacheEpochs,
+    sourceTab: SearchSource,
+    snapshot: SearchCacheEpochSnapshot,
+): boolean => (
+    epochs.global === snapshot.global
+    && (epochs.bySource[sourceTab] ?? 0) === snapshot.source
+);
+
 interface SearchNavigationState {
     homeViewTab: HomeViewTab;
     /** 在线组上次停在哪一页；homeViewTab 是在线页时与它相同。 */
@@ -887,10 +909,12 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
             return false;
         }
 
-        const searchKind = resolveSearchKind(sourceTab, kind ?? get().searchKind);
-        const requestId = get().requestId + 1;
+        const startState = get();
+        const searchKind = resolveSearchKind(sourceTab, kind ?? startState.searchKind);
+        const requestId = startState.requestId + 1;
+        const cacheEpochSnapshot = captureSearchCacheEpochSnapshot(startState.searchCacheEpochs, sourceTab);
         // 提交的那一刻就记进历史：首页、命令面板、搜索页都从这里过，结果回来之前历史已经是新的。
-        const searchHistory = withSearchHistoryQuery(get().searchHistory, trimmedQuery);
+        const searchHistory = withSearchHistoryQuery(startState.searchHistory, trimmedQuery);
         writeSearchHistory(searchHistory);
         set({
             searchHistory,
@@ -916,7 +940,12 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
             const result = await executeSearch(trimmedQuery, sourceTab, searchKind, 0, get().limit, deps);
             // 被另一次提交或一次历史恢复作废了：回 false，调用方不再拿它压历史。作废它的那一次自己会导航；
             // 恢复时历史已经是恢复后的样子，再压一条就会把人拉回一个没有结果的搜索页。
-            if (get().requestId !== requestId) {
+            const currentState = get();
+            if (currentState.requestId !== requestId) {
+                return false;
+            }
+            if (!isSearchCacheEpochSnapshotCurrent(currentState.searchCacheEpochs, sourceTab, cacheEpochSnapshot)) {
+                set({ isSearching: false });
                 return false;
             }
             const total = totalOf(result);
@@ -945,7 +974,12 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
             return true;
         } catch (error) {
             console.error('[SearchStore] submitSearch failed:', error);
-            if (get().requestId !== requestId) {
+            const currentState = get();
+            if (currentState.requestId !== requestId) {
+                return false;
+            }
+            if (!isSearchCacheEpochSnapshotCurrent(currentState.searchCacheEpochs, sourceTab, cacheEpochSnapshot)) {
+                set({ isSearching: false });
                 return false;
             }
             set({
@@ -974,6 +1008,8 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
             isLoadingMore,
             offset,
             limit,
+            requestId,
+            searchCacheEpochs,
         } = get();
 
         if (
@@ -985,12 +1021,17 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
             return;
         }
 
-        const requestId = get().requestId;
+        const cacheEpochSnapshot = captureSearchCacheEpochSnapshot(searchCacheEpochs, searchSourceTab);
         set({ isLoadingMore: true, searchError: null });
 
         try {
             const result = await executeSearch(searchQuery, searchSourceTab, searchKind, offset, limit, deps);
-            if (get().requestId !== requestId) {
+            const currentState = get();
+            if (currentState.requestId !== requestId) {
+                return;
+            }
+            if (!isSearchCacheEpochSnapshotCurrent(currentState.searchCacheEpochs, searchSourceTab, cacheEpochSnapshot)) {
+                set({ isLoadingMore: false });
                 return;
             }
             set(state => {
@@ -1024,12 +1065,18 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
             });
         } catch (error) {
             console.error('[SearchStore] loadMoreSearchResults failed:', error);
-            if (get().requestId === requestId) {
-                set({
-                    isLoadingMore: false,
-                    searchError: error instanceof Error ? error.message : 'search_failed',
-                });
+            const currentState = get();
+            if (currentState.requestId !== requestId) {
+                return;
             }
+            if (!isSearchCacheEpochSnapshotCurrent(currentState.searchCacheEpochs, searchSourceTab, cacheEpochSnapshot)) {
+                set({ isLoadingMore: false });
+                return;
+            }
+            set({
+                isLoadingMore: false,
+                searchError: error instanceof Error ? error.message : 'search_failed',
+            });
         }
     },
 }));
