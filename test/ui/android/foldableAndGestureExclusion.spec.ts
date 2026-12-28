@@ -3,6 +3,7 @@ import {
     ANDROID_FOLD_PRESETS,
     ANDROID_VIEWPORTS,
     applyFoldPosture,
+    applySafeInsets,
     clearNativeCalls,
     dispatchAndroidBack,
     dispatchGestureExclusionResync,
@@ -500,5 +501,147 @@ test.describe('android-touch: foldable postures, gesture exclusion & touch panel
         await expect(returnPill).toHaveAttribute('data-idle', 'false');
         await returnPill.click();
         await page.getByTestId('android-home-surface').waitFor({ state: 'visible', timeout: 15_000 });
+    });
+
+    test('foldable player safe-area net height, zero top-clip/topbar-overlap, 16px zero-crease hinge gap & daylight scrim/tabletop contrast', async ({ page }) => {
+        // 1. 日光模式下验证手机竖屏底栏与折叠屏半折底栏渐变遮罩、Keep Screen On 激活色与 1A 无底框工具栏。
+        await page.setViewportSize({ width: 390, height: 844 });
+        await setupAndroidSession(page, { nativeBridge: true, daylight: true });
+        await waitForAndroidHome(page);
+        await openFirstTrackInPlayer(page);
+        await wakePlayerHud(page);
+
+        const portraitScrimBg = await page.getByTestId('android-player-footer').evaluate(
+            el => getComputedStyle(el).backgroundImage,
+        );
+        expect(portraitScrimBg).toContain('linear-gradient');
+
+        // 切换至 840x900 折叠屏 Tabletop 日光态，激活 Keep Screen On 并验证底栏渐变遮罩与激活文字色。
+        await page.setViewportSize({ width: 840, height: 900 });
+        await applyFoldPosture(page, {
+            posture: 'tabletop',
+            orientation: 'horizontal',
+            isSeparating: true,
+            occlusionType: 'none',
+            left: 0,
+            top: 450,
+            right: 840,
+            bottom: 450,
+            width: 840,
+            height: 0,
+        });
+        const tabletopControls = page.getByTestId('android-tabletop-controls');
+        await tabletopControls.waitFor({ state: 'visible', timeout: 10_000 });
+        await page.getByTestId('android-keep-screen-on-btn').click();
+        await expect(page.getByTestId('android-keep-screen-on-btn')).toHaveAttribute('aria-pressed', 'true');
+
+        const tabletopDaylightAudit = await page.evaluate(() => {
+            const controls = document.querySelector<HTMLElement>('[data-testid="android-tabletop-controls"]');
+            const keepBtn = document.querySelector<HTMLElement>('[data-testid="android-keep-screen-on-btn"]');
+            const dock = controls?.querySelector<HTMLElement>('.android-utility-dock');
+            return {
+                scrimBg: controls ? getComputedStyle(controls).backgroundImage : '',
+                keepBtnColor: keepBtn ? getComputedStyle(keepBtn).color : '',
+                dockBg: dock ? getComputedStyle(dock).backgroundColor : '',
+                dockBorderWidth: dock ? getComputedStyle(dock).borderTopWidth : '',
+                dockBackdropFilter: dock ? getComputedStyle(dock).backdropFilter : '',
+            };
+        });
+        expect(tabletopDaylightAudit.scrimBg).toContain('linear-gradient');
+        // 日光态 Keep Screen On 激活项不得退回暗色浅黄 rgb(253, 230, 138)。
+        expect(tabletopDaylightAudit.keepBtnColor).not.toBe('rgb(253, 230, 138)');
+        expect(tabletopDaylightAudit.dockBg).toBe('rgba(0, 0, 0, 0)');
+        expect(tabletopDaylightAudit.dockBorderWidth).toBe('0px');
+        expect(tabletopDaylightAudit.dockBackdropFilter === 'none' || tabletopDaylightAudit.dockBackdropFilter === '').toBe(true);
+
+        // 2. 竖折机桌面态（412x540 与 390x600，真实安全区 + 0px 折痕）：scrollTop=0 顶部裁切为 0px，且维持 >=16px 对称折痕缓冲。
+        const flipTabletopCases = [
+            { name: 'Flip 412x540', width: 412, height: 540, safeTop: 28, safeBottom: 24, foldY: 270 },
+            { name: 'Flip 390x600', width: 390, height: 600, safeTop: 32, safeBottom: 34, foldY: 300 },
+        ];
+        for (const item of flipTabletopCases) {
+            await page.setViewportSize({ width: item.width, height: item.height });
+            await applySafeInsets(page, { top: item.safeTop, bottom: item.safeBottom });
+            await applyFoldPosture(page, {
+                posture: 'tabletop',
+                orientation: 'horizontal',
+                isSeparating: true,
+                occlusionType: 'none',
+                left: 0,
+                top: item.foldY,
+                right: item.width,
+                bottom: item.foldY,
+                width: item.width,
+                height: 0,
+            });
+            await expect.poll(async () => page.evaluate(() => {
+                const controls = document.querySelector<HTMLElement>('[data-testid="android-tabletop-controls"]');
+                const safeArea = document.querySelector<HTMLElement>('[data-testid="player-visual-surface"] [data-visualizer-safe-area="true"]');
+                const title = controls?.querySelector<HTMLElement>('h2');
+                if (!controls || !safeArea || !title) return null;
+                controls.scrollTop = 0;
+                const cRect = controls.getBoundingClientRect();
+                const tRect = title.getBoundingClientRect();
+                const sRect = safeArea.getBoundingClientRect();
+                return {
+                    topClipPx: Math.max(0, cRect.top - tRect.top),
+                    hingeGapPx: Math.round(cRect.top - sRect.bottom),
+                };
+            }), { timeout: 10_000 }).toEqual({
+                topClipPx: 0,
+                hingeGapPx: 16,
+            });
+        }
+
+        // 3. 书本态（884x737、768x730）与横屏平板（1280x730）真实安全区下：封面与顶栏重叠为 0px，按钮 100% 可命中，0px 书本折痕维持 16px 缓冲。
+        const splitCases = [
+            { name: 'Book 884x737', width: 884, height: 737, safeTop: 28, safeBottom: 24, bookFoldX: 442 },
+            { name: 'Book 768x730', width: 768, height: 730, safeTop: 28, safeBottom: 24, bookFoldX: 384 },
+            { name: 'Tablet 1280x730', width: 1280, height: 730, safeTop: 28, safeBottom: 24, bookFoldX: null },
+        ];
+        for (const item of splitCases) {
+            await page.setViewportSize({ width: item.width, height: item.height });
+            await applySafeInsets(page, { top: item.safeTop, bottom: item.safeBottom });
+            if (item.bookFoldX !== null) {
+                await applyFoldPosture(page, {
+                    posture: 'book',
+                    orientation: 'vertical',
+                    isSeparating: true,
+                    occlusionType: 'none',
+                    left: item.bookFoldX,
+                    top: 0,
+                    right: item.bookFoldX,
+                    bottom: item.height,
+                    width: 0,
+                    height: item.height,
+                });
+            } else {
+                await applyFoldPosture(page, ANDROID_FOLD_PRESETS.flat);
+            }
+            await wakePlayerHud(page);
+            await expect(page.getByTestId('android-split-stage-left')).toHaveAttribute('data-compact-split', 'true');
+
+            await expect.poll(async () => page.evaluate(() => {
+                const leftPane = document.querySelector<HTMLElement>('[data-testid="android-split-stage-left"]');
+                const topBar = leftPane?.querySelector<HTMLElement>('[data-testid="android-split-top-bar"]');
+                const cover = leftPane?.querySelector<HTMLElement>('.android-cover-frame');
+                const safeArea = document.querySelector<HTMLElement>('[data-testid="player-visual-surface"] [data-visualizer-safe-area="true"]');
+                if (!leftPane || !topBar || !cover || !safeArea) return null;
+                const topBarRect = topBar.getBoundingClientRect();
+                const coverRect = cover.getBoundingClientRect();
+                const leftRect = leftPane.getBoundingClientRect();
+                const safeRect = safeArea.getBoundingClientRect();
+                return {
+                    overlapPx: Math.max(0, Math.round(topBarRect.bottom - coverRect.top)),
+                    hingeGapPx: Math.round(safeRect.left - leftRect.right),
+                };
+            }), { timeout: 10_000 }).toEqual({
+                overlapPx: 0,
+                hingeGapPx: item.bookFoldX !== null ? 16 : 0,
+            });
+
+            const hitAudit = await auditControlsHitAndSize(page, ['android-player-back']);
+            expect(hitAudit.ok, `${item.name} back button hitbox: ${JSON.stringify(hitAudit.failures)}`).toBe(true);
+        }
     });
 });

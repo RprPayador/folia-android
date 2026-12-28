@@ -7,8 +7,14 @@ import { motionValue } from 'framer-motion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     ANDROID_FOLD_POSTURE_CHANGED_EVENT,
+    ANDROID_INSETS_CHANGED_EVENT,
     type AndroidFoldPostureState,
 } from '../../../src/utils/android/nativePlugin';
+import {
+    readSafeAreaTopPx,
+    useSafeAreaInsetsPx,
+    type SafeAreaInsetsPx,
+} from '../../../src/components/android/androidVirtualLayout';
 import {
     DEFAULT_ANDROID_FOLD_POSTURE,
     resolveAndroidFoldLayout,
@@ -80,6 +86,14 @@ const clearFoldDomState = () => {
         '--android-fold-bottom',
         '--android-fold-width',
         '--android-fold-height',
+        '--android-player-fold-left',
+        '--android-player-fold-right',
+        '--android-player-fold-top',
+        '--android-player-fold-bottom',
+        '--android-safe-top',
+        '--android-safe-bottom',
+        '--folia-safe-top',
+        '--folia-safe-bottom',
     ]) {
         root.style.removeProperty(prop);
     }
@@ -608,7 +622,10 @@ describe('AndroidHomeSurface & AndroidPlayerOverlay multi-posture layouts', () =
         expect(splitLeft).not.toBeNull();
         expect(splitLeft.getAttribute('data-fold-aligned')).toBe('book');
         expect(splitLeft.style.width).toBe('var(--folia-split-stage-left-width, 42%)');
-        expect(splitLeft.style.getPropertyValue('--folia-split-stage-left-width')).toBe('var(--android-fold-left)');
+        expect(splitLeft.style.getPropertyValue('--folia-split-stage-left-width')).toBe('var(--android-player-fold-left, var(--android-fold-left))');
+        // 物理折痕宽 24px >= 16px，不应写入额外播放器折痕偏移变量。
+        expect(document.documentElement.style.getPropertyValue('--android-player-fold-left')).toBe('');
+        expect(document.documentElement.style.getPropertyValue('--android-player-fold-right')).toBe('');
         expect(container.querySelector('[data-testid="android-tabletop-controls"]')).toBeNull();
 
         // Switch to tabletop posture: activates data-android-stage='tabletop' and mounts lower control deck.
@@ -630,15 +647,128 @@ describe('AndroidHomeSurface & AndroidPlayerOverlay multi-posture layouts', () =
         const tabletopControls = container.querySelector('[data-testid="android-tabletop-controls"]') as HTMLElement;
         expect(tabletopHeader).not.toBeNull();
         expect(tabletopControls).not.toBeNull();
-        expect(tabletopControls.style.top).toBe('var(--android-fold-bottom, 50%)');
+        expect(tabletopControls.style.top).toBe('var(--android-player-fold-bottom, var(--android-fold-bottom, 50%))');
+        expect(tabletopControls.className).toContain('android-player-controls-surface');
+        // 物理折痕高 20px >= 16px，不应写入额外播放器折痕偏移变量。
+        expect(document.documentElement.style.getPropertyValue('--android-player-fold-top')).toBe('');
+        expect(document.documentElement.style.getPropertyValue('--android-player-fold-bottom')).toBe('');
         expect(container.querySelector('[data-testid="android-player-header"]')).toBeNull();
 
         // Verify android.css preserves borderless 1A utility dock and tabletop/book stage framing rules.
         const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
         expect(css).toContain("html[data-android-stage='split-landscape'][data-android-fold-aligned='book'] [data-testid='player-visual-surface']");
-        expect(css).toContain('--folia-split-stage-inset-left: var(--android-fold-right, 42%)');
+        expect(css).toContain('--folia-split-stage-inset-left: var(--android-player-fold-right, var(--android-fold-right, 42%))');
         expect(css).toContain("html[data-android-stage='tabletop'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true']");
-        expect(css).toContain('bottom: calc(100% - var(--android-fold-top, 50%)) !important;');
+        expect(css).toContain('bottom: calc(100% - var(--android-player-fold-top, var(--android-fold-top, 50%))) !important;');
         expect(css).toContain('.android-utility-dock');
+    });
+
+    it('reads top/bottom safe-area insets via readSafeAreaTopPx and useSafeAreaInsetsPx and drives net-height compact thresholds', async () => {
+        document.documentElement.style.setProperty('--android-safe-top', '28px');
+        document.documentElement.style.setProperty('--android-safe-bottom', '24px');
+        expect(readSafeAreaTopPx()).toBe(28);
+
+        let latestInsets: SafeAreaInsetsPx | null = null;
+        const InsetsProbe = () => {
+            latestInsets = useSafeAreaInsetsPx();
+            return React.createElement('div', null, `${latestInsets.top}:${latestInsets.bottom}`);
+        };
+        await act(async () => {
+            root.render(React.createElement(InsetsProbe));
+        });
+        expect(latestInsets).toEqual({ top: 28, bottom: 24 });
+
+        await act(async () => {
+            document.documentElement.style.setProperty('--android-safe-top', '32px');
+            document.documentElement.style.setProperty('--android-safe-bottom', '34px');
+            window.dispatchEvent(new Event(ANDROID_INSETS_CHANGED_EVENT));
+        });
+        expect(latestInsets).toEqual({ top: 32, bottom: 34 });
+
+        // 书本态 884×737 扣除上下安全区 (28+24=52 -> 净高 685 < 690) 进入紧凑态，且 0px 折痕输出对称 16px 缓冲区。
+        await act(async () => {
+            root.unmount();
+        });
+        root = createRoot(container);
+        clearFoldDomState();
+        document.documentElement.style.setProperty('--android-safe-top', '28px');
+        document.documentElement.style.setProperty('--android-safe-bottom', '24px');
+        setWindowSize(884, 737);
+        applyFoldDomState({
+            posture: 'book',
+            orientation: 'vertical',
+            isSeparating: true,
+            occlusionType: 'none',
+            left: 442,
+            top: 0,
+            right: 442,
+            bottom: 737,
+            width: 0,
+            height: 737,
+        });
+
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, createPlayerProps()));
+        });
+
+        const splitLeft = container.querySelector('[data-testid="android-split-stage-left"]') as HTMLElement;
+        expect(splitLeft.getAttribute('data-compact-split')).toBe('true');
+        expect(document.documentElement.style.getPropertyValue('--android-player-fold-left')).toBe('434px');
+        expect(document.documentElement.style.getPropertyValue('--android-player-fold-right')).toBe('450px');
+
+        // 卸载时完整清理播放页折痕避让 CSS 变量。
+        await act(async () => {
+            root.unmount();
+        });
+        expect(document.documentElement.style.getPropertyValue('--android-player-fold-left')).toBe('');
+        expect(document.documentElement.style.getPropertyValue('--android-player-fold-right')).toBe('');
+
+        // 竖折机桌面态 390×600 (safe-top 32, safe-bottom 34, 0px 折痕) 输出对称 16px 缓冲区并判定紧凑底栏。
+        root = createRoot(container);
+        clearFoldDomState();
+        document.documentElement.style.setProperty('--android-safe-top', '32px');
+        document.documentElement.style.setProperty('--android-safe-bottom', '34px');
+        setWindowSize(390, 600);
+        applyFoldDomState({
+            posture: 'tabletop',
+            orientation: 'horizontal',
+            isSeparating: true,
+            occlusionType: 'none',
+            left: 0,
+            top: 300,
+            right: 390,
+            bottom: 300,
+            width: 390,
+            height: 0,
+        });
+
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, createPlayerProps()));
+        });
+
+        const tabletopControls = container.querySelector('[data-testid="android-tabletop-controls"]') as HTMLElement;
+        expect(tabletopControls).not.toBeNull();
+        expect(tabletopControls.style.paddingTop).toBe('10px');
+        expect(document.documentElement.style.getPropertyValue('--android-player-fold-top')).toBe('292px');
+        expect(document.documentElement.style.getPropertyValue('--android-player-fold-bottom')).toBe('308px');
+
+        // SM-X900 平板横屏 1480×924 在真实安全区 (32+24=56 -> 净高 868 >= 690) 下维持非紧凑分屏，且不残留折痕变量。
+        await act(async () => {
+            root.unmount();
+        });
+        root = createRoot(container);
+        clearFoldDomState();
+        document.documentElement.style.setProperty('--android-safe-top', '32px');
+        document.documentElement.style.setProperty('--android-safe-bottom', '24px');
+        setWindowSize(1480, 924);
+        useAndroidUiStore.setState({ stageStyle: 'auto' });
+
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, createPlayerProps()));
+        });
+        const tabletSplit = container.querySelector('[data-testid="android-split-stage-left"]') as HTMLElement;
+        expect(tabletSplit.getAttribute('data-compact-split')).toBe('false');
+        expect(document.documentElement.style.getPropertyValue('--android-player-fold-left')).toBe('');
+        expect(document.documentElement.style.getPropertyValue('--android-player-fold-top')).toBe('');
     });
 });

@@ -474,8 +474,13 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
         expect(css).toContain('.lattice-back.is-idle:not(:focus-visible):not(:focus-within)');
         expect(css).toContain('.lattice-tools.is-idle:not(.is-open):not(:focus-within) > :not(.lattice-tools-stack)');
         expect(css).toContain('.lattice-poster-controls.is-idle:not(:focus-visible):not(:focus-within)');
-        expect(css).toContain('.android-split-panel.is-daylight .android-hud-pill-btn');
+        expect(css).toContain('.android-player-controls-surface.is-daylight .android-hud-pill-btn');
         expect(css).toContain('.android-scrubber-root.is-daylight .android-scrubber-bubble');
+        expect(css).toContain('.android-hud-scrim-bottom.is-daylight');
+        expect(css).not.toContain('.android-fullscreen-hud.is-daylight .android-hud-scrim-bottom');
+        expect(css).toContain('.android-player-controls-surface.is-daylight .android-dock-item.is-active');
+        expect(css).toContain('.android-player-controls-surface.is-daylight .android-hud-tile.is-liked-cloud');
+        expect(css).toContain('.android-player-controls-surface.is-daylight .android-hud-tile.is-liked-local');
         expect(css).toContain('--android-player-cover-shadow:');
         expect(css).toContain('.android-dock-item');
         expect(css).toContain('--android-switch-track-off:');
@@ -1116,7 +1121,7 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
         expect(androidCss).toContain('--android-switch-track-on: #0369a1;');
         expect(androidCss).toContain('--android-queue-active-accent: #7c2d12;');
         expect(androidCss).toMatch(/\.android-queue-row\.is-active\s+\.android-queue-row-title\s*\{\s*color:\s*var\(--android-ink\);/);
-        expect(androidCss).toMatch(/\.android-surface-tokens:not\(\.android-touch-home\)\s*\{\s*background:\s*transparent;\s*\}/);
+        expect(androidCss).toMatch(/:where\(\.android-surface-tokens:not\(\.android-touch-home\)\)\s*\{\s*background:\s*transparent;\s*\}/);
     });
 
     it('forwards active custom theme CSS variables into AndroidCookieLoginDialog Portal root and falls back cleanly without external theme', async () => {

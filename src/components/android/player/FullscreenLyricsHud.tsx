@@ -75,7 +75,7 @@ export const FullscreenLyricsHud: FC<FullscreenLyricsHudProps> = ({
                 data-hud-exiting={isFullscreenHudExiting ? 'true' : 'false'}
                 inert={isFullscreenHudExiting || undefined}
                 aria-hidden={isFullscreenHudExiting || undefined}
-                className={`android-surface-tokens android-fullscreen-hud${isDaylight ? ' is-daylight' : ''} ${
+                className={`android-surface-tokens android-fullscreen-hud android-player-controls-surface${isDaylight ? ' is-daylight' : ''} ${
                     isFullscreenHudExiting ? 'android-hud-out' : 'android-hud-in'
                 } pointer-events-none fixed inset-x-0 top-0 z-10 flex items-center gap-3 ${
                     isPhoneLandscape ? 'pb-1' : 'pb-5'
@@ -169,7 +169,7 @@ export const FullscreenLyricsHud: FC<FullscreenLyricsHudProps> = ({
                 data-hud-exiting={isFullscreenHudExiting ? 'true' : 'false'}
                 inert={!hudVisible || isFullscreenHudExiting}
                 aria-hidden={!hudVisible || isFullscreenHudExiting || undefined}
-                className={`android-surface-tokens android-fullscreen-hud${isDaylight ? ' is-daylight' : ''} ${
+                className={`android-surface-tokens android-fullscreen-hud android-player-controls-surface${isDaylight ? ' is-daylight' : ''} ${
                     isFullscreenHudExiting ? 'android-hud-out pointer-events-none' : `android-hud-in ${hudFade(hudVisible)}`
                 } android-hud-scrim-bottom fixed inset-x-0 bottom-0 z-10 transition-opacity duration-300 ${
                     isPhoneLandscape ? 'pt-1.5' : 'pt-10'
