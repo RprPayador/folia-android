@@ -9650,11 +9650,6 @@
       "count": 1
     }
   },
-  "src/services/onlineMusic/listeningRank.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    }
-  },
   "src/services/onlineMusic/login/loginDiagnosticReport.ts": {
     "@typescript-eslint/no-base-to-string": {
       "count": 1

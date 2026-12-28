@@ -1,10 +1,12 @@
 import type {
     FoliumSourceError,
     FoliumSourceErrorCode,
+    FoliumSourceErrorDetails,
     FoliumSourceNotice,
     FoliumSourcePageStore,
     FoliumText,
 } from '@folia/folium';
+import { isSourceError } from '@folia/folium-source-kit';
 
 // sources/netease/core/neteaseEnv.ts
 // What the core is handed (createSource's env, core/index.ts) and the few things every file of the core asks of it: the
@@ -31,7 +33,7 @@ export interface NeteaseSourceEnv {
     text(key: string, params?: Record<string, string | number>): FoliumText;
     /** The same written out in the UI language now (folium.i18n.text). */
     translate(key: string, params?: Record<string, string | number>): string;
-    error(code: FoliumSourceErrorCode, message: string, details?: { cause?: unknown; httpStatus?: number; retryAfterMs?: number }): FoliumSourceError;
+    error(code: FoliumSourceErrorCode, message: string, details?: FoliumSourceErrorDetails): FoliumSourceError;
     isPureMusicText(text: string | null | undefined): boolean;
     pageStore(sourceId: string): FoliumSourcePageStore;
     /** Tells the listener something unasked (handle.notify, once the source is registered); left out in tests. */
@@ -77,16 +79,9 @@ export const neteaseError = (code: FoliumSourceErrorCode, message: string, cause
  * back to describeFailure as a copy named after the source (sourceAdapter/kit.ts), and no other source's errors reach
  * here.
  */
-export const isNeteaseError = (error: unknown, code?: FoliumSourceErrorCode): error is FoliumSourceError & { cause?: unknown } => {
-    const own = error instanceof Error ? (error as { code?: unknown }).code : undefined;
-    return typeof own === 'string' && ERROR_CODES.has(own) && (code === undefined || own === code);
-};
-
-// The codes of folium.sources.error: the transport's own marks (NETEASE_API_UNAVAILABLE and the like) are no such error.
-const ERROR_CODES: ReadonlySet<string> = new Set<FoliumSourceErrorCode>([
-    'auth-required', 'unsupported', 'not-public', 'unavailable', 'not-playable', 'preview-only',
-    'subscription-required', 'region-restricted', 'network', 'invalid-response',
-]);
+export const isNeteaseError = (error: unknown, code?: FoliumSourceErrorCode): error is FoliumSourceError & { cause?: unknown } => (
+    isSourceError(error, code)
+);
 
 // The sign-in is kept where the host's provider kept it: the page store's `cookie` (online_provider:netease:cookie), and
 // the anonymous one under `anonymous_cookie`. The sign-in cookie is written only in the functions

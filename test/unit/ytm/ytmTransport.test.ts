@@ -54,11 +54,14 @@ describe('YouTube Music transport', () => {
         off();
     });
 
-    it('reports a broken call to the main entry as a network error', async () => {
-        const off = setBuiltinSourceRpc('ytm', { request: vi.fn().mockRejectedValue(new Error('channel closed')) });
+    it('reports a broken call to the main entry as a network error and preserves cause', async () => {
+        const rpcFailure = new Error('channel closed');
+        const off = setBuiltinSourceRpc('ytm', { request: vi.fn().mockRejectedValue(rpcFailure) });
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        await expect(requestYtm('search_songs', { query: 'x' })).rejects.toMatchObject({ code: 'network' });
-        expect(warn).toHaveBeenCalledWith('[Ytm] search_songs did not reach the desktop app', expect.any(Error));
+        const failed = await requestYtm('search_songs', { query: 'x' }).catch((error: unknown) => error);
+        expect(failed).toMatchObject({ code: 'network', message: 'YouTube Music desktop request failed', cause: rpcFailure });
+        expect(ytmReasonOf(failed)).toBeNull();
+        expect(warn).toHaveBeenCalledWith('[Ytm] search_songs did not reach the desktop app', rpcFailure);
         off();
     });
 });

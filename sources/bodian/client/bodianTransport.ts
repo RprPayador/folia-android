@@ -1,4 +1,5 @@
-import type { FoliumSourceError, FoliumSourceErrorCode, FoliumSourceErrorDetails } from '@folia/folium';
+import type { FoliumSourceError } from '@folia/folium';
+import { createSourceTransportEnv, type SourceTransportEnv } from '@folia/folium-source-kit';
 import type { BodianOperation, BodianParams, BodianResult } from 'bodian-music-api';
 
 // sources/bodian/client/bodianTransport.ts
@@ -13,33 +14,18 @@ export type BodianBridgeResult = BodianResult;
 export const BODIAN_BRIDGE_FAILED = 'Bodian desktop request failed';
 
 /** What the transport needs of the host: the main entry, and the host's errors. activate (index.ts) hands it in. */
-export interface BodianTransportEnv {
-    call<T>(name: string, ...args: unknown[]): Promise<T>;
-    error(code: FoliumSourceErrorCode, message: string, details?: FoliumSourceErrorDetails): FoliumSourceError;
-}
+export type BodianTransportEnv = SourceTransportEnv<FoliumSourceError>;
 
-let env: BodianTransportEnv | null = null;
+const transportEnv = createSourceTransportEnv<BodianTransportEnv>('Bodian');
 
 /** Connects the transport to the host; the last one given is used. */
-export const connectBodianTransport = (next: BodianTransportEnv): void => {
-    env = next;
-};
+export const connectBodianTransport = transportEnv.connect;
 
-const host = (): BodianTransportEnv => {
-    if (!env) throw new Error('[Bodian] the transport is not connected (activate has not run)');
-    return env;
-};
-
-// The codes the host reads; the package gives only these (bodian-music-api@0.1.2, src/*.cjs). One it might add
-// later is read as an answer that could not be read, as the host would not know it either.
-const CODES: ReadonlySet<string> = new Set<FoliumSourceErrorCode>([
-    'auth-required', 'unsupported', 'not-public', 'unavailable', 'not-playable', 'preview-only',
-    'subscription-required', 'region-restricted', 'network', 'invalid-response',
-]);
+const host = transportEnv.host;
 
 /** An error of the host's, with Bodian's code (or `invalid-response` for one the host does not know) and sentence. */
 export const bodianError = (code: string, message: string, cause?: unknown): FoliumSourceError => (
-    host().error(CODES.has(code) ? code as FoliumSourceErrorCode : 'invalid-response', message, cause === undefined ? undefined : { cause })
+    host().error(transportEnv.normalizeErrorCode(code), message, cause === undefined ? undefined : { cause })
 );
 
 export async function requestBodian<T = unknown>(operation: BodianOperation, params: BodianParams = {}): Promise<T> {

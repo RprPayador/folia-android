@@ -1,4 +1,5 @@
-import type { FoliumSourceError, FoliumSourceErrorCode, FoliumSourceErrorDetails } from '@folia/folium';
+import type { FoliumSourceError, FoliumSourceErrorCode } from '@folia/folium';
+import { createSourceTransportEnv, type SourceTransportEnv } from '@folia/folium-source-kit';
 
 // sources/fnmusic/client/fnmusicTransport.ts
 // 飞牛音乐（飞牛 fnOS 官方音乐服务器）的请求：经 folium.rpc 交给 main 入口（main/index.ts 登记的 `request`），那边的
@@ -30,22 +31,14 @@ type FnMusicBridgeResult =
     | { ok: false; status?: number; error?: { code?: string | number; message?: string } };
 
 /** What the transport needs of the host: the main entry, and the host's errors. activate (index.ts) hands it in. */
-export interface FnMusicTransportEnv {
-    call<T>(name: string, ...args: unknown[]): Promise<T>;
-    error(code: FoliumSourceErrorCode, message: string, details?: FoliumSourceErrorDetails): FoliumSourceError;
-}
+export type FnMusicTransportEnv = SourceTransportEnv<FoliumSourceError>;
 
-let env: FnMusicTransportEnv | null = null;
+const transportEnv = createSourceTransportEnv<FnMusicTransportEnv>('FnMusic');
 
 /** Connects the transport to the host; the last one given is used. */
-export const connectFnMusicTransport = (next: FnMusicTransportEnv): void => {
-    env = next;
-};
+export const connectFnMusicTransport = transportEnv.connect;
 
-const host = (): FnMusicTransportEnv => {
-    if (!env) throw new Error('[FnMusic] the transport is not connected (activate has not run)');
-    return env;
-};
+const host = transportEnv.host;
 
 /** A field as text: strings as they are, numbers too (ids may come as numbers); anything else is empty. */
 const text = (value: unknown): string => (typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '');

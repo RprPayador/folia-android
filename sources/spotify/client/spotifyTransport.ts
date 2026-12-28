@@ -1,4 +1,5 @@
-import type { FoliumSourceError, FoliumSourceErrorCode, FoliumSourceErrorDetails } from '@folia/folium';
+import type { FoliumSourceError } from '@folia/folium';
+import { createSourceTransportEnv, type SourceTransportEnv } from '@folia/folium-source-kit';
 
 // sources/spotify/client/spotifyTransport.ts
 // The boundary to the main entry (main/index.ts, which hands the operations to spotifyApiBridge.cjs): requests go
@@ -34,29 +35,14 @@ export interface SpotifyWireMadePlaylist { uri: string }
 export interface SpotifyWireLyrics { timed: boolean; lines: Array<{ startMs: number; words: string }> }
 
 /** What the transport needs of the host: the main entry, and the host's errors. activate (index.ts) hands it in. */
-export interface SpotifyTransportEnv {
-    call<T>(name: string, ...args: unknown[]): Promise<T>;
-    error(code: FoliumSourceErrorCode, message: string, details?: FoliumSourceErrorDetails): FoliumSourceError;
-}
+export type SpotifyTransportEnv = SourceTransportEnv<FoliumSourceError>;
 
-let env: SpotifyTransportEnv | null = null;
+const transportEnv = createSourceTransportEnv<SpotifyTransportEnv>('Spotify');
 
 /** Connects the transport to the host; the last one given is used. */
-export const connectSpotifyTransport = (next: SpotifyTransportEnv): void => {
-    env = next;
-};
+export const connectSpotifyTransport = transportEnv.connect;
 
-const host = (): SpotifyTransportEnv => {
-    if (!env) throw new Error('[Spotify] the transport is not connected (activate has not run)');
-    return env;
-};
-
-// The codes the host reads; the bridge gives only these (main/errors.cjs). One it might add later is read as an
-// answer that could not be read, as the host would not know it either.
-const CODES: ReadonlySet<string> = new Set<FoliumSourceErrorCode>([
-    'auth-required', 'unsupported', 'not-public', 'unavailable', 'not-playable', 'preview-only',
-    'subscription-required', 'region-restricted', 'network', 'invalid-response',
-]);
+const host = transportEnv.host;
 
 /**
  * The desktop side's word for why a request failed, where it said one. Rides on the error as its `cause`, which
@@ -80,7 +66,7 @@ export const spotifyCodeOf = (error: unknown): { code: string; message: string }
 
 /** An error of the host's, with the bridge's code (or `invalid-response` for one the host does not know) and sentence. */
 export const spotifyError = (code: string | undefined, message: string, reason?: string): FoliumSourceError => {
-    const known = code !== undefined && CODES.has(code) ? code as FoliumSourceErrorCode : 'invalid-response';
+    const known = transportEnv.normalizeErrorCode(code);
     if (!reason) return host().error(known, message);
     const cause: SpotifyReason = Object.freeze({ reason });
     reasons.add(cause);
@@ -95,7 +81,7 @@ export async function requestSpotify<T = unknown>(operation: SpotifyOperation, p
     try { result = await transport.call<SpotifyBridgeResult>('request', operation, params); }
     catch (error) {
         console.warn(`[Spotify] ${named} did not reach the desktop app`, error);
-        throw spotifyError('network', 'Spotify desktop request failed');
+        throw transport.error('network', 'Spotify desktop request failed', { cause: error });
     }
     if (!result.ok) {
         console.warn(`[Spotify] ${named} failed after ${Date.now() - startedAt}ms: ${result.error.code} (${result.error.message ?? ''})`);

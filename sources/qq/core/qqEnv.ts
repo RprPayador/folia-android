@@ -5,6 +5,7 @@ import type {
     FoliumSourcePageStore,
     FoliumText,
 } from '@folia/folium';
+import { isSourceError } from '@folia/folium-source-kit';
 
 // sources/qq/core/qqEnv.ts
 // What the core is handed (createSource's env, core/index.ts) and the few things every file of the core asks of it: the
@@ -81,8 +82,7 @@ export const qqError = (
  * to describeFailure as a copy named after the source (sourceAdapter/kit.ts), and no other source's errors reach here.
  */
 export const isQqError = (error: unknown, code?: FoliumSourceErrorCode): error is FoliumSourceError & { cause?: unknown } => (
-    error instanceof Error && typeof (error as { code?: unknown }).code === 'string'
-    && (code === undefined || (error as FoliumSourceError).code === code)
+    isSourceError(error, code)
 );
 
 // The session is kept where the host's provider kept it: the page store's `cookie` (online_provider:qq:cookie). It is

@@ -1,4 +1,5 @@
-import type { FoliumSourceAvailability, FoliumSourceError, FoliumSourceErrorCode, FoliumSourceErrorDetails, FoliumText } from '@folia/folium';
+import type { FoliumSourceAvailability, FoliumSourceError, FoliumSourceErrorCode, FoliumText } from '@folia/folium';
+import { createSourceTransportEnv, type SourceTransportEnv } from '@folia/folium-source-kit';
 
 // sources/appleMusic/client/appleMusicTransport.ts
 // The source's sole boundary to the isolated desktop companion: requests go through folium.rpc's `request` to the
@@ -14,22 +15,14 @@ export type AppleMusicBridgeResult =
     | { ok: false; error: string; httpStatus?: number | null; playbackStage?: string; playerError?: string };
 
 /** What the transport needs of the host: the main entry, and the host's errors. activate (index.ts) hands it in. */
-export interface AppleMusicTransportEnv {
-    call<T>(name: string, ...args: unknown[]): Promise<T>;
-    error(code: FoliumSourceErrorCode, message: string, details?: FoliumSourceErrorDetails): FoliumSourceError;
-}
+export type AppleMusicTransportEnv = SourceTransportEnv<FoliumSourceError>;
 
-let env: AppleMusicTransportEnv | null = null;
+const transportEnv = createSourceTransportEnv<AppleMusicTransportEnv>('AppleMusic');
 
 /** Connects the transport to the host; the last one given is used. */
-export const connectAppleMusicTransport = (next: AppleMusicTransportEnv): void => {
-    env = next;
-};
+export const connectAppleMusicTransport = transportEnv.connect;
 
-const host = (): AppleMusicTransportEnv => {
-    if (!env) throw new Error('[AppleMusic] the transport is not connected (activate has not run)');
-    return env;
-};
+const host = transportEnv.host;
 
 /**
  * An error of the host's for this source. `cause` is the companion's own word for the failure (`not-ready`,

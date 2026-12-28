@@ -1,14 +1,19 @@
 const { BrowserSignInError } = require('./browserSignIn.cjs');
 
-// electron/ytm/errors.cjs
+// sources/ytm/main/errors.cjs
 
-// The codes the renderer understands (`ProviderErrorCode` in src/types/onlineMusic.ts).
-const CODES = new Set(['auth-required', 'unsupported', 'unavailable', 'not-playable', 'region-restricted', 'network', 'invalid-response']);
+let kit;
+try {
+    kit = require('@folia/folium-source-kit');
+} catch {
+    kit = require('../../../packages/folium-source-kit/src/index.ts');
+}
+const { isFoliumSourceErrorCode } = kit;
 
 class YtmError extends Error {
   // `detail` is what the other side said, for the log; the renderer gets the code and the message.
   // `reason` is this process's own word for why a sign-in failed, where it has one; the renderer
-  // gets it too, and sorts the failure by it (src/services/onlineMusic/ytm/ytmLoginFailure.ts).
+  // gets it too, and sorts the failure by it (sources/ytm/client/ytmLoginFailure.ts).
   constructor(code, message, detail, reason) {
     super(message);
     this.name = 'YtmError';
@@ -33,7 +38,7 @@ const BROWSER_FAILURES = Object.freeze({
 // sentence leave the main process, and with them the `reason` a sign-in failed for: the one a
 // YtmError was given, or the code of the BrowserSignInError.
 function toErrorResult(error) {
-  if (error instanceof YtmError && CODES.has(error.code)) {
+  if (error instanceof YtmError && isFoliumSourceErrorCode(error.code)) {
     return { ok: false, error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) } };
   }
   if (error instanceof BrowserSignInError && BROWSER_FAILURES[error.code]) {
@@ -42,7 +47,7 @@ function toErrorResult(error) {
   }
   const text = `${error?.name ?? ''} ${error?.message ?? ''}`;
   // YouTube asks to wait: a sentence of its own, so the renderer can tell it from a network that
-  // fails (src/services/onlineMusic/ytm/ytmFailure.ts). The code stays the one of an unreachable service.
+  // fails (sources/ytm/client/ytmFailure.ts). The code stays the one of an unreachable service.
   if (/status code 429\b/i.test(text)) {
     return { ok: false, error: { code: 'network', message: 'YouTube Music asked to wait before trying again' } };
   }

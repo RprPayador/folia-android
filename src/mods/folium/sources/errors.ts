@@ -1,3 +1,7 @@
+import {
+    FOLIUM_SOURCE_ERROR_CODES as KIT_SOURCE_ERROR_CODES,
+    isFoliumSourceErrorCode,
+} from '@folia/folium-source-kit';
 import { OnlineProviderError, type ProviderErrorCode } from '@/types/onlineMusic';
 import type { FoliumSourceError, FoliumSourceErrorCode, FoliumSourceErrorDetails } from './contract';
 
@@ -8,12 +12,9 @@ import type { FoliumSourceError, FoliumSourceErrorCode, FoliumSourceErrorDetails
 // (failure/onlineFailureCase.ts) and the login cases read it as they read a built-in provider's.
 
 /** The codes a source may give, the host's ProviderErrorCode one for one. */
-export const FOLIUM_SOURCE_ERROR_CODES: readonly FoliumSourceErrorCode[] = Object.freeze([
-    'auth-required', 'unsupported', 'not-public', 'unavailable', 'not-playable', 'preview-only',
-    'subscription-required', 'region-restricted', 'network', 'invalid-response',
-] satisfies readonly ProviderErrorCode[]);
-
-const CODES: ReadonlySet<string> = new Set(FOLIUM_SOURCE_ERROR_CODES);
+export const FOLIUM_SOURCE_ERROR_CODES: readonly FoliumSourceErrorCode[] = (
+    KIT_SOURCE_ERROR_CODES satisfies readonly ProviderErrorCode[]
+);
 
 const made = new WeakSet();
 
@@ -26,7 +27,7 @@ export const createFoliumSourceError = (
     // Read as a mod may hand them, whatever the types say.
     const given: unknown = details;
     const extra = typeof given === 'object' && given !== null ? given as Record<string, unknown> : {};
-    if (!CODES.has(code)) {
+    if (!isFoliumSourceErrorCode(code)) {
         throw new TypeError(`sources.error: code must be one of ${FOLIUM_SOURCE_ERROR_CODES.join(', ')}`);
     }
     const httpStatus = typeof extra.httpStatus === 'number' && Number.isInteger(extra.httpStatus) ? extra.httpStatus : undefined;

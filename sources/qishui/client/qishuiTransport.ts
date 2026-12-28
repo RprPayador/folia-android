@@ -1,4 +1,5 @@
-import type { FoliumSourceError, FoliumSourceErrorCode, FoliumSourceErrorDetails } from '@folia/folium';
+import type { FoliumSourceError } from '@folia/folium';
+import { createSourceTransportEnv, type SourceTransportEnv } from '@folia/folium-source-kit';
 import type { QishuiOperation, QishuiParams, QishuiBridgeResult } from 'qishui-music-api';
 
 // sources/qishui/client/qishuiTransport.ts
@@ -15,29 +16,14 @@ const STAGES = ['access-code', 'ticket', 'account'] as const;
 export type QishuiLoginStage = typeof STAGES[number];
 
 /** What the transport needs of the host: the main entry, and the host's errors. activate (index.ts) hands it in. */
-export interface QishuiTransportEnv {
-    call<T>(name: string, ...args: unknown[]): Promise<T>;
-    error(code: FoliumSourceErrorCode, message: string, details?: FoliumSourceErrorDetails): FoliumSourceError;
-}
+export type QishuiTransportEnv = SourceTransportEnv<FoliumSourceError>;
 
-let env: QishuiTransportEnv | null = null;
+const transportEnv = createSourceTransportEnv<QishuiTransportEnv>('Qishui');
 
 /** Connects the transport to the host; the last one given is used. */
-export const connectQishuiTransport = (next: QishuiTransportEnv): void => {
-    env = next;
-};
+export const connectQishuiTransport = transportEnv.connect;
 
-const host = (): QishuiTransportEnv => {
-    if (!env) throw new Error('[Qishui] the transport is not connected (activate has not run)');
-    return env;
-};
-
-// The codes the host reads; the package gives only these (qishui-music-api@0.2.2, src/*.cjs). One it might add
-// later is read as an answer that could not be read, as the host would not know it either.
-const CODES: ReadonlySet<string> = new Set<FoliumSourceErrorCode>([
-    'auth-required', 'unsupported', 'not-public', 'unavailable', 'not-playable', 'preview-only',
-    'subscription-required', 'region-restricted', 'network', 'invalid-response',
-]);
+const host = transportEnv.host;
 
 /**
  * What the package said besides its code and sentence when it refused: the sign-in stage that failed and the
@@ -58,7 +44,7 @@ export const qishuiRefusalOf = (error: unknown): QishuiRefusal | null => {
 
 /** An error of the host's, with Qishui's code (or `invalid-response` for one the host does not know) and sentence. */
 export const qishuiError = (code: string, message: string, cause?: unknown): FoliumSourceError => (
-    host().error(CODES.has(code) ? code as FoliumSourceErrorCode : 'invalid-response', message, cause === undefined ? undefined : { cause })
+    host().error(transportEnv.normalizeErrorCode(code), message, cause === undefined ? undefined : { cause })
 );
 
 // The last failure of a sign-in operation (login_*), for the sign-in diagnostics. Other requests made
@@ -76,7 +62,7 @@ export async function requestQishui<T = unknown>(operation: QishuiOperation, par
     if (!result.ok) {
         const stage = STAGES.find(stage => stage === result.error.stage) ?? null;
         const upstreamCode = typeof result.error.upstreamCode === 'string' && /^\d{1,12}$/.test(result.error.upstreamCode) ? result.error.upstreamCode : undefined;
-        const code = CODES.has(result.error.code) ? result.error.code : 'invalid-response';
+        const code = transportEnv.normalizeErrorCode(result.error.code);
         if (isLoginOperation(operation)) lastFailure = { stage, code, upstreamCode };
         const refusal: QishuiRefusal = Object.freeze({ stage, ...(upstreamCode ? { upstreamCode } : {}) });
         refusals.add(refusal);

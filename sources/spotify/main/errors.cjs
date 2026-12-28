@@ -3,8 +3,13 @@
 // code it understands and a fixed sentence, for the log the failure's own words with addresses
 // and tokens taken out.
 
-// The codes the renderer understands (`ProviderErrorCode` in src/types/onlineMusic.ts).
-const CODES = new Set(['auth-required', 'unsupported', 'unavailable', 'not-playable', 'preview-only', 'subscription-required', 'region-restricted', 'network', 'invalid-response']);
+let kit;
+try {
+    kit = require('@folia/folium-source-kit');
+} catch {
+    kit = require('../../../packages/folium-source-kit/src/index.ts');
+}
+const { isFoliumSourceErrorCode } = kit;
 
 class SpotifyError extends Error {
   // `detail` is what the other side said, for the log; the renderer gets the code and the message.
@@ -36,7 +41,7 @@ const statusError = (status, code, message, detail) => (status === 429
 // Network exceptions carry request addresses; only a code, a fixed sentence and, where the main
 // process named one, its reason word leave the main process.
 function toErrorResult(error) {
-  if (error instanceof SpotifyError && CODES.has(error.code)) {
+  if (error instanceof SpotifyError && isFoliumSourceErrorCode(error.code)) {
     return { ok: false, error: { code: error.code, message: error.message, ...(error.reason ? { reason: error.reason } : {}) } };
   }
   const text = `${error?.name ?? ''} ${error?.message ?? ''}`;

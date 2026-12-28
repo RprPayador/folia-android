@@ -10,3 +10,25 @@ export { buildByteRangeHeaders, buildUnsatisfiableRangeHeaders, parseByteRange, 
 export { krcDecrypt } from './krcDecrypt.ts';
 export { LOGIN_REQUEST_LIMIT_MS, LoginRequestTimeout, dropLoginRequestLimits, isLoginRequestTimeout, withLoginRequestLimit } from './loginRequestLimit.ts';
 export { isConnectionResetMessage, isNetworkFailureMessage } from './networkErrorText.ts';
+export {
+    createBridgeSourceEnv,
+    createSourceTransportEnv,
+    type BridgeAuthStatus,
+    type BridgeProxyRequest,
+    type BridgeProxyResponse,
+    type BridgeSourceEnv,
+    type BridgeSourceEnvHandle,
+    type BridgeSourceTransport,
+    type BridgeWebLoginResult,
+    type SourceTransportEnv,
+    type SourceTransportEnvHandle,
+} from './sourceEnv.ts';
+export {
+    FOLIUM_SOURCE_ERROR_CODES,
+    isFoliumSourceErrorCode,
+    isSourceError,
+    normalizeFoliumSourceErrorCode,
+    type SourceErrorCode,
+    type SourceErrorDetails,
+    type SourceErrorShape,
+} from './sourceErrors.ts';
