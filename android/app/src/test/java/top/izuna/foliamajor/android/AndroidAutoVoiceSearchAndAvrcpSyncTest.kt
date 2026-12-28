@@ -99,6 +99,10 @@ class AndroidAutoVoiceSearchAndAvrcpSyncTest {
 
         override fun isOnMainThread(): Boolean = true
         override fun currentElapsedRealtimeMs(): Long = elapsedRealtimeMs
+        override fun submitStateSyncTask(task: Runnable): java.util.concurrent.Future<*>? {
+            task.run()
+            return null
+        }
         override fun postToMain(runnable: Runnable) = runnable.run()
         override fun postDelayedOnMain(runnable: Runnable, delayMs: Long) {}
         override fun removeMainCallback(runnable: Runnable) {}

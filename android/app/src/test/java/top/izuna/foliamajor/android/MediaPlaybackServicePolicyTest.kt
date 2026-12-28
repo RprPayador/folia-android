@@ -343,6 +343,11 @@ class MediaPlaybackServicePolicyTest {
 
         override fun recentPlaybackStore(): RecentPlaybackStore? = testRecentStore
 
+        override fun submitStateSyncTask(task: Runnable): java.util.concurrent.Future<*>? {
+            task.run()
+            return null
+        }
+
         override fun resolveArtworkContentUri(file: File): Uri? = artworkContentUriResolver?.invoke(file)
 
         override fun grantArtworkUriReadPermission(clientPackageName: String, uri: Uri) {

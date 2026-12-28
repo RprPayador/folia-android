@@ -78,6 +78,10 @@ class MediaColdStartAndArtworkTest {
             val custom = browseTaskSubmitter
             return if (custom != null) custom.invoke(task) else super.submitBrowseLoadTask(task)
         }
+        override fun submitStateSyncTask(task: Runnable): Future<*>? {
+            task.run()
+            return null
+        }
         override fun resolveCurrentBrowserPackageName(): String? = currentBrowserPackageNameOverride
         override fun hasPlatformSignatureForBrowser(clientPackageName: String): Boolean {
             platformSignatureChecks.add(clientPackageName)

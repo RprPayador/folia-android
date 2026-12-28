@@ -106,7 +106,7 @@ export interface AndroidMediaStatePayload {
     title: string;
     artist: string;
     album: string;
-    coverUrl: string;
+    coverUrl?: string;
     isPlaying: boolean;
     isBuffering?: boolean;
     activeMediaStreamCount?: number;

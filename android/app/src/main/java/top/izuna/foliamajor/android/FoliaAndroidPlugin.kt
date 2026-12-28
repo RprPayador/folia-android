@@ -138,15 +138,25 @@ class FoliaAndroidPlugin : Plugin() {
         internal fun updateActiveExternalAudioFromMediaState(
             activeMediaId: String?,
             queueMediaIds: Collection<String>,
+            queueProvided: Boolean = true,
         ) {
             val activeId = ExternalAudioStagingStore.extractStagedIdFromMediaId(activeMediaId)
             val queueIds = LinkedHashSet<String>()
-            for (mediaId in queueMediaIds) {
-                val stagedId = ExternalAudioStagingStore.extractStagedIdFromMediaId(mediaId) ?: continue
-                queueIds.add(stagedId)
-                if (queueIds.size >= MAX_PROTECTED_EXTERNAL_AUDIO_IDS) break
+            if (queueProvided) {
+                for (mediaId in queueMediaIds) {
+                    val stagedId = ExternalAudioStagingStore.extractStagedIdFromMediaId(mediaId) ?: continue
+                    queueIds.add(stagedId)
+                    if (queueIds.size >= MAX_PROTECTED_EXTERNAL_AUDIO_IDS) break
+                }
             }
             synchronized(activeExternalAudioLock) {
+                if (!queueProvided) {
+                    activeExternalAudioId = activeId
+                    if (activeId != null && activeExternalAudioQueueIds.size < MAX_PROTECTED_EXTERNAL_AUDIO_IDS) {
+                        activeExternalAudioQueueIds.add(activeId)
+                    }
+                    return
+                }
                 if (activeId == null && queueIds.isEmpty()) {
                     activeExternalAudioId = null
                     activeExternalAudioQueueIds.clear()
@@ -1444,7 +1454,8 @@ class FoliaAndroidPlugin : Plugin() {
         val title = call.getString("title") ?: "Folia"
         val artist = call.getString("artist") ?: ""
         val album = call.getString("album") ?: ""
-        val coverUrl = call.getString("coverUrl") ?: ""
+        val coverProvided = call.data.has("coverUrl") && !call.data.isNull("coverUrl")
+        val coverUrl = if (coverProvided) call.getString("coverUrl") ?: "" else ""
         val isPlaying = call.getBoolean("isPlaying", false) ?: false
         val isBuffering = call.getBoolean("isBuffering", false) ?: false
         val activeMediaStreamCount = (call.getInt("activeMediaStreamCount") ?: 1).coerceAtLeast(0)
@@ -1456,7 +1467,7 @@ class FoliaAndroidPlugin : Plugin() {
         val rawQueue = call.getArray("queue")
         val queueProvided = rawQueue != null && call.data.has("queue") && !call.data.isNull("queue")
         val queue = parseMediaQueueItems(rawQueue)
-        updateActiveExternalAudioFromMediaState(mediaId, queue.map { it.mediaId })
+        updateActiveExternalAudioFromMediaState(mediaId, queue.map { it.mediaId }, queueProvided = queueProvided)
 
         val snapshot = MediaPlaybackStateSnapshot(
             title = title,
@@ -1473,6 +1484,7 @@ class FoliaAndroidPlugin : Plugin() {
             queue = queue,
             queueProvided = queueProvided,
             activeMediaStreamCount = activeMediaStreamCount,
+            coverProvided = coverProvided,
         )
 
         val act = resolveActivity()

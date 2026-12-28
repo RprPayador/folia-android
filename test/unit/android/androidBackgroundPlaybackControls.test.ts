@@ -1641,4 +1641,103 @@ describe('useAndroidNativeBridge display-deck alignment and unified seek delegat
             dateNowSpy.mockRestore();
         }
     });
+
+    it('omits unchanged coverUrl and queue on pure-progress heartbeats and re-sends them on structural change', async () => {
+        vi.useFakeTimers();
+        const { plugin } = installPlugin();
+        const deck = createDeckElement(5, 226, 'https://m8.music.126.net/song.mp3');
+        const audioRef = { current: deck as unknown as HTMLAudioElement };
+        const timeSignal = motionValue(5);
+        const inlineCover = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/';
+        const nextSong: SongResult = {
+            id: 20099,
+            name: '晴天',
+            artists: [{ id: 1, name: '周杰伦' }],
+            album: { id: 3, name: '叶惠美' },
+            durationMs: 269000,
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '20099' },
+        };
+
+        usePlaybackStore.setState({
+            playQueue: [sampleSong, nextSong],
+        });
+
+        function Probe({ song, cover }: { song: SongResult; cover: string | null }) {
+            useAndroidNativeBridge({
+                currentSong: song,
+                cachedCoverUrl: cover,
+                playerState: PlayerState.PLAYING,
+                duration: (song.durationMs ?? 200_000) / 1000,
+                currentTime: timeSignal,
+                audioRef,
+                getDisplayAudioElement: () => deck as unknown as HTMLAudioElement,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        const getLastPayload = (): Record<string, unknown> => {
+            const calls = plugin.updateMediaState.mock.calls as unknown as [Record<string, unknown>][];
+            return calls[calls.length - 1][0];
+        };
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe, { song: sampleSong, cover: inlineCover }));
+            await Promise.resolve();
+        });
+
+        // Initial structural push includes full inline coverUrl and queue.
+        expect(plugin.updateMediaState).toHaveBeenCalled();
+        const initialPayload = getLastPayload();
+        expect(initialPayload.coverUrl).toBe(inlineCover);
+        expect(Array.isArray(initialPayload.queue)).toBe(true);
+        expect((initialPayload.queue as unknown[]).length).toBe(2);
+
+        // 10s interval heartbeat omits unchanged coverUrl and queue while advancing positionMs.
+        plugin.updateMediaState.mockClear();
+        timeSignal.set(15);
+        await act(async () => {
+            vi.advanceTimersByTime(10_000);
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+        const intervalPayload = getLastPayload();
+        expect(intervalPayload.positionMs).toBe(15_000);
+        expect(intervalPayload.coverUrl).toBeUndefined();
+        expect(intervalPayload.queue).toBeUndefined();
+
+        // Seeked event also omits unchanged coverUrl and queue.
+        plugin.updateMediaState.mockClear();
+        deck.currentTime = 42;
+        timeSignal.set(42);
+        deck.dispatch('seeked');
+        expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+        const seekedPayload = getLastPayload();
+        expect(seekedPayload.positionMs).toBe(42_000);
+        expect(seekedPayload.coverUrl).toBeUndefined();
+        expect(seekedPayload.queue).toBeUndefined();
+
+        // Track switch re-sends full coverUrl and queue.
+        plugin.updateMediaState.mockClear();
+        const nextCover = 'https://p1.music.126.net/next_cover.jpg';
+        usePlaybackStore.setState({ currentSong: nextSong });
+        await act(async () => {
+            root!.render(React.createElement(Probe, { song: nextSong, cover: nextCover }));
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+        const switchPayload = getLastPayload();
+        expect(switchPayload.coverUrl).toBe(nextCover);
+        expect(Array.isArray(switchPayload.queue)).toBe(true);
+    });
 });

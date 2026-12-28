@@ -5,6 +5,7 @@ import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 受控本地封面磁盘缓存，隔离存放于 `cacheDir/media_artwork/`，供 `FileProvider` 以 `content://` URI
@@ -14,8 +15,12 @@ internal class MediaArtworkCache(
     private val rootCacheDir: File,
     private val maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val touchThrottleMs: Long = DEFAULT_TOUCH_THROTTLE_MS,
+    private val nowWallMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private val lock = Any()
+    internal val lruEvictionScanCount = AtomicInteger(0)
+    internal val lastModifiedTouchCount = AtomicInteger(0)
 
     internal val artworkDir: File
         get() = File(rootCacheDir, ARTWORK_CACHE_SUBDIR)
@@ -69,7 +74,7 @@ internal class MediaArtworkCache(
                 if (!isValidCacheFileName(fileName)) return null
                 val candidate = File(dir, fileName)
                 return if (candidate.isFile && candidate.length() > 0L && isInsideArtworkDir(dir, candidate)) {
-                    candidate.setLastModified(System.currentTimeMillis())
+                    touchIfThrottledLocked(candidate)
                     candidate
                 } else {
                     null
@@ -80,12 +85,21 @@ internal class MediaArtworkCache(
                 for (ext in SUPPORTED_EXTENSIONS) {
                     val candidate = File(dir, "remote_${hash}.$ext")
                     if (candidate.isFile && candidate.length() > 0L && isInsideArtworkDir(dir, candidate)) {
-                        candidate.setLastModified(System.currentTimeMillis())
+                        touchIfThrottledLocked(candidate)
                         return candidate
                     }
                 }
             }
             return null
+        }
+    }
+
+    private fun touchIfThrottledLocked(file: File) {
+        val now = nowWallMs()
+        val lastMod = file.lastModified()
+        if (lastMod <= 0L || lastMod > now || (now - lastMod) >= touchThrottleMs) {
+            file.setLastModified(now)
+            lastModifiedTouchCount.incrementAndGet()
         }
     }
 
@@ -97,8 +111,7 @@ internal class MediaArtworkCache(
             val target = File(dir, fileName)
             if (!isInsideArtworkDir(dir, target)) return false
             if (target.isFile && target.length() == bytes.size.toLong()) {
-                target.setLastModified(System.currentTimeMillis())
-                evictLruIfNeededLocked(dir)
+                touchIfThrottledLocked(target)
                 return true
             }
             val temp = File(dir, ".tmp_${fileName}_${System.nanoTime()}")
@@ -115,7 +128,8 @@ internal class MediaArtworkCache(
                     temp.delete()
                     return false
                 }
-                target.setLastModified(System.currentTimeMillis())
+                target.setLastModified(nowWallMs())
+                lastModifiedTouchCount.incrementAndGet()
                 evictLruIfNeededLocked(dir)
                 true
             } catch (_: Exception) {
@@ -126,6 +140,7 @@ internal class MediaArtworkCache(
     }
 
     private fun evictLruIfNeededLocked(dir: File) {
+        lruEvictionScanCount.incrementAndGet()
         val files = dir.listFiles()
             ?.filter { it.isFile && !it.name.startsWith(".tmp_") }
             ?.sortedBy { it.lastModified() }
@@ -155,6 +170,7 @@ internal class MediaArtworkCache(
         const val CACHE_KEY_PREFIX = "artwork-cache://"
         const val DEFAULT_MAX_TOTAL_BYTES = 16L * 1024L * 1024L
         const val DEFAULT_MAX_ENTRIES = 64
+        const val DEFAULT_TOUCH_THROTTLE_MS = 60_000L
 
         private val SUPPORTED_EXTENSIONS = listOf("jpg", "png", "webp")
         private val SAFE_CACHE_FILE_NAME = Regex("^(inline|remote)_[0-9a-f]{64}\\.(jpg|png|webp)$")

@@ -10,6 +10,7 @@ import androidx.core.net.toUri
 import androidx.media.MediaBrowserServiceCompat
 import top.izuna.foliamajor.android.R
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -38,7 +39,41 @@ internal class MediaBrowserTreeBuilder(
     private val authorizedBrowserPackages = LinkedHashSet<String>()
     private val publishedMetadataArtworkUri = AtomicReference<Uri?>(null)
     private val publishedQueueArtworkUris = LinkedHashSet<Uri>()
+    private val platformSignatureCache = ConcurrentHashMap<String, Boolean>()
+    private val grantedPackageUris = ConcurrentHashMap<String, Boolean>()
+    private val queueSyncLock = Any()
+    private var lastRawQueueSignature: String? = null
     private var lastQueueSignature: String? = null
+    private val metadataUriLock = Any()
+    private var lastResolvedMetadataCoverKey: String? = null
+    private var lastResolvedMetadataArtworkUri: String = ""
+
+    private fun isPlatformSignedCached(clientPackageName: String): Boolean {
+        val pkg = clientPackageName.trim()
+        if (pkg.isEmpty()) return false
+        platformSignatureCache[pkg]?.let { return it }
+        val signed = hasPlatformSignature(pkg)
+        platformSignatureCache[pkg] = signed
+        return signed
+    }
+
+    private fun grantArtworkUriReadPermissionIfNeeded(
+        clientPackageName: String,
+        uri: Uri,
+        force: Boolean = false,
+    ) {
+        val pkg = clientPackageName.trim()
+        if (pkg.isEmpty()) return
+        val grantKey = "$pkg|$uri"
+        if (!force && grantedPackageUris.containsKey(grantKey)) {
+            return
+        }
+        grantArtworkUriReadPermission(pkg, uri)
+        if (grantedPackageUris.size >= MAX_GRANTED_URI_CACHE_ENTRIES) {
+            grantedPackageUris.clear()
+        }
+        grantedPackageUris[grantKey] = true
+    }
 
     fun resolveBrowserRoot(
         clientPackageName: String,
@@ -50,7 +85,7 @@ internal class MediaBrowserTreeBuilder(
             clientUid = clientUid,
             ownPackageName = ownPackageName(),
             ownUid = ownUid(),
-            hasPlatformSignature = hasPlatformSignature(clientPackageName),
+            hasPlatformSignature = isPlatformSignedCached(clientPackageName),
         )
         if (!allowed) return null
         return if (isRecentHint) {
@@ -97,7 +132,8 @@ internal class MediaBrowserTreeBuilder(
             urisToGrant.addAll(publishedQueueArtworkUris)
         }
         for (uri in urisToGrant) {
-            grantArtworkUriReadPermission(pkg, uri)
+            // Connecting/reconnecting browse clients may have restarted and lost temporary URI grants.
+            grantArtworkUriReadPermissionIfNeeded(pkg, uri, force = true)
         }
     }
 
@@ -124,7 +160,7 @@ internal class MediaBrowserTreeBuilder(
                     clientUid = -1,
                     ownPackageName = ownPkg,
                     ownUid = ownUidValue,
-                    hasPlatformSignature = hasPlatformSignature(pkg),
+                    hasPlatformSignature = isPlatformSignedCached(pkg),
                 )
                 if (allowed) {
                     add(pkg)
@@ -254,7 +290,7 @@ internal class MediaBrowserTreeBuilder(
         val resolved = if (contentUri != null) {
             resolvedUriSink?.add(contentUri)
             for (pkg in allowedPackages) {
-                grantArtworkUriReadPermission(pkg, contentUri)
+                grantArtworkUriReadPermissionIfNeeded(pkg, contentUri)
             }
             contentUri.toString()
         } else {
@@ -270,9 +306,14 @@ internal class MediaBrowserTreeBuilder(
         currentTitle: String,
         currentArtist: String,
         currentAlbum: String,
+        force: Boolean = false,
     ): String {
         val rawCover = currentCoverUrl.trim()
         if (rawCover.isEmpty()) {
+            synchronized(metadataUriLock) {
+                lastResolvedMetadataCoverKey = null
+                lastResolvedMetadataArtworkUri = ""
+            }
             publishedMetadataArtworkUri.set(null)
             return ""
         }
@@ -286,8 +327,20 @@ internal class MediaBrowserTreeBuilder(
             rawCover
         }
         if (persistedCover.isEmpty()) {
+            synchronized(metadataUriLock) {
+                lastResolvedMetadataCoverKey = null
+                lastResolvedMetadataArtworkUri = ""
+            }
             publishedMetadataArtworkUri.set(null)
             return ""
+        }
+        val cacheKey = "$currentMediaId|$persistedCover"
+        if (!force) {
+            synchronized(metadataUriLock) {
+                if (cacheKey == lastResolvedMetadataCoverKey && lastResolvedMetadataArtworkUri.isNotEmpty()) {
+                    return lastResolvedMetadataArtworkUri
+                }
+            }
         }
         val track = RecentPlaybackTrack(
             mediaId = currentMediaId,
@@ -306,6 +359,10 @@ internal class MediaBrowserTreeBuilder(
             iconUriCache = null,
             resolvedUriSink = uriSink,
         )
+        synchronized(metadataUriLock) {
+            lastResolvedMetadataCoverKey = cacheKey
+            lastResolvedMetadataArtworkUri = resolved
+        }
         publishedMetadataArtworkUri.set(uriSink.firstOrNull())
         return resolved
     }
@@ -313,8 +370,15 @@ internal class MediaBrowserTreeBuilder(
     fun buildSessionQueueIfChanged(
         tracks: List<RecentPlaybackTrack>,
         force: Boolean = false,
-    ): SessionQueueSyncResult? {
+        revalidateArtwork: Boolean = false,
+    ): SessionQueueSyncResult? = synchronized(queueSyncLock) {
         val bounded = tracks.take(RecentPlaybackStore.MAX_QUEUE_ITEMS)
+        val rawSignature = bounded.joinToString("|") { track ->
+            "${track.mediaId}:${track.title}:${track.artist}:${track.album}:${track.coverUrl.trim()}"
+        }
+        if (!force && !revalidateArtwork && rawSignature == lastRawQueueSignature) {
+            return null
+        }
         val allowedPackages = resolveAllowedBrowseGrantPackages(
             clientPackageName = null,
             includeTrustedMediaControlPackages = true,
@@ -333,6 +397,7 @@ internal class MediaBrowserTreeBuilder(
         val signature = resolvedEntries.joinToString("|") { (track, iconUriString) ->
             "${track.mediaId}:${track.title}:${track.artist}:${track.coverUrl}:$iconUriString"
         }
+        lastRawQueueSignature = rawSignature
         if (!force && signature == lastQueueSignature) return null
         lastQueueSignature = signature
         synchronized(publishedQueueArtworkUris) {
@@ -357,7 +422,7 @@ internal class MediaBrowserTreeBuilder(
             }
             MediaSessionCompat.QueueItem(descBuilder.build(), queueId)
         }
-        return SessionQueueSyncResult(
+        SessionQueueSyncResult(
             boundedTracks = bounded,
             queueItems = queueItems,
             queueItemIdToMediaId = idToMediaId,
@@ -423,4 +488,8 @@ internal class MediaBrowserTreeBuilder(
             browsable = false,
             playable = true,
         )
+
+    companion object {
+        private const val MAX_GRANTED_URI_CACHE_ENTRIES = 1024
+    }
 }

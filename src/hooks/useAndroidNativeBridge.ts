@@ -886,7 +886,7 @@ export const useAndroidNativeBridge = ({
     const requestedImmersiveRef = useRef<boolean | null>(null);
     const [isNativeStateRead, setIsNativeStateRead] = useState(false);
 
-    const pushMediaStateRef = useRef<((overridePositionSec?: number) => void) | null>(null);
+    const pushMediaStateRef = useRef<((overridePositionSec?: number, options?: { progressOnly?: boolean }) => void) | null>(null);
     const stopPositionSyncTimerRef = useRef<(() => void) | null>(null);
     const dismissalControllerRef = useRef<AndroidDismissalController | null>(null);
     if (!dismissalControllerRef.current) {
@@ -895,6 +895,7 @@ export const useAndroidNativeBridge = ({
     const [dismissalRecoveryTick, setDismissalRecoveryTick] = useState(0);
     const lastCloseGenerationRef = useRef<number>(0);
     const localCoverCacheRef = useRef<{ rawCover: string; dataUrl: string } | null>(null);
+    const lastSyncedMediaStructureRef = useRef<{ mediaId: string; coverUrl: string; queueSignature: string } | null>(null);
     const syncSystemBarAppearanceRef = useRef<(() => void) | null>(null);
     const handledMediaSeqsRef = useRef<Set<number>>(new Set());
     const handledSourceAuthSeqsRef = useRef<Set<number>>(new Set());
@@ -1190,7 +1191,7 @@ export const useAndroidNativeBridge = ({
                     if (typeof event.positionMs === 'number' && Number.isFinite(event.positionMs)) {
                         const targetSec = Math.max(0, event.positionMs / 1000);
                         live.onSeek(targetSec);
-                        pushMediaStateRef.current?.(targetSec);
+                        pushMediaStateRef.current?.(targetSec, { progressOnly: true });
                     }
                     break;
                 case 'close':
@@ -1215,6 +1216,7 @@ export const useAndroidNativeBridge = ({
                     });
                     stopPositionSyncTimerRef.current?.();
                     pushMediaStateRef.current = null;
+                    lastSyncedMediaStructureRef.current = null;
                     live.onPause();
                     break;
                 default:
@@ -2025,6 +2027,7 @@ export const useAndroidNativeBridge = ({
             pushMediaStateRef.current = null;
             stopPositionSyncTimerRef.current = null;
             localCoverCacheRef.current = null;
+            lastSyncedMediaStructureRef.current = null;
             void plugin.clearMediaState().catch((error: unknown) => console.warn('[AndroidBridge] Failed to clear media state', error));
             return undefined;
         }
@@ -2033,6 +2036,7 @@ export const useAndroidNativeBridge = ({
         if (!dismissalSync.allowSync) {
             pushMediaStateRef.current = null;
             stopPositionSyncTimerRef.current = null;
+            lastSyncedMediaStructureRef.current = null;
             return undefined;
         }
 
@@ -2052,9 +2056,15 @@ export const useAndroidNativeBridge = ({
             }
         }
 
+        const mediaId = resolveSongMediaId(currentSong);
+        const queue = buildAndroidMediaQueuePayload(playQueue, currentSong, unknownArtistLabel);
+        const queueSignature = queue
+            .map(item => `${item.mediaId}|${item.title}|${item.artist}|${item.album}|${item.coverUrl ?? ''}|${item.durationMs ?? 0}|${item.requiresNetwork ? 1 : 0}`)
+            .join('\n');
+
         let lastStatePushAtMs = 0;
 
-        const pushState = (overridePositionSec?: number) => {
+        const pushState = (overridePositionSec?: number, options?: { progressOnly?: boolean }) => {
             if (dismissalController.getState() !== 'none') return;
             lastStatePushAtMs = Date.now();
             const displayAudioEl = getDisplayAudioElement?.() ?? audioRef?.current;
@@ -2081,16 +2091,17 @@ export const useAndroidNativeBridge = ({
             const safePosMs = safeDurMs > 0 ? Math.min(rawPosMs, safeDurMs) : rawPosMs;
             const activeAudioSrc = displayAudioEl?.currentSrc || displayAudioEl?.src || storeAudioSrc;
             const requiresNetwork = resolveTrackRequiresNetwork(currentSong, activeAudioSrc);
-            const mediaId = resolveSongMediaId(currentSong);
-            const queue = buildAndroidMediaQueuePayload(playQueue, currentSong, unknownArtistLabel);
             const activeMediaStreamCount = isPlaying || isBuffering
                 ? (isShowingTail ? 2 : 1)
                 : 0;
+            const prevSynced = lastSyncedMediaStructureRef.current;
+            const isSameSyncedTrack = prevSynced !== null && prevSynced.mediaId === mediaId;
+            const omitCover = Boolean(options?.progressOnly && isSameSyncedTrack && prevSynced.coverUrl === resolvedCoverUrl);
+            const omitQueue = Boolean(options?.progressOnly && isSameSyncedTrack && prevSynced.queueSignature === queueSignature);
             const payload: AndroidMediaStatePayload = {
                 title: currentSong.name || 'Folia',
                 artist: getSongArtistLabel(currentSong) || unknownArtistLabel,
                 album: getSongAlbumLabel(currentSong) || '',
-                coverUrl: resolvedCoverUrl,
                 isPlaying,
                 isBuffering,
                 activeMediaStreamCount,
@@ -2098,11 +2109,21 @@ export const useAndroidNativeBridge = ({
                 mediaId,
                 durationMs: safeDurMs,
                 positionMs: safePosMs,
-                queue,
             };
+            if (!omitCover) {
+                payload.coverUrl = resolvedCoverUrl;
+            }
+            if (!omitQueue) {
+                payload.queue = queue;
+            }
             if (lastCloseGenerationRef.current > 0) {
                 payload.closeAckGeneration = lastCloseGenerationRef.current;
             }
+            lastSyncedMediaStructureRef.current = {
+                mediaId,
+                coverUrl: resolvedCoverUrl,
+                queueSignature,
+            };
             void plugin.updateMediaState(payload).catch((error: unknown) => console.warn('[AndroidBridge] Failed to sync media state', error));
         };
 
@@ -2126,19 +2147,19 @@ export const useAndroidNativeBridge = ({
             if (!displayAudioEl || dismissalController.getState() !== 'none') return;
             const nextPos = displayAudioEl.currentTime;
             if (Number.isFinite(nextPos)) {
-                pushState(Math.max(0, nextPos));
+                pushState(Math.max(0, nextPos), { progressOnly: true });
             }
         };
         const handleAudioDurationReady = () => {
             if (!displayAudioEl || dismissalController.getState() !== 'none') return;
             if (Number.isFinite(displayAudioEl.duration) && displayAudioEl.duration > 0) {
-                pushState();
+                pushState(undefined, { progressOnly: true });
             }
         };
         const handleAudioTimeUpdate = () => {
             if (!effectiveIsPlaying || !displayAudioEl || dismissalController.getState() !== 'none') return;
             if (Date.now() - lastStatePushAtMs < POSITION_SYNC_INTERVAL_MS) return;
-            pushState();
+            pushState(undefined, { progressOnly: true });
         };
         if (displayAudioEl && typeof displayAudioEl.addEventListener === 'function') {
             displayAudioEl.addEventListener('seeked', handleAudioSeeked);
@@ -2155,7 +2176,7 @@ export const useAndroidNativeBridge = ({
             }
         };
         if (effectiveIsPlaying) {
-            timer = window.setInterval(() => pushState(), POSITION_SYNC_INTERVAL_MS);
+            timer = window.setInterval(() => pushState(undefined, { progressOnly: true }), POSITION_SYNC_INTERVAL_MS);
         }
         stopPositionSyncTimerRef.current = stopTimer;
 
