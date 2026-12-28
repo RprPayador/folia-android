@@ -11,6 +11,7 @@ import {
     mergeEntities,
     moveEntityMembersToExistingEntity,
     restoreImportedMetadata,
+    setEntityDisplayName,
     splitArtistEntityToTargets,
     splitEntity,
 } from '../../../src/services/localLibraryCatalogService';
@@ -510,5 +511,86 @@ describe('localLibraryCatalogService', () => {
         expect(await appDatabase.local_library_entities.get(twoAssign.artistEntityIds[0])).toBeUndefined();
         expect(await appDatabase.local_library_entities.get(oneAssign.albumEntityId!)).toBeUndefined();
         expect(await appDatabase.local_library_entities.count()).toBe(2);
+    });
+
+    it('rejects blank names in setEntityDisplayName without modifying the entity', async () => {
+        await assignImportedSongs([song('rename-blank', { artist: 'Original Artist', album: 'Original Album' })]);
+        const assignment = await appDatabase.local_library_assignments.get('rename-blank');
+        const artistId = assignment!.artistEntityIds[0];
+        const before = await appDatabase.local_library_entities.get(artistId);
+        expect(before).toBeTruthy();
+
+        await expect(setEntityDisplayName(artistId, '')).rejects.toThrow('Entity display name cannot be empty');
+        await expect(setEntityDisplayName(artistId, '   \t\n  ')).rejects.toThrow('Entity display name cannot be empty');
+
+        expect(await appDatabase.local_library_entities.get(artistId)).toEqual(before);
+    });
+
+    it('updates displayName and updatedAt in setEntityDisplayName while deduplicating aliases and normalizedAliases', async () => {
+        await assignImportedSongs([song('rename-valid', { artist: 'Original Artist', album: 'Original Album' })]);
+        const assignment = await appDatabase.local_library_assignments.get('rename-valid');
+        const artistId = assignment!.artistEntityIds[0];
+        const before = (await appDatabase.local_library_entities.get(artistId))!;
+
+        const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(before.updatedAt + 1_000);
+        await setEntityDisplayName(artistId, '  Renamed Artist  ');
+        const renamed = (await appDatabase.local_library_entities.get(artistId))!;
+        expect(renamed.displayName).toBe('Renamed Artist');
+        expect(renamed.updatedAt).toBe(before.updatedAt + 1_000);
+        expect(renamed.aliases).toEqual(['Original Artist', 'Renamed Artist']);
+        expect(renamed.normalizedAliases).toEqual(['original artist', 'renamed artist']);
+
+        // Case-only variant adds raw alias without duplicating normalizedAliases.
+        nowSpy.mockReturnValue(before.updatedAt + 2_000);
+        await setEntityDisplayName(artistId, 'renamed artist');
+        const caseVariant = (await appDatabase.local_library_entities.get(artistId))!;
+        expect(caseVariant.displayName).toBe('renamed artist');
+        expect(caseVariant.updatedAt).toBe(before.updatedAt + 2_000);
+        expect(caseVariant.aliases).toEqual(['Original Artist', 'Renamed Artist', 'renamed artist']);
+        expect(caseVariant.normalizedAliases).toEqual(['original artist', 'renamed artist']);
+
+        // Renaming back to an existing alias keeps both aliases and normalizedAliases deduplicated.
+        nowSpy.mockReturnValue(before.updatedAt + 3_000);
+        await setEntityDisplayName(artistId, 'Original Artist');
+        const reverted = (await appDatabase.local_library_entities.get(artistId))!;
+        expect(reverted.displayName).toBe('Original Artist');
+        expect(reverted.updatedAt).toBe(before.updatedAt + 3_000);
+        expect(reverted.aliases).toEqual(['Original Artist', 'Renamed Artist', 'renamed artist']);
+        expect(reverted.normalizedAliases).toEqual(['original artist', 'renamed artist']);
+    });
+
+    it('rejects mergeEntities when target entity is missing and leaves database tables unchanged', async () => {
+        await assignImportedSongs([
+            song('merge-missing-1', { artist: 'Artist One', album: 'Album One' }),
+            song('merge-missing-2', { artist: 'Artist Two', album: 'Album Two' }),
+        ]);
+        const assignment = (await appDatabase.local_library_assignments.get('merge-missing-1'))!;
+        const entitiesBefore = await appDatabase.local_library_entities.toArray();
+        const assignmentsBefore = await appDatabase.local_library_assignments.toArray();
+
+        await expect(mergeEntities('non-existent-target', [assignment.artistEntityIds[0]]))
+            .rejects.toThrow('Local library entity not found: non-existent-target');
+
+        expect(await appDatabase.local_library_entities.toArray()).toEqual(entitiesBefore);
+        expect(await appDatabase.local_library_assignments.toArray()).toEqual(assignmentsBefore);
+    });
+
+    it('rejects mergeEntities across different entity kinds and leaves database tables unchanged', async () => {
+        await assignImportedSongs([
+            song('merge-kind-1', { artist: 'Artist One', album: 'Album One' }),
+        ]);
+        const assignment = (await appDatabase.local_library_assignments.get('merge-kind-1'))!;
+        const artistId = assignment.artistEntityIds[0];
+        const albumId = assignment.albumEntityId!;
+        const entitiesBefore = await appDatabase.local_library_entities.toArray();
+        const assignmentsBefore = await appDatabase.local_library_assignments.toArray();
+
+        await expect(mergeEntities(artistId, [albumId]))
+            .rejects.toThrow('Cannot merge different entity kinds');
+        await expect(mergeEntities(albumId, [artistId]))
+            .rejects.toThrow('Cannot merge different entity kinds');
+
+        expect(await appDatabase.local_library_entities.toArray()).toEqual(entitiesBefore);
+        expect(await appDatabase.local_library_assignments.toArray()).toEqual(assignmentsBefore);
     });
 });

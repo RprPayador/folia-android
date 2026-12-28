@@ -367,4 +367,379 @@ describe('network recovery policy & state machine', () => {
             vi.useRealTimers();
         }
     });
+
+    it('retains pending resume when network drops offline before buffered timer expires and resumes on later recovery', () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+            askForSong(song);
+            const failedStart = startOfAskedSong();
+            const songKey = askedSongKeyRef.current;
+
+            const onBeforeResume = vi.fn();
+            const resume = vi.fn();
+            const controller = createNetworkResumeController({
+                getAskedSongKey: () => askedSongKeyRef.current,
+                getStartOfAskedSong: () => startOfAskedSong(),
+                onBeforeResume,
+            });
+            const unsub = subscribeNetworkRecovery(() => controller.handleNetworkRecovery());
+
+            try {
+                recordAndroidNetworkState({
+                    seq: 1,
+                    connected: true,
+                    validated: true,
+                    transport: 'wifi',
+                    networkHandle: '101',
+                    generation: 0,
+                    reason: 'initial',
+                });
+                recordAndroidNetworkState({
+                    seq: 2,
+                    connected: true,
+                    validated: true,
+                    transport: 'cellular',
+                    networkHandle: '202',
+                    generation: 1,
+                    reason: 'capabilities',
+                });
+
+                controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume,
+                });
+                expect(controller.hasPending()).toBe(true);
+
+                // Network drops back offline before the buffered delay expires.
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS - 50);
+                recordAndroidNetworkState({
+                    seq: 3,
+                    connected: false,
+                    validated: false,
+                    transport: 'none',
+                    reason: 'lost',
+                });
+
+                // Timer fires while offline -> must NOT resume, and must KEEP pending for later recovery.
+                vi.advanceTimersByTime(50);
+                expect(onBeforeResume).not.toHaveBeenCalled();
+                expect(resume).not.toHaveBeenCalled();
+                expect(controller.hasPending()).toBe(true);
+
+                // Later online recovery wakes up the retained pending resume once.
+                recordAndroidNetworkState({
+                    seq: 4,
+                    connected: true,
+                    validated: true,
+                    transport: 'wifi',
+                    networkHandle: '303',
+                    generation: 2,
+                    reason: 'available',
+                });
+                expect(onBeforeResume).toHaveBeenCalledTimes(1);
+                expect(resume).toHaveBeenCalledTimes(1);
+                expect(controller.hasPending()).toBe(false);
+            } finally {
+                unsub();
+                controller.clear();
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('rejects buffered auto-resume on clock rollback (elapsedMs < 0) and when outside recentWindowMs', () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:10.000Z'));
+            askForSong(song);
+            const failedStart = startOfAskedSong();
+            const songKey = askedSongKeyRef.current;
+
+            const onBeforeResume = vi.fn();
+            const resume = vi.fn();
+            let currentNow = 10_000;
+            const recentRecovery = {
+                generation: 1,
+                timestampMs: 10_500, // Future relative to currentNow -> elapsedMs = -500 (clock rollback)
+                seq: 2,
+                transport: 'cellular' as const,
+            };
+
+            const controller = createNetworkResumeController({
+                getAskedSongKey: () => askedSongKeyRef.current,
+                getStartOfAskedSong: () => startOfAskedSong(),
+                onBeforeResume,
+                now: () => currentNow,
+                getLastRecovery: () => recentRecovery,
+                isOffline: () => false,
+            });
+
+            try {
+                // Case A: Clock rollback (elapsedMs < 0) keeps pending but does NOT schedule buffered timer.
+                controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume,
+                });
+                expect(controller.hasPending()).toBe(true);
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS + RECENT_NETWORK_TRANSITION_WINDOW_MS);
+                expect(onBeforeResume).not.toHaveBeenCalled();
+                expect(resume).not.toHaveBeenCalled();
+                expect(controller.hasPending()).toBe(true);
+
+                // Case B: Recovery older than recentWindowMs (elapsedMs > recentWindowMs) does NOT schedule buffered timer.
+                currentNow = recentRecovery.timestampMs + RECENT_NETWORK_TRANSITION_WINDOW_MS + 1;
+                controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume,
+                });
+                expect(controller.hasPending()).toBe(true);
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS + RECENT_NETWORK_TRANSITION_WINDOW_MS);
+                expect(onBeforeResume).not.toHaveBeenCalled();
+                expect(resume).not.toHaveBeenCalled();
+                expect(controller.hasPending()).toBe(true);
+            } finally {
+                controller.clear();
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('isolates consumed generations per songKey and deduplicates songKey=null under the __unknown__ bucket', () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+            const onBeforeResume = vi.fn();
+            const resumeA = vi.fn();
+            const resumeB = vi.fn();
+            const resumeUnknown = vi.fn();
+
+            const controller = createNetworkResumeController({
+                getAskedSongKey: () => askedSongKeyRef.current,
+                getStartOfAskedSong: () => startOfAskedSong(),
+                onBeforeResume,
+            });
+
+            try {
+                recordAndroidNetworkState({
+                    seq: 1,
+                    connected: true,
+                    validated: true,
+                    transport: 'wifi',
+                    networkHandle: '101',
+                    generation: 0,
+                    reason: 'initial',
+                });
+                recordAndroidNetworkState({
+                    seq: 2,
+                    connected: true,
+                    validated: true,
+                    transport: 'cellular',
+                    networkHandle: '202',
+                    generation: 1,
+                    reason: 'capabilities',
+                });
+
+                // 1) Song A consumes generation 1.
+                askForSong(song);
+                const songAKey = askedSongKeyRef.current;
+                const songAStart = startOfAskedSong();
+                controller.registerPending({
+                    songKey: songAKey,
+                    failedStart: songAStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume: resumeA,
+                });
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                expect(resumeA).toHaveBeenCalledTimes(1);
+
+                // Re-registering Song A under the same generation 1 is blocked.
+                controller.registerPending({
+                    songKey: songAKey,
+                    failedStart: songAStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume: resumeA,
+                });
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                expect(resumeA).toHaveBeenCalledTimes(1);
+
+                // 2) Switching to Song B within the same generation 1 is isolated and allowed once.
+                askForSong(otherSong);
+                const songBKey = askedSongKeyRef.current;
+                const songBStart = startOfAskedSong();
+                controller.registerPending({
+                    songKey: songBKey,
+                    failedStart: songBStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume: resumeB,
+                });
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                expect(resumeB).toHaveBeenCalledTimes(1);
+
+                // Re-registering Song B under the same generation 1 is blocked.
+                controller.registerPending({
+                    songKey: songBKey,
+                    failedStart: songBStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume: resumeB,
+                });
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                expect(resumeB).toHaveBeenCalledTimes(1);
+
+                // 3) songKey=null uses the isolated __unknown__ bucket: allowed once for generation 1, then blocked.
+                controller.registerPending({
+                    songKey: null,
+                    failedStart: songBStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume: resumeUnknown,
+                });
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                expect(resumeUnknown).toHaveBeenCalledTimes(1);
+
+                controller.registerPending({
+                    songKey: null,
+                    failedStart: songBStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume: resumeUnknown,
+                });
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                expect(resumeUnknown).toHaveBeenCalledTimes(1);
+
+                // A newer generation (2) wakes up the __unknown__ bucket again.
+                recordAndroidNetworkState({
+                    seq: 3,
+                    connected: true,
+                    validated: true,
+                    transport: 'wifi',
+                    networkHandle: '303',
+                    generation: 2,
+                    reason: 'capabilities',
+                });
+                controller.handleNetworkRecovery();
+                expect(resumeUnknown).toHaveBeenCalledTimes(2);
+            } finally {
+                controller.clear();
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('overwrites the previous buffered timer on consecutive registerPending calls and drops stale callbacks', () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+            askForSong(song);
+            const failedStart = startOfAskedSong();
+            const songKey = askedSongKeyRef.current;
+
+            const onBeforeResume = vi.fn();
+            const firstResume = vi.fn();
+            const secondResume = vi.fn();
+            const staleResume = vi.fn();
+            const finalResume = vi.fn();
+
+            const controller = createNetworkResumeController({
+                getAskedSongKey: () => askedSongKeyRef.current,
+                getStartOfAskedSong: () => startOfAskedSong(),
+                onBeforeResume,
+            });
+
+            try {
+                recordAndroidNetworkState({
+                    seq: 1,
+                    connected: true,
+                    validated: true,
+                    transport: 'wifi',
+                    networkHandle: '101',
+                    generation: 0,
+                    reason: 'initial',
+                });
+                recordAndroidNetworkState({
+                    seq: 2,
+                    connected: true,
+                    validated: true,
+                    transport: 'cellular',
+                    networkHandle: '202',
+                    generation: 1,
+                    reason: 'capabilities',
+                });
+
+                // Register first pending, then supersede it partway through the delay.
+                controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume: firstResume,
+                });
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS - 50);
+                controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume: secondResume,
+                });
+
+                // At the first timer's original deadline, neither callback should have fired.
+                vi.advanceTimersByTime(50);
+                expect(firstResume).not.toHaveBeenCalled();
+                expect(secondResume).not.toHaveBeenCalled();
+
+                // At the second timer's deadline, only the latest callback executes.
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS - 50);
+                expect(firstResume).not.toHaveBeenCalled();
+                expect(secondResume).toHaveBeenCalledTimes(1);
+                expect(onBeforeResume).toHaveBeenCalledTimes(1);
+                expect(controller.hasPending()).toBe(false);
+
+                // Defensive check: even if a superseded timer callback still fires, `pending !== nextPending` drops it.
+                recordAndroidNetworkState({
+                    seq: 3,
+                    connected: true,
+                    validated: true,
+                    transport: 'wifi',
+                    networkHandle: '303',
+                    generation: 2,
+                    reason: 'capabilities',
+                });
+                controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume: staleResume,
+                });
+                vi.advanceTimersByTime(100);
+                const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout').mockImplementationOnce(() => undefined);
+                controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume: finalResume,
+                });
+                clearTimeoutSpy.mockRestore();
+
+                // The stale timer fires first and is ignored; only finalResume runs at its own deadline.
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS - 100);
+                expect(staleResume).not.toHaveBeenCalled();
+                expect(finalResume).not.toHaveBeenCalled();
+
+                vi.advanceTimersByTime(100);
+                expect(staleResume).not.toHaveBeenCalled();
+                expect(finalResume).toHaveBeenCalledTimes(1);
+                expect(onBeforeResume).toHaveBeenCalledTimes(2);
+            } finally {
+                controller.clear();
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
