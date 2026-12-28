@@ -72,7 +72,8 @@ import { buildCoreSurfaceParams, buildGridSurfaceState, runGridSurfaceAction } f
 import { useGridSurfaceRegistration } from '../../../../hooks/useGridSurfaceRegistration';
 import type { CollectionResource } from '../../../core/shared/resource.contract';
 import type { CollectionMutationController, LibraryMutationResult } from '../../../core/collection/mutations/mutations.contract';
-import type { LibraryDeclaredActions } from '../../../core/suite/suite.contract';
+import type { LibraryCollectionDescriptor } from '../../../core/collection/collection.contract';
+import type { LibraryCatalogLinkHint, LibraryDeclaredActions } from '../../../core/suite/suite.contract';
 import type { LibraryCollectOrigin } from '../../../core/shared/ports.contract';
 import { useSidePanelBottomPx } from '../../../../hooks/usePlayerBottomBarBottomPx';
 import { hasBlockingWindow } from '../../../../utils/keyboardTargets';
@@ -102,7 +103,7 @@ interface GridViewProps {
     /** 返回按钮：看完了（宿主清会话与布局记录再返回）。 */
     onDone: () => void;
     onSelectTrack?: (track: SongResult, queue: SongResult[]) => void;
-    onSelectCollection?: (item: any) => void;
+    onSelectCollection?: (item: unknown) => void;
     onAddTrackToQueue?: (track: SongResult) => void;
     /** fb3：「留在原处」时正在播放的那首的卡片画成暂停 / 继续（useGridStayPlayback.markFor）；不给就是普通的播放键。 */
     trackPlaybackMark?: (track: SongResult | undefined) => GridPlaybackMark | null;
@@ -111,7 +112,7 @@ interface GridViewProps {
     isDaylight: boolean;
 
     // Optional self-contained collection props
-    collection?: any;
+    collection?: LibraryCollectionDescriptor;
     onPlayAll?: (songs: SongResult[]) => void;
     /** 随机播放当前范围（声明了 shuffle-scope 才给）：给了，信息面板的「播放全部」切成两半，右边一格是它。 */
     onShufflePlayAll?: (songs: SongResult[]) => void;
@@ -123,8 +124,8 @@ interface GridViewProps {
     /** 卡片上悬浮的「收藏到歌单」：应用的歌单选择器（声明了 save-to-playlist 才给），能不能给某首由 canSaveToPlaylist 说。 */
     saveToPlaylist?: (songs: SongResult[]) => void;
     canSaveToPlaylist?: (track: SongResult) => boolean;
-    onSelectAlbum?: (albumId: number | string, album?: any, track?: SongResult) => void;
-    onSelectArtist?: (artistId: number | string, artist?: any, track?: SongResult) => void;
+    onSelectAlbum?: (albumId: number | string, album?: LibraryCatalogLinkHint, track?: SongResult) => void;
+    onSelectArtist?: (artistId: number | string, artist?: LibraryCatalogLinkHint, track?: SongResult) => void;
     /**
      * 曲目的来源：加载、缓存、后台补页、错误与重新拉取都在资源里（见 library/core/collection/resource）。
      * 宿主持有它，切换 renderer 不会重新请求。
@@ -406,7 +407,7 @@ export const GridView: React.FC<GridViewProps> = ({
     ]);
 
     // 恢复记录按集合身份分开存：只用 id 时，不同来源、不同 provider 下同 id 的集合会互相恢复对方的焦点和筛选。
-    const collectionIdentity = collection?.source ? collectionKey(collection) : '';
+    const collectionIdentity = collection ? collectionKey(collection) : '';
     const navigationStorageKey = useMemo(() => {
         if (mode !== 'tracks' || !collection) return null;
         return gridViewStateStorageKey(collectionIdentity || collection.name || title);
@@ -523,12 +524,12 @@ export const GridView: React.FC<GridViewProps> = ({
         trackRemovalTimeoutsRef.current.clear();
     }, []);
 
-    const collectionSource = collection?.source as string | undefined;
+    const collectionSource = collection?.source;
     const isLocalCollection = collectionSource === 'local';
     // Folia 聚合歌单（本地集合里带 playlistId 的那种）混着各个来源的歌：每行标出来源。
     // 卡片记着上一次的属性不重画：来源的状态变了，靠这个版本号让它们跟上。
     const sourcesVersion = useSyncExternalStore(subscribeTrackSources, readTrackSourcesVersion);
-    const showTrackSource = isLocalCollection && Boolean((collection as { playlistId?: string } | null)?.playlistId);
+    const showTrackSource = collection?.source === 'local' && Boolean(collection.playlistId);
     const isNavidromeCollection = collectionSource === 'navidrome';
     const isAlbumCollection = collection?.type === 'album';
     const isDailyRecommendationsCollection = collectionSource === 'online' && collection?.type === 'daily_recommendations';
@@ -1652,7 +1653,7 @@ export const GridView: React.FC<GridViewProps> = ({
     });
 
     // 专辑歌手：能打开的才做成按钮（与 Bravais 专辑海报同一条规则，在线的问平台，占位 id 不当真）。
-    const albumArtists = infoCollection && Array.isArray(infoCollection.artists)
+    const albumArtists = infoCollection && 'source' in infoCollection && Array.isArray(infoCollection.artists)
         ? resolveCollectionArtistLinks(infoCollection, resolveCollectionArtistCatalogId)
         : [];
     const albumAlias = infoCollection?.aliases?.[0];
@@ -1967,7 +1968,7 @@ export const GridView: React.FC<GridViewProps> = ({
                                         <div className="flex items-center gap-2 mt-2 text-xs opacity-60">
                                             <div className="w-5 h-5 rounded-full overflow-hidden">
                                                 <img
-                                                    src={toHttps((infoCollection as { creator?: { avatarUrl?: string } }).creator?.avatarUrl)}
+                                                    src={toHttps(infoCollection.creator.avatarUrl)}
                                                     alt=""
                                                     className="w-full h-full object-cover"
                                                 />
@@ -1977,7 +1978,7 @@ export const GridView: React.FC<GridViewProps> = ({
                                     )}
                                     <div className="text-[10px] opacity-40 mt-1.5">
                                         {(isDailyRecommendationsCollection || infoCollection?.trackCount !== undefined) && (
-                                            <span>{isDailyRecommendationsCollection ? displayTracks.length : infoCollection.trackCount} {t('home.songs')}</span>
+                                            <span>{isDailyRecommendationsCollection ? displayTracks.length : infoCollection?.trackCount} {t('home.songs')}</span>
                                         )}
                                         {infoCollection?.playCount !== undefined && <span> • {infoCollection.playCount} {t('playlist.plays')}</span>}
                                     </div>
@@ -2004,7 +2005,7 @@ export const GridView: React.FC<GridViewProps> = ({
                                                             <button
                                                                 key={`${artist.id}-${index}`}
                                                                 type="button"
-                                                                onClick={() => onSelectArtist(targetId, artist)}
+                                                                onClick={() => onSelectArtist(targetId, { ...artist })}
                                                                 className="font-semibold hover:underline"
                                                             >
                                                                 {artist.name}
@@ -2289,7 +2290,7 @@ export const GridView: React.FC<GridViewProps> = ({
             <ConfirmDialog
                 isOpen={isDeleteFolderOpen}
                 title={t('localMusic.deleteFolderTitle')}
-                description={t(collection?.name?.replace(/\\/g, '/').includes('/')
+                description={t(collection?.name.replace(/\\/g, '/').includes('/')
                     ? 'localMusic.deleteSubfolderMessage' : 'localMusic.deleteRootFolderMessage', { folderName: collection?.name })}
                 confirmText={t('localMusic.deleteFromLibrary')}
                 confirmVariant="danger"

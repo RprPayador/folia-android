@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     createLocalGridViewCollection,
     createNavidromeGridViewCollection,
+    createOnlineGridViewCollection,
     refreshLocalGridViewCollection,
     resolveLocalAlbumArtistDisplay,
     resolveLocalGridViewCoverSource,
@@ -535,6 +536,83 @@ describe('gridViewCollectionAdapters', () => {
         expect(createNavidromeGridViewCollection(baseItem, 'artist').type).toBe('artist');
         expect(createNavidromeGridViewCollection(baseItem, 'random').type).toBe('random');
         expect(createNavidromeGridViewCollection(baseItem, 'favorites').type).toBe('favorites');
+    });
+
+    it('maps ProviderCollection fields, shallow-clones creator, and preserves raw fallback in createOnlineGridViewCollection', () => {
+        const creator = { id: 7, nickname: 'Curator', avatarUrl: 'https://example.com/avatar.jpg' };
+        const input = {
+            providerId: 'netease',
+            id: 1024,
+            name: 'Night Drive',
+            type: 'playlist',
+            coverUrl: 'https://example.com/cover.jpg',
+            description: 'Late night synth',
+            trackCount: 42,
+            albumCount: 3,
+            isOwned: true,
+            artists: [{ id: 11, name: 'Artist One' }],
+            aliases: ['ND'],
+            publishedAt: 1700000000000,
+            publisher: 'Folia Records',
+            playCount: 9001,
+            updatedAt: 1700000001000,
+            tracksUpdatedAt: 1700000002000,
+            isLiked: false,
+            providerData: { region: 'jp' },
+            creator,
+        };
+
+        const descriptor = createOnlineGridViewCollection(input, 'netease');
+
+        expect(descriptor).toMatchObject({
+            source: 'online',
+            providerId: 'netease',
+            id: 1024,
+            name: 'Night Drive',
+            type: 'playlist',
+            coverUrl: 'https://example.com/cover.jpg',
+            description: 'Late night synth',
+            trackCount: 42,
+            albumCount: 3,
+            isOwned: true,
+            artists: [{ id: 11, name: 'Artist One' }],
+            aliases: ['ND'],
+            publishedAt: 1700000000000,
+            publisher: 'Folia Records',
+            playCount: 9001,
+            updatedAt: 1700000001000,
+            tracksUpdatedAt: 1700000002000,
+            isLiked: false,
+            providerData: { region: 'jp' },
+            creator: { id: 7, nickname: 'Curator', avatarUrl: 'https://example.com/avatar.jpg' },
+            raw: input,
+        });
+        expect(descriptor.creator).not.toBe(creator);
+    });
+
+    it('preserves explicit raw payload and guards missing or invalid optional fields in createOnlineGridViewCollection', () => {
+        const explicitRaw = { origin: 'upstream-raw' };
+        const descriptor = createOnlineGridViewCollection({
+            id: 'col-9',
+            name: 'Minimal',
+            type: 'album',
+            creator: null,
+            artists: 'invalid-artists',
+            aliases: [123],
+            trackCount: 'not-a-number',
+            raw: explicitRaw,
+        }, 'qq');
+
+        expect(descriptor.source).toBe('online');
+        expect(descriptor.providerId).toBe('qq');
+        expect(descriptor.id).toBe('col-9');
+        expect(descriptor.name).toBe('Minimal');
+        expect(descriptor.type).toBe('album');
+        expect(descriptor.creator).toBeUndefined();
+        expect(descriptor.artists).toBeUndefined();
+        expect(descriptor.aliases).toBeUndefined();
+        expect(descriptor.trackCount).toBeUndefined();
+        expect(descriptor.raw).toBe(explicitRaw);
     });
 });
 

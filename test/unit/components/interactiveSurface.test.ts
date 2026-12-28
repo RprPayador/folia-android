@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import i18next from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InteractiveSurface } from '../../../src/components/shared/InteractiveSurface';
 import SongCredits from '../../../src/components/panelTab/shell/SongCredits';
@@ -190,13 +191,15 @@ describe('InteractiveSurface and native interactive controls', () => {
     });
 
     it('reveals PolaroidCardQuickActions when any descendant of group/card receives focus', async () => {
+        const i18n = i18next.createInstance();
+        await i18n.init({ lng: 'en', resources: {} });
         await act(async () => {
             root.render(
                 React.createElement(PolaroidCardQuickActions, {
                     onCollect: vi.fn(),
                     onSaveToPlaylist: vi.fn(),
                     isFocused: false,
-                    t: (key: string) => key,
+                    t: i18n.t,
                 }),
             );
         });

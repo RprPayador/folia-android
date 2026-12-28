@@ -4,7 +4,7 @@ import { Search, Loader2, Settings, Cable, X, Menu } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { resolveSearchSource, useSearchNavigationStore } from '../../../../stores/useSearchNavigationStore';
 import { useShallow } from 'zustand/react/shallow';
-import { SongResult, LocalSong, LocalLibraryGroup, Theme, type StatusMessage } from '../../../../types';
+import { SongResult, LocalSong, LocalLibraryGroup, Theme, type HomeViewTab, type StatusMessage } from '../../../../types';
 import type { FoliaPlaylistSummary } from '../../../../types/foliaPlaylist';
 import LocalGrid3DView from './LocalGrid3DView';
 import NavidromeGrid3DView from './NavidromeGrid3DView';
@@ -16,7 +16,7 @@ import SwitcherPill from '../../../../components/login/SwitcherPill';
 import ExploreSurface from '../../../../components/app/home/explore/ExploreSurface';
 import { createOnlineGridViewCollection } from '../../../../components/app/home/gridViewCollectionAdapters';
 import { hasExploreWallEntries } from '../../../../components/app/lattice/exploreWall';
-import type { ProviderCollection, ProviderUser } from '../../../../types/onlineMusic';
+import type { OnlineProviderId, ProviderCollection, ProviderUser } from '../../../../types/onlineMusic';
 import { useThemeSettingsStore } from '../../../../stores/useThemeSettingsStore';
 import type { LatticeSource } from '../../../../stores/useAppViewStore';
 import { useExploreFeedStore } from '../../../../stores/useExploreFeedStore';
@@ -25,6 +25,7 @@ import type { LibraryAccountController } from '../../../core/account/account.con
 import type { LibraryDirectoryBatchController } from '../../../core/directory/directory.contract';
 import type { LibraryLocalCatalogSnapshot } from '../../../core/home/home.contract';
 import type { LibraryHomeResources } from '../../../core/home/homeModel.contract';
+import type { LibraryCollectionDescriptor } from '../../../core/collection/collection.contract';
 import type { LibraryHomeExtraTab, LibraryDeclaredActions } from '../../../core/suite/suite.contract';
 import type { LibraryHomeCard, LibraryHomeGroupView, LibraryHomeListState, LibraryHomeTabKey } from '../../../core/home/homeModel.contract';
 import { useLibraryHomeSources } from '../../../core/home/useLibraryHomeSources';
@@ -84,7 +85,7 @@ interface Grid3DProps {
     }>>;
     navidromeFocusedAlbumIndex?: number;
     setNavidromeFocusedAlbumIndex?: (index: number) => void;
-    onSearchCommitted: (query: string, sourceTab: any, replace?: boolean) => void;
+    onSearchCommitted: (query: string, sourceTab: HomeViewTab | OnlineProviderId, replace?: boolean) => void;
     theme: Theme;
     onOpenSettings?: (initialTab?: 'help' | 'options') => void;
     /** `source`: what the wall shows; the play queue when left out. */
@@ -93,7 +94,7 @@ interface Grid3DProps {
     onPlayAll?: (songs: SongResult[]) => void;
     onAddAllToQueue?: (songs: SongResult[]) => void;
     onStatusMessage?: (message: StatusMessage) => void;
-    onOpenGridView?: (collection: any) => void;
+    onOpenGridView?: (collection: LibraryCollectionDescriptor) => void;
     stageEnabled?: boolean;
     stageIsActive?: boolean;
     onOpenStagePlayer?: () => void;

@@ -2191,21 +2191,6 @@
   "src/components/app/home/gridViewCollectionAdapters.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 15
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 14
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
     }
   },
   "src/components/app/home/useFoliumHomeNavigation.ts": {
@@ -7358,9 +7343,6 @@
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
     },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
     "@typescript-eslint/no-misused-promises": {
       "count": 4
     },
@@ -7369,15 +7351,6 @@
     },
     "@typescript-eslint/no-unnecessary-type-conversion": {
       "count": 2
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 18
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 6
     },
     "react-hooks/exhaustive-deps": {
       "count": 2
@@ -8154,23 +8127,11 @@
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
     },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    },
     "@typescript-eslint/no-non-null-assertion": {
       "count": 3
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 6
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 8
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 12
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
@@ -8197,15 +8158,6 @@
     }
   },
   "src/library/suites/grid/collection/GridCollectionSurface.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 2
-    },
     "@typescript-eslint/unbound-method": {
       "count": 7
     }
@@ -8213,9 +8165,6 @@
   "src/library/suites/grid/collection/GridView.tsx": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 4
     },
     "@typescript-eslint/no-invalid-void-type": {
       "count": 1
@@ -8225,18 +8174,6 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 11
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 10
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 12
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 40
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 4
@@ -8254,12 +8191,6 @@
   "src/library/suites/grid/collection/lazyGridItems.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
     }
   },
   "src/library/suites/grid/directory/GridMap.tsx": {
@@ -8268,9 +8199,6 @@
     },
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 6
@@ -8309,9 +8237,6 @@
     },
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
     }
   },
   "src/library/suites/grid/home/Grid3D.tsx": {
@@ -8323,9 +8248,6 @@
     },
     "@typescript-eslint/no-deprecated": {
       "count": 1
-    },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
@@ -8341,14 +8263,8 @@
     "@stylistic/indent": {
       "count": 82
     },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 4
-    },
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 6
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
@@ -8374,20 +8290,8 @@
     }
   },
   "src/library/suites/grid/shared/PolaroidCard.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 3
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 7
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 9
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 2
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
@@ -8410,23 +8314,11 @@
     }
   },
   "src/library/suites/grid/shared/polaroidCardParts.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 7
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-type-conversion": {
       "count": 1
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 10
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 7
     },
     "@typescript-eslint/restrict-plus-operands": {
       "count": 2

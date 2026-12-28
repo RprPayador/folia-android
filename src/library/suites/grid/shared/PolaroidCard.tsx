@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Pencil } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import type { SongResult, Theme, UnifiedSong } from '../../../../types';
+import type { LibraryCatalogLinkHint } from '../../../core/suite/suite.contract';
 import { getTrackUnplayableLabel, isTrackShownUnplayable, isTrackSourceUnavailable, TRACK_SWAPPED_MARK } from '../../../../services/foliaPlaylist/trackSourceState';
 import { canResolveSongCatalogRef } from '../../../../services/onlineMusic/catalogRefs';
 import { resolveTrackAlbumTargetId } from '../../../core/shared/trackLinks';
@@ -45,13 +46,13 @@ export interface PolaroidCardProps {
     /** 收藏到歌单（应用的歌单选择器，含「我喜欢」）；悬浮按钮。 */
     onSaveToPlaylist?: () => void;
     mode: PolaroidCardMode;
-    t: any;
+    t: TFunction;
     cardWidth: number;
     cardHeight: number;
     isEditMode?: boolean;
     onRemoveTrack?: () => void;
-    onSelectArtist?: (artistId: number | string, artist?: any, track?: SongResult) => void;
-    onSelectAlbum?: (albumId: number | string, album?: any, track?: SongResult) => void;
+    onSelectArtist?: (artistId: number | string, artist?: LibraryCatalogLinkHint, track?: SongResult) => void;
+    onSelectAlbum?: (albumId: number | string, album?: LibraryCatalogLinkHint, track?: SongResult) => void;
     onBeforeNestedNavigate?: () => void;
     onEditLocalMetadata?: () => void;
     openWhenFocusedOnCardClick?: boolean;
@@ -107,7 +108,7 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
         const isUnavailable = mode === 'tracks' && item.rawTrack ? isTrackShownUnplayable(item.rawTrack) : false;
         const isSourceGone = mode === 'tracks' && item.rawTrack ? isTrackSourceUnavailable(item.rawTrack) : false;
         const unavailableTagText = (mode === 'tracks' && item.rawTrack)
-            ? getTrackUnplayableLabel(item.rawTrack, t as TFunction, (t as TFunction)('status.songUnavailableTag'))
+            ? getTrackUnplayableLabel(item.rawTrack, t, t('status.songUnavailableTag'))
             : '';
         const sourceTag = sourceLabel ? (
             <span data-track-source="" style={{ color: `hsl(${sourceHue} 60% ${isDaylight ? 38 : 68}%)` }}>
@@ -181,7 +182,7 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
             e.stopPropagation();
             if (canOpenAlbum && albumTargetId !== undefined && onSelectAlbum) {
                 onBeforeNestedNavigate?.();
-                onSelectAlbum(albumTargetId, item.rawTrack?.album, item.rawTrack);
+                onSelectAlbum(albumTargetId, item.rawTrack?.album ? { ...item.rawTrack.album } : undefined, item.rawTrack);
             }
         };
 

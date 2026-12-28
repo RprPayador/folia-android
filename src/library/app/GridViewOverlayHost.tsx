@@ -57,7 +57,8 @@ import { countRender } from '../../dev/renderCount';
 import { useLibraryBackdrop } from './useLibraryBackdrop';
 import { useLibrarySuiteStore } from '../core/suite/useLibrarySuiteStore';
 import { useLibraryBrowseSessionStore } from '../core/shared/useLibraryBrowseSessionStore';
-import type { LibraryNavigationContext, LibrarySurfaceId } from '../core/suite/suite.contract';
+import type { LibraryCatalogLinkHint, LibraryNavigationContext, LibrarySurfaceId } from '../core/suite/suite.contract';
+import type { OnlineProviderId, ProviderArtistSummary, ProviderCatalogRef, ProviderCollection, ProviderUser } from '../../types/onlineMusic';
 import {
     forgetLibraryLayouts,
     hasLibrarySuiteChoice,
@@ -91,6 +92,77 @@ const DevLibraryRendererSwitch = import.meta.env.DEV ? React.lazy(() => import('
 const HAS_SUITE_CHOICE = hasLibrarySuiteChoice();
 /** 在首页上切 suite 时交给 switchLibrarySuite 的会话 key（首页没有集合浏览会话，冲刷什么都不做）。 */
 const HOME_SUITE_SESSION_KEY = LIBRARY_HOME_SESSION_KEY;
+
+const isProviderCatalogRef = (value: unknown): value is ProviderCatalogRef => {
+    if (!value || typeof value !== 'object') return false;
+    const candidate = value as Record<string, unknown>;
+    return (
+        typeof candidate.providerId === 'string'
+        && (candidate.kind === 'album' || candidate.kind === 'artist')
+        && (typeof candidate.id === 'string' || typeof candidate.id === 'number')
+    );
+};
+
+const isProviderArtistSummaryArray = (value: unknown): value is ProviderArtistSummary[] => (
+    Array.isArray(value) && value.every(item => (
+        item !== null
+        && typeof item === 'object'
+        && 'name' in item
+        && typeof (item as Record<string, unknown>).name === 'string'
+    ))
+);
+
+const isStringArray = (value: unknown): value is string[] => (
+    Array.isArray(value) && value.every(item => typeof item === 'string')
+);
+
+const isProviderUser = (value: unknown): value is ProviderUser => (
+    value !== null
+    && typeof value === 'object'
+    && 'nickname' in value
+    && typeof (value as Record<string, unknown>).nickname === 'string'
+);
+
+const buildOnlineAlbumDescriptor = (
+    album: LibraryCatalogLinkHint | undefined,
+    providerId: OnlineProviderId,
+    resolvedAlbumId: number | string,
+    albumName: string,
+    albumCoverUrl: string | undefined,
+): GridViewCollectionDescriptor => {
+    const record: Record<string, unknown> = album ? { ...album } : {};
+    return {
+        source: 'online',
+        providerId,
+        id: resolvedAlbumId,
+        name: albumName,
+        type: 'album',
+        coverUrl: albumCoverUrl,
+        ...(typeof record.description === 'string' ? { description: record.description } : {}),
+        ...(typeof record.trackCount === 'number' ? { trackCount: record.trackCount } : {}),
+        ...(typeof record.albumCount === 'number' ? { albumCount: record.albumCount } : {}),
+        ...(typeof record.isOwned === 'boolean' ? { isOwned: record.isOwned } : {}),
+        ...(isProviderArtistSummaryArray(record.artists) ? { artists: record.artists } : {}),
+        ...(isStringArray(record.aliases) ? { aliases: record.aliases } : {}),
+        ...(typeof record.publishedAt === 'number' ? { publishedAt: record.publishedAt } : {}),
+        ...(typeof record.publisher === 'string' ? { publisher: record.publisher } : {}),
+        ...(typeof record.playCount === 'number' ? { playCount: record.playCount } : {}),
+        ...(typeof record.updatedAt === 'number' ? { updatedAt: record.updatedAt } : {}),
+        ...(typeof record.tracksUpdatedAt === 'number' ? { tracksUpdatedAt: record.tracksUpdatedAt } : {}),
+        ...(typeof record.isLiked === 'boolean' ? { isLiked: record.isLiked } : {}),
+        ...(record.providerData && typeof record.providerData === 'object'
+            ? { providerData: record.providerData as ProviderCollection['providerData'] }
+            : {}),
+        ...(isProviderUser(record.creator) ? { creator: { ...record.creator } } : {}),
+        ...(typeof record.albumArtist === 'string' ? { albumArtist: record.albumArtist } : {}),
+        ...(typeof record.albumYear === 'number' ? { albumYear: record.albumYear } : {}),
+        ...(typeof record.albumGenre === 'string' ? { albumGenre: record.albumGenre } : {}),
+        ...(typeof record.albumDuration === 'number' ? { albumDuration: record.albumDuration } : {}),
+        ...(typeof record.albumCompany === 'string' ? { albumCompany: record.albumCompany } : {}),
+        ...(typeof record.albumPublishTime === 'number' ? { albumPublishTime: record.albumPublishTime } : {}),
+        ...(record.raw !== undefined ? { raw: record.raw } : {}),
+    };
+};
 // 声明了转场层的 suite：常驻渲染，只有当前负责集合层的那套收到 enabled。
 const SUITE_OVERLAYS = listLibrarySuiteOverlays();
 
@@ -442,7 +514,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
 
     const handlePushAlbumCollection = useCallback(async (
         albumId: number | string,
-        album?: any,
+        album?: LibraryCatalogLinkHint,
         track?: SongResult,
     ) => {
         if (!selectedCollection) return;
@@ -464,7 +536,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
                         id: albumId,
                         name: albumName,
                         coverUrl: albumCoverUrl,
-                        catalogRef: album?.catalogRef,
+                        catalogRef: isProviderCatalogRef(album?.catalogRef) ? album.catalogRef : undefined,
                     });
                     if (!ref) {
                         showCatalogUnavailable();
@@ -477,15 +549,13 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
                     return;
                 }
             }
-            handlePushCollection({
-                ...(album && typeof album === 'object' ? album : {}),
-                source: 'online',
-                providerId: selectedCollection.providerId,
-                id: resolvedAlbumId,
-                name: albumName,
-                type: 'album',
-                coverUrl: albumCoverUrl,
-            });
+            handlePushCollection(buildOnlineAlbumDescriptor(
+                album,
+                selectedCollection.providerId,
+                resolvedAlbumId,
+                albumName,
+                albumCoverUrl,
+            ));
         } else if (source === 'navidrome') {
             handlePushCollection({
                 source: 'navidrome',
@@ -534,7 +604,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
 
     const handlePushArtistCollection = useCallback(async (
         artistId: number | string,
-        artist?: any,
+        artist?: LibraryCatalogLinkHint,
         track?: SongResult,
     ) => {
         if (!selectedCollection) return;
@@ -552,7 +622,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
                     const ref = await resolveSongCatalogRef(track as UnifiedSong, 'artist', {
                         id: artistId,
                         name: artistName,
-                        catalogRef: artist?.catalogRef,
+                        catalogRef: isProviderCatalogRef(artist?.catalogRef) ? artist.catalogRef : undefined,
                     });
                     if (!ref) {
                         showCatalogUnavailable();

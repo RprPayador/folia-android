@@ -34,7 +34,7 @@ const GridCollectionSurface: React.FC<LibraryCollectionSurfaceProps> = ({
     const declares = (action: LibraryActionId) => declaredActions.actions.includes(action);
     // 速记簿：声明了、宿主也给了 collectTracks 才有入口；出处（改名后的集合名）由 GridView 补。
     const collect = playback.collectTracks;
-    const subtitle = (collection as any).creator?.nickname || (collection as any).artists?.[0]?.name || collection.description || '';
+    const subtitle = collection.creator?.nickname || collection.artists?.[0]?.name || collection.description || '';
 
     return (
         <GridView

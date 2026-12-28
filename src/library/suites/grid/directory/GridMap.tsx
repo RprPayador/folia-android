@@ -64,8 +64,8 @@ interface GridMapProps {
     items: GridMapItem[];
     initialFocusedIndex?: number;
     onBack: () => void;
-    onSelectCollection: (collection: any, index: number) => void;
-    onActivateCollection?: (collection: any, index: number) => void;
+    onSelectCollection: (collection: unknown, index: number) => void;
+    onActivateCollection?: (collection: unknown, index: number) => void;
     theme: Theme;
     isDaylight: boolean;
     isInteractive?: boolean;

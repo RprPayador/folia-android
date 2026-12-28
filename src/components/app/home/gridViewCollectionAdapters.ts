@@ -3,7 +3,7 @@ import { LocalLibraryGroup, LocalSong, SongResult, type UnifiedSong } from '../.
 import { LIST_ROW_COVER_SIZE, buildLocalQueue } from '../../../services/playbackAdapters';
 import { sortLocalAlbumSongs, sortLocalFolderSongs } from '../../../utils/localSongSorting';
 import type { LocalLibraryAssignment, LocalLibraryEntity } from '../../../types/localLibrary';
-import type { OnlineProviderId } from '../../../types/onlineMusic';
+import type { OnlineProviderId, ProviderArtistSummary, ProviderCollection, ProviderUser } from '../../../types/onlineMusic';
 import type {
     GridViewCollectionDescriptor,
     LocalGridViewCollectionDescriptor,
@@ -37,29 +37,75 @@ const getDisplayName = (name: React.ReactNode) => (
         : ''
 );
 
+export type OnlineGridViewCollectionInput =
+    | ProviderCollection
+    | (Partial<Omit<ProviderCollection, 'providerId'>> & {
+        providerId?: OnlineProviderId;
+        raw?: unknown;
+    })
+    | Record<string, unknown>;
+
+const isProviderUser = (value: unknown): value is ProviderUser => (
+    value !== null
+    && typeof value === 'object'
+    && 'nickname' in value
+    && typeof (value as Record<string, unknown>).nickname === 'string'
+);
+
+const isProviderArtistSummaryArray = (value: unknown): value is ProviderArtistSummary[] => (
+    Array.isArray(value) && value.every(item => (
+        item !== null
+        && typeof item === 'object'
+        && 'name' in item
+        && typeof (item as Record<string, unknown>).name === 'string'
+    ))
+);
+
+const isStringArray = (value: unknown): value is string[] => (
+    Array.isArray(value) && value.every(item => typeof item === 'string')
+);
+
 export const createOnlineGridViewCollection = (
-    collection: any,
+    collection: OnlineGridViewCollectionInput,
     providerId: OnlineProviderId,
 ): OnlineGridViewCollectionDescriptor => {
-    const creator = collection.creator;
+    const record: Record<string, unknown> = { ...collection };
+    const creator = isProviderUser(record.creator) ? record.creator : undefined;
+    const rawId = record.id;
+    const id = typeof rawId === 'string' || typeof rawId === 'number' ? rawId : '';
+    const name = typeof record.name === 'string' ? record.name : '';
+    const type = typeof record.type === 'string' ? record.type : 'playlist';
+
     return {
-        ...collection,
+        ...(record.providerData && typeof record.providerData === 'object'
+            ? { providerData: record.providerData as ProviderCollection['providerData'] }
+            : {}),
+        ...(typeof record.description === 'string' ? { description: record.description } : {}),
+        ...(typeof record.albumArtist === 'string' ? { albumArtist: record.albumArtist } : {}),
+        ...(typeof record.albumYear === 'number' ? { albumYear: record.albumYear } : {}),
+        ...(typeof record.albumGenre === 'string' ? { albumGenre: record.albumGenre } : {}),
+        ...(typeof record.albumDuration === 'number' ? { albumDuration: record.albumDuration } : {}),
+        ...(typeof record.albumCompany === 'string' ? { albumCompany: record.albumCompany } : {}),
+        ...(typeof record.albumPublishTime === 'number' ? { albumPublishTime: record.albumPublishTime } : {}),
         source: 'online',
         providerId,
-        coverUrl: collection.coverUrl,
-        trackCount: collection.trackCount,
-        albumCount: collection.albumCount,
-        isOwned: collection.isOwned,
-        artists: collection.artists,
-        aliases: collection.aliases,
-        publishedAt: collection.publishedAt,
-        publisher: collection.publisher,
-        playCount: collection.playCount,
-        updatedAt: collection.updatedAt,
-        tracksUpdatedAt: collection.tracksUpdatedAt,
-        isLiked: collection.isLiked,
+        id,
+        name,
+        type,
+        coverUrl: typeof record.coverUrl === 'string' ? record.coverUrl : undefined,
+        trackCount: typeof record.trackCount === 'number' ? record.trackCount : undefined,
+        albumCount: typeof record.albumCount === 'number' ? record.albumCount : undefined,
+        isOwned: typeof record.isOwned === 'boolean' ? record.isOwned : undefined,
+        artists: isProviderArtistSummaryArray(record.artists) ? record.artists : undefined,
+        aliases: isStringArray(record.aliases) ? record.aliases : undefined,
+        publishedAt: typeof record.publishedAt === 'number' ? record.publishedAt : undefined,
+        publisher: typeof record.publisher === 'string' ? record.publisher : undefined,
+        playCount: typeof record.playCount === 'number' ? record.playCount : undefined,
+        updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : undefined,
+        tracksUpdatedAt: typeof record.tracksUpdatedAt === 'number' ? record.tracksUpdatedAt : undefined,
+        isLiked: typeof record.isLiked === 'boolean' ? record.isLiked : undefined,
         creator: creator ? { ...creator } : undefined,
-        raw: collection.raw || collection,
+        raw: record.raw || collection,
     };
 };
 
@@ -203,7 +249,7 @@ export const resolveLocalGridViewTracks = (
         .filter((song): song is LocalSong => Boolean(song));
 
     // Row-sized covers: GridView renders these as list thumbnails, never full-bleed.
-    return buildLocalQueue(orderedSongs, undefined, catalog, LIST_ROW_COVER_SIZE) as SongResult[];
+    return buildLocalQueue(orderedSongs, undefined, catalog, LIST_ROW_COVER_SIZE);
 };
 
 // 换了来源的条目（转存时改由别的音源播放）把原来那首的 key 带在行上，界面据此画一个记号。只跟着这一行走：
