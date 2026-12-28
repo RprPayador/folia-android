@@ -1,5 +1,6 @@
 import type { SongResult } from '../../../types';
 import { distrustCachedSongAudio } from '../../../services/playbackRecovery/mediaCacheGuard';
+import { captureTransportIntentMark } from '../../../services/playbackFade';
 import { logOnlineFailure, mediaFailureOf, type OnlineFailure } from '../../../services/onlineMusic/failure/onlineFailureCase';
 import { getOnlineProviderIdForSong, getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
 import { logPlaybackFailure } from '../../../utils/playbackFailure';
@@ -40,7 +41,10 @@ export const handleOnlineMediaFailure = async ({
     const failedSongKey = getPlaybackSongKey(song);
     // The same song played again keeps its key but is another start: this failure is not about it.
     const failedStart = startOfAskedSong();
+    const failedAtMs = Date.now();
+    const transportIntent = captureTransportIntentMark();
     const mediaFailure = mediaFailureOf(mediaError, getOnlineProviderIdForSong(song) ?? undefined);
+    const originatedFromMediaNetworkError = mediaFailure.case === 'unreachable';
     logOnlineFailure(mediaFailure);
     logPlaybackFailure({
         stage: 'media-error',
@@ -59,10 +63,19 @@ export const handleOnlineMediaFailure = async ({
     // The retry the listener can press: the address once more (the same file may be asked for again),
     // from where it failed. Failing again, the reason is told again, with this same retry.
     const retry = (): void => {
+        const retriedAtMs = Date.now();
+        const retriedTransportIntent = captureTransportIntentMark();
         void recoverOnlinePlaybackSource({ force: true, autoplay: true, resumeAt, bypassMediaCache: isBlob })
             .then(retried => {
                 if (!retried.recovered && !retried.stale) {
-                    skipAfterPlaybackFailure(retried.failure ?? mediaFailure, { failedSongKey, failedStart, retry });
+                    skipAfterPlaybackFailure(retried.failure ?? mediaFailure, {
+                        failedSongKey,
+                        failedStart,
+                        retry,
+                        failedAtMs: retriedAtMs,
+                        originatedFromMediaNetworkError,
+                        transportIntent: retriedTransportIntent,
+                    });
                 }
             });
     };
@@ -71,5 +84,12 @@ export const handleOnlineMediaFailure = async ({
     if (recovery.recovered || recovery.stale) return;
     // An online song that cannot be played says why: what asking for its address again came to, or
     // else the media error's code.
-    skipAfterPlaybackFailure(recovery.failure ?? mediaFailure, { failedSongKey, failedStart, retry });
+    skipAfterPlaybackFailure(recovery.failure ?? mediaFailure, {
+        failedSongKey,
+        failedStart,
+        retry,
+        failedAtMs,
+        originatedFromMediaNetworkError,
+        transportIntent,
+    });
 };

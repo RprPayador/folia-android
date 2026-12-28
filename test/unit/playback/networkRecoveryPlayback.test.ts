@@ -742,4 +742,118 @@ describe('network recovery policy & state machine', () => {
             vi.useRealTimers();
         }
     });
+
+    it('anchors short-window matching to failedAtMs across long recovery retries and returns whether a wake source exists', () => {
+        vi.useFakeTimers();
+        try {
+            let currentNow = 10_000;
+            let offline = false;
+            let recentRecovery: {
+                generation: number;
+                timestampMs: number;
+                seq: number;
+                transport: 'wifi' | 'cellular';
+            } | null = null;
+
+            askForSong(song);
+            const failedStart = startOfAskedSong();
+            const songKey = askedSongKeyRef.current;
+
+            const onBeforeResume = vi.fn();
+            const resume = vi.fn();
+            const controller = createNetworkResumeController({
+                getAskedSongKey: () => askedSongKeyRef.current,
+                getStartOfAskedSong: () => startOfAskedSong(),
+                onBeforeResume,
+                now: () => currentNow,
+                getLastRecovery: () => recentRecovery,
+                isOffline: () => offline,
+            });
+
+            try {
+                // 1) Network switch happened 500ms before MEDIA_ERR_NETWORK (at 9500ms),
+                //    failure started at 10000ms, recovery retries exhausted 3500ms later (at 13500ms > 3000ms).
+                recentRecovery = { generation: 1, timestampMs: 9_500, seq: 2, transport: 'cellular' };
+                currentNow = 13_500;
+                const registeredBefore = controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume,
+                    failedAtMs: 10_000,
+                });
+                expect(registeredBefore).toBe(true);
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                expect(resume).toHaveBeenCalledTimes(1);
+
+                // Same generation cannot trigger again and returns false.
+                const registeredDuplicate = controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume,
+                    failedAtMs: 10_000,
+                });
+                expect(registeredDuplicate).toBe(false);
+
+                // 2) Network switch happened DURING recovery wait (at 12000ms, between failedAtMs=10000 and now=14000).
+                recentRecovery = { generation: 2, timestampMs: 12_000, seq: 3, transport: 'wifi' };
+                currentNow = 14_000;
+                const registeredDuring = controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume,
+                    failedAtMs: 10_000,
+                });
+                expect(registeredDuring).toBe(true);
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                expect(resume).toHaveBeenCalledTimes(2);
+
+                // 3) Network switch happened >3000ms BEFORE failedAtMs -> outside window, returns false.
+                recentRecovery = { generation: 3, timestampMs: 6_999, seq: 4, transport: 'cellular' };
+                currentNow = 14_000;
+                const registeredExpired = controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume,
+                    failedAtMs: 10_000,
+                });
+                expect(registeredExpired).toBe(false);
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                expect(resume).toHaveBeenCalledTimes(2);
+
+                // 4) Clock rollback: recent.timestampMs > currentNow -> returns false.
+                recentRecovery = { generation: 4, timestampMs: 15_000, seq: 5, transport: 'wifi' };
+                currentNow = 14_000;
+                const registeredRollback = controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume,
+                    failedAtMs: 10_000,
+                });
+                expect(registeredRollback).toBe(false);
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                expect(resume).toHaveBeenCalledTimes(2);
+
+                // 5) Confirmed offline always returns true so later online transition can wake it up.
+                offline = true;
+                recentRecovery = null;
+                const registeredOffline = controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume,
+                    failedAtMs: 10_000,
+                });
+                expect(registeredOffline).toBe(true);
+            } finally {
+                controller.clear();
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

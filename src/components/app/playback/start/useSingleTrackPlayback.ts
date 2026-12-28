@@ -1390,7 +1390,14 @@ export function useSingleTrackPlayback({
     // `shown`: why an online song could not be played. A local or Navidrome song has none, and says
     // only that it could not be played. See PlaybackFailureSkipOptions for `options`.
     const skipAfterPlaybackFailure = useCallback((shown?: OnlineFailure, options: PlaybackFailureSkipOptions = {}) => {
-        const { failedSongKey, failedStart, retry } = options;
+        const {
+            failedSongKey,
+            failedStart,
+            retry,
+            failedAtMs,
+            originatedFromMediaNetworkError,
+            transportIntent,
+        } = options;
         // Whether the play that failed still plays: the same song, and not started again since.
         const isFailedPlaybackCurrent = () => (!failedSongKey || askedSongKeyRef.current === failedSongKey)
             && (failedStart === undefined || startOfAskedSong() === failedStart);
@@ -1418,37 +1425,40 @@ export function useSingleTrackPlayback({
             return;
         }
 
-        if (shouldPauseForNetworkRecovery(shown, isNetworkDefinitelyOffline())) {
-            shouldAutoPlayRef.current = false;
-            const audioEl = audioRef.current;
-            if (audioEl && Number.isFinite(audioEl.currentTime) && audioEl.currentTime > 0 && pendingResumeTimeRef.current === null) {
-                pendingResumeTimeRef.current = audioEl.currentTime;
-            }
-            pauseWhatIsSounding(audioEl);
-            setPlayerState(PlayerState.PAUSED);
+        const isOffline = isNetworkDefinitelyOffline();
+        if (shouldPauseForNetworkRecovery(shown, isOffline, { originatedFromMediaNetworkError })) {
             const retryPlay = retry ?? (currentSong ? () => {
                 const live = usePlaybackStore.getState();
                 void latestQueueActionsRef.current.playSong(currentSong, live.playQueue, live.isFmMode, { shouldNavigateToPlayer: false });
             } : undefined);
-            if (retryPlay) {
-                getNetworkResumeController().registerPending({
-                    songKey: failedSongKey ?? (currentSong ? getPlaybackSongKey(currentSong) : null),
-                    failedStart: failedStart ?? startOfAskedSong(),
-                    transportIntent: captureTransportIntentMark(),
-                    resume: retryPlay,
-                });
+            const hasWakeSource = retryPlay ? getNetworkResumeController().registerPending({
+                songKey: failedSongKey ?? (currentSong ? getPlaybackSongKey(currentSong) : null),
+                failedStart: failedStart ?? startOfAskedSong(),
+                transportIntent: transportIntent ?? captureTransportIntentMark(),
+                resume: retryPlay,
+                failedAtMs,
+            }) : false;
+            if (isOffline || hasWakeSource) {
+                shouldAutoPlayRef.current = false;
+                const audioEl = audioRef.current;
+                if (audioEl && Number.isFinite(audioEl.currentTime) && audioEl.currentTime > 0 && pendingResumeTimeRef.current === null) {
+                    pendingResumeTimeRef.current = audioEl.currentTime;
+                }
+                pauseWhatIsSounding(audioEl);
+                setPlayerState(PlayerState.PAUSED);
+                setStatusMsg(retryPlay ? {
+                    ...said,
+                    actionLabel: t('ui.retry'),
+                    onAction: () => {
+                        getNetworkResumeController().clear();
+                        setStatusMsg(null);
+                        if (isFailedPlaybackCurrent()) retryPlay();
+                    },
+                } : said);
+                tell(false);
+                return;
             }
-            setStatusMsg(retryPlay ? {
-                ...said,
-                actionLabel: t('ui.retry'),
-                onAction: () => {
-                    getNetworkResumeController().clear();
-                    setStatusMsg(null);
-                    if (isFailedPlaybackCurrent()) retryPlay();
-                },
-            } : said);
-            tell(false);
-            return;
+            getNetworkResumeController().clear();
         }
 
         if (!hasNextTrack || skipCount >= MAX_UNAVAILABLE_AUTO_SKIP_COUNT) {

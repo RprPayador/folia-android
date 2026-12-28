@@ -2,6 +2,7 @@ import { isExternalRoute, yieldExternalPlayback } from '../../../../services/onl
 import type { OnlineFailure } from '../../../../services/onlineMusic/failure/onlineFailureCase';
 import { omni } from '../../../../services/onlineMusic/omni';
 import { hifiTransport, isHifiRoute } from '../../../../services/hifi/hifiPlayback';
+import type { TransportIntentMark } from '../../../../services/playbackFade';
 import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
 import { setStatusMessage as setStatusMsg } from '../../../../stores/useStatusMessageStore';
 import type { LocalSong, SongResult, StatusMessage, UnifiedSong } from '../../../../types';
@@ -97,6 +98,9 @@ export type PlaybackFailureSkipOptions = {
     failedSongKey?: string;
     failedStart?: number;
     retry?: () => void;
+    failedAtMs?: number;
+    originatedFromMediaNetworkError?: boolean;
+    transportIntent?: TransportIntentMark;
 };
 
 // Keeps unavailable provider entries in the queue so they can be retried after configuration changes.

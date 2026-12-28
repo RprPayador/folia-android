@@ -74,19 +74,33 @@ describe('handleOnlineMediaFailure', () => {
         const deps = setup([{ recovered: false, failure }]);
         await handle(audioWithError(4), streamUrl, false, deps);
         expect(deps.skip).toHaveBeenCalledTimes(1);
-        expect(deps.skip).toHaveBeenCalledWith(failure, { failedSongKey: songKey, failedStart: start, retry: expect.any(Function) });
+        expect(deps.skip).toHaveBeenCalledWith(failure, {
+            failedSongKey: songKey,
+            failedStart: start,
+            retry: expect.any(Function),
+            failedAtMs: expect.any(Number),
+            originatedFromMediaNetworkError: false,
+            transportIntent: expect.any(Object),
+        });
     });
 
     it.each([
-        [2, 'unreachable'],
-        [3, 'audio-unplayable'],
-        [4, 'audio-unplayable'],
-    ] as const)('falls back to the media error (code %s) when no new address was asked for', async (code, caseId) => {
+        [2, 'unreachable', true],
+        [3, 'audio-unplayable', false],
+        [4, 'audio-unplayable', false],
+    ] as const)('falls back to the media error (code %s) when no new address was asked for', async (code, caseId, isMediaNetworkErr) => {
         const deps = setup([{ recovered: false }]);
         await handle(audioWithError(code), streamUrl, true, deps);
         expect(deps.skip).toHaveBeenCalledWith(
             expect.objectContaining({ case: caseId, operation: 'media', providerId: 'qq' }),
-            { failedSongKey: songKey, failedStart: start, retry: expect.any(Function) },
+            {
+                failedSongKey: songKey,
+                failedStart: start,
+                retry: expect.any(Function),
+                failedAtMs: expect.any(Number),
+                originatedFromMediaNetworkError: isMediaNetworkErr,
+                transportIntent: expect.any(Object),
+            },
         );
     });
 
@@ -113,8 +127,43 @@ describe('handleOnlineMediaFailure', () => {
         await handle(audio as unknown as HTMLAudioElement, streamUrl, true, deps);
         expect(deps.skip).toHaveBeenCalledWith(
             mediaFailureOf({ code: 2 }, 'qq'),
-            { failedSongKey: songKey, failedStart: start, retry: expect.any(Function) },
+            {
+                failedSongKey: songKey,
+                failedStart: start,
+                retry: expect.any(Function),
+                failedAtMs: expect.any(Number),
+                originatedFromMediaNetworkError: true,
+                transportIntent: expect.any(Object),
+            },
         );
+    });
+
+    it('anchors failedAtMs before awaiting recovery and marks originatedFromMediaNetworkError even when recovery returns audio failure', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:10.000Z'));
+            const expectedFailedAtMs = Date.now();
+            const audioFailure = failureOf('unreachable');
+            const deps = setup([]);
+            deps.recover.mockImplementationOnce(async () => {
+                vi.advanceTimersByTime(3_500);
+                return { recovered: false, failure: audioFailure };
+            });
+
+            await handle(audioWithError(2, 55), streamUrl, true, deps);
+
+            expect(Date.now()).toBe(expectedFailedAtMs + 3_500);
+            expect(deps.skip).toHaveBeenCalledWith(audioFailure, {
+                failedSongKey: songKey,
+                failedStart: start,
+                retry: expect.any(Function),
+                failedAtMs: expectedFailedAtMs,
+                originatedFromMediaNetworkError: true,
+                transportIntent: expect.any(Object),
+            });
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('retries with force and keeps offering the same retry from where it failed after a second failure', async () => {
@@ -132,7 +181,14 @@ describe('handleOnlineMediaFailure', () => {
 
         expect(deps.recover).toHaveBeenNthCalledWith(2, { force: true, autoplay: true, resumeAt: 7, bypassMediaCache: true });
         expect(deps.skip).toHaveBeenCalledTimes(2);
-        expect(deps.skip).toHaveBeenLastCalledWith(secondFailure, { failedSongKey: songKey, failedStart: start, retry });
+        expect(deps.skip).toHaveBeenLastCalledWith(secondFailure, {
+            failedSongKey: songKey,
+            failedStart: start,
+            retry,
+            failedAtMs: expect.any(Number),
+            originatedFromMediaNetworkError: false,
+            transportIntent: expect.any(Object),
+        });
 
         // The second toast's retry is the same one: forced again, and still back at 0:07 rather than from the start.
         deps.skip.mock.calls[1][1]!.retry!();

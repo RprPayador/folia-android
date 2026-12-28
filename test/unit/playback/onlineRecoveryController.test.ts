@@ -471,4 +471,40 @@ describe('online playback recovery results', () => {
             .resolves.toEqual({ recovered: false });
         expect(loadAudioSourceMock).toHaveBeenCalledTimes(1);
     });
+
+    it('returns operation audio unreachable after bounded retries exhaust, and bare recovered:false on re-entry guard', async () => {
+        const firstUrl = streamUrl('one');
+        const sleepCalls: number[] = [];
+        askForSong(song);
+        const controller = createOnlineRecoveryController({
+            audioQuality: 'high',
+            currentSong: song,
+            audioSrc: firstUrl,
+            audioRef: ref<HTMLAudioElement | null>({ currentTime: 25, currentSrc: firstUrl } as HTMLAudioElement),
+            blobUrlRef: ref<string | null>(null),
+            shouldAutoPlayRef: ref(false),
+            pendingResumeTimeRef: ref<number | null>(null),
+            onlinePlaybackRecoveryRef: ref(new Map<string, Promise<OnlineRecovery>>()),
+            lastAudioRecoverySourceRef: ref<string | null>(null),
+            currentOnlineAudioUrlFetchedAtRef: ref<number | null>(null),
+            persistLastPlaybackCache: vi.fn(async () => undefined),
+            onlineAudioUrlTtlMs: 60_000,
+            onlineAudioUrlRefreshBufferMs: 5_000,
+            autoRetryDelaysMs: [800, 1600],
+            retrySleep: async ms => {
+                sleepCalls.push(ms);
+            },
+        });
+        loadAudioSourceMock.mockResolvedValue({ kind: 'unavailable', failure: unreachable() });
+
+        const exhausted = await controller.recoverOnlinePlaybackSource({ failedSrc: firstUrl, autoplay: true });
+        expect(exhausted).toEqual({ recovered: false, failure: unreachable() });
+        expect(sleepCalls).toEqual([800, 1600]);
+        expect(loadAudioSourceMock).toHaveBeenCalledTimes(3);
+
+        // Re-entry on the same media path hits the guard and returns without a failure object.
+        const guarded = await controller.recoverOnlinePlaybackSource({ failedSrc: streamUrl('two'), autoplay: true });
+        expect(guarded).toEqual({ recovered: false });
+        expect(loadAudioSourceMock).toHaveBeenCalledTimes(3);
+    });
 });
