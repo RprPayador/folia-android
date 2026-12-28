@@ -943,7 +943,6 @@ export default function App() {
         interruptStagePlaybackForMainTransition,
         blobUrlRef,
         shouldAutoPlayRef: shouldAutoPlay,
-        currentOnlineAudioUrlFetchedAtRef,
         pendingResumeTimeRef,
         lastAudioRecoverySourceRef,
     });
