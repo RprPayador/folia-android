@@ -105,13 +105,29 @@ describe('Spotify audio', () => {
 
         // Ranges that begin inside a 16-byte block of the file, and past the place where the
         // counter carries.
-        for (const [range, from, to] of [['bytes=0-', 0, stream.length - 1], ['bytes=5-20', 5, 20], ['bytes=1800-1900', 1800, 1900], ['bytes=-100', stream.length - 100, stream.length - 1]] as const) {
+        for (const [range, from, to] of [
+            ['bytes=0-', 0, stream.length - 1],
+            ['bytes=5-20', 5, 20],
+            ['BYTES = 5 - 20', 5, 20],
+            ['bytes=1800-1900', 1800, 1900],
+            ['bytes=-100', stream.length - 100, stream.length - 1],
+        ] as const) {
             const part = await get(url, range);
             expect(part.status).toBe(206);
             expect(part.headers.get('content-range')).toBe(`bytes ${from}-${to}/${stream.length}`);
             expect((await readAll(part)).equals(stream.subarray(from, to + 1))).toBe(true);
         }
-        expect((await get(url, `bytes=${stream.length}-`)).status).toBe(416);
+        for (const ignored of ['items=0-1', 'bytes=0-1,5-6', 'bytes=-', 'bytes=20-5']) {
+            const fallback = await get(url, ignored);
+            expect(fallback.status, ignored).toBe(200);
+            expect(fallback.headers.get('content-length')).toBe(String(stream.length));
+            expect((await readAll(fallback)).equals(stream)).toBe(true);
+        }
+        for (const unsatisfiable of [`bytes=${stream.length}-`, 'bytes=-0']) {
+            const rejected = await get(url, unsatisfiable);
+            expect(rejected.status, unsatisfiable).toBe(416);
+            expect(rejected.headers.get('content-range')).toBe(`bytes */${stream.length}`);
+        }
     });
 
     it('hands out a new address each time and locates the file once', async () => {

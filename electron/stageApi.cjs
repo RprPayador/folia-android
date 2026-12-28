@@ -7,6 +7,11 @@ const { WebSocket, WebSocketServer } = require('ws');
 const { finished } = require('stream/promises');
 const { createStageConnectionFile } = require('./stageConnectionFile.cjs');
 const { createStageLyricsInput } = require('./stageLyricsInput.cjs');
+const {
+  buildByteRangeHeaders,
+  buildUnsatisfiableRangeHeaders,
+  parseByteRange,
+} = require('../packages/folium-source-kit/src/httpRange.ts');
 
 // Stage API server for desktop-local integrations. External tools can push
 // one parser-compatible lyrics session, push one media session, or ask Folia
@@ -902,43 +907,34 @@ function createStageApi({
 
   const sendStageFile = async (req, res, filePath, contentType) => {
     const fileStat = await fsp.stat(filePath);
-    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
+    const resolvedContentType = contentType || 'application/octet-stream';
+    const parsedRange = parseByteRange(req.headers.range, fileStat.size);
 
-    if (!rangeHeader) {
-      res.writeHead(200, {
-        'Accept-Ranges': 'bytes',
-        'Content-Type': contentType || 'application/octet-stream',
-        'Content-Length': fileStat.size,
+    if (parsedRange.kind === 'unsatisfiable') {
+      const body = JSON.stringify({ error: 'Requested range is outside the file.' });
+      res.writeHead(416, {
+        ...buildUnsatisfiableRangeHeaders(fileStat.size),
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': Buffer.byteLength(body),
         'X-Content-Type-Options': 'nosniff',
       });
-      fs.createReadStream(filePath).pipe(res);
+      res.end(body);
       return;
     }
 
-    const rangeMatch = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader);
-    if (!rangeMatch) {
-      sendStageJson(res, 416, { error: 'Invalid byte range.' }, { allowCors: false });
+    const range = parsedRange.kind === 'range' ? parsedRange : null;
+    res.writeHead(
+      range ? 206 : 200,
+      buildByteRangeHeaders(range, fileStat.size, {
+        contentType: resolvedContentType,
+        extraHeaders: { 'X-Content-Type-Options': 'nosniff' },
+      }),
+    );
+    if (req.method === 'HEAD') {
+      res.end();
       return;
     }
-
-    const requestedStart = rangeMatch[1] ? Number(rangeMatch[1]) : 0;
-    const requestedEnd = rangeMatch[2] ? Number(rangeMatch[2]) : fileStat.size - 1;
-    const start = Number.isFinite(requestedStart) ? Math.max(0, requestedStart) : 0;
-    const end = Number.isFinite(requestedEnd) ? Math.min(fileStat.size - 1, requestedEnd) : fileStat.size - 1;
-
-    if (start > end || start >= fileStat.size) {
-      sendStageJson(res, 416, { error: 'Requested range is outside the file.' }, { allowCors: false });
-      return;
-    }
-
-    res.writeHead(206, {
-      'Accept-Ranges': 'bytes',
-      'Content-Type': contentType || 'application/octet-stream',
-      'Content-Length': end - start + 1,
-      'Content-Range': `bytes ${start}-${end}/${fileStat.size}`,
-      'X-Content-Type-Options': 'nosniff',
-    });
-    fs.createReadStream(filePath, { start, end }).pipe(res);
+    fs.createReadStream(filePath, range ? { start: range.start, end: range.end } : undefined).pipe(res);
   };
 
   const readRequestBodyWithLimit = async (req, maxBytes) => {

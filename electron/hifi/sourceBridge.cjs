@@ -4,6 +4,11 @@ const { randomBytes: cryptoRandomBytes } = require('crypto');
 const { Readable, pipeline } = require('stream');
 const { inspect } = require('util');
 const { createHifiError, sanitizeDetail } = require('./hifiErrors.cjs');
+const {
+    buildByteRangeHeaders,
+    buildUnsatisfiableRangeHeaders,
+    parseByteRange,
+} = require('../../packages/folium-source-kit/src/httpRange.ts');
 
 // 只听 127.0.0.1 的来源桥：mpv 凭随机令牌取音频，本地 File 按块向渲染端要，Navidrome 由主进程 fetch 后转给 mpv。
 
@@ -29,19 +34,10 @@ const tokenLabel = token => token.slice(0, 8);
  * `{ unsatisfiable: true }` 表示回 416。
  */
 const parseRangeHeader = (value, size) => {
-    if (typeof value !== 'string' || value.includes(',')) return null;
-    const match = /^\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$/i.exec(value);
-    if (!match || (!match[1] && !match[2])) return null;
-    if (!match[1]) {
-        const suffix = Number(match[2]);
-        if (suffix <= 0 || size <= 0) return { unsatisfiable: true };
-        return { start: Math.max(size - suffix, 0), end: size - 1 };
-    }
-    const start = Number(match[1]);
-    const last = match[2] ? Number(match[2]) : null;
-    if (last !== null && last < start) return null;
-    if (!Number.isSafeInteger(start) || start >= size) return { unsatisfiable: true };
-    return { start, end: last === null ? size - 1 : Math.min(last, size - 1) };
+    const parsed = parseByteRange(value, size);
+    if (parsed.kind === 'range') return { start: parsed.start, end: parsed.end };
+    if (parsed.kind === 'unsatisfiable') return { unsatisfiable: true };
+    return null;
 };
 
 const toUint8Array = data => {
@@ -272,19 +268,15 @@ function createSourceBridge(options = {}) {
 
     const serveLocal = async (token, entry, req, res) => {
         const { size } = entry;
-        const range = parseRangeHeader(req.headers.range, size);
-        if (range?.unsatisfiable) {
-            sendEmpty(res, 416, { 'Content-Range': `bytes */${size}` });
+        const parsedRange = parseByteRange(req.headers.range, size);
+        if (parsedRange.kind === 'unsatisfiable') {
+            sendEmpty(res, 416, buildUnsatisfiableRangeHeaders(size));
             return;
         }
+        const range = parsedRange.kind === 'range' ? parsedRange : null;
         const start = range ? range.start : 0;
         const end = range ? range.end : size - 1;
-        const headers = {
-            'Accept-Ranges': 'bytes',
-            'Content-Type': entry.mimeType,
-            'Content-Length': String(end - start + 1),
-        };
-        if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+        const headers = buildByteRangeHeaders(range, size, { contentType: entry.mimeType });
         res.writeHead(range ? 206 : 200, headers);
         if (req.method === 'HEAD' || end < start) {
             res.end();

@@ -116,6 +116,7 @@ const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex
 describe('parseRangeHeader', () => {
     it('reads a single a-b, a- and -n range and clamps the end to the source', () => {
         expect(parseRangeHeader('bytes=0-9', 100)).toEqual({ start: 0, end: 9 });
+        expect(parseRangeHeader('BYTES = 0 - 9', 100)).toEqual({ start: 0, end: 9 });
         expect(parseRangeHeader('bytes=90-', 100)).toEqual({ start: 90, end: 99 });
         expect(parseRangeHeader('bytes=-10', 100)).toEqual({ start: 90, end: 99 });
         expect(parseRangeHeader('bytes=-500', 100)).toEqual({ start: 0, end: 99 });
@@ -126,6 +127,7 @@ describe('parseRangeHeader', () => {
         expect(parseRangeHeader('bytes=100-', 100)).toEqual({ unsatisfiable: true });
         expect(parseRangeHeader('bytes=-0', 100)).toEqual({ unsatisfiable: true });
         expect(parseRangeHeader('bytes=0-', 0)).toEqual({ unsatisfiable: true });
+        expect(parseRangeHeader('bytes=9007199254740992-', 100)).toEqual({ unsatisfiable: true });
     });
 
     it('ignores missing, multi-range and malformed headers', () => {

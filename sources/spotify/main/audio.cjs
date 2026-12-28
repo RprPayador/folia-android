@@ -2,6 +2,14 @@ const crypto = require('node:crypto');
 const { SpotifyError, describeError, plainWords, spotifyError, statusError, toErrorResult } = require('./errors.cjs');
 const { CLIENT_ID } = require('./signIn.cjs');
 
+let kit;
+try {
+  kit = require('@folia/folium-source-kit');
+} catch {
+  kit = require('../../../packages/folium-source-kit/src/index.ts');
+}
+const { buildByteRangeHeaders, buildUnsatisfiableRangeHeaders, parseByteRange } = kit;
+
 // sources/spotify/main/audio.cjs
 // Spotify's own audio, for a paying account, served to the renderer as
 // `folia-mod://spotify/_media/audio/<trackId>?once=<key>` (the main entry's `_media/audio` route; before the
@@ -19,27 +27,6 @@ const { CLIENT_ID } = require('./signIn.cjs');
 
 // The address of a track's audio when the main entry gives none (tests): the route it serves.
 const defaultAudioUrl = (trackId, key) => `folia-mod://spotify/_media/audio/${trackId}?once=${key}`;
-
-// One Range header against a file's size: `{ start, end }`, `{ invalid: true }`, or null for none (the
-// rules the host's transcode protocol reads by, which a source mod cannot require).
-const parseRangeHeader = (value, size) => {
-  if (!value) return null;
-  const match = /^bytes=(\d*)-(\d*)$/.exec(value.trim());
-  if (!match) return { invalid: true };
-  let start = match[1] ? Number(match[1]) : null;
-  let end = match[2] ? Number(match[2]) : null;
-  if (start === null) {
-    if (end === null || end <= 0) return { invalid: true };
-    start = Math.max(size - end, 0);
-    end = size - 1;
-  } else {
-    end = end === null ? size - 1 : Math.min(end, size - 1);
-  }
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || start >= size) {
-    return { invalid: true };
-  }
-  return { start, end };
-};
 
 const TRACK_ID = /^[0-9A-Za-z]{22}$/;
 // The counter every Spotify audio file is encrypted from (AES-128 in counter mode).
@@ -416,10 +403,14 @@ function createSpotifyAudio({
         if (link?.trackId !== trackId) return gone();
         const file = await prepare(trackId, link.bitrate);
         if (!sameFile(file, link)) return gone();
-        const range = parseRangeHeader(rangeHeader, link.total);
-        if (range?.invalid) {
-          return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${link.total}`, 'Access-Control-Allow-Origin': '*' } });
+        const parsedRange = parseByteRange(rangeHeader, link.total);
+        if (parsedRange.kind === 'unsatisfiable') {
+          return new Response(null, {
+            status: 416,
+            headers: buildUnsatisfiableRangeHeaders(link.total, { 'Access-Control-Allow-Origin': '*' }),
+          });
         }
+        const range = parsedRange.kind === 'range' ? parsedRange : null;
         const start = range ? range.start : 0;
         const end = range ? range.end : link.total - 1;
         // A kept file is read from disk; any other from the CDN.
@@ -432,13 +423,10 @@ function createSpotifyAudio({
           source = { body: answer.response.body, stop: answer.stop };
           key = read.key;
         }
-        const headers = {
-          'Content-Type': link.mimeType,
-          'Accept-Ranges': 'bytes',
-          'Access-Control-Allow-Origin': '*',
-          'Content-Length': String(end - start + 1),
-        };
-        if (range) headers['Content-Range'] = `bytes ${start}-${end}/${link.total}`;
+        const headers = buildByteRangeHeaders(range, link.total, {
+          contentType: link.mimeType,
+          extraHeaders: { 'Access-Control-Allow-Origin': '*' },
+        });
         return new Response(opened(source, key, start + file.skip), { status: range ? 206 : 200, headers });
       } catch (error) {
         const failed = toErrorResult(error).error.code;

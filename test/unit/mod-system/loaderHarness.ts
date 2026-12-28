@@ -339,10 +339,10 @@ export const stateOf = (system: ModSystem, modId: string) => system.listMods().f
 export const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!(FROM_MAIN, ...args);
 
 /** Asks the handler the loader attached for the URL's scheme (folia-mod://, or a legacy media scheme). */
-export const fetchModUrl = async (url: string, headers: Record<string, string> = {}) => {
+export const fetchModUrl = async (url: string, headers: Record<string, string> = {}, method = 'GET') => {
     const handler = protocolHandlers.get(new URL(url).protocol.slice(0, -1));
     if (!handler) throw new Error(`no protocol handler for ${url}`);
-    return handler(new Request(url, { headers }));
+    return handler(new Request(url, { method, headers }));
 };
 
 export const IPC = (require('../../../electron/modSystem/foliumShared.json') as { channels: Record<string, string> }).channels;
