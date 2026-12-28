@@ -444,4 +444,257 @@ describe('Android gesture exclusion rect collection and hook', () => {
             domHost.remove();
         }
     });
+
+    it('excludes controls when any ancestor is hidden via opacity, display, visibility, hidden, inert, or aria-hidden', () => {
+        const makeScrubberInAncestor = (top: number, setupAncestor: (ancestor: HTMLDivElement) => void) => {
+            const ancestor = document.createElement('div');
+            setupAncestor(ancestor);
+            const scrubber = document.createElement('div');
+            scrubber.className = 'android-scrubber';
+            scrubber.getBoundingClientRect = () => makeDomRect(16, top, 344, top + 44);
+            ancestor.appendChild(scrubber);
+            container.appendChild(ancestor);
+            return scrubber;
+        };
+
+        // Hidden via ancestor opacity: 0 (immersive HUD fade-out / split idle hidden).
+        makeScrubberInAncestor(500, ancestor => {
+            ancestor.style.opacity = '0';
+        });
+        // Hidden via ancestor display: none.
+        makeScrubberInAncestor(550, ancestor => {
+            ancestor.style.display = 'none';
+        });
+        // Hidden via ancestor visibility: collapse.
+        makeScrubberInAncestor(600, ancestor => {
+            ancestor.style.visibility = 'collapse';
+        });
+        // Hidden via ancestor hidden attribute.
+        makeScrubberInAncestor(650, ancestor => {
+            ancestor.hidden = true;
+        });
+        // Hidden via ancestor inert attribute.
+        makeScrubberInAncestor(700, ancestor => {
+            ancestor.setAttribute('inert', '');
+        });
+        // Hidden via ancestor HTMLElement.inert property.
+        makeScrubberInAncestor(720, ancestor => {
+            Object.defineProperty(ancestor, 'inert', { value: true, configurable: true });
+        });
+        // Hidden via ancestor aria-hidden="true".
+        makeScrubberInAncestor(740, ancestor => {
+            ancestor.setAttribute('aria-hidden', 'true');
+        });
+
+        // Visible active scrubber should still be collected.
+        const visibleScrubber = document.createElement('div');
+        visibleScrubber.className = 'android-scrubber';
+        visibleScrubber.getBoundingClientRect = () => makeDomRect(12, 680, 348, 724);
+        container.appendChild(visibleScrubber);
+
+        const collected = collectAndroidGestureExclusionRects(document, 360, 800);
+        expect(collected).toEqual([
+            { left: 12, top: 680, right: 348, bottom: 724, priority: 100 },
+        ]);
+    });
+
+    it('excludes targets with computed pointer-events: none while keeping pointer-events: auto children inside pointer-events: none wrappers', () => {
+        const disabledScrubber = document.createElement('div');
+        disabledScrubber.className = 'android-scrubber';
+        disabledScrubber.style.pointerEvents = 'none';
+        disabledScrubber.getBoundingClientRect = () => makeDomRect(0, 620, 360, 664);
+
+        const transparentHudWrapper = document.createElement('div');
+        transparentHudWrapper.style.pointerEvents = 'none';
+        const interactiveScrubber = document.createElement('div');
+        interactiveScrubber.className = 'android-scrubber';
+        interactiveScrubber.style.pointerEvents = 'auto';
+        interactiveScrubber.getBoundingClientRect = () => makeDomRect(16, 680, 344, 724);
+        transparentHudWrapper.appendChild(interactiveScrubber);
+
+        container.append(disabledScrubber, transparentHudWrapper);
+
+        const collected = collectAndroidGestureExclusionRects(document, 360, 800);
+        expect(collected).toEqual([
+            { left: 16, top: 680, right: 344, bottom: 724, priority: 100 },
+        ]);
+    });
+
+    it('scopes exclusion rects to the topmost active aria-modal overlay and ignores exiting modals', () => {
+        const underlyingScrubber = document.createElement('div');
+        underlyingScrubber.className = 'android-scrubber';
+        underlyingScrubber.getBoundingClientRect = () => makeDomRect(0, 680, 360, 724);
+
+        const underlyingCarousel = document.createElement('div');
+        underlyingCarousel.className = 'android-carousel-row';
+        underlyingCarousel.getBoundingClientRect = () => makeDomRect(0, 220, 360, 340);
+
+        const firstModal = document.createElement('div');
+        firstModal.setAttribute('role', 'dialog');
+        firstModal.setAttribute('aria-modal', 'true');
+        const firstModalCarousel = document.createElement('div');
+        firstModalCarousel.className = 'android-carousel-row';
+        firstModalCarousel.getBoundingClientRect = () => makeDomRect(12, 300, 348, 420);
+        firstModal.appendChild(firstModalCarousel);
+
+        const topModal = document.createElement('div');
+        topModal.setAttribute('role', 'dialog');
+        topModal.setAttribute('aria-modal', 'true');
+        const topModalCarousel = document.createElement('div');
+        topModalCarousel.className = 'android-carousel-row';
+        topModalCarousel.getBoundingClientRect = () => makeDomRect(20, 440, 340, 540);
+        topModal.appendChild(topModalCarousel);
+
+        // Exiting modal with opacity: 0 should not suppress the active modal below it.
+        const exitingModal = document.createElement('div');
+        exitingModal.setAttribute('role', 'dialog');
+        exitingModal.setAttribute('aria-modal', 'true');
+        exitingModal.style.opacity = '0';
+
+        container.append(underlyingScrubber, underlyingCarousel, firstModal, topModal, exitingModal);
+
+        expect(collectAndroidGestureExclusionRects(document, 360, 800)).toEqual([
+            { left: 20, top: 440, right: 340, bottom: 540, priority: 50 },
+        ]);
+
+        // When the top modal starts exiting via pointer-events: none, scope falls back to firstModal.
+        topModal.style.pointerEvents = 'none';
+        expect(collectAndroidGestureExclusionRects(document, 360, 800)).toEqual([
+            { left: 12, top: 300, right: 348, bottom: 420, priority: 50 },
+        ]);
+
+        // When no modal is active, underlying player and home controls are collected again.
+        firstModal.setAttribute('inert', '');
+        expect(collectAndroidGestureExclusionRects(document, 360, 800)).toEqual([
+            { left: 0, top: 680, right: 360, bottom: 724, priority: 100 },
+            { left: 0, top: 220, right: 360, bottom: 340, priority: 50 },
+        ]);
+    });
+
+    it('still enforces hidden, inert, and aria-hidden checks when window.getComputedStyle is unavailable', () => {
+        const inertAncestor = document.createElement('div');
+        inertAncestor.setAttribute('inert', '');
+        const inertScrubber = document.createElement('div');
+        inertScrubber.className = 'android-scrubber';
+        inertScrubber.getBoundingClientRect = () => makeDomRect(0, 620, 360, 664);
+        inertAncestor.appendChild(inertScrubber);
+
+        const ariaHiddenAncestor = document.createElement('div');
+        ariaHiddenAncestor.setAttribute('aria-hidden', 'true');
+        const ariaHiddenScrubber = document.createElement('div');
+        ariaHiddenScrubber.className = 'android-scrubber';
+        ariaHiddenScrubber.getBoundingClientRect = () => makeDomRect(0, 680, 360, 724);
+        ariaHiddenAncestor.appendChild(ariaHiddenScrubber);
+
+        const visibleScrubber = document.createElement('div');
+        visibleScrubber.className = 'android-scrubber';
+        visibleScrubber.getBoundingClientRect = () => makeDomRect(10, 730, 350, 774);
+
+        container.append(inertAncestor, ariaHiddenAncestor, visibleScrubber);
+
+        const originalGetComputedStyle = window.getComputedStyle;
+        Object.defineProperty(window, 'getComputedStyle', { value: undefined, configurable: true });
+        try {
+            expect(collectAndroidGestureExclusionRects(document, 360, 800)).toEqual([
+                { left: 10, top: 730, right: 350, bottom: 774, priority: 100 },
+            ]);
+        } finally {
+            Object.defineProperty(window, 'getComputedStyle', { value: originalGetComputedStyle, configurable: true });
+        }
+    });
+
+    it('syncs exclusion rects when MutationObserver observes inert, aria-hidden, and aria-modal attribute changes', async () => {
+        fakeNative = createFakeFoliaAndroidPlugin();
+        fakeNative.install();
+
+        const domHost = document.createElement('div');
+        const footer = document.createElement('footer');
+        const scrubber = document.createElement('div');
+        scrubber.className = 'android-scrubber';
+        scrubber.getBoundingClientRect = () => makeDomRect(0, 680, 360, 724);
+        footer.appendChild(scrubber);
+
+        const modal = document.createElement('div');
+        modal.setAttribute('role', 'dialog');
+
+        domHost.append(footer, modal);
+        document.body.appendChild(domHost);
+
+        const Host: React.FC<{ triggerKey: string }> = ({ triggerKey }) => {
+            useAndroidGestureExclusion(triggerKey, 100);
+            return null;
+        };
+
+        try {
+            await act(async () => {
+                root.render(React.createElement(Host, { triggerKey: 'player' }));
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(1);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [{ left: 0, top: 680, right: 360, bottom: 724, priority: 100 }],
+            });
+
+            // Setting inert on ancestor footer clears exclusion rects.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                footer.setAttribute('inert', '');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(2);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({ rects: [] });
+
+            // Removing inert restores exclusion rects.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                footer.removeAttribute('inert');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(3);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [{ left: 0, top: 680, right: 360, bottom: 724, priority: 100 }],
+            });
+
+            // Toggling aria-hidden="true" on ancestor footer clears exclusion rects.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                footer.setAttribute('aria-hidden', 'true');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(4);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({ rects: [] });
+
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                footer.removeAttribute('aria-hidden');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(5);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [{ left: 0, top: 680, right: 360, bottom: 724, priority: 100 }],
+            });
+
+            // Activating aria-modal="true" on overlay clears underlying scrubber exclusion rects.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                modal.setAttribute('aria-modal', 'true');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(6);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({ rects: [] });
+
+            // Deactivating aria-modal restores underlying scrubber exclusion rects.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                modal.removeAttribute('aria-modal');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(7);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [{ left: 0, top: 680, right: 360, bottom: 724, priority: 100 }],
+            });
+        } finally {
+            domHost.remove();
+        }
+    });
 });
