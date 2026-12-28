@@ -13,6 +13,11 @@
 const fs = require('fs');
 const path = require('path');
 const { Readable } = require('stream');
+const {
+    buildByteRangeHeaders,
+    buildUnsatisfiableRangeHeaders,
+    parseByteRange,
+} = require('../../packages/folium-source-kit/src/httpRange.ts');
 
 const PICKED_FILES_HOST = '_files';
 const MEDIA_CONTENT_TYPES = {
@@ -40,14 +45,10 @@ const MEDIA_CONTENT_TYPES = {
  * <audio> and <video> seeking send.
  */
 const parseRangeHeader = (header, size) => {
-    const range = /^bytes=(\d*)-(\d*)$/.exec(String(header ?? '').trim());
-    if (!range || (!range[1] && !range[2])) return null;
-    let start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
-    let end = range[1] && range[2] ? Number(range[2]) : size - 1;
-    end = Math.min(end, size - 1);
-    if (start > end || start >= size) return 'unsatisfiable';
-    start = Math.max(0, start);
-    return { start, end };
+    const parsed = parseByteRange(header, size);
+    if (parsed.kind === 'range') return { start: parsed.start, end: parsed.end };
+    if (parsed.kind === 'unsatisfiable') return 'unsatisfiable';
+    return null;
 };
 
 /*
@@ -56,29 +57,30 @@ const parseRangeHeader = (header, size) => {
  */
 const serveFileWithRange = (request, filePath, contentType = null) => {
     const stat = fs.statSync(filePath);
+    const resolvedContentType = contentType ?? MEDIA_CONTENT_TYPES[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream';
     const baseHeaders = {
-        'Content-Type': contentType ?? MEDIA_CONTENT_TYPES[path.extname(filePath).toLowerCase()] ?? 'application/octet-stream',
+        'Content-Type': resolvedContentType,
         'Accept-Ranges': 'bytes',
         'Cache-Control': 'no-store',
     };
-    const range = parseRangeHeader(request.headers.get('range'), stat.size);
-    if (range === 'unsatisfiable') {
-        return new Response(null, { status: 416, headers: { ...baseHeaders, 'Content-Range': `bytes */${stat.size}` } });
-    }
-    if (range) {
-        const { start, end } = range;
-        const stream = Readable.toWeb(fs.createReadStream(filePath, { start, end }));
-        return new Response(stream, {
-            status: 206,
-            headers: {
-                ...baseHeaders,
-                'Content-Length': String(end - start + 1),
-                'Content-Range': `bytes ${start}-${end}/${stat.size}`,
-            },
+    const parsedRange = parseByteRange(request.headers.get('range'), stat.size);
+    if (parsedRange.kind === 'unsatisfiable') {
+        return new Response(null, {
+            status: 416,
+            headers: buildUnsatisfiableRangeHeaders(stat.size, baseHeaders),
         });
     }
-    const stream = Readable.toWeb(fs.createReadStream(filePath));
-    return new Response(stream, { status: 200, headers: { ...baseHeaders, 'Content-Length': String(stat.size) } });
+    const range = parsedRange.kind === 'range' ? parsedRange : null;
+    const headers = buildByteRangeHeaders(range, stat.size, {
+        contentType: resolvedContentType,
+        extraHeaders: { 'Cache-Control': 'no-store' },
+    });
+    const status = range ? 206 : 200;
+    if (request.method === 'HEAD') {
+        return new Response(null, { status, headers });
+    }
+    const stream = Readable.toWeb(fs.createReadStream(filePath, range ? { start: range.start, end: range.end } : undefined));
+    return new Response(stream, { status, headers });
 };
 
 // A picked file: the same reader, with the type taken from its name.
@@ -209,7 +211,7 @@ const attachModProtocolHandler = (
         protocol.handle(scheme, (request) => {
             try {
                 const url = new URL(request.url);
-                if (request.method !== 'GET') return new Response('Bad request', { status: 400 });
+                if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Bad request', { status: 400 });
                 // Both spellings main.cjs's handler took: the route as the host (`cover?…`), or as the first step.
                 const steps = url.pathname.split('/').filter(Boolean).map(decodePathSegment);
                 const segments = url.host ? [decodePathSegment(url.host), ...steps] : steps;
@@ -226,7 +228,7 @@ const attachModProtocolHandler = (
     protocol.handle(SCHEME, (request) => {
         try {
             const url = new URL(request.url);
-            if (request.method !== 'GET' || url.host === '') {
+            if ((request.method !== 'GET' && request.method !== 'HEAD') || url.host === '') {
                 return new Response('Bad request', { status: 400 });
             }
             if (url.host === PICKED_FILES_HOST) {
@@ -264,7 +266,7 @@ const attachModProtocolHandler = (
             }
 
             const data = fs.readFileSync(absolutePath);
-            return new Response(data, {
+            return new Response(request.method === 'HEAD' ? null : data, {
                 status: 200,
                 headers: {
                     'Content-Type': CONTENT_TYPES[extension],

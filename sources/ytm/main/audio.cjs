@@ -3,6 +3,14 @@ const { TrackBuffer, createByteLru } = require('./trackBuffer.cjs');
 const { VIDEO_ID } = require('./tiles.cjs');
 const { YtmError, describeError, toErrorResult, ytmError } = require('./errors.cjs');
 
+let kit;
+try {
+  kit = require('@folia/folium-source-kit');
+} catch {
+  kit = require('../../../packages/folium-source-kit/src/index.ts');
+}
+const { buildByteRangeHeaders, buildUnsatisfiableRangeHeaders, parseByteRange } = kit;
+
 // sources/ytm/main/audio.cjs
 
 // The scheme the built-in provider served tracks under, before the source mod's `_media/audio` route
@@ -51,27 +59,6 @@ const QUIET_MS = 10000;
 // reacting. Attempts that made no plan do not count, so an outage refuses nothing afterwards.
 const MAX_REPLANS = 4;
 const REPLAN_WINDOW_MS = 5 * 60 * 1000;
-
-// One Range header against a track's size: `{ start, end }`, `{ invalid: true }`, or null for none (the
-// rules the host's transcode protocol reads by, which a source mod cannot require).
-const parseRangeHeader = (value, size) => {
-  if (!value) return null;
-  const match = /^bytes=(\d*)-(\d*)$/.exec(value.trim());
-  if (!match) return { invalid: true };
-  let start = match[1] ? Number(match[1]) : null;
-  let end = match[2] ? Number(match[2]) : null;
-  if (start === null) {
-    if (end === null || end <= 0) return { invalid: true };
-    start = Math.max(size - end, 0);
-    end = size - 1;
-  } else {
-    end = end === null ? size - 1 : Math.min(end, size - 1);
-  }
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || start >= size) {
-    return { invalid: true };
-  }
-  return { start, end };
-};
 
 const schemeUrlOf = (videoId, level, key) => `${YTM_AUDIO_SCHEME}://audio/${videoId}/${level}?k=${key}`;
 
@@ -304,19 +291,20 @@ function createYtmAudio({
         // already has (the track would end early with no error), and a new URL plays it at once.
         if (entry.plan.contentLength !== link.contentLength || entry.plan.mimeType !== link.mimeType) return gone();
         const track = entry.track ?? download(videoId, entry);
-        const range = parseRangeHeader(rangeHeader, track.total);
-        if (range?.invalid) {
-          return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${track.total}`, 'Access-Control-Allow-Origin': '*' } });
+        const parsedRange = parseByteRange(rangeHeader, track.total);
+        if (parsedRange.kind === 'unsatisfiable') {
+          return new Response(null, {
+            status: 416,
+            headers: buildUnsatisfiableRangeHeaders(track.total, { 'Access-Control-Allow-Origin': '*' }),
+          });
         }
+        const range = parsedRange.kind === 'range' ? parsedRange : null;
         const start = range ? range.start : 0;
         const end = range ? range.end : track.total - 1;
-        const headers = {
-          'Content-Type': track.mimeType,
-          'Accept-Ranges': 'bytes',
-          'Access-Control-Allow-Origin': '*',
-          'Content-Length': String(end - start + 1),
-        };
-        if (range) headers['Content-Range'] = `bytes ${start}-${end}/${track.total}`;
+        const headers = buildByteRangeHeaders(range, track.total, {
+          contentType: track.mimeType,
+          extraHeaders: { 'Access-Control-Allow-Origin': '*' },
+        });
         return new Response(track.read(start, end), { status: range ? 206 : 200, headers });
       } catch (error) {
         return toErrorResult(error).error.code === 'network' ? Response.error() : gone();

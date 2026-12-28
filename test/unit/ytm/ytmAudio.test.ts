@@ -174,12 +174,25 @@ describe('YouTube Music audio scheme', () => {
     });
 
     it('answers a range past the end with 416 and no body', async () => {
-        const audio = createYtmAudio({ loadPlan: async () => instantPlan(bytes(100)) });
+        const data = bytes(100);
+        const audio = createYtmAudio({ loadPlan: async () => instantPlan(data) });
         const { url } = await audio.issue(VIDEO);
-        const response = await audio.handle(get(url, { Range: 'bytes=100-200' }));
-        expect(response.status).toBe(416);
-        expect(response.headers.get('content-range')).toBe('bytes */100');
-        expect(await response.text()).toBe('');
+        for (const unsatisfiable of ['bytes=100-200', 'bytes=-0']) {
+            const response = await audio.handle(get(url, { Range: unsatisfiable }));
+            expect(response.status, unsatisfiable).toBe(416);
+            expect(response.headers.get('content-range')).toBe('bytes */100');
+            expect(await response.text()).toBe('');
+        }
+        for (const ignored of ['items=0-1', 'bytes=0-1,5-6', 'bytes=-', 'bytes=20-5']) {
+            const fallback = await audio.handle(get(url, { Range: ignored }));
+            expect(fallback.status, ignored).toBe(200);
+            expect(fallback.headers.get('content-length')).toBe('100');
+            expect(new Uint8Array(await fallback.arrayBuffer())).toEqual(data);
+        }
+        const upper = await audio.handle(get(url, { Range: 'BYTES = 0 - 9' }));
+        expect(upper.status).toBe(206);
+        expect(upper.headers.get('content-range')).toBe('bytes 0-9/100');
+        expect(new Uint8Array(await upper.arrayBuffer())).toEqual(data.subarray(0, 10));
     });
 
     it('keeps a track once for each quality level, and answers a URL only at the level it was issued for', async () => {

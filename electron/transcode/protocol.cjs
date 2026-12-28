@@ -2,6 +2,11 @@
 
 const fs = require('fs');
 const { Readable } = require('stream');
+const {
+    buildByteRangeHeaders,
+    buildUnsatisfiableRangeHeaders,
+    parseByteRange,
+} = require('../../packages/folium-source-kit/src/httpRange.ts');
 
 // Serves only cache entries resolved by opaque keys, including media-element Range requests.
 
@@ -9,22 +14,10 @@ const TRANSCODE_PROTOCOL_SCHEME = 'folia-transcode';
 const CACHE_KEY_PATTERN = /^[a-f0-9]{64}$/;
 
 const parseRangeHeader = (value, size) => {
-    if (!value) return null;
-    const match = /^bytes=(\d*)-(\d*)$/.exec(value.trim());
-    if (!match) return { invalid: true };
-    let start = match[1] ? Number(match[1]) : null;
-    let end = match[2] ? Number(match[2]) : null;
-    if (start === null) {
-        if (end === null || end <= 0) return { invalid: true };
-        start = Math.max(size - end, 0);
-        end = size - 1;
-    } else {
-        end = end === null ? size - 1 : Math.min(end, size - 1);
-    }
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || start >= size) {
-        return { invalid: true };
-    }
-    return { start, end };
+    const parsed = parseByteRange(value, size);
+    if (parsed.kind === 'range') return { start: parsed.start, end: parsed.end };
+    if (parsed.kind === 'unsatisfiable') return { unsatisfiable: true };
+    return null;
 };
 
 const parseTranscodeUrl = value => {
@@ -53,18 +46,16 @@ const createProtocolResponse = async (request, resolveEntry) => {
     } catch {
         return new Response('Not found', { status: 404 });
     }
-    const range = parseRangeHeader(request.headers.get('range'), stat.size);
-    if (range?.invalid) {
-        return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${stat.size}` } });
+    const parsedRange = parseByteRange(request.headers.get('range'), stat.size);
+    if (parsedRange.kind === 'unsatisfiable') {
+        return new Response(null, { status: 416, headers: buildUnsatisfiableRangeHeaders(stat.size) });
     }
 
-    const headers = {
-        'Accept-Ranges': 'bytes',
-        'Content-Type': entry.mimeType,
-        'Cache-Control': 'private, max-age=31536000, immutable',
-        'Content-Length': String(range ? range.end - range.start + 1 : stat.size),
-    };
-    if (range) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${stat.size}`;
+    const range = parsedRange.kind === 'range' ? parsedRange : null;
+    const headers = buildByteRangeHeaders(range, stat.size, {
+        contentType: entry.mimeType,
+        extraHeaders: { 'Cache-Control': 'private, max-age=31536000, immutable' },
+    });
     if (request.method === 'HEAD') return new Response(null, { status: range ? 206 : 200, headers });
 
     try {

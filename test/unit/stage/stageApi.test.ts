@@ -1285,7 +1285,31 @@ describe('stageApi external player sessions', () => {
         });
         expect(rangedAudioRes.status).toBe(206);
         expect(rangedAudioRes.headers.get('access-control-allow-origin')).toBeNull();
+        expect(rangedAudioRes.headers.get('content-range')).toBe(`bytes 0-3/${wav.length}`);
         expect(Buffer.from(await rangedAudioRes.arrayBuffer()).toString('ascii')).toBe('RIFF');
+
+        const suffixAudioRes = await fetch(audioSrc, {
+            headers: { Origin: untrustedOrigin, Range: 'bytes=-4' },
+        });
+        expect(suffixAudioRes.status).toBe(206);
+        expect(suffixAudioRes.headers.get('content-range')).toBe(`bytes ${wav.length - 4}-${wav.length - 1}/${wav.length}`);
+        expect(Buffer.from(await suffixAudioRes.arrayBuffer())).toEqual(wav.subarray(wav.length - 4));
+
+        for (const unsatisfiable of ['bytes=-0', `bytes=${wav.length}-`]) {
+            const unsatRes = await fetch(audioSrc, {
+                headers: { Origin: untrustedOrigin, Range: unsatisfiable },
+            });
+            expect(unsatRes.status, unsatisfiable).toBe(416);
+            expect(unsatRes.headers.get('content-range')).toBe(`bytes */${wav.length}`);
+        }
+
+        for (const ignored of ['items=0-3', 'bytes=0-1,2-3', 'bytes=-', 'bytes=9-3']) {
+            const fallbackRes = await fetch(audioSrc, {
+                headers: { Origin: untrustedOrigin, Range: ignored },
+            });
+            expect(fallbackRes.status, ignored).toBe(200);
+            expect(Buffer.from(await fallbackRes.arrayBuffer())).toEqual(wav);
+        }
 
         const scopedCoverRes = await fetch(coverUrl, { headers: { Origin: untrustedOrigin } });
         expect(scopedCoverRes.status).toBe(200);

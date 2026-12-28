@@ -193,11 +193,49 @@ module.exports = function activate(api) {
 
     it('reads one Range header as the platforms\' players send it', () => {
         expect(parseRangeHeader('bytes=0-', 10)).toEqual({ start: 0, end: 9 });
+        expect(parseRangeHeader('BYTES = 0 - 3', 10)).toEqual({ start: 0, end: 3 });
         expect(parseRangeHeader('bytes=-3', 10)).toEqual({ start: 7, end: 9 });
         expect(parseRangeHeader('bytes=4-100', 10)).toEqual({ start: 4, end: 9 });
         expect(parseRangeHeader('bytes=10-', 10)).toBe('unsatisfiable');
+        expect(parseRangeHeader('bytes=-0', 10)).toBe('unsatisfiable');
         expect(parseRangeHeader(null, 10)).toBeNull();
         expect(parseRangeHeader('bytes=1-2,4-5', 10)).toBeNull();
+        expect(parseRangeHeader('bytes=9-3', 10)).toBeNull();
+        expect(parseRangeHeader('items=0-1', 10)).toBeNull();
+        expect(parseRangeHeader('bytes=-', 10)).toBeNull();
+    });
+
+    it('answers HEAD requests for served files with headers only and without opening a read stream', async () => {
+        writeMod('builtin', sourceManifest('radio', ['station']), {
+            main: `'use strict';
+const path = require('path');
+module.exports = function activate(api) {
+    api.media.serve('audio', () => ({ file: path.join(__dirname, 'track.bin'), contentType: 'audio/mpeg' }));
+};`,
+            files: { 'track.bin': Buffer.from('0123456789') },
+        });
+        launch();
+        const streamSpy = vi.spyOn(fs, 'createReadStream');
+
+        const headWhole = await fetchModUrl('folia-mod://radio/_media/audio/track', {}, 'HEAD');
+        expect(headWhole.status).toBe(200);
+        expect(headWhole.headers.get('content-type')).toBe('audio/mpeg');
+        expect(headWhole.headers.get('accept-ranges')).toBe('bytes');
+        expect(headWhole.headers.get('content-length')).toBe('10');
+        expect(await headWhole.text()).toBe('');
+
+        const headPartial = await fetchModUrl('folia-mod://radio/_media/audio/track', { range: 'bytes=2-4' }, 'HEAD');
+        expect(headPartial.status).toBe(206);
+        expect(headPartial.headers.get('content-range')).toBe('bytes 2-4/10');
+        expect(headPartial.headers.get('content-length')).toBe('3');
+        expect(await headPartial.text()).toBe('');
+
+        const headUnsat = await fetchModUrl('folia-mod://radio/_media/audio/track', { range: 'bytes=-0' }, 'HEAD');
+        expect(headUnsat.status).toBe(416);
+        expect(headUnsat.headers.get('content-range')).toBe('bytes */10');
+        expect(await headUnsat.text()).toBe('');
+
+        expect(streamSpy).not.toHaveBeenCalled();
     });
 });
 
