@@ -6,7 +6,7 @@ import type { PersonalFmLaunch, PersonalFmSelection } from '../../types/personal
 import { translateHomeMessage } from '../core/home/homeSources';
 import { importFolder, resyncAllFolders, LOCAL_MUSIC_SCAN_PROGRESS_EVENT } from '../../services/localMusicService';
 import { getLocalLibraryAvailability } from '../../services/localLibraryAvailability';
-import { isAndroidApp } from '../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../platform/runtime';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { promptLocalFolderAccessRecovery } from '../../components/local-folder-access/localFolderAccessCheck';
 import { requestFoliaPlaylistImport } from '../../components/folia-playlists/foliaPlaylistDialogStore';
@@ -152,7 +152,7 @@ export const createLibraryHomePort = (getSurface: () => HomePortSurface): Librar
         notify: (notice) => {
             const text = translateHomeMessage(i18n.t, notice.message);
             if (notice.kind === 'alert') {
-                if (isAndroidApp()) {
+                if (isAndroidRuntime()) {
                     const onStatusMessage = getSurface().onStatusMessage;
                     if (onStatusMessage) {
                         onStatusMessage({ type: 'error', text });
@@ -167,7 +167,7 @@ export const createLibraryHomePort = (getSurface: () => HomePortSurface): Librar
             const onStatusMessage = getSurface().onStatusMessage;
             if (onStatusMessage) {
                 onStatusMessage({ type: notice.type, text });
-            } else if (isAndroidApp()) {
+            } else if (isAndroidRuntime()) {
                 setStatusMessage({ type: notice.type, text });
             }
         },

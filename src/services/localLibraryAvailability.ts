@@ -1,8 +1,7 @@
 // src/services/localLibraryAvailability.ts
 // Centralizes the secure-context and Android SAF native bridge requirements for local-library access.
 
-import { isAndroidRuntime, isElectronRuntime } from '../platform/runtime';
-import { hasAndroidLocalLibraryBridge } from '../utils/androidRuntime';
+import { hasAndroidLocalLibraryBridge, isAndroidRuntime, isElectronRuntime } from '../platform/runtime';
 
 export interface LocalLibraryAvailability {
     supported: boolean;

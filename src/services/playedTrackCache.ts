@@ -8,7 +8,7 @@ import { getSongResourceCacheKey } from './onlineMusic/resourceKeys';
 import { getProviderSongMetadata } from './onlineMusic/songMetadata';
 import { clearCachedSongAudioDistrust, isCachedSongAudioDistrusted, isCacheableAudioResponse } from './playbackRecovery/mediaCacheGuard';
 import { getPlaybackSongKey, getPlaybackSourceRef } from '../utils/appPlaybackGuards';
-import { ANDROID_LOCAL_MEDIA_PROXY_PATH, isAndroidApp } from '../utils/androidRuntime';
+import { ANDROID_LOCAL_MEDIA_PROXY_PATH, isAndroidRuntime } from '../platform/runtime';
 import { getSizedCoverUrl } from '../utils/coverUrl';
 import { isHlsAudioUrl, resolveAndroidProgressiveAudioSrc } from './hlsAudioPlayback';
 import { mayStoreSongAudio, whyPreviewClip } from './wholeSongCheck';
@@ -185,7 +185,7 @@ export const cachePlayedTrackAssets = async (
     // which the old code refetched and rewrote on every play.
     if (networkPolicy.allowPlayedTrackCoverCache && cover?.startsWith('https:') && !await hasCachedSongCover(song)) {
         try {
-            const coverFetchUrl = isAndroidApp() ? (getSizedCoverUrl(cover, 600) || cover) : cover;
+            const coverFetchUrl = isAndroidRuntime() ? (getSizedCoverUrl(cover, 600) || cover) : cover;
             const response = await fetch(coverFetchUrl, { mode: 'cors' });
             const blob = await response.blob();
             await saveToCache(getSongResourceCacheKey('cover', song), blob);

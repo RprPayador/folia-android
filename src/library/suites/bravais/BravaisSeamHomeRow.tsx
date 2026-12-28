@@ -17,7 +17,7 @@ import { useBravaisUiStore } from './bravaisUiStore';
 import { openBravaisFilter } from './useBravaisSeamFilter';
 import { useBravaisSeamRowFit } from './useBravaisSeamRowFit';
 import { BravaisSeamSourceIcon, shouldUsePhoneSourceTabIcons } from './BravaisSeamSourceIcon';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { useAndroidViewport } from '../../../components/android/useAndroidViewport';
 import { useRovingTablist } from '../../../hooks/useRovingTablist';
 import './bravaisHome.css';
@@ -99,7 +99,7 @@ const BravaisSeamHomeRow: React.FC<{
 }> = ({ layer, compact, setLevel, openShortcut, tabsIdPrefix, sectionsIdPrefix }) => {
     const { t } = useTranslation();
     const viewport = useAndroidViewport();
-    const iconMode = shouldUsePhoneSourceTabIcons(isAndroidApp(), viewport.isTablet);
+    const iconMode = shouldUsePhoneSourceTabIcons(isAndroidRuntime(), viewport.isTablet);
     const { seam } = layer;
     const home = seam.home;
     const tabs = seam.tabs ?? [];

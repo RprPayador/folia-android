@@ -6,7 +6,7 @@ import { requestPlaybackEntryViewPrompt, usePlaybackEntryViewStore } from '../st
 import { loadSourcesOnboarding, useSourcesOnboardingStore } from '../components/modal/playback-entry-view/sourcesOnboarding';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { loadLocalFolderAccessCheck, openLocalFolderAccessPrompt, useLocalFolderAccessStore } from '../components/local-folder-access/localFolderAccessCheck';
-import { isAndroidApp } from '../utils/androidRuntime';
+import { isAndroidRuntime } from '../platform/runtime';
 import { readStoredString, setStoredString } from '../stores/storagePrimitives';
 
 // src/hooks/useStartupExperienceGate.ts
@@ -126,7 +126,7 @@ export const useStartupExperienceGate = () => {
         isPonderOnboardingOpen,
         needsLocalFolderAccessPrompt,
         isLocalFolderAccessPromptOpen,
-        isAndroid: isAndroidApp(),
+        isAndroid: isAndroidRuntime(),
     });
 
     // Whether a fresh profile owes the sources page, asked of the main process once (the web build: never). Not

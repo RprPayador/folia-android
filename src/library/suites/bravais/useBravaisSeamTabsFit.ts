@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 
 // src/library/suites/bravais/useBravaisSeamTabsFit.ts
 // 首页窄缝的页签放不放得下全名（fb2）：按测量决定，不按固定断点。
@@ -223,7 +223,7 @@ export const useBravaisSeamTabsFit = ({
         };
         let measureRaf = 0;
         let hasInitialMeasure = false;
-        const deferInitialMeasure = isAndroidApp();
+        const deferInitialMeasure = isAndroidRuntime();
         const lastHeights = new WeakMap<Element, number>();
         const scheduleMeasure = (entries: ResizeObserverEntry[]) => {
             // Vertical fit only depends on block heights; skip width-only notifications (e.g. while

@@ -8,7 +8,7 @@ import { openCommandPaletteCommand } from '../../../../stores/useAppViewStore';
 import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
 import { setStatusMessage } from '../../../../stores/useStatusMessageStore';
 import { closeSettings } from '../../../../stores/useSettingsModalStore';
-import { getAndroidNativePlugin, type AndroidStorageInfo } from '../../../../utils/androidRuntime';
+import { getAndroidNativePlugin, type AndroidStorageInfo } from '../../../../platform/runtime';
 import { formatByteSize } from '../../../../utils/formatByteSize';
 import { Button, CopyValue, FoldedGroup, Group, Row, Select, Toggle, Value, useSettingsKitTheme, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
 import { useSettingsPage } from './settingsPageContext';

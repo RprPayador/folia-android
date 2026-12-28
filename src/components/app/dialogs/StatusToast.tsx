@@ -5,7 +5,7 @@ import { PlatformMark } from '../../login/PlatformMark';
 import { useReducedMotionFor } from '../../../hooks/useReducedMotionFor';
 import { usePlayerOverlayObstacle } from '../../../hooks/usePlayerOverlayLayout';
 import { holdStatusMessage } from '../../../stores/useStatusMessageStore';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import type { AppStatusToast } from './buildAppDialogsModel';
 import { LoadingBars } from '../../shared/LoadingBars';
 import './statusToast.css';
@@ -24,7 +24,7 @@ const EASE_OUT = [0.2, 0.8, 0.2, 1] as const;
 const EASE_IN = [0.4, 0, 1, 1] as const;
 
 export const StatusToast: React.FC<{ toast: AppStatusToast }> = ({ toast }) => {
-    const isAndroid = isAndroidApp();
+    const isAndroid = isAndroidRuntime();
     const calm = useReducedMotionFor('uiMicroMotion');
     const isPresent = useIsPresent();
     const { ref: toastLayoutRef, invalidate: invalidateLayout } = usePlayerOverlayObstacle('status-toast', 'notification');

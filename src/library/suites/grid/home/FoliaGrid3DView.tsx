@@ -8,7 +8,7 @@ import type { GridViewCollectionDescriptor } from '../../../../components/app/ho
 import { openFoliaPlaylistDialog } from '../../../../components/folia-playlists/foliaPlaylistDialogStore';
 import { useDebouncedFocusSync } from '../../../../hooks/useDebouncedFocusSync';
 import { useScratchpadStore } from '../../../../stores/useScratchpadStore';
-import { supportsScratchpad } from '../../../../utils/androidRuntime';
+import { supportsScratchpad } from '../../../../platform/runtime';
 import type { LibraryHomeActionsController, LibraryHomeListState } from '../../../core/home/homeModel.contract';
 import type { LibraryDeclaredActions } from '../../../core/suite/suite.contract';
 import { resolveFoliaHomeActions, type FoliaHomeActionId } from '../../../core/home/foliaHomeModel';

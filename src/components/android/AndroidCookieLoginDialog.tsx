@@ -21,7 +21,7 @@ import {
     ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
     type AndroidSourceAuthChangedEvent,
     type AndroidSourceWebLoginResult,
-} from '../../utils/androidRuntime';
+} from '../../platform/runtime';
 import { omni } from '../../services/onlineMusic/omni';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { useDialogA11y } from '../shared/useDialogA11y';

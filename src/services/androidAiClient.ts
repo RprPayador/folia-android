@@ -14,7 +14,7 @@ import {
     type AndroidAiCredentialStatus,
     type AndroidAiProxyRequest,
     type AndroidAiProxyResponse,
-} from '../utils/androidRuntime';
+} from '../platform/runtime';
 import { openAIEndpointOf } from '../utils/openAIEndpoint';
 import { parseAiThemeJsonInput, THEME_GENERATION_PROMPT_PREFIX } from '../utils/aiThemePrompts';
 import { applyStoredAnimationIntensityToDualTheme } from './themePreferences';

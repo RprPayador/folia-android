@@ -3,14 +3,14 @@ import { PlayerState } from '../types';
 import {
     getAndroidBackHandlerCount,
     getAndroidNativePlugin,
-    isAndroidApp,
+    isAndroidRuntime,
     runAndroidBackHandlers,
     subscribeAndroidBackHandlerCount,
     type AndroidExternalIntentEvent,
     type AndroidMediaActionEvent,
     type AndroidMediaRepeatMode,
     type AndroidMediaShuffleMode,
-} from '../utils/androidRuntime';
+} from '../platform/runtime';
 import { useAndroidUiStore } from '../components/android/androidUiStore';
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
@@ -73,7 +73,7 @@ export {
 } from './android-bridge/useAndroidSystemBarsAndBack';
 
 const ANDROID_BRIDGE_RUNTIME: AndroidBridgeRuntime = {
-    isAndroidApp: () => isAndroidApp(),
+    isAndroidApp: () => isAndroidRuntime(),
     getAndroidNativePlugin: () => getAndroidNativePlugin(),
     runAndroidBackHandlers: () => runAndroidBackHandlers(),
 };

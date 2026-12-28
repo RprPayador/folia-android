@@ -13,7 +13,7 @@ import { repairFlacMetadata } from '../../utils/flacMetadataRepair';
 import { stageLocalCoverAsset } from '../localCoverAssetService';
 import { hasLocalCoverBinary } from '../localCoverBinaryStore';
 import { getLocalLibraryAvailability } from '../localLibraryAvailability';
-import { hasAndroidLocalLibraryBridge } from '../../utils/androidRuntime';
+import { hasAndroidLocalLibraryBridge } from '../../platform/runtime';
 import {
     cleanupAndroidLocalRootIfUnused,
     ensureAndroidLocalSongCoverAsset,

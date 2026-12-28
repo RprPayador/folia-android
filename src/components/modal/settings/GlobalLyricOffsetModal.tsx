@@ -9,7 +9,7 @@ import GlobalLyricOffsetRuler from './GlobalLyricOffsetRuler';
 import { Button, Reveal } from './kit';
 import { useLyricSettingsStore } from '../../../stores/useLyricSettingsStore';
 import { clampGlobalLyricTimelineOffsetMs, GLOBAL_LYRIC_TIMELINE_OFFSET_LIMIT_MS } from '../../../stores/useLyricSettingsStore';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 
 // src/components/modal/settings/GlobalLyricOffsetModal.tsx
@@ -34,7 +34,7 @@ const GlobalLyricOffsetModal: React.FC<GlobalLyricOffsetModalProps> = ({
     onClose,
 }) => {
     const { t } = useTranslation();
-    const isAndroid = isAndroidApp();
+    const isAndroid = isAndroidRuntime();
     const isCompactHeight = useMediaQuery('(max-height: 500px)');
     const isCompactLandscape = isAndroid && isCompactHeight;
     const appliedOffsetMs = useLyricSettingsStore(state => state.globalLyricTimelineOffsetMs);

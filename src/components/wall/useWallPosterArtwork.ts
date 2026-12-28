@@ -7,7 +7,7 @@ import {
     resolveWallCoverSizeStep,
     resolveWallCoverSizeSteps,
 } from '../../utils/coverUrl';
-import { isAndroidApp } from '../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../platform/runtime';
 
 // src/components/wall/useWallPosterArtwork.ts
 // Picks which variant of a cover one poster paints. The wall draws the same list (the play queue,
@@ -77,7 +77,7 @@ type PosterArtwork = {
 };
 
 const remember = (registry: Map<string, true>, url: string): void => {
-    const limit = isAndroidApp() ? ANDROID_MAX_TRACKED_VARIANTS : MAX_TRACKED_VARIANTS;
+    const limit = isAndroidRuntime() ? ANDROID_MAX_TRACKED_VARIANTS : MAX_TRACKED_VARIANTS;
     registry.delete(url);
     registry.set(url, true);
     while (registry.size > limit) {
@@ -91,7 +91,7 @@ const remember = (registry: Map<string, true>, url: string): void => {
 // multi-megapixel covers outgrows Chromium's decode cache and each tile raster decodes one again.
 // A poster that is one picture spread over a whole block (`keepOriginal`) keeps the original on
 // desktop, and caps at 1024px on Android so a single album wall never pulls a 3000px asset.
-const variantUrl = (cover: string, step: number, keepOriginal = false, android = isAndroidApp()): string => {
+const variantUrl = (cover: string, step: number, keepOriginal = false, android = isAndroidRuntime()): string => {
     if (Number.isFinite(step)) return getSizedCoverUrl(cover, step);
     if (keepOriginal) {
         return android ? getSizedCoverUrl(cover, ANDROID_MOSAIC_COVER_MAX_SIZE) : getOriginalCoverUrl(cover);
@@ -106,7 +106,7 @@ const decodeVariant = (url: string): Promise<boolean> => {
     const pending = decodingVariants.get(url);
     if (pending) return pending;
 
-    const throttled = isAndroidApp();
+    const throttled = isAndroidRuntime();
     const runDecode = (): Promise<boolean> => {
         const image = new Image();
         image.decoding = 'async';
@@ -181,7 +181,7 @@ const pickDisplay = (cover: string, targetStep: number, keepOriginal: boolean, a
 /** Fetches the variant a box of `sizePx` will need, off the path of the interaction that opens it. */
 export const prewarmWallPosterArtwork = (cover: string | undefined, sizePx: number): void => {
     if (!cover) return;
-    const android = isAndroidApp();
+    const android = isAndroidRuntime();
     const url = variantUrl(cover, resolveWallCoverSizeStep(sizePx, android), false, android);
     if (!url || decodedVariants.has(url) || failedVariants.has(url)) return;
     void decodeVariant(url);
@@ -204,7 +204,7 @@ export const useWallPosterArtwork = (
     { keepOriginal = false }: { keepOriginal?: boolean } = {},
 ): string => {
     const source = cover ?? '';
-    const android = isAndroidApp();
+    const android = isAndroidRuntime();
     const targetStep = resolveWallCoverSizeStep(sizePx, android);
     const [ready, setReady] = useState<PosterArtwork>(() => pickDisplay(source, targetStep, keepOriginal, android));
     // Recomputed only when this slot changes song; the artwork of the previous one must not linger.

@@ -7,7 +7,7 @@ import VideoLayer from './videoLayer/VideoLayer';
 import VisualizerBackgroundTransition from './styleTransition/VisualizerBackgroundTransition';
 import type { LayerTransition } from './styleTransition/layerTransition';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
-import { isAndroidApp } from '../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../platform/runtime';
 import { isMainAppSurface } from '../../utils/appSurface';
 import { FoliumStageLayerSlot } from '../../mods/folium/registries/stageLayers';
 import { useSurfaceShowing } from '../app/playback/surface/surfaceShowing';
@@ -77,7 +77,7 @@ export const VisualizerBackdropLayers: React.FC<VisualizerBackdropLayersProps> =
                     config: sharedProps?.background,
                     theme,
                     isDaylight: sharedProps?.isDaylight ?? false,
-                    coverUrl: getSizedCoverUrl(sharedProps?.coverUrl, isAndroidApp() ? 600 : 1024) || undefined,
+                    coverUrl: getSizedCoverUrl(sharedProps?.coverUrl, isAndroidRuntime() ? 600 : 1024) || undefined,
                     audioPower,
                     audioBands,
                     seed: sharedProps?.seed,

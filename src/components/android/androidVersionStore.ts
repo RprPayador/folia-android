@@ -7,7 +7,7 @@ import {
     resolveAndroidVersionSnapshot,
     type AndroidAppInfo,
     type AndroidVersionSnapshot,
-} from '../../utils/androidRuntime';
+} from '../../platform/runtime';
 import {
     checkAndroidUpdates,
     type AndroidReleaseInfo,

@@ -18,16 +18,16 @@ import { setStatusMessage } from './useStatusMessageStore';
 import { isPerfCheckSurface } from '../utils/appSurface';
 import {
     getAndroidNativePlugin,
-    isAndroidApp,
+    isAndroidRuntime,
     type AndroidNativeThemeMode,
-} from '../utils/androidRuntime';
+} from '../platform/runtime';
 
 const syncNativeThemePreference = (mode: AndroidNativeThemeMode): void => {
     if (typeof window === 'undefined') return;
     if (window.electron?.setNativeTheme) {
         void window.electron.setNativeTheme(mode);
     }
-    if (isAndroidApp()) {
+    if (isAndroidRuntime()) {
         const plugin = getAndroidNativePlugin();
         if (plugin && typeof plugin.setNativeTheme === 'function') {
             void plugin.setNativeTheme({ mode }).catch(() => undefined);

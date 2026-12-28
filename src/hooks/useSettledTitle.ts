@@ -8,7 +8,7 @@ import {
     type TitleMetrics,
 } from '../utils/fitSettledTitle';
 import { sharedTitleFitCache, titleFitCacheKey, type TitleFitCache } from '../utils/settledTitleCache';
-import { isAndroidApp } from '../utils/androidRuntime';
+import { isAndroidRuntime } from '../platform/runtime';
 import { useFontsEpoch } from './useFontsEpoch';
 import { useViewportSettle } from './useViewportSettle';
 
@@ -152,7 +152,7 @@ export function useSettledTitle(text: string, expanded: boolean, options?: Optio
             if (corrected === activeFit.value) return;
             setFit(current => (current === activeFit ? { ...current, value: corrected, checked: true } : current));
         };
-        if (!isAndroidApp()) {
+        if (!isAndroidRuntime()) {
             verifyFit();
             return;
         }

@@ -1,4 +1,4 @@
-import { type FoliaAndroidNativePlugin, getAndroidNativePlugin } from '../androidRuntime';
+import { type FoliaAndroidNativePlugin, getAndroidNativePlugin } from '../../platform/runtime';
 import { createSafeObjectUrl } from '../blobGuards';
 import { sanitizeDownloadFileName } from '../downloadFileName';
 

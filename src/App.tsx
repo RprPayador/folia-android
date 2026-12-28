@@ -134,7 +134,13 @@ import { useLocalLibraryAutoScan } from './hooks/useLocalLibraryAutoScan';
 import type { WindowPlaybackHandoffRestoreStatus } from './components/app/playback/restore/useElectronWindowPlaybackHandoff';
 import { useMediaSessionBridge } from './hooks/useMediaSessionBridge';
 import { useAndroidNativeBridge } from './hooks/useAndroidNativeBridge';
-import { getElectronBridge, isAndroidRuntime as detectAndroidRuntime, isElectronRuntime } from './platform/runtime';
+import {
+    getElectronBridge,
+    isAndroidRuntime as detectAndroidRuntime,
+    isElectronRuntime,
+    supportsPonder,
+    supportsScratchpad,
+} from './platform/runtime';
 import {
     clearTransientInterruptionResume,
     isExternalTransientInterruptionActive,
@@ -142,7 +148,6 @@ import {
     noteNonUserAudioPause,
 } from './services/androidAudioInterruption';
 import { useDisplaySleepStore } from './stores/useDisplaySleepStore';
-import { supportsPonder, supportsScratchpad } from './utils/androidRuntime';
 import { useAndroidUiStore } from './components/android/androidUiStore';
 import { closeLoginWindow, useLoginWindowStore } from './components/login/loginWindowStore';
 

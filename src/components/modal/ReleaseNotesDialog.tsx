@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { isAndroidApp } from '../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../platform/runtime';
 import { AndroidReleaseNotesContent } from '../android/AndroidReleaseNotesContent';
 import { useAndroidVersionInfo } from '../android/androidVersionStore';
 import { Sheet, SheetButton } from '../shared/Sheet';
@@ -20,7 +20,7 @@ type ReleaseNotesDialogProps = {
 
 const ReleaseNotesDialog: React.FC<ReleaseNotesDialogProps> = ({ isOpen, isDaylight, onClose }) => {
     const { t } = useTranslation();
-    const androidBuild = isAndroidApp();
+    const androidBuild = isAndroidRuntime();
     const androidVersion = useAndroidVersionInfo();
 
     const title = androidBuild ? t('android.updates.releaseNotesTitle') : t('help.releaseNotes');

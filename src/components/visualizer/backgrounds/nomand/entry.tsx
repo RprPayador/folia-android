@@ -6,7 +6,7 @@ import NomandBackgroundSettingsCard from './NomandBackgroundSettingsCard';
 import { EFFECT_LABEL_KEYS, EFFECTS } from './NomandBackgroundEffectSettings';
 import { defineVisualizerBackground } from '../definition';
 import { getOriginalCoverUrl, getSizedCoverUrl } from '../../../../utils/coverUrl';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 import { cycleValue, QuickControlChip, QuickControlToggle } from '../../../shared/QuickControlChip';
 
 // src/components/visualizer/backgrounds/nomand/entry.tsx
@@ -22,7 +22,7 @@ const SOURCE_LABEL_KEYS: Record<NomandBackgroundSource, string> = {
 // cover stays no cover, so the uploaded image still stands in for it.
 const fullCover = (coverUrl: string | null | undefined) => {
     if (!coverUrl) return coverUrl;
-    return isAndroidApp() ? (getSizedCoverUrl(coverUrl, 600) || coverUrl) : getOriginalCoverUrl(coverUrl);
+    return isAndroidRuntime() ? (getSizedCoverUrl(coverUrl, 600) || coverUrl) : getOriginalCoverUrl(coverUrl);
 };
 
 export default defineVisualizerBackground({

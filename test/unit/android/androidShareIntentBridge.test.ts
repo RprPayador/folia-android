@@ -10,7 +10,7 @@ import {
     ANDROID_PENDING_SHARED_CONTENT_GLOBAL,
     ANDROID_SHARED_CONTENT_EVENT,
     type AndroidSharedContentEvent,
-} from '../../../src/utils/androidRuntime';
+} from '../../../src/platform/runtime';
 import {
     OUTSIDE_LINK_FAILURE_EVENT,
     type OutsideLinkFailureDetail,
@@ -23,11 +23,11 @@ import i18n from '../../../src/i18n/config';
 // Verifies that useAndroidNativeBridge surfaces outside-link fallback toasts and routes
 // non-verification ACTION_SEND shared links/text into the search overlay with seq deduplication.
 
-vi.mock('../../../src/utils/androidRuntime', async (importOriginal) => {
+vi.mock('../../../src/platform/runtime', async (importOriginal) => {
     const actual = await importOriginal() as Record<string, unknown>;
     return {
         ...actual,
-        isAndroidApp: () => true,
+        isAndroidRuntime: () => true,
         getAndroidNativePlugin: () => null,
     };
 });

@@ -41,7 +41,14 @@ import { buildSettingsSearchEntries, searchSettings, type SettingsSearchEntry } 
 import { DEFAULT_SETTINGS_SECTION, getAvailableSettingsSectionIds, isSettingsSectionSubview, readLastSettingsSection, resolveInitialSettingsSection, sectionForSettingsSubview, writeLastSettingsSection } from './settings/navigation/settingsLastSection';
 import { useSettingsLanding, type SettingsLandingTarget } from './settings/navigation/useSettingsLanding';
 import { runsOnWindows } from '../../utils/platform';
-import { getElectronBridge, getRuntimePlatform, hasElectronMethod, isAndroidRuntime, isElectronRuntime } from '../../platform/runtime';
+import {
+    getElectronBridge,
+    getRuntimePlatform,
+    hasElectronMethod,
+    isAndroidRuntime,
+    isElectronRuntime,
+    registerAndroidBackHandler,
+} from '../../platform/runtime';
 import {
     clearManagedAiApiKey,
     DEFAULT_MANAGED_AI_CREDENTIAL_STATUS,
@@ -52,7 +59,6 @@ import {
     type ManagedAiCredentialStatus,
     type ManagedAiSettingsState,
 } from '../../platform/aiCredentials';
-import { registerAndroidBackHandler } from '../../utils/androidRuntime';
 import { useAndroidUiStore } from '../android/androidUiStore';
 import { useDialogA11y } from '../shared/useDialogA11y';
 import { openOutsideLink } from '../../utils/system/outsideLink';

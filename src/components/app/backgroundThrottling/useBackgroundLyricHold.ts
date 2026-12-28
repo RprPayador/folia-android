@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
-import { getElectronBridge, isAndroidRuntime } from '../../../platform/runtime';
-import { ANDROID_BACKGROUND_EVENT } from '../../../utils/androidRuntime';
+import { ANDROID_BACKGROUND_EVENT, getElectronBridge, isAndroidRuntime } from '../../../platform/runtime';
 import { setLyricHoldReason } from './backgroundLyricHoldStore';
 
 // src/components/app/backgroundThrottling/useBackgroundLyricHold.ts

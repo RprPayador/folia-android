@@ -1,6 +1,6 @@
 import type { Texture } from 'pixi.js';
 import type { MeasureText } from './latticeLyricLayout';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 
 // src/components/app/lattice/lyrics/latticeLyricRaster.ts
 // Typography probing bisects the font sizes and token wrapping measures every grapheme prefix, so one
@@ -74,8 +74,8 @@ export function createLatticeRaster(pixi: typeof import('pixi.js')) {
         entry.texture.destroy(true);
     };
 
-    const maxEntries = isAndroidApp() ? ANDROID_TEXTURE_CACHE_LIMIT : TEXTURE_CACHE_LIMIT;
-    const maxPixels = isAndroidApp() ? ANDROID_TEXTURE_CACHE_MAX_PIXELS : TEXTURE_CACHE_MAX_PIXELS;
+    const maxEntries = isAndroidRuntime() ? ANDROID_TEXTURE_CACHE_LIMIT : TEXTURE_CACHE_LIMIT;
+    const maxPixels = isAndroidRuntime() ? ANDROID_TEXTURE_CACHE_MAX_PIXELS : TEXTURE_CACHE_MAX_PIXELS;
 
     const evictIfNeeded = () => {
         if (glyphCache.size <= maxEntries && cachedPixels <= maxPixels) return;

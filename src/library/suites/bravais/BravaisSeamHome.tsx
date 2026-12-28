@@ -33,7 +33,7 @@ import BravaisSeamFilterField from './BravaisSeamFilterField';
 import { useBravaisUiStore } from './bravaisUiStore';
 import { openBravaisFilter } from './useBravaisSeamFilter';
 import { BravaisSeamSourceIcon, shouldUsePhoneSourceTabIcons } from './BravaisSeamSourceIcon';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { useAndroidViewport, type AndroidViewportState } from '../../../components/android/useAndroidViewport';
 import { useRovingTablist } from '../../../hooks/useRovingTablist';
 import './bravaisHome.css';
@@ -134,7 +134,7 @@ export const HomeSeamSections: React.FC<{
     // On Android, arm Framer Motion's layout="position" measurement after the 360ms seam entrance
     // settles so frame-0 mounting avoids synchronous computeBox forced layouts while keeping tab
     // switching animations intact.
-    const [layoutArmed, setLayoutArmed] = useState(() => !isAndroidApp());
+    const [layoutArmed, setLayoutArmed] = useState(() => !isAndroidRuntime());
     useEffect(() => {
         if (layoutArmed) return undefined;
         const timer = window.setTimeout(() => setLayoutArmed(true), 420);
@@ -345,7 +345,7 @@ const BravaisSeamHome: React.FC<{
 }> = ({ layer, compact, setLevel, openShortcut, tabsIdPrefix, sectionsIdPrefix }) => {
     const { t } = useTranslation();
     const viewport = useAndroidViewport();
-    const androidApp = isAndroidApp();
+    const androidApp = isAndroidRuntime();
     const iconMode = shouldUsePhoneSourceTabIcons(androidApp, viewport.isTablet);
     const shortLandscape = isAndroidShortLandscapeSeam(androidApp, viewport);
     const { seam } = layer;

@@ -19,7 +19,7 @@ import { useOnlineProviderAccountStore } from '../../../../stores/useOnlineProvi
 import { SCRATCHPAD_HANDLE_STYLE_LABEL_KEYS, SCRATCHPAD_HANDLE_STYLES, useScratchpadSettingsStore } from '../../../../stores/useScratchpadSettingsStore';
 import { Button, Chips, Group, PictureChoice, Reveal, Row, Segmented, Slider, Toggle, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
 import { useAndroidUiStore, type AndroidStreamingMultiSourceLayout } from '../../../android/androidUiStore';
-import { supportsScratchpad } from '../../../../utils/androidRuntime';
+import { supportsScratchpad } from '../../../../platform/runtime';
 import { BRAVAIS_WALL_OPTIONS, BravaisWallGroup } from './BravaisWallGroup';
 import { GridCardsPreview, HomeCardStylePicture, ScratchpadHandleStylePicture } from './pictures';
 import { useSettingsPage } from './settingsPageContext';

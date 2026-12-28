@@ -1,7 +1,7 @@
 import React from 'react';
 import { Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 
 // src/components/modal/settings/navigation/SettingsSearchField.tsx
 // 设置的搜索框：宽屏时在侧栏顶端，紧凑档时在顶栏的菜单按钮右边，两处共用这一个受控输入框。
@@ -22,7 +22,7 @@ export const SettingsSearchField: React.FC<SettingsSearchFieldProps> = ({
     className = '',
 }) => {
     const { t } = useTranslation();
-    const isAndroid = isAndroidApp();
+    const isAndroid = isAndroidRuntime();
 
     const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
         if (event.key === 'Enter') {

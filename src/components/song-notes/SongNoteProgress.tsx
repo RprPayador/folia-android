@@ -5,7 +5,7 @@ import { X } from 'lucide-react';
 import type { SongResult } from '../../types';
 import { selectDisplaySong, usePlaybackStore } from '../../stores/usePlaybackStore';
 import { getPlaybackSongKey, isStagePlaybackSong } from '../../utils/appPlaybackGuards';
-import { isAndroidApp } from '../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../platform/runtime';
 import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
 import { useSafeAreaBottomPx } from '../android/androidVirtualLayout';
 import { formatNoteAt, timelineMarks } from './songNotesModel';
@@ -113,7 +113,7 @@ type SongNoteMarksProps = {
 
 export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onSeek, disabled = false }) => {
     const { t } = useTranslation();
-    const android = isAndroidApp();
+    const android = isAndroidRuntime();
     const playing = usePlayingSong();
     const { comments } = useSongNote(playing?.key ?? null);
     const marks = useMemo(() => timelineMarks(comments, duration), [comments, duration]);
@@ -256,7 +256,7 @@ SongNoteMarks.displayName = 'SongNoteMarks';
 /** 「记下这个时刻」的小框：挂在 body 上（胶囊会裁掉溢出的东西），桌面钉在按钮上方，Android 改为底部自适应输入抽屉。 */
 export const SongNotePinHost: React.FC = () => {
     const { t } = useTranslation();
-    const android = isAndroidApp();
+    const android = isAndroidRuntime();
     const pending = useSongNotePinStore(state => state.pending);
     const isDaylight = useThemeSettingsStore(state => state.isDaylight);
     const playing = usePlayingSong();

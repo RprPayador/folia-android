@@ -4,7 +4,7 @@ import type {
     LatentBackgroundDisplayMode,
     LatentBackgroundTuning,
 } from '../../../../types';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 import { Group, Reveal, Row, Segmented, type SettingsGroupDef } from '../../../modal/settings/kit';
 import { percent, SliderRow, ToggleRow } from '../../panelRows';
 import { resolveEffectiveLatentDisplayMode } from './LatentBackground';
@@ -38,7 +38,7 @@ const LatentBackgroundSettingsCard: React.FC<LatentBackgroundSettingsCardProps> 
     const drag = { onDragStart: onSliderPointerDown, onDragEnd: onSliderCommit };
     const effectiveDisplayMode = resolveEffectiveLatentDisplayMode(
         tuning.displayMode,
-        isAndroidApp(),
+        isAndroidRuntime(),
         hasExplicitStoredLatentDisplayMode(),
     );
 

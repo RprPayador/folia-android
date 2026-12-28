@@ -18,7 +18,7 @@ import {
     resolveBravaisCullEdgeMargin,
     resolveBravaisOverscan,
 } from './bravaisConstants';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { rubberBand } from './bravaisFiniteWall';
 import { computeBravaisFrame, getTiltReach } from './bravaisFrame';
 import type { BravaisFrameState } from './useBravaisFrame';
@@ -129,7 +129,7 @@ export const useBravaisCamera = ({
     const cameraRef = useRef<LatticeCamera>({ x: 0, y: 0, scale: 1 });
     const viewportRef = useRef({ width: 1, height: 1 });
     const velocityRef = useRef({ vx: 0, vy: 0, vScale: 0, updatedAt: 0 });
-    const androidWall = isAndroidApp();
+    const androidWall = isAndroidRuntime();
     const overscan = resolveBravaisOverscan(androidWall);
     const cullEdgeMargin = resolveBravaisCullEdgeMargin(androidWall);
 

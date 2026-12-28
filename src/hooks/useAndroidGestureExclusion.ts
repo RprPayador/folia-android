@@ -2,9 +2,9 @@ import { useEffect, useRef } from 'react';
 import {
     ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT,
     getAndroidNativePlugin,
-    isAndroidApp,
+    isAndroidRuntime,
     type AndroidGestureExclusionRect,
-} from '../utils/androidRuntime';
+} from '../platform/runtime';
 
 // Collects visible edge-interactive Android controls and reports throttled, deduplicated gesture exclusion rects to native.
 
@@ -174,7 +174,7 @@ export const useAndroidGestureExclusion = (
     const lastSignatureRef = useRef<string | null>(null);
 
     useEffect(() => {
-        if (!isAndroidApp() || typeof window === 'undefined' || typeof document === 'undefined') {
+        if (!isAndroidRuntime() || typeof window === 'undefined' || typeof document === 'undefined') {
             return undefined;
         }
         const plugin = getAndroidNativePlugin();
@@ -298,7 +298,7 @@ export const useAndroidGestureExclusion = (
 
     // Clear native exclusion rects when the Android bridge host unmounts.
     useEffect(() => {
-        if (!isAndroidApp()) return undefined;
+        if (!isAndroidRuntime()) return undefined;
         return () => {
             const plugin = getAndroidNativePlugin();
             if (!plugin || typeof plugin.setGestureExclusionRects !== 'function') return;

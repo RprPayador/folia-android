@@ -1,6 +1,6 @@
 import React from 'react';
 import { X } from 'lucide-react';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 import { Tabs } from './Tabs';
 
 // src/components/modal/settings/kit/PageHeader.tsx
@@ -30,7 +30,7 @@ type PageHeaderProps = {
 const UNDER_ROW_PADDING = 'px-4 pt-1 md:px-8 md:pt-2';
 
 export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeId, onSelect, summary, closeLabel, onClose, showClose = true }) => {
-    const isAndroid = isAndroidApp();
+    const isAndroid = isAndroidRuntime();
     const hasTabs = summary === undefined && contents.length > 1;
 
     return (

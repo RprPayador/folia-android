@@ -1,5 +1,5 @@
 import type { MonetBackgroundImage, MonetBackgroundTuning, Theme } from '../../../types';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { resolveCorsSafeImageUrl } from '../../../utils/colorExtractor';
 import type { MonetBackgroundPaintReply, MonetBackgroundPaintRequest } from './monetBackground.worker';
 
@@ -30,7 +30,7 @@ const revokeBlobUrl = (url: string | null) => {
 
 /** Evicts oldest unheld Monet background blobs on Android so song switches do not accumulate VRAM. */
 const pruneMonetBackgroundCache = () => {
-    if (!isAndroidApp() || monetBackgroundCache.size <= ANDROID_MAX_MONET_BACKGROUND_ENTRIES) {
+    if (!isAndroidRuntime() || monetBackgroundCache.size <= ANDROID_MAX_MONET_BACKGROUND_ENTRIES) {
         return;
     }
     for (const [key, entry] of monetBackgroundCache) {
@@ -252,7 +252,7 @@ const buildMonetBackgroundUrl = async ({
         return null;
     }
 
-    const android = isAndroidApp();
+    const android = isAndroidRuntime();
     const image = await createImageBitmap(await loadImage(sourceUrl));
     const picture = await paintOffThread({
         image,

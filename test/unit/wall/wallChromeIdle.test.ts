@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useWallChromeIdle, WALL_CHROME_IDLE_MS } from '@/components/wall/useWallChromeIdle';
 import WallBackButton from '@/components/wall/WallBackButton';
 import { AndroidTouchLibraryReturnButton } from '@/components/android/AndroidTouchLibraryReturnButton';
-import * as androidRuntime from '@/utils/androidRuntime';
+import * as platformRuntime from '@/platform/runtime';
 
 // test/unit/wall/wallChromeIdle.test.ts
 // Verifies shared idle activity tracking does not churn timers or re-render subscribers on pointermove,
@@ -321,8 +321,8 @@ describe('useWallChromeIdle', () => {
     });
 
     it('applies inert and aria-hidden on WallBackButton after idle only on Android, never on desktop', () => {
-        // Desktop mode: isAndroidApp() === false -> never sets inert even after idle.
-        vi.spyOn(androidRuntime, 'isAndroidApp').mockReturnValue(false);
+        // Desktop mode: isAndroidRuntime() === false -> never sets inert even after idle.
+        vi.spyOn(platformRuntime, 'isAndroidRuntime').mockReturnValue(false);
         act(() => root.render(createElement(WallBackButton, { label: 'Back', onBack: vi.fn() })));
         const desktopBtn = container.querySelector('button.lattice-back') as HTMLButtonElement;
 
@@ -333,10 +333,10 @@ describe('useWallChromeIdle', () => {
         expect(desktopBtn.hasAttribute('inert')).toBe(false);
         expect(desktopBtn.getAttribute('aria-hidden')).toBeNull();
 
-        // Android mode: isAndroidApp() === true -> pauses while focused, sets inert + aria-hidden after blur + idle.
+        // Android mode: isAndroidRuntime() === true -> pauses while focused, sets inert + aria-hidden after blur + idle.
         act(() => root.unmount());
         root = createRoot(container);
-        vi.spyOn(androidRuntime, 'isAndroidApp').mockReturnValue(true);
+        vi.spyOn(platformRuntime, 'isAndroidRuntime').mockReturnValue(true);
         act(() => root.render(createElement(WallBackButton, { label: 'Back', onBack: vi.fn() })));
         const androidBtn = container.querySelector('button.lattice-back') as HTMLButtonElement;
 

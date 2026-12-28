@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { isAndroidApp, registerAndroidBackHandler } from '../utils/androidRuntime';
+import { isAndroidRuntime, registerAndroidBackHandler } from '../platform/runtime';
 
 // src/hooks/useAndroidBackDismiss.ts
 // Registers a LIFO Android hardware/gesture Back dismissal handler while an overlay is open.
@@ -17,7 +17,7 @@ export const useAndroidBackDismiss = (
     onDismissRef.current = onDismiss;
 
     useEffect(() => {
-        if (!enabled || !isAndroidApp()) {
+        if (!enabled || !isAndroidRuntime()) {
             return undefined;
         }
         return registerAndroidBackHandler(() => onDismissRef.current() !== false);

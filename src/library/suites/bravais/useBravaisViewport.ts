@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react';
 import type { WallView } from '../../../components/wall/wallView';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { getBravaisScale } from './bravaisConstants';
 
 // src/library/suites/bravais/useBravaisViewport.ts
@@ -8,7 +8,7 @@ import { getBravaisScale } from './bravaisConstants';
 // 还没量到之前是 null：墙不画，免得用默认尺寸摆一遍再挪。
 
 const readInitialAndroidView = (): WallView | null => {
-    if (!isAndroidApp() || typeof window === 'undefined') return null;
+    if (!isAndroidRuntime() || typeof window === 'undefined') return null;
     const width = Math.round(window.innerWidth);
     const height = Math.round(window.innerHeight);
     if (width <= 0 || height <= 0) return null;
@@ -31,7 +31,7 @@ export const useBravaisViewport = (rootRef: RefObject<HTMLElement | null>): Wall
                     : { width, height, scale: getBravaisScale(width) }
             ));
         };
-        if (!isAndroidApp()) {
+        if (!isAndroidRuntime()) {
             update(root.clientWidth, root.clientHeight);
         }
         const observer = new ResizeObserver(([entry]) => update(entry.contentRect.width, entry.contentRect.height));

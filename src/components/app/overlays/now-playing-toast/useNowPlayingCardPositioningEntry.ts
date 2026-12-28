@@ -3,7 +3,7 @@ import { useAppViewStore } from '../../../../stores/useAppViewStore';
 import { closeSettings } from '../../../../stores/useSettingsModalStore';
 import { usePlayerBottomBarLayoutStore } from '../../../../stores/usePlayerBottomBarLayoutStore';
 import { usePlaybackStore } from '../../../../stores/usePlaybackStore';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 import { canPositionNowPlayingCard, hasNowPlayingCardSong, useNowPlayingCardLayoutStore } from './nowPlayingCardLayoutStore';
 
 // Navigation stays in the app's existing navigation action, as with bottom-bar positioning.
@@ -17,7 +17,7 @@ export const useNowPlayingCardPositioningEntry = (navigateToPlayer: () => void) 
     useEffect(() => {
         if (seq === handled.current) return;
         handled.current = seq;
-        if (isAndroidApp() || !canPositionNowPlayingCard()) return;
+        if (isAndroidRuntime() || !canPositionNowPlayingCard()) return;
         const bottomBar = usePlayerBottomBarLayoutStore.getState();
         if (bottomBar.isPositioning) bottomBar.cancelPositioning();
         closeSettings();

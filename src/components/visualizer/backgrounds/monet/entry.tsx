@@ -5,7 +5,7 @@ import { MonetBackgroundSettingsCard } from './MonetBackgroundSettingsCard';
 import MonetBackgroundLayer, { resolveMonetSourceUrl } from './MonetBackgroundLayer';
 import { defineVisualizerBackground } from '../definition';
 import { getOriginalCoverUrl, getSizedCoverUrl } from '../../../../utils/coverUrl';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 import { QuickControlChip, QuickControlToggle } from '../../../shared/QuickControlChip';
 
 // src/components/visualizer/backgrounds/monet/entry.tsx
@@ -21,7 +21,7 @@ const SOURCE_LABEL_KEYS: Record<MonetBackgroundSource, string> = {
 // cover stays no cover, so the uploaded image still stands in for it.
 const fullCover = (coverUrl: string | null | undefined) => {
     if (!coverUrl) return coverUrl;
-    return isAndroidApp() ? (getSizedCoverUrl(coverUrl, 600) || coverUrl) : getOriginalCoverUrl(coverUrl);
+    return isAndroidRuntime() ? (getSizedCoverUrl(coverUrl, 600) || coverUrl) : getOriginalCoverUrl(coverUrl);
 };
 
 export default defineVisualizerBackground({

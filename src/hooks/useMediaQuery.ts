@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { resolveAndroidDevicePixelRatioCap } from '../utils/androidRuntime';
+import { resolveAndroidDevicePixelRatioCap } from '../platform/runtime';
 
 // src/hooks/useMediaQuery.ts
 // Shared media query subscription so layout branches can read a breakpoint without hand-rolling matchMedia.

@@ -23,7 +23,7 @@ import { useCapsulePaletteStore } from '../../stores/useCapsulePaletteStore';
 import { useComboboxAria } from '../shared/useComboboxAria';
 import { useDialogFocusTrap } from '../shared/useDialogFocusTrap';
 import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
-import { isAndroidApp } from '../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../platform/runtime';
 import { useAndroidUiStore } from '../android/androidUiStore';
 
 // src/components/command-palette/CommandPalette.tsx
@@ -398,7 +398,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
     }, [activeCommand, isOpen, query]);
 
     useEffect(() => {
-        if (!isAndroidApp()) {
+        if (!isAndroidRuntime()) {
             return undefined;
         }
         useAndroidUiStore.getState().setCommandPaletteOpen(isOpen);

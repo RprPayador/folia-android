@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
-import { isAndroidApp } from '../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../platform/runtime';
 import { useWallChromeIdle, WALL_CHROME_IDLE_MS } from './useWallChromeIdle';
 import './WallBackButton.css';
 
@@ -54,7 +54,7 @@ export default function WallBackButton({ label, onBack, concealed = false }: Wal
     const revealed = useCornerReveal(concealed);
     // 空闲时挂 is-idle：Android 壳下由样式隐去并置为 inert（android.css），桌面端不受影响。
     const isIdle = useWallChromeIdle(true, WALL_CHROME_IDLE_MS, { pauseOnFocusWithin: buttonRef });
-    const isAndroidInert = isAndroidApp() && isIdle;
+    const isAndroidInert = isAndroidRuntime() && isIdle;
     const className = `lattice-back${concealed ? ' is-concealed' : ''}${revealed ? ' is-revealed' : ''}${isIdle ? ' is-idle' : ''}`;
     return (
         <button

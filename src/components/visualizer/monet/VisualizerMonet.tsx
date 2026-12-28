@@ -6,7 +6,7 @@ import { Tooltip } from '../../modal/settings/kit/Tooltip';
 import { SettingsKitThemeContext } from '../../modal/settings/kit/kitTheme';
 import { useElementWidth } from '../../../hooks/useElementWidth';
 import { DEFAULT_MONET_TUNING } from '../../../types';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { colorWithAlpha } from '../../../utils/colorMix';
 import { getSizedCoverUrl } from '../../../utils/coverUrl';
 import { type VisualizerSharedProps } from '../definition';
@@ -328,7 +328,7 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
     const portraitCoverUrl = songHandoff
         ? songHandoff.coverUrl ?? (handoffCrossed ? null : coverUrl)
         : coverUrl;
-    const sizedPortraitCoverUrl = portraitCoverUrl && isAndroidApp()
+    const sizedPortraitCoverUrl = portraitCoverUrl && isAndroidRuntime()
         ? (getSizedCoverUrl(portraitCoverUrl, 600) || portraitCoverUrl)
         : portraitCoverUrl;
     const portraitUrl = monetTuning.portraitSource === 'custom'

@@ -18,7 +18,7 @@ import {
     type AndroidScannedCoverRecord,
     type AndroidScannedFileRecord,
     type AndroidScannedLyricRecord,
-} from '../utils/androidRuntime';
+} from '../platform/runtime';
 import { buildImportedMetadataSnapshot } from '../utils/localSongMetadata';
 import { resolveExplicitFileTimedLyricFormat, type ExplicitFileTimedLyricFormat } from '../utils/lyrics/formatDetection';
 import { getLocalLyricFilePriority, type LocalLyricFileFormat } from '../utils/lyrics/localLyricFormatOrder';

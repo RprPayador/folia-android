@@ -7,7 +7,7 @@ import type { LyricStaffPolicyOptions } from '../../../utils/lyrics/staffCredits
 import { ensureLyricDataRenderHints } from '../../../utils/lyrics/renderHints';
 import { applyLyricWordSegmentation } from '../../../utils/lyrics/lyricSegmentationRecord';
 import { applyAutoWordSegmentation, isIcuFoliaReady } from '../../../utils/lyrics/icuFolia';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { getLyricSegmentationRecord } from '../../../stores/useLyricSegmentationStore';
 import { applyDetectedChorusEffects, applyChorusRangesByTime } from '../../../utils/lyrics/chorusEffects';
 import type { ChorusRange } from '../../../utils/lyrics/chorusEffects';
@@ -131,7 +131,7 @@ export const createLyricsSetter = (
             // On Android, bake the leading ~20 visible lines synchronously (<5ms) and finish any
             // long-song tail after the switch transition settles (650ms, canceled on rapid skip)
             // so 50+ line songs never stall switch latency without doubling renders mid-transition.
-            const deferTail = isAndroidApp()
+            const deferTail = isAndroidRuntime()
                 && isIcuFoliaReady()
                 && processed !== null
                 && processed.lines.length > ANDROID_SYNC_SEGMENTATION_LINES;

@@ -6,7 +6,7 @@ import { useWindowButtonsAtTopLeft } from '../../hooks/useWindowButtonsAtTopLeft
 import { usePlayerOverlayReservation } from '../../hooks/usePlayerOverlayLayout';
 import type { FoliumLayoutRect } from '../../mods/folium/contract';
 import { isMainAppSurface } from '../../utils/appSurface';
-import { isAndroidApp } from '../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../platform/runtime';
 import { useIsPlayerBottomBarHost } from '../floating-player/PlayerBottomBarLayoutContext';
 import type { VisualizerSharedProps } from './definition';
 
@@ -148,7 +148,7 @@ export const usePlayerChrome = (props: PlayerChromeProps | undefined, enabled = 
 
     // AndroidPlayerOverlay owns the touch back button on Android; omitting the hidden desktop
     // backdrop-blur button avoids keeping a permanent backdrop-filter composited layer on stage.
-    const backButton = onBack && !isAndroidApp() ? (
+    const backButton = onBack && !isAndroidRuntime() ? (
         <motion.button
             type="button"
             aria-label={t('ui.backToHome')}

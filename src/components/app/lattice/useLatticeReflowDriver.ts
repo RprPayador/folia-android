@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { calcGeneratorDuration, cubicBezier, spring } from 'framer-motion';
 import type { QueueInstance, WallRect } from '../../wall/layout';
 import { WALL_REFLOW_SPRING } from '../../wall/wallReflowMotion';
-import { isAndroidApp } from '../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { ENTRANCE_LIFT } from './tileMotion';
 
 // src/components/app/lattice/useLatticeReflowDriver.ts
@@ -434,7 +434,7 @@ export function useLatticeReflowDriver({
                     || Math.abs(startVh) > 0.01;
                 const baseWidth = Math.max(startW, nextRect.width);
                 const baseHeight = Math.max(startH, nextRect.height);
-                const useScaleReflow = isAndroidApp() && sizeChanging && baseWidth > 0 && baseHeight > 0;
+                const useScaleReflow = isAndroidRuntime() && sizeChanging && baseWidth > 0 && baseHeight > 0;
                 tracks.set(id, {
                     x: startX,
                     vx: startVx,

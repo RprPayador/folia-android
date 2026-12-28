@@ -21,7 +21,7 @@ import {
 import { useLyricSettingsStore } from '../../stores/useLyricSettingsStore';
 import { readLyricFile } from '../../utils/lyrics/lyricFileDecoding';
 import { isLocalFolderIgnored, runLocalFolderMutation } from '../localLibraryFolderIgnore';
-import { hasAndroidLocalLibraryBridge } from '../../utils/androidRuntime';
+import { hasAndroidLocalLibraryBridge } from '../../platform/runtime';
 import {
     importAndroidLocalFolder,
     type AndroidLocalImportHooks,

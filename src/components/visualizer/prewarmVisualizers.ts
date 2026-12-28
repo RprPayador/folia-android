@@ -1,5 +1,5 @@
 import { useVisualizerSettingsStore } from '../../stores/useVisualizerSettingsStore';
-import { isAndroidApp } from '../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../platform/runtime';
 import { VISUALIZER_REGISTRY, getVisualizerRegistryEntry, type VisualizerRegistryEntry } from './registry';
 
 // src/components/visualizer/prewarmVisualizers.ts
@@ -36,7 +36,7 @@ let idleScheduled = false;
 export const prewarmVisualizersWhenIdle = (): void => {
     // On Android, skip eager idle WebGL shader compilation for unselected visualizers (e.g. Nebbia
     // when Monet is active) so offscreen context creation never stalls active playback/song switches.
-    if (idleScheduled || isAndroidApp()) return;
+    if (idleScheduled || isAndroidRuntime()) return;
     idleScheduled = true;
     setTimeout(() => {
         const start = () => {

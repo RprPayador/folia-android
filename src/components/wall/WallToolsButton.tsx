@@ -13,7 +13,7 @@ import { WallToolsQuickRow, WallToolsRow, type WallToolsEntry, type WallToolsQui
 import { useWallToolsCommonActions } from './useWallToolsCommonActions';
 import { WallToolsQueueIsland } from './WallToolsQueueIsland';
 import { useWallToolsHost } from './wallToolsHost';
-import { isAndroidApp } from '../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../platform/runtime';
 import { useWallChromeIdle, WALL_CHROME_IDLE_MS } from './useWallChromeIdle';
 import './WallToolsButton.css';
 
@@ -104,7 +104,7 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
     const bottomPx = usePlayerBottomBarBottomPx(isWideLayout ? 24 : 16);
     // 空闲时钟：面板开着或焦点停留在控件内时不停；空闲后挂 is-idle，Android 壳下由样式把按钮与上方的定位钮一起隐去并置为 inert。
     const isIdle = useWallChromeIdle(!isOpen, WALL_CHROME_IDLE_MS, { pauseOnFocusWithin: rootRef });
-    const isAndroidInert = isAndroidApp() && !isOpen && isIdle;
+    const isAndroidInert = isAndroidRuntime() && !isOpen && isIdle;
     // 紧凑档（窗口窄于 960，progress-bar v3）：按钮挂到进度条胶囊的右端（bottomDock.css 平移根节点，面板与浮岛跟着走），
     // 上方那颗定位按钮不画，定位改由胶囊左端的封面按（Lattice / bravais 把定位动作登记进 useBottomDockStore）。
     const isDocked = useIsDockCompactWithCapsule();

@@ -1,6 +1,6 @@
 import { DEFAULT_LATENT_BACKGROUND_TUNING, type LatentBackgroundColorSource, type LatentBackgroundDisplayMode, type LatentBackgroundTuning } from '../../../../types';
 import { readStoredString, removeStoredKey, setStoredString } from '../../../../stores/storagePrimitives';
-import { isAndroidApp } from '../../../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../../../platform/runtime';
 import { defineBackgroundTuning, type StoredTuningFields } from '../../tuningDefinition';
 
 // src/components/visualizer/backgrounds/latent/tuning.ts
@@ -67,19 +67,19 @@ const LATENT_BACKGROUND_STORAGE_KEY = 'latent_background_tuning';
 export const ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY = 'android_latent_display_mode_explicit';
 
 const markAndroidExplicitLatentDisplayMode = (): void => {
-    if (!isAndroidApp()) return;
+    if (!isAndroidRuntime()) return;
     setStoredString(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY, '1');
 };
 
 const clearAndroidExplicitLatentDisplayMode = (): void => {
-    if (!isAndroidApp()) return;
+    if (!isAndroidRuntime()) return;
     removeStoredKey(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY);
 };
 
 /** Returns true when the user has explicitly persisted a `displayMode` choice in localStorage. */
 export const hasExplicitStoredLatentDisplayMode = (): boolean => {
     try {
-        if (isAndroidApp()) {
+        if (isAndroidRuntime()) {
             if (readStoredString(ANDROID_LATENT_DISPLAY_MODE_EXPLICIT_KEY) === '1') {
                 return true;
             }
@@ -107,7 +107,7 @@ export default defineBackgroundTuning<LatentBackgroundTuning>({
         key: LATENT_BACKGROUND_STORAGE_KEY,
         read: resolveStoredLatentBackgroundTuning,
         merge: (held, patch) => {
-            if (isAndroidApp() && isValidLatentDisplayMode(patch.displayMode)) {
+            if (isAndroidRuntime() && isValidLatentDisplayMode(patch.displayMode)) {
                 markAndroidExplicitLatentDisplayMode();
             }
             return resolveStoredLatentBackgroundTuning({ ...held, ...patch });

@@ -5,7 +5,7 @@ import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import type { Theme } from '../../types';
-import { isAndroidApp } from '../../utils/androidRuntime';
+import { isAndroidRuntime } from '../../platform/runtime';
 import { SettingsKitThemeContext, settingsTokens, useSettingsKitTheme } from '../modal/settings/kit/kitTheme';
 import { KIT_EASE, KIT_MOTION, kitMotionTokens, kitTransition, useKitReducedMotion } from '../modal/settings/kit/motion';
 import { Tooltip } from '../modal/settings/kit';
@@ -176,7 +176,7 @@ const SheetFrame: React.FC<SheetFrameProps> = ({
     keepsHotkeys = false,
 }) => {
     const { t } = useTranslation();
-    const isAndroid = isAndroidApp();
+    const isAndroid = isAndroidRuntime();
     const isCompactHeight = useMediaQuery('(max-height: 500px)');
     const isAndroidCompactHeight = isAndroid && isCompactHeight;
     const overlayInset = isAndroidCompactHeight ? 8 : 16;
@@ -342,7 +342,7 @@ type SheetButtonProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'cla
 
 /** A button of a sheet's bottom line: filled by default, as the settings kit's button is. */
 export const SheetButton: React.FC<SheetButtonProps> = ({ variant, ...button }) => {
-    const isAndroid = isAndroidApp();
+    const isAndroid = isAndroidRuntime();
     return (
         <button
             type="button"

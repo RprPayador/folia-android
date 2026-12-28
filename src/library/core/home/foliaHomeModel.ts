@@ -1,7 +1,7 @@
 import type { TFunction } from 'i18next';
 import type { LocalLibraryGroup, LocalSong } from '../../../types';
 import type { FoliaPlaylistSummary } from '../../../types/foliaPlaylist';
-import { supportsScratchpad } from '../../../utils/androidRuntime';
+import { supportsScratchpad } from '../../../platform/runtime';
 import type { LibraryHomeListAction } from './homeModel.contract';
 import { getLocalCoverUrl, type LocalCoverAssetUrlResolver } from './localHomeModel';
 
