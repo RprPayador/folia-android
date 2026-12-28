@@ -303,6 +303,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const [isStickyTitleVisible, setIsStickyTitleVisible] = useState(false);
     const panelRef = useRef<HTMLElement | null>(null);
     const listRef = useListRef(null);
+    const nonListScrollRef = useRef<HTMLDivElement | null>(null);
     const scrollTopRef = useRef(0);
     const requestGenRef = useRef(0);
 
@@ -426,11 +427,18 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
 
     const collectionKey = `${collection.type}:${effectiveProviderId}:${collection.id}:${localAlbumName}:${localArtistName}`;
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         scrollTopRef.current = 0;
+        const listEl = listRef.current?.element;
+        if (listEl) {
+            listEl.scrollTop = 0;
+        }
+        if (nonListScrollRef.current) {
+            nonListScrollRef.current.scrollTop = 0;
+        }
         setIsStickyTitleVisible(false);
         setMeasuredHero(prev => (prev && prev.key === collectionKey ? prev : null));
-    }, [collectionKey]);
+    }, [collectionKey, listRef]);
 
     useEffect(() => {
         void loadInitial();
@@ -715,6 +723,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
             {/* 抬头 + 曲目列表 */}
             {isLoading || hasError || tracks.length === 0 ? (
                 <div
+                    ref={nonListScrollRef}
                     data-testid="android-collection-nonlist-scroll"
                     onScroll={handleDetailScroll}
                     className="android-scroll relative min-h-0 flex-1 overflow-y-auto px-[var(--android-gutter,16px)]"

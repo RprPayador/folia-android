@@ -869,4 +869,157 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
             vi.unstubAllGlobals();
         }
     });
+
+    it('resets scrollTop to 0 for both virtualized list and non-list scroll containers when switching collections in split pane', async () => {
+        const localSongs = Array.from({ length: 4 }, (_, idx) => ({
+            id: `split-reset-${idx}`,
+            fileName: `split-reset-${idx}.flac`,
+            filePath: `Music/Split/split-reset-${idx}.flac`,
+            folderName: 'Music/Split',
+            title: `Split Track ${idx + 1}`,
+            titleOrigin: 'import' as const,
+            importedMetadata: {
+                title: `Split Track ${idx + 1}`,
+                titleSource: 'embedded' as const,
+                artistNames: ['Split Artist'],
+                albumName: idx < 2 ? 'Split Album A' : 'Split Album B',
+            },
+            duration: 200_000,
+            fileSize: 1024,
+            fileLastModified: 1_700_000_000_000,
+            fileSignature: `split-sig-${idx}`,
+            mimeType: 'audio/flac',
+            bitrate: 800_000,
+            addedAt: 1_700_000_000_000,
+            embeddedMetadataVersion: 2,
+        }));
+
+        const albumA: ProviderCollection = {
+            id: 'local_album:Split Album A',
+            type: 'local_album',
+            name: 'Split Album A',
+            providerId: 'local',
+            providerData: { localAlbumName: 'Split Album A' },
+            trackCount: 2,
+        };
+        const albumB: ProviderCollection = {
+            id: 'local_album:Split Album B',
+            type: 'local_album',
+            name: 'Split Album B',
+            providerId: 'local',
+            providerData: { localAlbumName: 'Split Album B' },
+            trackCount: 2,
+        };
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCollectionDetail, {
+                    collection: albumA,
+                    providerId: 'local',
+                    localSongs,
+                    isSplitPane: true,
+                    onPlaySong: vi.fn(),
+                    onClose: vi.fn(),
+                }),
+            );
+            await Promise.resolve();
+        });
+
+        const header = container.querySelector<HTMLElement>('[data-testid="android-collection-detail-header"]');
+        const stickyTitle = container.querySelector<HTMLElement>('[data-testid="android-collection-sticky-title"]');
+        const listScrollEl = container.querySelector<HTMLElement>('.android-scroll');
+        expect(listScrollEl).not.toBeNull();
+        expect(listScrollEl?.getAttribute('data-testid')).not.toBe('android-collection-nonlist-scroll');
+
+        act(() => {
+            Object.defineProperty(listScrollEl, 'scrollTop', { value: 300, configurable: true, writable: true });
+            listScrollEl?.dispatchEvent(new Event('scroll', { bubbles: true }));
+        });
+        expect(listScrollEl?.scrollTop).toBe(300);
+        expect(stickyTitle?.getAttribute('aria-hidden')).toBe('false');
+        expect(header?.classList.contains('is-scrolled')).toBe(true);
+
+        // Switching to another list-backed collection in split pane resets list scrollTop to 0 and hides sticky header.
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCollectionDetail, {
+                    collection: albumB,
+                    providerId: 'local',
+                    localSongs,
+                    isSplitPane: true,
+                    onPlaySong: vi.fn(),
+                    onClose: vi.fn(),
+                }),
+            );
+            await Promise.resolve();
+        });
+
+        const listScrollElAfter = container.querySelector<HTMLElement>('.android-scroll');
+        expect(listScrollElAfter).toBe(listScrollEl);
+        expect(listScrollElAfter?.scrollTop).toBe(0);
+        expect(stickyTitle?.getAttribute('aria-hidden')).toBe('true');
+        expect(header?.classList.contains('is-scrolled')).toBe(false);
+
+        // Non-list scroll container also resets scrollTop to 0 when switching between non-list collections in split pane.
+        const emptyA: ProviderCollection = {
+            id: 'local_album:Empty Split A',
+            type: 'local_album',
+            name: 'Empty Split A',
+            providerId: 'local',
+            providerData: { localAlbumName: 'Empty Split A' },
+            trackCount: 0,
+        };
+        const emptyB: ProviderCollection = {
+            id: 'local_album:Empty Split B',
+            type: 'local_album',
+            name: 'Empty Split B',
+            providerId: 'local',
+            providerData: { localAlbumName: 'Empty Split B' },
+            trackCount: 0,
+        };
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCollectionDetail, {
+                    collection: emptyA,
+                    providerId: 'local',
+                    localSongs: [],
+                    isSplitPane: true,
+                    onPlaySong: vi.fn(),
+                    onClose: vi.fn(),
+                }),
+            );
+            await Promise.resolve();
+        });
+
+        const nonListScrollEl = container.querySelector<HTMLElement>('[data-testid="android-collection-nonlist-scroll"]');
+        expect(nonListScrollEl).not.toBeNull();
+        act(() => {
+            Object.defineProperty(nonListScrollEl, 'scrollTop', { value: 260, configurable: true, writable: true });
+            nonListScrollEl?.dispatchEvent(new Event('scroll', { bubbles: true }));
+        });
+        expect(nonListScrollEl?.scrollTop).toBe(260);
+        expect(stickyTitle?.getAttribute('aria-hidden')).toBe('false');
+        expect(header?.classList.contains('is-scrolled')).toBe(true);
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCollectionDetail, {
+                    collection: emptyB,
+                    providerId: 'local',
+                    localSongs: [],
+                    isSplitPane: true,
+                    onPlaySong: vi.fn(),
+                    onClose: vi.fn(),
+                }),
+            );
+            await Promise.resolve();
+        });
+
+        const nonListScrollElAfter = container.querySelector<HTMLElement>('[data-testid="android-collection-nonlist-scroll"]');
+        expect(nonListScrollElAfter).toBe(nonListScrollEl);
+        expect(nonListScrollElAfter?.scrollTop).toBe(0);
+        expect(stickyTitle?.getAttribute('aria-hidden')).toBe('true');
+        expect(header?.classList.contains('is-scrolled')).toBe(false);
+    });
 });
