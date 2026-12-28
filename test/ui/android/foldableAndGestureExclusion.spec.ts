@@ -1,0 +1,376 @@
+import { expect, test, type Page } from '@playwright/test';
+import {
+    ANDROID_FOLD_PRESETS,
+    ANDROID_VIEWPORTS,
+    applyFoldPosture,
+    clearNativeCalls,
+    dispatchAndroidBack,
+    dispatchGestureExclusionResync,
+    getGestureExclusionRectCalls,
+    getLatestGestureExclusionRects,
+    setupAndroidSession,
+    waitForAndroidHome,
+    wakePlayerHud,
+    wakePlayerHudAndClick,
+} from './helpers/androidFixtures';
+
+// test/ui/android/foldableAndGestureExclusion.spec.ts
+// Dedicated `android-touch` regression suite covering foldable Flat/Book/Tabletop posture transitions,
+// home even-column hinge alignment, tabletop upper/lower split & 44px hitboxes, real-browser
+// `useAndroidGestureExclusion` collection/clamping/priority/modal-filtering/deduplication/resync,
+// and high-frequency touch panels (player bottom sheets & classic grid / wall chrome idle + Back exit).
+
+const WALL_RETURN_IDLE_ADVANCE_MS = 4700;
+
+async function openFirstTrackInPlayer(page: Page): Promise<void> {
+    await page.getByTestId('android-collection-card').first().click();
+    await page.getByTestId('android-collection-detail').waitFor({ state: 'visible', timeout: 20_000 });
+    await page.getByTestId('android-track-row').first().waitFor({ state: 'visible', timeout: 20_000 });
+    await page.getByTestId('android-track-row').first().click();
+    await page.getByTestId('android-player-overlay').waitFor({ state: 'visible', timeout: 20_000 });
+}
+
+async function auditControlsHitAndSize(page: Page, testIds: readonly string[], minSizePx = 44) {
+    return page.evaluate(([ids, minPx]) => {
+        const failures: string[] = [];
+        for (const id of ids) {
+            const el = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+            if (!el) {
+                failures.push(`missing:${id}`);
+                continue;
+            }
+            const rect = el.getBoundingClientRect();
+            if (rect.width < minPx - 0.5 || rect.height < minPx - 0.5) {
+                failures.push(`size:${id}=${Math.round(rect.width)}x${Math.round(rect.height)}`);
+            }
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+            if (cx < 0 || cy < 0 || cx > window.innerWidth || cy > window.innerHeight) {
+                failures.push(`offscreen:${id}`);
+                continue;
+            }
+            const hit = document.elementFromPoint(cx, cy);
+            if (!hit || (hit !== el && !el.contains(hit))) {
+                failures.push(`occluded:${id}->${hit?.getAttribute?.('data-testid') || hit?.tagName || 'null'}`);
+            }
+        }
+        return { ok: failures.length === 0, failures };
+    }, [testIds, minSizePx] as const);
+}
+
+async function readFirstGalleryGridColumnCount(page: Page): Promise<number> {
+    return page.evaluate(() => {
+        const grid = document.querySelector<HTMLElement>('.android-gallery-grid');
+        if (!grid) return 0;
+        const template = getComputedStyle(grid).gridTemplateColumns.trim();
+        if (!template || template === 'none') return 0;
+        return template.split(/\s+/).length;
+    });
+}
+
+test.describe('android-touch: foldable postures, gesture exclusion & touch panels', () => {
+    test('foldable Book cold-start: even-column home grid, hinge-aligned split detail pane, and Flat posture cleanup', async ({ page }) => {
+        await page.setViewportSize(ANDROID_VIEWPORTS.foldableBook);
+        await setupAndroidSession(page, {
+            nativeBridge: true,
+            foldPosture: ANDROID_FOLD_PRESETS.book,
+        });
+        await waitForAndroidHome(page);
+
+        // Cold-start Book posture must sync documentElement and home surface attributes on first paint.
+        await expect(page.locator('html')).toHaveAttribute('data-android-fold-posture', 'book');
+        await expect(page.locator('html')).toHaveAttribute('data-android-fold-orientation', 'vertical');
+        await expect(page.locator('html')).toHaveAttribute('data-android-fold-separating', 'true');
+        await expect(page.getByTestId('android-home-surface')).toHaveAttribute('data-android-fold-posture', 'book');
+
+        // Unopened Book posture prefers an even column count (4 cols at 900px) so no card straddles the hinge.
+        await expect.poll(() => readFirstGalleryGridColumnCount(page), { timeout: 10_000 }).toBe(4);
+
+        // Opening a collection card aligns the detail pane to the right half with an explicit 24px hinge gap.
+        await page.getByTestId('android-collection-card').first().click();
+        const hingeGap = page.getByTestId('android-fold-hinge-gap');
+        const detailSlot = page.getByTestId('android-collection-detail-slot');
+        await hingeGap.waitFor({ state: 'visible', timeout: 15_000 });
+        await detailSlot.waitFor({ state: 'visible', timeout: 15_000 });
+
+        await expect(detailSlot).toHaveAttribute('data-layout-mode', 'split');
+        await expect(detailSlot).toHaveAttribute('data-fold-aligned', 'book');
+
+        const hingeBox = await hingeGap.boundingBox();
+        const detailBox = await detailSlot.boundingBox();
+        expect(hingeBox).not.toBeNull();
+        expect(detailBox).not.toBeNull();
+        expect(Math.round(hingeBox!.width)).toBe(ANDROID_FOLD_PRESETS.book.width);
+        expect(detailBox!.x).toBeGreaterThanOrEqual(hingeBox!.x + hingeBox!.width - 1);
+        expect(Math.round(detailBox!.width)).toBe(ANDROID_VIEWPORTS.foldableBook.width - ANDROID_FOLD_PRESETS.book.right);
+
+        // Transitioning back to Flat cleans up fold attributes, removes hinge gap, and restores 5-column grid.
+        await applyFoldPosture(page, ANDROID_FOLD_PRESETS.flat);
+        await expect(page.locator('html')).toHaveAttribute('data-android-fold-posture', 'flat');
+        await expect(page.locator('html')).toHaveAttribute('data-android-fold-orientation', 'none');
+        await expect(page.locator('html')).toHaveAttribute('data-android-fold-separating', 'false');
+        await expect(page.getByTestId('android-home-surface')).toHaveAttribute('data-android-fold-posture', 'flat');
+        await expect(hingeGap).toHaveCount(0);
+        await expect(detailSlot).not.toHaveAttribute('data-fold-aligned', 'book');
+
+        // Dismiss detail pane via Back and confirm grid column count returns to tablet-landscape default (5 cols).
+        await dispatchAndroidBack(page);
+        await expect(page.getByTestId('android-collection-detail')).toHaveCount(0);
+        await expect.poll(() => readFirstGalleryGridColumnCount(page), { timeout: 10_000 }).toBe(5);
+    });
+
+    test('foldable Player dynamic transitions: Book hinge split -> Tabletop upper/lower decks with 44px hitboxes -> Flat cleanup', async ({ page }) => {
+        await page.setViewportSize(ANDROID_VIEWPORTS.foldableBook);
+        await setupAndroidSession(page, { nativeBridge: true });
+        await waitForAndroidHome(page);
+        await openFirstTrackInPlayer(page);
+
+        // 1. Switch to Book posture: left panel aligns to fold-left (430px), visual safe area starts at fold-right (454px).
+        await applyFoldPosture(page, ANDROID_FOLD_PRESETS.book);
+        await expect(page.locator('html')).toHaveAttribute('data-android-fold-posture', 'book');
+        await expect(page.locator('html')).toHaveAttribute('data-android-stage', 'split-landscape');
+        await expect(page.locator('html')).toHaveAttribute('data-android-fold-aligned', 'book');
+        await expect(page.getByTestId('android-split-stage-left')).toHaveAttribute('data-fold-aligned', 'book');
+
+        await expect.poll(async () => {
+            const leftBox = await page.getByTestId('android-split-stage-left').boundingBox();
+            const safeBox = await page.locator('[data-testid="player-visual-surface"] [data-visualizer-safe-area="true"]').first().boundingBox();
+            if (!leftBox || !safeBox) return null;
+            return {
+                leftRightEdge: Math.round(leftBox.x + leftBox.width),
+                safeLeftEdge: Math.round(safeBox.x),
+            };
+        }, { timeout: 10_000 }).toEqual({
+            leftRightEdge: ANDROID_FOLD_PRESETS.book.left,
+            safeLeftEdge: ANDROID_FOLD_PRESETS.book.right,
+        });
+
+        // 2. Switch to Tabletop posture: upper visual stage <= fold-top (410px), lower control deck >= fold-bottom (430px).
+        await applyFoldPosture(page, ANDROID_FOLD_PRESETS.tabletop);
+        await expect(page.locator('html')).toHaveAttribute('data-android-fold-posture', 'tabletop');
+        await expect(page.locator('html')).toHaveAttribute('data-android-stage', 'tabletop');
+        await expect(page.locator('html')).not.toHaveAttribute('data-android-fold-aligned', /.+/);
+
+        const tabletopHeader = page.getByTestId('android-tabletop-header');
+        const tabletopControls = page.getByTestId('android-tabletop-controls');
+        await tabletopHeader.waitFor({ state: 'visible', timeout: 10_000 });
+        await tabletopControls.waitFor({ state: 'visible', timeout: 10_000 });
+
+        await expect.poll(async () => {
+            const controlsBox = await tabletopControls.boundingBox();
+            const safeBox = await page.locator('[data-testid="player-visual-surface"] [data-visualizer-safe-area="true"]').first().boundingBox();
+            if (!controlsBox || !safeBox) return false;
+            return (
+                controlsBox.y >= ANDROID_FOLD_PRESETS.tabletop.bottom - 1
+                && (safeBox.y + safeBox.height) <= ANDROID_FOLD_PRESETS.tabletop.top + 1
+            );
+        }, { timeout: 10_000 }).toBe(true);
+
+        // Verify all core tabletop controls are unobstructed by elementFromPoint and meet the 44px touch target floor.
+        const tabletopAudit = await auditControlsHitAndSize(page, [
+            'android-player-back',
+            'android-player-toggle-play',
+            'android-queue-btn',
+            'android-lyric-style-btn',
+            'android-quality-btn',
+        ]);
+        expect(tabletopAudit.ok, `Tabletop hitbox failures: ${JSON.stringify(tabletopAudit.failures)}`).toBe(true);
+
+        // 3. Restore Flat posture: tabletop deck unmounts, fold-aligned clears, stage falls back to split-landscape.
+        await applyFoldPosture(page, ANDROID_FOLD_PRESETS.flat);
+        await expect(page.locator('html')).toHaveAttribute('data-android-fold-posture', 'flat');
+        await expect(page.locator('html')).toHaveAttribute('data-android-stage', 'split-landscape');
+        await expect(page.locator('html')).not.toHaveAttribute('data-android-fold-aligned', /.+/);
+        await expect(tabletopControls).toHaveCount(0);
+    });
+
+    test('useAndroidGestureExclusion: priority ordering, viewport clamping, aria-modal filtering, deduplication & resync', async ({ page }) => {
+        await page.setViewportSize(ANDROID_VIEWPORTS.tabletTouch);
+        await page.addInitScript(() => {
+            sessionStorage.setItem('android_test_streaming_layout', 'carousel');
+        });
+        await setupAndroidSession(page, {
+            nativeBridge: true,
+            bandcampSignedIn: true,
+            soundcloudSignedIn: true,
+        });
+        await waitForAndroidHome(page);
+
+        // 1. Home carousel view reports clamped priority-50 rects for visible `.android-carousel-row` containers.
+        await page.locator('[data-testid="android-streaming-sections"][data-layout-mode="carousel"]').waitFor({
+            state: 'visible',
+            timeout: 25_000,
+        });
+        await page.locator('.android-carousel-row').first().waitFor({ state: 'visible', timeout: 15_000 });
+
+        await expect.poll(async () => {
+            const latest = await getLatestGestureExclusionRects(page);
+            if (!latest || latest.length === 0) return false;
+            const hasCarousel = latest.some(rect => rect.priority === 50);
+            const allClamped = latest.every(rect => (
+                rect.left >= 0
+                && rect.top >= 0
+                && rect.right <= ANDROID_VIEWPORTS.tabletTouch.width
+                && rect.bottom <= ANDROID_VIEWPORTS.tabletTouch.height
+                && rect.right > rect.left
+                && rect.bottom > rect.top
+            ));
+            return hasCarousel && allClamped;
+        }, { timeout: 10_000 }).toBe(true);
+
+        // 2. Opening a top-level `[aria-modal="true"]` Settings modal filters out underlying carousel rects.
+        await page.getByTestId('android-rail-settings-btn').click();
+        await page.locator('[aria-modal="true"]').first().waitFor({ state: 'visible', timeout: 10_000 });
+        await expect.poll(async () => getLatestGestureExclusionRects(page), { timeout: 10_000 }).toEqual([]);
+
+        // Closing Settings restores home carousel gesture exclusion rects.
+        await dispatchAndroidBack(page);
+        await page.locator('[data-settings-active-section]').waitFor({ state: 'detached', timeout: 10_000 });
+        await expect.poll(async () => {
+            const latest = await getLatestGestureExclusionRects(page);
+            return Boolean(latest && latest.some(rect => rect.priority === 50));
+        }, { timeout: 10_000 }).toBe(true);
+
+        // 3. Entering Player reports descending priority rects starting with `.android-scrubber` (priority 100).
+        await openFirstTrackInPlayer(page);
+        await wakePlayerHud(page);
+
+        await expect.poll(async () => {
+            const latest = await getLatestGestureExclusionRects(page);
+            if (!latest || latest.length === 0) return false;
+            const prioritiesDescending = latest.every((rect, idx) => (
+                idx === 0 || (latest[idx - 1].priority ?? 0) >= (rect.priority ?? 0)
+            ));
+            const allClamped = latest.every(rect => (
+                rect.left >= 0
+                && rect.top >= 0
+                && rect.right <= ANDROID_VIEWPORTS.tabletTouch.width
+                && rect.bottom <= ANDROID_VIEWPORTS.tabletTouch.height
+                && rect.right > rect.left
+                && rect.bottom > rect.top
+            ));
+            return latest[0].priority === 100 && prioritiesDescending && allClamped;
+        }, { timeout: 10_000 }).toBe(true);
+
+        // 4. Deduplication: unchanged layout + repeated resize events must not re-invoke setGestureExclusionRects.
+        await clearNativeCalls(page);
+        await page.evaluate(() => {
+            window.dispatchEvent(new Event('resize'));
+            window.dispatchEvent(new Event('resize'));
+        });
+        await page.waitForTimeout(260);
+        expect(await getGestureExclusionRectCalls(page)).toHaveLength(0);
+
+        // 5. Forced resync: dispatching `folia-android-gesture-exclusion-resync` immediately re-reports scrubber rects.
+        await dispatchGestureExclusionResync(page);
+        await expect.poll(async () => {
+            const calls = await getGestureExclusionRectCalls(page);
+            const latest = calls[calls.length - 1];
+            return calls.length >= 1 && Boolean(latest?.some(rect => rect.priority === 100));
+        }, { timeout: 5_000 }).toBe(true);
+
+        // 6. Player modal filtering: opening PlayQueueSheet (`[aria-modal="true"]`) filters out underlying scrubber.
+        await wakePlayerHudAndClick(page, page.getByTestId('android-queue-btn'));
+        await page.getByTestId('android-queue-sheet').waitFor({ state: 'visible', timeout: 10_000 });
+        await expect.poll(async () => getLatestGestureExclusionRects(page), { timeout: 10_000 }).toEqual([]);
+
+        await dispatchAndroidBack(page);
+        await page.getByTestId('android-queue-sheet').waitFor({ state: 'detached', timeout: 10_000 });
+        await expect.poll(async () => {
+            const latest = await getLatestGestureExclusionRects(page);
+            return Boolean(latest && latest.some(rect => rect.priority === 100));
+        }, { timeout: 10_000 }).toBe(true);
+    });
+
+    test('high-frequency touch panels: player sheets, classic grid return-pill idle hide/restore & hardware Back dismissal', async ({ page }) => {
+        await page.setViewportSize(ANDROID_VIEWPORTS.tabletTouch);
+        await setupAndroidSession(page, { nativeBridge: true });
+        await page.clock.install();
+        await waitForAndroidHome(page);
+
+        await openFirstTrackInPlayer(page);
+
+        // 1. Player bottom sheets: PlayQueueSheet, LyricStyleSheet, AudioQualitySheet open unobstructed & dismiss via Back.
+        for (const [triggerId, sheetId] of [
+            ['android-queue-btn', 'android-queue-sheet'],
+            ['android-lyric-style-btn', 'android-lyric-style-sheet'],
+            ['android-quality-btn', 'android-quality-sheet'],
+        ] as const) {
+            await wakePlayerHudAndClick(page, page.getByTestId(triggerId));
+            const sheet = page.getByTestId(sheetId);
+            await sheet.waitFor({ state: 'visible', timeout: 10_000 });
+
+            const sheetAudit = await page.evaluate((id: string) => {
+                const el = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+                if (!el) return { ok: false, reason: 'missing sheet' };
+                const closeBtn = el.querySelector<HTMLButtonElement>('button[aria-label]');
+                if (!closeBtn) return { ok: false, reason: 'missing close button' };
+                const rect = closeBtn.getBoundingClientRect();
+                const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+                return {
+                    ok: Boolean(hit && (hit === closeBtn || closeBtn.contains(hit)))
+                        && rect.width >= 44
+                        && rect.height >= 44,
+                    width: Math.round(rect.width),
+                    height: Math.round(rect.height),
+                };
+            }, sheetId);
+            expect(sheetAudit.ok, `${sheetId} close button audit failed: ${JSON.stringify(sheetAudit)}`).toBe(true);
+
+            await dispatchAndroidBack(page);
+            await sheet.waitFor({ state: 'detached', timeout: 10_000 });
+        }
+
+        // Exit Player back to Home via hardware Back.
+        await dispatchAndroidBack(page);
+        await page.getByTestId('android-home-surface').waitFor({ state: 'visible', timeout: 15_000 });
+
+        // 2. Classic grid / 3D wall: verify return pill idle hide/touch restore & WallTools hardware Back exit.
+        await page.getByTestId('android-classic-grid-btn').click();
+        const returnPill = page.getByTestId('android-touch-library-return');
+        await returnPill.waitFor({ state: 'visible', timeout: 15_000 });
+        await expect(returnPill).toHaveAttribute('data-idle', 'false');
+
+        const activePillAudit = await auditControlsHitAndSize(page, ['android-touch-library-return']);
+        expect(activePillAudit.ok, `Return pill active hitbox: ${JSON.stringify(activePillAudit.failures)}`).toBe(true);
+
+        // Fast-forward past 4.5s idle window -> return pill hides and becomes inert so wall cards stay unobstructed.
+        await page.clock.fastForward(WALL_RETURN_IDLE_ADVANCE_MS);
+        await expect(returnPill).toHaveAttribute('data-idle', 'true');
+        const isPillInert = await returnPill.evaluate(el => (el as HTMLElement).inert || el.hasAttribute('inert'));
+        expect(isPillInert).toBe(true);
+
+        // Touch wake restores return pill visibility and unobstructed hit target.
+        await page.touchscreen.tap(512, 384);
+        await expect(returnPill).toHaveAttribute('data-idle', 'false');
+        const restoredPillAudit = await auditControlsHitAndSize(page, ['android-touch-library-return']);
+        expect(restoredPillAudit.ok, `Return pill restored hitbox: ${JSON.stringify(restoredPillAudit.failures)}`).toBe(true);
+
+        // Open WallTools panel, verify panel menu is unobstructed, and dismiss via hardware Back.
+        const wallToolsTrigger = page.locator('.lattice-tools button').last();
+        await wallToolsTrigger.waitFor({ state: 'visible', timeout: 10_000 });
+        await wallToolsTrigger.click();
+        const wallToolsPanel = page.locator('.lattice-tools-panel');
+        await wallToolsPanel.waitFor({ state: 'visible', timeout: 10_000 });
+
+        const panelHitOk = await page.evaluate(() => {
+            const panel = document.querySelector<HTMLElement>('.lattice-tools-panel');
+            if (!panel) return false;
+            const item = panel.querySelector<HTMLElement>('button[role="menuitem"], button[role="menuitemcheckbox"]');
+            if (!item) return false;
+            const rect = item.getBoundingClientRect();
+            const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            return Boolean(hit && (hit === item || item.contains(hit)));
+        });
+        expect(panelHitOk).toBe(true);
+
+        await dispatchAndroidBack(page);
+        await wallToolsPanel.waitFor({ state: 'detached', timeout: 10_000 });
+
+        // Wake wall chrome if idle, then return to Android touch library via return pill.
+        await page.touchscreen.tap(512, 384);
+        await expect(returnPill).toHaveAttribute('data-idle', 'false');
+        await returnPill.click();
+        await page.getByTestId('android-home-surface').waitFor({ state: 'visible', timeout: 15_000 });
+    });
+});

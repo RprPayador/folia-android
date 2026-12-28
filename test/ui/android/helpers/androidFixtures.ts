@@ -1,4 +1,8 @@
 import { expect, type Locator, type Page } from '@playwright/test';
+import type {
+    AndroidFoldPostureState,
+    AndroidGestureExclusionRect,
+} from '../../../../src/utils/android/nativePlugin';
 import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY } from '../../../helpers/appState';
 
 // test/ui/android/helpers/androidFixtures.ts
@@ -12,9 +16,51 @@ export const ANDROID_VIEWPORTS = {
     tabletLargeLandscape: { width: 1480, height: 924 },
     tabletPortrait: { width: 924, height: 1480 },
     tabletCompactSplit: { width: 1024, height: 640 },
+    foldableBook: { width: 900, height: 840 },
+    foldableTabletop: { width: 900, height: 840 },
 } as const;
 
 export type AndroidViewportKey = keyof typeof ANDROID_VIEWPORTS;
+
+/** Standard foldable posture geometry presets matching `FoldablePostureState.kt` and `resolveAndroidFoldLayout`. */
+export const ANDROID_FOLD_PRESETS: Record<'flat' | 'book' | 'tabletop', AndroidFoldPostureState> = {
+    flat: {
+        posture: 'flat',
+        orientation: 'none',
+        isSeparating: false,
+        occlusionType: 'none',
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        width: 0,
+        height: 0,
+    },
+    book: {
+        posture: 'book',
+        orientation: 'vertical',
+        isSeparating: true,
+        occlusionType: 'full',
+        left: 430,
+        top: 0,
+        right: 454,
+        bottom: 840,
+        width: 24,
+        height: 840,
+    },
+    tabletop: {
+        posture: 'tabletop',
+        orientation: 'horizontal',
+        isSeparating: true,
+        occlusionType: 'none',
+        left: 0,
+        top: 410,
+        right: 900,
+        bottom: 430,
+        width: 900,
+        height: 20,
+    },
+};
 
 export interface AndroidNativeCall {
     method: string;
@@ -29,12 +75,15 @@ export interface AndroidBaseStateOptions {
     bandcampSignedIn?: boolean;
     soundcloudSignedIn?: boolean;
     seededSettingsLastSection?: string;
+    /** Optional initial foldable posture applied to `documentElement` before React mounts (cold-start posture). */
+    foldPosture?: Partial<AndroidFoldPostureState>;
     nativeBridge?: boolean | {
         safeTop?: number;
         safeBottom?: number;
         safeLeft?: number;
         safeRight?: number;
         immersiveCutoutTop?: number;
+        foldPosture?: Partial<AndroidFoldPostureState>;
     };
 }
 
@@ -429,6 +478,42 @@ const createSoundCloudFixtures = (origin: string) => {
     return { tracks, playlists, albums };
 };
 
+const resolveFoldPostureSnapshot = (
+    raw?: Partial<AndroidFoldPostureState> | null,
+): AndroidFoldPostureState => {
+    const posture = raw?.posture === 'book' || raw?.posture === 'tabletop' || raw?.posture === 'flat'
+        ? raw.posture
+        : 'flat';
+    if (posture === 'flat') {
+        return { ...ANDROID_FOLD_PRESETS.flat };
+    }
+    const base = posture === 'book' ? ANDROID_FOLD_PRESETS.book : ANDROID_FOLD_PRESETS.tabletop;
+    const left = typeof raw?.left === 'number' && Number.isFinite(raw.left) ? Math.max(0, Math.round(raw.left)) : base.left;
+    const top = typeof raw?.top === 'number' && Number.isFinite(raw.top) ? Math.max(0, Math.round(raw.top)) : base.top;
+    const right = typeof raw?.right === 'number' && Number.isFinite(raw.right) ? Math.max(left, Math.round(raw.right)) : Math.max(left, base.right);
+    const bottom = typeof raw?.bottom === 'number' && Number.isFinite(raw.bottom) ? Math.max(top, Math.round(raw.bottom)) : Math.max(top, base.bottom);
+    const width = typeof raw?.width === 'number' && Number.isFinite(raw.width) ? Math.max(0, Math.round(raw.width)) : Math.max(0, right - left);
+    const height = typeof raw?.height === 'number' && Number.isFinite(raw.height) ? Math.max(0, Math.round(raw.height)) : Math.max(0, bottom - top);
+    const orientation = raw?.orientation === 'horizontal' || raw?.orientation === 'vertical'
+        ? raw.orientation
+        : base.orientation;
+    const occlusionType = raw?.occlusionType === 'full' || raw?.occlusionType === 'none'
+        ? raw.occlusionType
+        : base.occlusionType;
+    return {
+        posture,
+        orientation,
+        isSeparating: raw?.isSeparating ?? base.isSeparating,
+        occlusionType,
+        left,
+        top,
+        right,
+        bottom,
+        width,
+        height,
+    };
+};
+
 /**
  * Installs deterministic localStorage/sessionStorage state and optional mocked Capacitor native bridge
  * before the page loads.
@@ -445,6 +530,10 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
         }
         : { enabled: false, safeTop: 0, safeBottom: 0, safeLeft: 0, safeRight: 0, immersiveCutoutTop: 0 };
 
+    const rawInitialFold = options.foldPosture
+        ?? (typeof options.nativeBridge === 'object' ? options.nativeBridge.foldPosture : undefined);
+    const initialFold = rawInitialFold ? resolveFoldPostureSnapshot(rawInitialFold) : null;
+
     await page.addInitScript((payload: {
         version: string;
         guideKey: string;
@@ -456,6 +545,7 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
         soundcloudSignedIn: boolean;
         seededSettingsLastSection: string;
         nativeCfg: typeof nativeCfg;
+        initialFold: AndroidFoldPostureState | null;
     }) => {
         const preservedLayout = sessionStorage.getItem('android_test_streaming_layout');
         localStorage.clear();
@@ -491,6 +581,31 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
         }
         if (Object.keys(previewAuth).length > 0) {
             sessionStorage.setItem('folia_preview_source_auth', JSON.stringify(previewAuth));
+        }
+
+        if (payload.initialFold) {
+            const applyFoldToRoot = (fold: AndroidFoldPostureState): boolean => {
+                const root = document.documentElement;
+                if (!root) return false;
+                root.style.setProperty('--android-fold-left', `${fold.left}px`);
+                root.style.setProperty('--android-fold-top', `${fold.top}px`);
+                root.style.setProperty('--android-fold-right', `${fold.right}px`);
+                root.style.setProperty('--android-fold-bottom', `${fold.bottom}px`);
+                root.style.setProperty('--android-fold-width', `${fold.width}px`);
+                root.style.setProperty('--android-fold-height', `${fold.height}px`);
+                root.setAttribute('data-android-fold-posture', fold.posture);
+                root.setAttribute('data-android-fold-orientation', fold.orientation);
+                root.setAttribute('data-android-fold-separating', fold.isSeparating ? 'true' : 'false');
+                return true;
+            };
+            if (!applyFoldToRoot(payload.initialFold)) {
+                const observer = new MutationObserver(() => {
+                    if (payload.initialFold && applyFoldToRoot(payload.initialFold)) {
+                        observer.disconnect();
+                    }
+                });
+                observer.observe(document, { childList: true });
+            }
         }
 
         if (payload.nativeCfg.enabled) {
@@ -552,6 +667,13 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
                         navigationBarVisible: !enabled,
                     });
                 },
+                setGestureExclusionRects: (args?: { rects?: AndroidGestureExclusionRect[] }) => {
+                    const clonedRects = Array.isArray(args?.rects)
+                        ? args.rects.map(rect => ({ ...rect }))
+                        : [];
+                    calls.push({ method: 'setGestureExclusionRects', args: [{ rects: clonedRects }] });
+                    return Promise.resolve();
+                },
                 updateMediaState: (...args: unknown[]) => {
                     calls.push({ method: 'updateMediaState', args });
                     return Promise.resolve();
@@ -593,6 +715,7 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
         soundcloudSignedIn: options.soundcloudSignedIn ?? false,
         seededSettingsLastSection: options.seededSettingsLastSection ?? '',
         nativeCfg,
+        initialFold,
     });
 }
 
@@ -1046,6 +1169,78 @@ export async function dispatchAndroidBack(page: Page): Promise<void> {
     await page.evaluate(() => {
         window.dispatchEvent(new CustomEvent('folia-android-back'));
     });
+}
+
+/**
+ * Synchronizes foldable posture DOM attributes and `--android-fold-*` CSS variables on
+ * `document.documentElement` and dispatches `folia-android-fold-posture-changed`.
+ */
+export async function applyFoldPosture(
+    page: Page,
+    posture: Partial<AndroidFoldPostureState>,
+): Promise<AndroidFoldPostureState> {
+    const snapshot = resolveFoldPostureSnapshot(posture);
+    await page.evaluate((fold: AndroidFoldPostureState) => {
+        const root = document.documentElement;
+        root.style.setProperty('--android-fold-left', `${fold.left}px`);
+        root.style.setProperty('--android-fold-top', `${fold.top}px`);
+        root.style.setProperty('--android-fold-right', `${fold.right}px`);
+        root.style.setProperty('--android-fold-bottom', `${fold.bottom}px`);
+        root.style.setProperty('--android-fold-width', `${fold.width}px`);
+        root.style.setProperty('--android-fold-height', `${fold.height}px`);
+        root.setAttribute('data-android-fold-posture', fold.posture);
+        root.setAttribute('data-android-fold-orientation', fold.orientation);
+        root.setAttribute('data-android-fold-separating', fold.isSeparating ? 'true' : 'false');
+        window.dispatchEvent(new CustomEvent('folia-android-fold-posture-changed', {
+            detail: fold,
+        }));
+    }, snapshot);
+    await page.waitForTimeout(60);
+    return snapshot;
+}
+
+/** Dispatches `folia-android-gesture-exclusion-resync` to force a fresh gesture exclusion report. */
+export async function dispatchGestureExclusionResync(page: Page): Promise<void> {
+    await page.evaluate(() => {
+        window.dispatchEvent(new CustomEvent('folia-android-gesture-exclusion-resync'));
+    });
+}
+
+/** Reads recorded mocked `FoliaAndroid` native plugin calls from `window.__foliaNativeCalls`. */
+export async function getNativeCalls(page: Page, method?: string): Promise<AndroidNativeCall[]> {
+    return page.evaluate((filterMethod?: string) => {
+        const calls = (window as unknown as { __foliaNativeCalls?: AndroidNativeCall[] }).__foliaNativeCalls ?? [];
+        return filterMethod ? calls.filter(call => call.method === filterMethod) : calls.slice();
+    }, method);
+}
+
+/** Clears all recorded mocked `FoliaAndroid` native plugin calls in `window.__foliaNativeCalls`. */
+export async function clearNativeCalls(page: Page): Promise<void> {
+    await page.evaluate(() => {
+        const calls = (window as unknown as { __foliaNativeCalls?: AndroidNativeCall[] }).__foliaNativeCalls;
+        if (Array.isArray(calls)) {
+            calls.length = 0;
+        }
+    });
+}
+
+/** Returns every recorded `setGestureExclusionRects` rect list snapshot in chronological order. */
+export async function getGestureExclusionRectCalls(page: Page): Promise<AndroidGestureExclusionRect[][]> {
+    return page.evaluate(() => {
+        const calls = (window as unknown as { __foliaNativeCalls?: AndroidNativeCall[] }).__foliaNativeCalls ?? [];
+        return calls
+            .filter(call => call.method === 'setGestureExclusionRects')
+            .map(call => {
+                const payload = call.args[0] as { rects?: AndroidGestureExclusionRect[] } | undefined;
+                return Array.isArray(payload?.rects) ? payload.rects.map(rect => ({ ...rect })) : [];
+            });
+    });
+}
+
+/** Returns the latest recorded `setGestureExclusionRects` rect snapshot, or `null` if none yet. */
+export async function getLatestGestureExclusionRects(page: Page): Promise<AndroidGestureExclusionRect[] | null> {
+    const snapshots = await getGestureExclusionRectCalls(page);
+    return snapshots.length > 0 ? snapshots[snapshots.length - 1] : null;
 }
 
 /** Wakes the player HUD idle timer via a touch pointermove event. */
