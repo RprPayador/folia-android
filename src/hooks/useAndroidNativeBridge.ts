@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { RefObject } from 'react';
 import type { MotionValue } from 'framer-motion';
-import { PlayerState, type LocalSong, type SongResult, type UnifiedSong } from '../types';
+import { PlayerState, type LocalSong, type SongResult, type StageLoopMode, type UnifiedSong } from '../types';
 import type { NavidromeSong } from '../types/navidrome';
 import type { AutomixDeckId } from '../services/automix/automixSession';
 import { omni } from '../services/onlineMusic/omni';
@@ -36,6 +36,8 @@ import {
     type AndroidExternalIntentEvent,
     type AndroidMediaActionEvent,
     type AndroidMediaQueueItemPayload,
+    type AndroidMediaRepeatMode,
+    type AndroidMediaShuffleMode,
     type AndroidMediaStatePayload,
     type AndroidNetworkStateEvent,
     type AndroidPluginListenerHandle,
@@ -58,6 +60,7 @@ import { isAccountReadVerified } from '../components/android/androidSourceAuthHe
 import { useAndroidUiStore } from '../components/android/androidUiStore';
 import { useAndroidVersionStore } from '../components/android/androidVersionStore';
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
+import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { useCollectionNavigationStore } from '../stores/useCollectionNavigationStore';
 import { useDisplaySleepStore } from '../stores/useDisplaySleepStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
@@ -65,6 +68,7 @@ import { useSearchNavigationStore } from '../stores/useSearchNavigationStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { setStatusMessage } from '../stores/useStatusMessageStore';
 import { logPlaybackFailure } from '../utils/playbackFailure';
+import { shownLoopMode } from '../utils/loopMode';
 import { buildImportedMetadataSnapshot } from '../utils/localSongMetadata';
 import { getContrastRatio } from '../utils/themeColorMath';
 import { useAndroidGestureExclusion } from './useAndroidGestureExclusion';
@@ -98,7 +102,22 @@ export interface UseAndroidNativeBridgeOptions {
     onPrev: () => void;
     onNext: () => Promise<void> | void;
     onSeek: (timeSec: number) => void;
+    loopMode?: StageLoopMode;
+    isFmMode?: boolean;
+    canShuffleQueue?: boolean;
+    onSetLoopMode?: (mode: StageLoopMode) => void;
+    onShuffleQueue?: () => void;
 }
+
+const normalizeAndroidRepeatMode = (value: unknown): AndroidMediaRepeatMode => {
+    if (value === 'one') return 'one';
+    if (value === 'all') return 'all';
+    return 'off';
+};
+
+const normalizeAndroidShuffleMode = (value: unknown): AndroidMediaShuffleMode => (
+    value === 'all' ? 'all' : 'none'
+);
 
 const POSITION_SYNC_INTERVAL_MS = 10000;
 export const ANDROID_CLOSING_FALLBACK_TIMEOUT_MS = 2000;
@@ -1133,6 +1152,11 @@ export const useAndroidNativeBridge = ({
     onPrev,
     onNext,
     onSeek,
+    loopMode,
+    isFmMode,
+    canShuffleQueue,
+    onSetLoopMode,
+    onShuffleQueue,
 }: UseAndroidNativeBridgeOptions) => {
     // Panels and dialogs that sit on top of the stage: while any of them is up the system bars come
     // back, so their own close buttons and back gestures stay clear of the status bar.
@@ -1161,6 +1185,29 @@ export const useAndroidNativeBridge = ({
     const isLoadingToPlay = usePlaybackStore(state => state.isLoadingToPlay);
     const storeAudioSrc = usePlaybackStore(state => state.audioSrc);
     const playQueue = usePlaybackStore(state => state.playQueue);
+    const storeIsFmMode = usePlaybackStore(state => state.isFmMode);
+    const storeLoopMode = useAudioSettingsStore(state => state.loopMode);
+    const resolvedIsFmMode = isFmMode ?? storeIsFmMode;
+    const effectiveRepeatMode: AndroidMediaRepeatMode = shownLoopMode(
+        loopMode ?? storeLoopMode,
+        resolvedIsFmMode,
+    );
+    const resolvedCanShuffleQueue = canShuffleQueue ?? (!resolvedIsFmMode && playQueue.length > 1);
+    const queueMembersKey = playQueue.map(song => resolveSongMediaId(song)).sort().join('|');
+    const [isQueueShuffled, setIsQueueShuffled] = useState(false);
+    const shuffledQueueMembersKeyRef = useRef<string | null>(null);
+    useEffect(() => {
+        if (
+            shuffledQueueMembersKeyRef.current !== null
+            && (!resolvedCanShuffleQueue || shuffledQueueMembersKeyRef.current !== queueMembersKey)
+        ) {
+            shuffledQueueMembersKeyRef.current = null;
+            setIsQueueShuffled(false);
+        }
+    }, [queueMembersKey, resolvedCanShuffleQueue]);
+    const effectiveShuffleMode: AndroidMediaShuffleMode = (
+        isQueueShuffled && resolvedCanShuffleQueue ? 'all' : 'none'
+    );
     const isPlaying = playerState === PlayerState.PLAYING;
     const isBuffering = isLoadingToPlay && !isPlaying;
     const effectiveIsPlaying = isPlaying || isBuffering;
@@ -1221,10 +1268,17 @@ export const useAndroidNativeBridge = ({
         onPrev,
         onNext,
         onSeek,
+        onSetLoopMode,
+        onShuffleQueue,
         currentSong,
         currentView,
         playerState,
         effectiveIsPlaying,
+        isFmMode: resolvedIsFmMode,
+        effectiveRepeatMode,
+        canShuffleQueue: resolvedCanShuffleQueue,
+        isQueueShuffled,
+        queueMembersKey,
     });
     callbacksRef.current = {
         onNavigateHome,
@@ -1238,15 +1292,69 @@ export const useAndroidNativeBridge = ({
         onPrev,
         onNext,
         onSeek,
+        onSetLoopMode,
+        onShuffleQueue,
         currentSong,
         currentView,
         playerState,
         effectiveIsPlaying,
+        isFmMode: resolvedIsFmMode,
+        effectiveRepeatMode,
+        canShuffleQueue: resolvedCanShuffleQueue,
+        isQueueShuffled,
+        queueMembersKey,
+    };
+
+    const reconcileNativePlaybackStateAfterPlayAttempt = () => {
+        const latestPlayback = usePlaybackStore.getState();
+        if (latestPlayback.playerState === PlayerState.PLAYING || latestPlayback.isLoadingToPlay) {
+            return;
+        }
+        const activeSong = callbacksRef.current.currentSong ?? latestPlayback.currentSong;
+        if (activeSong && pushMediaStateRef.current) {
+            pushMediaStateRef.current();
+            return;
+        }
+        if (!activeSong) {
+            const activePlugin = getAndroidNativePlugin();
+            if (activePlugin) {
+                void activePlugin.clearMediaState().catch((error: unknown) => {
+                    console.warn('[AndroidBridge] Failed to clear media state after play failure', error);
+                });
+            }
+        }
+    };
+
+    const runAsyncPlayAttempt = (
+        invoke: () => Promise<void> | void,
+        song: SongResult | null,
+        shouldReconcile: () => boolean,
+    ) => {
+        let settled: Promise<void>;
+        try {
+            settled = Promise.resolve(invoke());
+        } catch (error: unknown) {
+            settled = Promise.reject(error);
+        }
+        void settled
+            .catch((error: unknown) => {
+                logPlaybackFailure({
+                    stage: 'native-action',
+                    song,
+                    error,
+                });
+            })
+            .finally(() => {
+                if (shouldReconcile()) {
+                    reconcileNativePlaybackStateAfterPlayAttempt();
+                }
+            });
     };
 
     // Shared explicit playback resume helper used by both native mediaAction controls and external intents.
     // Reloads local SAF / Navidrome / unhydrated sources via onPlaySong when audioSrc has not been loaded yet.
-    const runPlayRef = useRef<() => void>(() => {
+    const runPlayRef = useRef<(options?: { reconcileNativeOnFailure?: boolean }) => void>(options => {
+        const shouldReconcile = Boolean(options?.reconcileNativeOnFailure);
         if (dismissalControllerRef.current?.onExplicitResume()) {
             setDismissalRecoveryTick(tick => tick + 1);
         }
@@ -1257,22 +1365,10 @@ export const useAndroidNativeBridge = ({
             && playbackState.audioSrc.trim().length > 0;
         if (activeSong && !hasLoadedAudioSrc && live.onPlaySong) {
             if (playbackState.isLoadingToPlay) return;
-            void Promise.resolve(live.onPlaySong(activeSong)).catch((error: unknown) => {
-                logPlaybackFailure({
-                    stage: 'native-action',
-                    song: activeSong,
-                    error,
-                });
-            });
+            runAsyncPlayAttempt(() => live.onPlaySong?.(activeSong), activeSong, () => shouldReconcile);
             return;
         }
-        void Promise.resolve(live.onPlay()).catch((error: unknown) => {
-            logPlaybackFailure({
-                stage: 'native-action',
-                song: activeSong,
-                error,
-            });
-        });
+        runAsyncPlayAttempt(() => live.onPlay(), activeSong, () => shouldReconcile);
     });
 
     // Mark document root so Android-scoped safe-area, touch-target, and Lattice CSS rules activate deterministically.
@@ -1354,7 +1450,7 @@ export const useAndroidNativeBridge = ({
             console.info('[AndroidBridge] Native mediaAction:', event.action);
             switch (event.action) {
                 case 'play':
-                    runPlayRef.current();
+                    runPlayRef.current({ reconcileNativeOnFailure: true });
                     break;
                 case 'playFromMediaId': {
                     if (dismissalControllerRef.current?.onExplicitResume()) {
@@ -1362,11 +1458,11 @@ export const useAndroidNativeBridge = ({
                     }
                     const targetMediaId = typeof event.mediaId === 'string' ? event.mediaId.trim() : '';
                     if (!targetMediaId || !live.onPlaySong) {
-                        runPlayRef.current();
+                        runPlayRef.current({ reconcileNativeOnFailure: true });
                         break;
                     }
                     if (live.currentSong && resolveSongMediaId(live.currentSong) === targetMediaId) {
-                        runPlayRef.current();
+                        runPlayRef.current({ reconcileNativeOnFailure: true });
                         break;
                     }
                     void resolveSongByMediaId(targetMediaId, {
@@ -1378,19 +1474,17 @@ export const useAndroidNativeBridge = ({
                             const latest = callbacksRef.current;
                             if (matchedSong && latest.onPlaySong) {
                                 if (latest.currentSong && resolveSongMediaId(latest.currentSong) === resolveSongMediaId(matchedSong)) {
-                                    runPlayRef.current();
+                                    runPlayRef.current({ reconcileNativeOnFailure: true });
                                     return;
                                 }
-                                void Promise.resolve(latest.onPlaySong(matchedSong)).catch((error: unknown) => {
-                                    logPlaybackFailure({
-                                        stage: 'native-action',
-                                        song: matchedSong,
-                                        error,
-                                    });
-                                });
+                                runAsyncPlayAttempt(
+                                    () => latest.onPlaySong?.(matchedSong),
+                                    matchedSong,
+                                    () => !disposed,
+                                );
                                 return;
                             }
-                            runPlayRef.current();
+                            runPlayRef.current({ reconcileNativeOnFailure: true });
                         })
                         .catch((error: unknown) => {
                             if (disposed) return;
@@ -1399,7 +1493,7 @@ export const useAndroidNativeBridge = ({
                                 song: callbacksRef.current.currentSong,
                                 error,
                             });
-                            runPlayRef.current();
+                            runPlayRef.current({ reconcileNativeOnFailure: true });
                         });
                     break;
                 }
@@ -1470,7 +1564,7 @@ export const useAndroidNativeBridge = ({
                     if (live.playerState === PlayerState.PLAYING) {
                         live.onPause();
                     } else {
-                        runPlayRef.current();
+                        runPlayRef.current({ reconcileNativeOnFailure: true });
                     }
                     break;
                 case 'next':
@@ -1498,6 +1592,36 @@ export const useAndroidNativeBridge = ({
                         pushMediaStateRef.current?.(targetSec, { progressOnly: true });
                     }
                     break;
+                case 'setRepeatMode': {
+                    const requested = normalizeAndroidRepeatMode(event.repeatMode);
+                    const targetMode = shownLoopMode(requested, live.isFmMode);
+                    const setLoop = live.onSetLoopMode ?? useAudioSettingsStore.getState().handleSetLoopMode;
+                    setLoop(targetMode);
+                    if (targetMode === live.effectiveRepeatMode) {
+                        pushMediaStateRef.current?.();
+                    }
+                    break;
+                }
+                case 'setShuffleMode': {
+                    const requested = normalizeAndroidShuffleMode(event.shuffleMode);
+                    if (requested === 'all' && live.canShuffleQueue && live.onShuffleQueue) {
+                        shuffledQueueMembersKeyRef.current = live.queueMembersKey;
+                        if (live.isQueueShuffled) {
+                            pushMediaStateRef.current?.();
+                        } else {
+                            setIsQueueShuffled(true);
+                        }
+                        live.onShuffleQueue();
+                    } else {
+                        shuffledQueueMembersKeyRef.current = null;
+                        if (live.isQueueShuffled) {
+                            setIsQueueShuffled(false);
+                        } else {
+                            pushMediaStateRef.current?.();
+                        }
+                    }
+                    break;
+                }
                 case 'close':
                     if (
                         typeof event.closeGeneration === 'number'
@@ -2510,6 +2634,8 @@ export const useAndroidNativeBridge = ({
                 mediaId,
                 durationMs: safeDurMs,
                 positionMs: safePosMs,
+                repeatMode: effectiveRepeatMode,
+                shuffleMode: effectiveShuffleMode,
             };
             if (!omitCover) {
                 payload.coverUrl = resolvedCoverUrl;
@@ -2597,5 +2723,5 @@ export const useAndroidNativeBridge = ({
                 stopPositionSyncTimerRef.current = null;
             }
         };
-    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, getDisplayAudioElement, isBuffering, isPlaying, isShowingTail, playQueue, storeAudioSrc, unknownArtistLabel]);
+    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, effectiveRepeatMode, effectiveShuffleMode, getDisplayAudioElement, isBuffering, isPlaying, isShowingTail, playQueue, storeAudioSrc, unknownArtistLabel]);
 };

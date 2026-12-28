@@ -108,6 +108,14 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         const val EXTRA_QUEUE_JSON = "folia_queue_json"
         const val EXTRA_COLD_START_QUEUE_TOKEN = "coldStartQueueToken"
         const val EXTRA_ACTIVE_MEDIA_STREAM_COUNT = "activeMediaStreamCount"
+        const val EXTRA_REPEAT_MODE = "repeatMode"
+        const val EXTRA_SHUFFLE_MODE = "shuffleMode"
+
+        const val REPEAT_MODE_OFF = "off"
+        const val REPEAT_MODE_ALL = "all"
+        const val REPEAT_MODE_ONE = "one"
+        const val SHUFFLE_MODE_NONE = "none"
+        const val SHUFFLE_MODE_ALL = "all"
 
         internal const val MAX_COLD_START_QUEUE_JSON_BYTES = 32 * 1024
         private const val MAX_COLD_START_QUEUE_COVER_URL_CHARS = 2048
@@ -146,6 +154,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         const val COLD_START_RESUME_TIMEOUT_MS = 10_000L
 
         /**
+         * Watchdog timeout waiting for frontend state confirmation after optimistic external play
+         * promotion so failed/unresponsive WebView starts roll back to PAUSED and release locks.
+         */
+        const val OPTIMISTIC_PLAY_CONFIRM_TIMEOUT_MS = 8_000L
+
+        /**
          * Bounded single lease duration for `PARTIAL_WAKE_LOCK`; renewed via throttled sliding
          * leases while playback heartbeats continue so long screen-off sessions never stall in Doze
          * and frozen renderers auto-expire within one lease window.
@@ -181,6 +195,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID or
                 PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH or
                 PlaybackStateCompat.ACTION_SKIP_TO_QUEUE_ITEM or
+                PlaybackStateCompat.ACTION_SET_REPEAT_MODE or
+                PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE or
                 PlaybackStateCompat.ACTION_STOP
 
         /**
@@ -194,6 +210,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
         @Volatile
         internal var searchActionListener: ((request: VoiceSearchRequest) -> Unit)? = null
+
+        @Volatile
+        internal var modeActionListener: ((action: String, mode: String) -> Unit)? = null
 
         @Volatile
         var audioInterruptionListener: ((event: AudioInterruptionEvent) -> Unit)? = null
@@ -425,6 +444,43 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             else -> null
         }
 
+        fun mapLoopModeToSessionRepeatMode(loopMode: String?): Int =
+            when (loopMode?.trim()?.lowercase()) {
+                REPEAT_MODE_ONE -> PlaybackStateCompat.REPEAT_MODE_ONE
+                REPEAT_MODE_ALL, "group" -> PlaybackStateCompat.REPEAT_MODE_ALL
+                else -> PlaybackStateCompat.REPEAT_MODE_NONE
+            }
+
+        fun mapSessionRepeatModeToLoopMode(repeatMode: Int): String =
+            when (repeatMode) {
+                PlaybackStateCompat.REPEAT_MODE_ONE -> REPEAT_MODE_ONE
+                PlaybackStateCompat.REPEAT_MODE_ALL,
+                PlaybackStateCompat.REPEAT_MODE_GROUP -> REPEAT_MODE_ALL
+                else -> REPEAT_MODE_OFF
+            }
+
+        fun normalizeSessionRepeatMode(repeatMode: Int): Int =
+            mapLoopModeToSessionRepeatMode(mapSessionRepeatModeToLoopMode(repeatMode))
+
+        fun mapShuffleModeToSessionShuffleMode(shuffleMode: String?): Int =
+            when (shuffleMode?.trim()?.lowercase()) {
+                SHUFFLE_MODE_ALL, "group", "on", "true" -> PlaybackStateCompat.SHUFFLE_MODE_ALL
+                else -> PlaybackStateCompat.SHUFFLE_MODE_NONE
+            }
+
+        fun mapShuffleEnabledToSessionShuffleMode(enabled: Boolean): Int =
+            if (enabled) PlaybackStateCompat.SHUFFLE_MODE_ALL else PlaybackStateCompat.SHUFFLE_MODE_NONE
+
+        fun mapSessionShuffleModeToWire(shuffleMode: Int): String =
+            when (shuffleMode) {
+                PlaybackStateCompat.SHUFFLE_MODE_ALL,
+                PlaybackStateCompat.SHUFFLE_MODE_GROUP -> SHUFFLE_MODE_ALL
+                else -> SHUFFLE_MODE_NONE
+            }
+
+        fun normalizeSessionShuffleMode(shuffleMode: Int): Int =
+            mapShuffleModeToSessionShuffleMode(mapSessionShuffleModeToWire(shuffleMode))
+
         fun resolveMediaButtonAction(keyCode: Int, currentlyPlaying: Boolean): String? = when (keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
             KeyEvent.KEYCODE_MEDIA_PAUSE -> "pause"
@@ -555,6 +611,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 putExtra(EXTRA_CLOSE_ACK_GENERATION, state.closeAckGeneration)
                 putExtra(EXTRA_QUEUE_PROVIDED, state.queueProvided)
                 putExtra(EXTRA_ACTIVE_MEDIA_STREAM_COUNT, state.activeMediaStreamCount)
+                putExtra(EXTRA_REPEAT_MODE, state.repeatMode)
+                putExtra(EXTRA_SHUFFLE_MODE, state.shuffleMode)
                 if (queueToken > 0L) {
                     putExtra(EXTRA_COLD_START_QUEUE_TOKEN, queueToken)
                 }
@@ -692,6 +750,14 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     internal var bufferingLockStartedAtElapsedMs: Long = Long.MIN_VALUE
     @Volatile
     internal var bufferingLockTimedOut: Boolean = false
+    @Volatile
+    internal var awaitingOptimisticPlayConfirm: Boolean = false
+    @Volatile
+    internal var currentRepeatMode: Int = PlaybackStateCompat.REPEAT_MODE_NONE
+    @Volatile
+    internal var currentShuffleMode: Int = PlaybackStateCompat.SHUFFLE_MODE_NONE
+    private var hasSyncedSessionRepeatMode: Boolean = false
+    private var hasSyncedSessionShuffleMode: Boolean = false
     private var noisyReceiverRegistered: Boolean = false
     private var controlReceiverRegistered: Boolean = false
     private var lastPublishedVisualKey: MediaNotificationVisualKey? = null
@@ -994,6 +1060,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     internal fun initiateStop(satisfyPendingForeground: Boolean = true) {
         markStoppingAndDetach()
+        cancelOptimisticPlayConfirmTimeout()
         cancelActiveArtworkCall()
         finishStop(satisfyPendingForeground)
     }
@@ -1043,6 +1110,43 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 Log.w(TAG, "Failed to refresh detached notification intents (${err.javaClass.simpleName})")
             }
         }
+    }
+
+    internal val deferredOptimisticPlayTimeoutRunnable = Runnable {
+        if (!isAliveForUpdates() || !awaitingOptimisticPlayConfirm) return@Runnable
+        awaitingOptimisticPlayConfirm = false
+        if (!isPlaying) return@Runnable
+        val nowMs = currentElapsedRealtimeMs()
+        positionMs = estimateCurrentPositionMs(
+            basePositionMs = positionMs,
+            durationMs = durationMs,
+            isPlaying = isPlaying,
+            lastUpdateElapsedMs = positionUpdatedAtElapsedMs,
+            nowElapsedMs = nowMs,
+        )
+        positionUpdatedAtElapsedMs = nowMs
+        cancelTransitionGraceExpiry()
+        resetBufferingLockTimer()
+        transitionGraceUntilMs = 0L
+        audioInterruptionObserver?.markPauseDrainGrace()
+        isPlaying = false
+        isBuffering = false
+        audioInterruptionObserver?.onAppPlaybackStateChanged(isActive = false)
+        syncPlaybackLocks(playing = false)
+        updateMediaSessionState()
+        publishNotification()
+        schedulePausedForegroundDetach()
+    }
+
+    internal fun scheduleOptimisticPlayConfirmTimeout() {
+        awaitingOptimisticPlayConfirm = true
+        removeMainCallback(deferredOptimisticPlayTimeoutRunnable)
+        postDelayedOnMain(deferredOptimisticPlayTimeoutRunnable, OPTIMISTIC_PLAY_CONFIRM_TIMEOUT_MS)
+    }
+
+    internal fun cancelOptimisticPlayConfirmTimeout() {
+        awaitingOptimisticPlayConfirm = false
+        removeMainCallback(deferredOptimisticPlayTimeoutRunnable)
     }
 
     internal val deferredColdStartResumeTimeoutRunnable = Runnable {
@@ -1272,6 +1376,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             setCallback(createMediaSessionCallback(), mainHandler)
             isActive = true
         }
+        syncSessionRepeatModeIfChanged(currentRepeatMode, force = true)
+        syncSessionShuffleModeIfChanged(currentShuffleMode, force = true)
     }
 
     internal fun createMediaSessionCallback(): MediaSessionCompat.Callback =
@@ -1321,6 +1427,20 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
             override fun onStop() {
                 handleControlAction("stop")
+            }
+
+            override fun onSetRepeatMode(repeatMode: Int) {
+                handleControlAction(
+                    rawAction = "setRepeatMode",
+                    requestedMode = mapSessionRepeatModeToLoopMode(repeatMode),
+                )
+            }
+
+            override fun onSetShuffleMode(shuffleMode: Int) {
+                handleControlAction(
+                    rawAction = "setShuffleMode",
+                    requestedMode = mapSessionShuffleModeToWire(shuffleMode),
+                )
             }
 
             override fun onCustomAction(action: String?, extras: Bundle?) {
@@ -1786,6 +1906,34 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
+    internal open fun performSetRepeatMode(repeatMode: Int) {
+        if (::mediaSession.isInitialized) {
+            mediaSession.setRepeatMode(repeatMode)
+        }
+    }
+
+    internal open fun performSetShuffleMode(shuffleMode: Int) {
+        if (::mediaSession.isInitialized) {
+            mediaSession.setShuffleMode(shuffleMode)
+        }
+    }
+
+    private fun syncSessionRepeatModeIfChanged(repeatMode: Int, force: Boolean = false) {
+        val normalized = normalizeSessionRepeatMode(repeatMode)
+        if (!force && hasSyncedSessionRepeatMode && normalized == currentRepeatMode) return
+        currentRepeatMode = normalized
+        hasSyncedSessionRepeatMode = true
+        performSetRepeatMode(normalized)
+    }
+
+    private fun syncSessionShuffleModeIfChanged(shuffleMode: Int, force: Boolean = false) {
+        val normalized = normalizeSessionShuffleMode(shuffleMode)
+        if (!force && hasSyncedSessionShuffleMode && normalized == currentShuffleMode) return
+        currentShuffleMode = normalized
+        hasSyncedSessionShuffleMode = true
+        performSetShuffleMode(normalized)
+    }
+
     internal open fun performSetMediaSessionActive(active: Boolean) {
         if (::mediaSession.isInitialized) {
             mediaSession.isActive = active
@@ -2141,17 +2289,23 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         requestedPosMs: Long? = null,
         requestedMediaId: String? = null,
         requestedSearch: VoiceSearchRequest? = null,
+        requestedMode: String? = null,
     ) {
         if (!isAliveForUpdates()) return
         val listener = actionListener
         val searchListener = searchActionListener
-        val hasFrontendListener = if (rawAction == "playFromSearch") {
-            searchListener != null || listener != null
-        } else {
-            listener != null
+        val modeListener = modeActionListener
+        val hasFrontendListener = when (rawAction) {
+            "playFromSearch" -> searchListener != null || listener != null
+            "setRepeatMode", "setShuffleMode" -> modeListener != null || listener != null
+            else -> listener != null
         }
         if (!hasFrontendListener) {
+            if (rawAction == "setRepeatMode" || rawAction == "setShuffleMode") {
+                return
+            }
             if (rawAction == "close") {
+                cancelOptimisticPlayConfirmTimeout()
                 closeGeneration.incrementAndGet()
                 dismissedByUser = true
                 transitionGraceUntilMs = 0L
@@ -2240,10 +2394,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     } else {
                         null
                     }
+                    scheduleOptimisticPlayConfirmTimeout()
                     listener?.invoke(rawAction, null, targetMediaId)
                 }
             }
             "pause", "stop" -> {
+                cancelOptimisticPlayConfirmTimeout()
                 val nowMs = currentElapsedRealtimeMs()
                 positionMs = estimateCurrentPositionMs(
                     basePositionMs = positionMs,
@@ -2267,6 +2423,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 listener?.invoke("pause", null, null)
             }
             "next", "previous" -> {
+                cancelOptimisticPlayConfirmTimeout()
                 val nowMs = currentElapsedRealtimeMs()
                 performSetMediaSessionActive(true)
                 cancelPausedForegroundDetach()
@@ -2320,7 +2477,30 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 updateMediaSessionState()
                 listener?.invoke("seekTo", clamped, null)
             }
+            "setRepeatMode" -> {
+                if (dismissedByUser) return
+                val normalizedSessionMode = mapLoopModeToSessionRepeatMode(requestedMode)
+                val wireMode = mapSessionRepeatModeToLoopMode(normalizedSessionMode)
+                syncSessionRepeatModeIfChanged(normalizedSessionMode)
+                if (modeListener != null) {
+                    modeListener.invoke("setRepeatMode", wireMode)
+                } else {
+                    listener?.invoke("setRepeatMode", null, wireMode)
+                }
+            }
+            "setShuffleMode" -> {
+                if (dismissedByUser) return
+                val normalizedSessionMode = mapShuffleModeToSessionShuffleMode(requestedMode)
+                val wireMode = mapSessionShuffleModeToWire(normalizedSessionMode)
+                syncSessionShuffleModeIfChanged(normalizedSessionMode)
+                if (modeListener != null) {
+                    modeListener.invoke("setShuffleMode", wireMode)
+                } else {
+                    listener?.invoke("setShuffleMode", null, wireMode)
+                }
+            }
             "close" -> {
+                cancelOptimisticPlayConfirmTimeout()
                 closeGeneration.incrementAndGet()
                 dismissedByUser = true
                 cancelPausedForegroundDetach()
@@ -2356,6 +2536,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         if (dismissedByUser) {
             dismissedByUser = false
         }
+        cancelOptimisticPlayConfirmTimeout()
         val cleanTitle = state.title.ifBlank { "Folia" }
         val cleanArtist = state.artist
         val cleanAlbum = state.album
@@ -2457,6 +2638,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         if (structuralChange || durationChanged) {
             updateMediaSessionMetadataIfChanged(resolvedArtworkUri = currentResolvedArtworkUri)
         }
+        syncSessionRepeatModeIfChanged(mapLoopModeToSessionRepeatMode(state.repeatMode))
+        syncSessionShuffleModeIfChanged(mapShuffleModeToSessionShuffleMode(state.shuffleMode))
         updateMediaSessionState()
         publishNotification()
         if (!nextActive) {
@@ -2532,6 +2715,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                         EXTRA_ACTIVE_MEDIA_STREAM_COUNT,
                         AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA,
                     ),
+                    repeatMode = intent.getStringExtra(EXTRA_REPEAT_MODE) ?: REPEAT_MODE_OFF,
+                    shuffleMode = intent.getStringExtra(EXTRA_SHUFFLE_MODE) ?: SHUFFLE_MODE_NONE,
                 )
                 applyStateUpdate(snapshot)
             }
@@ -2829,12 +3014,15 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         )
 
     private fun rollbackFailedForegroundPromotion() {
+        cancelOptimisticPlayConfirmTimeout()
         cancelPausedForegroundDetach()
         cancelTransitionGraceExpiry()
         resetBufferingLockTimer()
         transitionGraceUntilMs = 0L
+        audioInterruptionObserver?.markPauseDrainGrace()
         isPlaying = false
         isBuffering = false
+        audioInterruptionObserver?.onAppPlaybackStateChanged(isActive = false)
         positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
         unregisterNoisyReceiver()
         releaseLocks()
@@ -2989,6 +3177,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     internal fun stopForegroundAndRelease() {
         mediaButtonClickStateMachine.cancel()
+        cancelOptimisticPlayConfirmTimeout()
         cancelPausedForegroundDetach()
         cancelTransitionGraceExpiry()
         cancelColdStartResumeTimeout()
@@ -2996,6 +3185,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         transitionGraceUntilMs = 0L
         isPlaying = false
         isBuffering = false
+        hasSyncedSessionRepeatMode = false
+        hasSyncedSessionShuffleMode = false
         positionUpdatedAtElapsedMs = 0L
         currentCoverUrl = ""
         currentArtwork = null
@@ -3036,6 +3227,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         isDestroyed = true
         isStopping = true
         mediaButtonClickStateMachine.cancel()
+        cancelOptimisticPlayConfirmTimeout()
         cancelPausedForegroundDetach()
         cancelTransitionGraceExpiry()
         cancelColdStartResumeTimeout()

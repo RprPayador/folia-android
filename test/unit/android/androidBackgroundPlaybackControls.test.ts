@@ -1740,4 +1740,309 @@ describe('useAndroidNativeBridge display-deck alignment and unified seek delegat
         expect(switchPayload.coverUrl).toBe(nextCover);
         expect(Array.isArray(switchPayload.queue)).toBe(true);
     });
+
+    it('reconciles native state immediately when external play, toggle, or playFromMediaId fails or settles paused', async () => {
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const { plugin, listeners } = installPlugin();
+
+        const nextSong: SongResult = {
+            id: 20002,
+            name: '稻香',
+            artists: [{ id: 1, name: '周杰伦' }],
+            album: { id: 3, name: '魔杰座' },
+            durationMs: 223000,
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '20002' },
+        };
+
+        usePlaybackStore.setState({
+            currentSong: sampleSong,
+            playQueue: [sampleSong, nextSong],
+            audioSrc: 'https://cdn.example/song.mp3',
+            playerState: PlayerState.PAUSED,
+            isLoadingToPlay: false,
+        });
+
+        let onPlayImpl: () => Promise<void> | void = () => Promise.reject(new Error('network expired'));
+        let onPlaySongImpl: (song: SongResult) => Promise<void> | void = () => Promise.reject(new Error('load failed'));
+        const timeSignal = motionValue(0);
+
+        function Probe({ song, state }: { song: SongResult | null; state: PlayerState }) {
+            useAndroidNativeBridge({
+                currentSong: song,
+                cachedCoverUrl: null,
+                playerState: state,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: () => onPlayImpl(),
+                onPlaySong: songArg => onPlaySongImpl(songArg),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        const emitAction = (event: AndroidMediaActionEvent) => {
+            window.dispatchEvent(new CustomEvent(ANDROID_MEDIA_ACTION_EVENT, { detail: event }));
+            for (const fn of listeners.mediaAction ?? []) {
+                fn(event);
+            }
+        };
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe, { song: sampleSong, state: PlayerState.PAUSED }));
+            await Promise.resolve();
+        });
+
+        // 1. play rejects while store stays PAUSED -> forces paused updateMediaState back to native.
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            emitAction({ seq: 401, action: 'play' });
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+        expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+            isPlaying: false,
+            isBuffering: false,
+        }));
+
+        // 2. toggle resolves silently after setting PAUSED (AbortError / NotAllowedError pattern) -> forces paused push.
+        onPlayImpl = async () => {
+            usePlaybackStore.setState({ playerState: PlayerState.PAUSED, isLoadingToPlay: false });
+        };
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            emitAction({ seq: 402, action: 'toggle' });
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+        expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+            isPlaying: false,
+            isBuffering: false,
+        }));
+
+        // 3. playFromMediaId resolves song from queue and onPlaySong rejects -> forces paused push.
+        onPlaySongImpl = () => Promise.reject(new Error('stream unavailable'));
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            emitAction({ seq: 403, action: 'playFromMediaId', mediaId: 'netease:20002' });
+            await Promise.resolve();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+        expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+            isPlaying: false,
+            isBuffering: false,
+        }));
+
+        // 4. Normal play transitions store to PLAYING -> does NOT emit a spurious paused push.
+        onPlayImpl = async () => {
+            usePlaybackStore.setState({ playerState: PlayerState.PLAYING, isLoadingToPlay: false });
+        };
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            emitAction({ seq: 404, action: 'play' });
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).not.toHaveBeenCalled();
+
+        // 5. No currentSong when play fails -> calls plugin.clearMediaState().
+        usePlaybackStore.setState({
+            currentSong: null,
+            playQueue: [],
+            audioSrc: '',
+            playerState: PlayerState.PAUSED,
+            isLoadingToPlay: false,
+        });
+        onPlayImpl = () => Promise.reject(new Error('no track'));
+        await act(async () => {
+            root!.render(React.createElement(Probe, { song: null, state: PlayerState.PAUSED }));
+            await Promise.resolve();
+        });
+        plugin.clearMediaState.mockClear();
+        await act(async () => {
+            emitAction({ seq: 405, action: 'play' });
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(plugin.clearMediaState).toHaveBeenCalledTimes(1);
+    });
+
+    it('synchronizes repeatMode and shuffleMode bidirectionally, respects FM rules, and resets shuffle on queue replacement', async () => {
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        const { plugin, listeners } = installPlugin();
+
+        const songB: SongResult = {
+            id: 20010,
+            name: '晴天',
+            artists: [{ id: 1, name: '周杰伦' }],
+            album: { id: 4, name: '叶惠美' },
+            durationMs: 269000,
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '20010' },
+        };
+        const songC: SongResult = {
+            id: 20011,
+            name: '七里香',
+            artists: [{ id: 1, name: '周杰伦' }],
+            album: { id: 5, name: '七里香' },
+            durationMs: 299000,
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '20011' },
+        };
+
+        usePlaybackStore.setState({
+            currentSong: sampleSong,
+            playQueue: [sampleSong, songB],
+            audioSrc: 'https://cdn.example/song.mp3',
+            playerState: PlayerState.PLAYING,
+            isLoadingToPlay: false,
+            isFmMode: false,
+        });
+
+        const onSetLoopMode = vi.fn();
+        const onShuffleQueue = vi.fn();
+        const onPause = vi.fn();
+        const timeSignal = motionValue(0);
+
+        function Probe({
+            loopMode,
+            isFmMode,
+            canShuffleQueue,
+        }: {
+            loopMode: 'off' | 'all' | 'one';
+            isFmMode: boolean;
+            canShuffleQueue: boolean;
+        }) {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PLAYING,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause,
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+                loopMode,
+                isFmMode,
+                canShuffleQueue,
+                onSetLoopMode,
+                onShuffleQueue,
+            });
+            return null;
+        }
+
+        const emitAction = (event: AndroidMediaActionEvent) => {
+            window.dispatchEvent(new CustomEvent(ANDROID_MEDIA_ACTION_EVENT, { detail: event }));
+            for (const fn of listeners.mediaAction ?? []) {
+                fn(event);
+            }
+        };
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe, { loopMode: 'all', isFmMode: false, canShuffleQueue: true }));
+            await Promise.resolve();
+        });
+
+        expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+            repeatMode: 'all',
+            shuffleMode: 'none',
+        }));
+
+        // External setRepeatMode -> updates frontend loopMode.
+        await act(async () => {
+            emitAction({ seq: 501, action: 'setRepeatMode', repeatMode: 'one' });
+            await Promise.resolve();
+        });
+        expect(onSetLoopMode).toHaveBeenLastCalledWith('one');
+
+        // External setShuffleMode('all') -> shuffles queue and pushes shuffleMode='all'.
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            emitAction({ seq: 502, action: 'setShuffleMode', shuffleMode: 'all' });
+            await Promise.resolve();
+        });
+        expect(onShuffleQueue).toHaveBeenCalledTimes(1);
+        expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+            shuffleMode: 'all',
+        }));
+
+        // Reordering the same queue members keeps shuffleMode='all'.
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            usePlaybackStore.setState({ playQueue: [songB, sampleSong] });
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+            shuffleMode: 'all',
+        }));
+
+        // Replacing queue with different tracks resets shuffleMode to 'none'.
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            usePlaybackStore.setState({ playQueue: [sampleSong, songC] });
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+            shuffleMode: 'none',
+        }));
+
+        // Re-enable shuffle then turn off via setShuffleMode('none') -> clears flag without pausing.
+        await act(async () => {
+            emitAction({ seq: 503, action: 'setShuffleMode', shuffleMode: 'all' });
+            await Promise.resolve();
+        });
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            emitAction({ seq: 504, action: 'setShuffleMode', shuffleMode: 'none' });
+            await Promise.resolve();
+        });
+        expect(onPause).not.toHaveBeenCalled();
+        expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+            shuffleMode: 'none',
+        }));
+
+        // Personal FM mode: shownLoopMode hides 'all' as 'off', rejects 'all' repeat & shuffle requests.
+        onSetLoopMode.mockClear();
+        onShuffleQueue.mockClear();
+        await act(async () => {
+            root!.render(React.createElement(Probe, { loopMode: 'all', isFmMode: true, canShuffleQueue: false }));
+            await Promise.resolve();
+        });
+        expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+            repeatMode: 'off',
+            shuffleMode: 'none',
+        }));
+
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            emitAction({ seq: 505, action: 'setRepeatMode', repeatMode: 'all' });
+            emitAction({ seq: 506, action: 'setShuffleMode', shuffleMode: 'all' });
+            await Promise.resolve();
+        });
+        expect(onSetLoopMode).toHaveBeenCalledWith('off');
+        expect(onShuffleQueue).not.toHaveBeenCalled();
+        expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+            repeatMode: 'off',
+            shuffleMode: 'none',
+        }));
+    });
 });

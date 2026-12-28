@@ -357,7 +357,7 @@ open class AudioInterruptionObserver(
         removeMainCallback(conflictConfirmRunnable)
     }
 
-    fun markPauseDrainGrace(durationMs: Long = PAUSE_DRAIN_CONFLICT_GRACE_MS) {
+    open fun markPauseDrainGrace(durationMs: Long = PAUSE_DRAIN_CONFLICT_GRACE_MS) {
         val until = clock() + durationMs.coerceAtLeast(0L)
         if (until > conflictGraceUntilMs) {
             conflictGraceUntilMs = until
@@ -373,7 +373,7 @@ open class AudioInterruptionObserver(
         cancelPendingConflictConfirm()
     }
 
-    fun onAppPlaybackStateChanged(isActive: Boolean) {
+    open fun onAppPlaybackStateChanged(isActive: Boolean) {
         if (isActive) {
             cancelPendingConflictConfirm()
             tracker.resetExternalMediaConflict()

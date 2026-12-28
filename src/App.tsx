@@ -98,6 +98,7 @@ import {
     type TransportIntentMark,
 } from './services/playbackFade';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from './services/onlineMusic/songMetadata';
+import { canShuffleQueue } from './utils/playbackNeighbors';
 import { isNavidromeEnabled } from './services/navidromeService';
 import { useAppNavigation } from './hooks/useAppNavigation';
 import { useLibraryAccountController } from './library/app/useLibraryAccountController';
@@ -462,6 +463,7 @@ export default function App() {
         isMuted,
         handleToggleLoopMode,
     } = useAudioSettingsStore(useShallow(selectAudioSettingsSnapshot));
+    const handleSetLoopMode = useAudioSettingsStore(state => state.handleSetLoopMode);
     const preventDisplaySleepDuringPlayback = useDisplaySleepStore(state => state.preventDisplaySleepDuringPlayback);
     const {
         wallpaperMode,
@@ -1549,6 +1551,11 @@ export default function App() {
                 : Math.max(0, timeSec);
             seekMainAudioRef.current(clamped);
         },
+        loopMode: effectiveLoopMode,
+        isFmMode,
+        canShuffleQueue: canShuffleQueue(playQueue.length, isFmMode, isNowPlayingStageActive),
+        onSetLoopMode: handleSetLoopMode,
+        onShuffleQueue: shuffleQueue,
     });
     // Stable for the remote-command listener's deps; the cycle skips loop-all in Personal FM.
     const cycleLoopModeFromRemote = useCallback(() => handleToggleLoopMode(isFmMode), [handleToggleLoopMode, isFmMode]);
