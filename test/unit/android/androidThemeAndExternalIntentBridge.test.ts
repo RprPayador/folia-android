@@ -3,13 +3,18 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { motionValue } from 'framer-motion';
-import { PlayerState, type LocalSong, type SongResult } from '../../../src/types';
+import { PlayerState, type LocalSong, type SongResult, type UnifiedSong } from '../../../src/types';
 import {
+    extractExternalPlayUrl,
+    parseSongRefFromExternalUrl,
     shouldUseDarkAndroidBarIcons,
     useAndroidNativeBridge,
 } from '../../../src/hooks/useAndroidNativeBridge';
+import { omni } from '../../../src/services/onlineMusic/omni';
+import { resetAndroidAudioInterruptionStateForTests } from '../../../src/services/androidAudioInterruption';
 import { useAppPreferences } from '../../../src/hooks/useAppPreferences';
 import { useThemeSettingsStore } from '../../../src/stores/useThemeSettingsStore';
+import { usePlaybackStore } from '../../../src/stores/usePlaybackStore';
 import { useSearchNavigationStore } from '../../../src/stores/useSearchNavigationStore';
 import { useSettingsModalStore } from '../../../src/stores/useSettingsModalStore';
 import { useStatusMessageStore } from '../../../src/stores/useStatusMessageStore';
@@ -35,6 +40,8 @@ interface BridgeHarnessProps {
     onNavigateHome?: () => void;
     onNavigateToPlayer?: () => void;
     onPlay?: () => void;
+    onPause?: (options?: { immediate?: boolean }) => void;
+    onPlaySong?: (song: SongResult) => Promise<void> | void;
     onPlayExternalAudio?: (song: LocalSong, queue?: LocalSong[]) => Promise<void> | void;
 }
 
@@ -45,6 +52,8 @@ const BridgeHarness: React.FC<BridgeHarnessProps> = ({
     onNavigateHome = () => undefined,
     onNavigateToPlayer = () => undefined,
     onPlay = () => undefined,
+    onPause = () => undefined,
+    onPlaySong,
     onPlayExternalAudio,
 }) => {
     const currentTime = React.useMemo(() => motionValue(0), []);
@@ -60,9 +69,10 @@ const BridgeHarness: React.FC<BridgeHarnessProps> = ({
         onNavigateHome,
         onNavigateToPlayer,
         onPlayExternalAudio,
+        onPlaySong,
         onCloseOverlay: () => false,
         onPlay,
-        onPause: () => undefined,
+        onPause,
         onPrev: () => undefined,
         onNext: () => undefined,
         onSeek: () => undefined,
@@ -87,6 +97,8 @@ beforeEach(() => {
     useStatusMessageStore.setState({ message: null, held: false });
     useSearchNavigationStore.setState({ searchQuery: '', isSearchOpen: false });
     useSettingsModalStore.getState().closeSettings();
+    usePlaybackStore.setState({ currentSong: null, playQueue: [], audioSrc: 'blob:loaded', isLoadingToPlay: false });
+    resetAndroidAudioInterruptionStateForTests();
     (window as unknown as Record<string, unknown>)[ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL] = null;
 });
 
@@ -102,7 +114,9 @@ afterEach(() => {
     fake?.restore();
     fake = null;
     resetAndroidDocumentRootStyles();
+    resetAndroidAudioInterruptionStateForTests();
     (window as unknown as Record<string, unknown>)[ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL] = null;
+    vi.restoreAllMocks();
 });
 
 describe('shouldUseDarkAndroidBarIcons', () => {
@@ -495,5 +509,342 @@ describe('useAndroidNativeBridge unified external intent routing', () => {
             type: 'info',
             text: i18n.t('android.system.externalIntentUnsupported'),
         });
+    });
+
+    it('extracts only HTTP(S) external URLs and parses supported platform track URLs', () => {
+        expect(extractExternalPlayUrl('folia://play')).toBe('');
+        expect(extractExternalPlayUrl('folia://play?source=netease&id=186016')).toBe('');
+        expect(extractExternalPlayUrl('javascript:alert(1)')).toBe('');
+        expect(extractExternalPlayUrl('https://music.163.com/#/song?id=186016')).toBe('https://music.163.com/#/song?id=186016');
+
+        expect(parseSongRefFromExternalUrl('https://music.163.com/#/song?id=186016')).toEqual({
+            sourceId: 'netease',
+            trackId: '186016',
+        });
+        expect(parseSongRefFromExternalUrl('https://y.music.163.com/m/song/202369/')).toEqual({
+            sourceId: 'netease',
+            trackId: '202369',
+        });
+        expect(parseSongRefFromExternalUrl('https://music.163.com/#/playlist?id=12345')).toBeNull();
+        expect(parseSongRefFromExternalUrl('https://y.qq.com/n/ryqq/songDetail/0039MnYb0qxYhV')).toEqual({
+            sourceId: 'qq',
+            trackId: '0039MnYb0qxYhV',
+        });
+        expect(parseSongRefFromExternalUrl('https://www.kugou.com/song/#hash=ABCDEF1234567890ABCDEF1234567890')).toEqual({
+            sourceId: 'kugou',
+            trackId: 'ABCDEF1234567890ABCDEF1234567890',
+        });
+        expect(parseSongRefFromExternalUrl('https://soundcloud.com/lofi-artist/midnight-loop?si=abc')).toEqual({
+            sourceId: 'soundcloud',
+            trackId: 'https://soundcloud.com/lofi-artist/midnight-loop',
+        });
+        expect(parseSongRefFromExternalUrl('https://artist.bandcamp.com/track/blue-hour?from=share')).toEqual({
+            sourceId: 'bandcamp',
+            trackId: 'https://artist.bandcamp.com/track/blue-hour',
+        });
+        expect(parseSongRefFromExternalUrl('https://example.com/unknown/path')).toBeNull();
+    });
+
+    it('resolves folia://play by 4-tier priority: sourceId+trackId, external URL, query, and bare fallback', async () => {
+        fake = createFakeFoliaAndroidPlugin();
+        fake.install();
+
+        const currentTrack: UnifiedSong = {
+            id: 1,
+            name: 'Unrelated Current Track',
+            artists: [{ id: 1, name: 'Current Artist' }],
+            album: { id: 1, name: 'Current Album' },
+            durationMs: 200000,
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '1' },
+        };
+        const resolvedNeteaseTrack: UnifiedSong = {
+            id: 186016,
+            name: 'Qing Tian',
+            artists: [{ id: 6452, name: 'Jay Chou' }],
+            album: { id: 18905, name: 'Ye Hui Mei' },
+            durationMs: 269000,
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '186016' },
+        };
+        const resolvedQqTrack: UnifiedSong = {
+            id: 9901,
+            name: 'Seven Miles Fragrance',
+            artists: [{ id: 10, name: 'Jay Chou' }],
+            album: { id: 20, name: 'Common Jasmin Orange' },
+            durationMs: 299000,
+            sourceRef: { kind: 'online', providerId: 'qq', mediaId: '0039MnYb0qxYhV' },
+        };
+
+        const getSongDetailSpy = vi.spyOn(omni, 'getSongDetail').mockImplementation(async (providerId, trackId) => {
+            if (providerId === 'netease' && trackId === '186016') return resolvedNeteaseTrack;
+            if (providerId === 'qq' && trackId === '0039MnYb0qxYhV') return resolvedQqTrack;
+            return null;
+        });
+        const searchProviderSpy = vi.spyOn(omni, 'searchProviderSongs').mockImplementation(async (providerId, query) => ({
+            items: providerId === 'qq' && query === 'Qi Li Xiang' ? [resolvedQqTrack] : [],
+            hasMore: false,
+            nextOffset: 0,
+        }));
+        const searchSongsSpy = vi.spyOn(omni, 'searchSongs').mockImplementation(async query => ({
+            items: query === 'Qing Tian' ? [resolvedNeteaseTrack] : [],
+            hasMore: false,
+            nextOffset: 0,
+        }));
+
+        const onNavigateToPlayer = vi.fn();
+        const onPlay = vi.fn();
+        const onPlaySong = vi.fn();
+
+        await act(async () => {
+            root?.render(React.createElement(BridgeHarness, {
+                currentView: 'home',
+                currentSong: currentTrack,
+                onNavigateToPlayer,
+                onPlay,
+                onPlaySong,
+            }));
+            await Promise.resolve();
+        });
+
+        // Priority 1: sourceId + trackId resolves via omni.getSongDetail and plays directly.
+        await act(async () => {
+            fake?.emitPluginEvent('externalIntent', {
+                kind: 'deeplink',
+                route: 'play',
+                sourceId: 'netease',
+                trackId: '186016',
+                url: 'folia://play?source=netease&id=186016',
+                seq: 401,
+            });
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(getSongDetailSpy).toHaveBeenCalledWith('netease', '186016');
+        expect(onPlaySong).toHaveBeenCalledWith(resolvedNeteaseTrack);
+        expect(onNavigateToPlayer).toHaveBeenCalledTimes(1);
+        expect(onPlay).not.toHaveBeenCalled();
+
+        // Priority 1 miss must NOT fall back to playing the unrelated currentSong.
+        await act(async () => {
+            fake?.emitPluginEvent('externalIntent', {
+                kind: 'deeplink',
+                route: 'play',
+                sourceId: 'netease',
+                trackId: '999999999',
+                seq: 402,
+            });
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(onPlaySong).toHaveBeenCalledTimes(1);
+        expect(onPlay).not.toHaveBeenCalled();
+        expect(useStatusMessageStore.getState().message).toEqual({
+            type: 'info',
+            text: i18n.t('android.system.voiceSearchNoResults', { query: 'netease:999999999' }),
+        });
+
+        // Priority 2: external platform URL extracts sourceId+trackId and plays directly.
+        await act(async () => {
+            fake?.emitPluginEvent('externalIntent', {
+                kind: 'deeplink',
+                route: 'play',
+                url: 'https://y.qq.com/n/ryqq/songDetail/0039MnYb0qxYhV',
+                seq: 403,
+            });
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(getSongDetailSpy).toHaveBeenCalledWith('qq', '0039MnYb0qxYhV');
+        expect(onPlaySong).toHaveBeenLastCalledWith(resolvedQqTrack);
+        expect(onPlay).not.toHaveBeenCalled();
+
+        // Priority 2 unmapped external URL falls back to search overlay with the URL (never plays currentSong).
+        await act(async () => {
+            fake?.emitPluginEvent('externalIntent', {
+                kind: 'deeplink',
+                route: 'play',
+                url: 'https://music.example.test/playlist/42',
+                seq: 404,
+            });
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(useSearchNavigationStore.getState().isSearchOpen).toBe(true);
+        expect(useSearchNavigationStore.getState().searchQuery).toBe('https://music.example.test/playlist/42');
+        expect(onPlay).not.toHaveBeenCalled();
+
+        // Priority 3: query with sourceId uses omni.searchProviderSongs.
+        await act(async () => {
+            fake?.emitPluginEvent('externalIntent', {
+                kind: 'deeplink',
+                route: 'play',
+                sourceId: 'qq',
+                query: 'Qi Li Xiang',
+                seq: 405,
+            });
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(searchProviderSpy).toHaveBeenCalledWith('qq', 'Qi Li Xiang', { limit: 10, offset: 0 });
+        expect(onPlaySong).toHaveBeenLastCalledWith(resolvedQqTrack);
+
+        // Priority 3: query without sourceId uses resolveSongByVoiceSearch -> omni.searchSongs.
+        await act(async () => {
+            fake?.emitPluginEvent('externalIntent', {
+                kind: 'deeplink',
+                route: 'play',
+                query: 'Qing Tian',
+                seq: 406,
+            });
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(searchSongsSpy).toHaveBeenCalledWith('Qing Tian', { limit: 10, offset: 0 });
+        expect(onPlaySong).toHaveBeenLastCalledWith(resolvedNeteaseTrack);
+
+        // Priority 3 miss opens search overlay with query and shows not-found message.
+        useSearchNavigationStore.setState({ searchQuery: '', isSearchOpen: false });
+        await act(async () => {
+            fake?.emitPluginEvent('externalIntent', {
+                kind: 'deeplink',
+                route: 'play',
+                query: 'Nonexistent Song XYZ',
+                seq: 407,
+            });
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(useSearchNavigationStore.getState().isSearchOpen).toBe(true);
+        expect(useSearchNavigationStore.getState().searchQuery).toBe('Nonexistent Song XYZ');
+        expect(useStatusMessageStore.getState().message).toEqual({
+            type: 'info',
+            text: i18n.t('android.system.voiceSearchNoResults', { query: 'Nonexistent Song XYZ' }),
+        });
+
+        // Priority 4: bare folia://play with native-backfilled folia:// url ignores url and resumes currentSong.
+        await act(async () => {
+            fake?.emitPluginEvent('externalIntent', {
+                kind: 'deeplink',
+                route: 'play',
+                url: 'folia://play',
+                seq: 408,
+            });
+            await Promise.resolve();
+        });
+        expect(onPlay).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores stale out-of-order folia://play resolutions when a newer deep link arrives', async () => {
+        fake = createFakeFoliaAndroidPlugin();
+        fake.install();
+
+        let resolveFirst: ((song: UnifiedSong | null) => void) | null = null;
+        let resolveSecond: ((song: UnifiedSong | null) => void) | null = null;
+
+        const firstSong: UnifiedSong = {
+            id: 101,
+            name: 'Stale First Song',
+            artists: [{ id: 1, name: 'Artist A' }],
+            album: { id: 1, name: 'Album A' },
+            durationMs: 180000,
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '101' },
+        };
+        const secondSong: UnifiedSong = {
+            id: 202,
+            name: 'Latest Second Song',
+            artists: [{ id: 2, name: 'Artist B' }],
+            album: { id: 2, name: 'Album B' },
+            durationMs: 210000,
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '202' },
+        };
+
+        vi.spyOn(omni, 'getSongDetail').mockImplementation((_providerId, trackId) => new Promise(resolve => {
+            if (trackId === '101') resolveFirst = resolve;
+            if (trackId === '202') resolveSecond = resolve;
+        }));
+
+        const onPlaySong = vi.fn();
+        await act(async () => {
+            root?.render(React.createElement(BridgeHarness, {
+                currentView: 'home',
+                onPlaySong,
+            }));
+            await Promise.resolve();
+        });
+
+        await act(async () => {
+            fake?.emitPluginEvent('externalIntent', {
+                kind: 'deeplink',
+                route: 'play',
+                sourceId: 'netease',
+                trackId: '101',
+                seq: 451,
+            });
+            fake?.emitPluginEvent('externalIntent', {
+                kind: 'deeplink',
+                route: 'play',
+                sourceId: 'netease',
+                trackId: '202',
+                seq: 452,
+            });
+            await Promise.resolve();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        expect(resolveFirst).not.toBeNull();
+        expect(resolveSecond).not.toBeNull();
+
+        await act(async () => {
+            resolveSecond?.(secondSong);
+            await Promise.resolve();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(onPlaySong).toHaveBeenCalledTimes(1);
+        expect(onPlaySong).toHaveBeenCalledWith(secondSong);
+
+        await act(async () => {
+            resolveFirst?.(firstSong);
+            await Promise.resolve();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+        expect(onPlaySong).toHaveBeenCalledTimes(1);
+        expect(onPlaySong).not.toHaveBeenCalledWith(firstSong);
+    });
+
+    it('passes { immediate: true } to onPause on becoming_noisy while keeping normal mediaAction pause faded', async () => {
+        fake = createFakeFoliaAndroidPlugin();
+        fake.install();
+
+        const onPause = vi.fn();
+        await act(async () => {
+            root?.render(React.createElement(BridgeHarness, {
+                currentView: 'player',
+                onPause,
+            }));
+            await Promise.resolve();
+        });
+
+        act(() => {
+            fake?.emitPluginEvent('audioInterruption', {
+                seq: 1,
+                serviceGeneration: 1,
+                active: false,
+                phase: 'noisy',
+                kind: 'becoming_noisy',
+            });
+        });
+        expect(onPause).toHaveBeenCalledTimes(1);
+        expect(onPause).toHaveBeenLastCalledWith({ immediate: true });
+
+        act(() => {
+            fake?.emitPluginEvent('mediaAction', {
+                action: 'pause',
+                seq: 2,
+            });
+        });
+        expect(onPause).toHaveBeenCalledTimes(2);
+        expect(onPause).toHaveBeenLastCalledWith();
     });
 });

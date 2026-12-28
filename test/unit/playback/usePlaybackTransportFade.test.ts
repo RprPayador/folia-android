@@ -152,6 +152,38 @@ describe('pausePlayback', () => {
         expect(playbackFade.isFadingOut()).toBe(false);
     });
 
+    it('bypasses the foreground 200ms fade-out and pauses synchronously when immediate is true', () => {
+        const { pausePlayback } = buildTransport();
+        pausePlayback({ immediate: true });
+
+        expect(audio.pause).toHaveBeenCalledTimes(1);
+        expect(playbackFade.isFadingOut()).toBe(false);
+        expect(storeMock.setPlayerState).toHaveBeenCalledWith(PlayerState.PAUSED);
+        expect(syncOutputGain).toHaveBeenCalledWith(0.8, 0);
+        expect(graph.param.value).toBe(1);
+
+        advance(D * 2);
+        expect(audio.pause).toHaveBeenCalledTimes(1);
+    });
+
+    it('cancels an in-progress foreground fade-out and hard-pauses immediately when immediate is true', () => {
+        const { pausePlayback } = buildTransport();
+        pausePlayback();
+
+        expect(playbackFade.isFadingOut()).toBe(true);
+        expect(audio.pause).not.toHaveBeenCalled();
+
+        advance(D / 2);
+        pausePlayback({ immediate: true });
+
+        expect(audio.pause).toHaveBeenCalledTimes(1);
+        expect(playbackFade.isFadingOut()).toBe(false);
+        expect(graph.param.value).toBe(1);
+
+        advance(D * 2);
+        expect(audio.pause).toHaveBeenCalledTimes(1);
+    });
+
     it('does not let a pause for the old song land on the song that replaced it', () => {
         const { pausePlayback } = buildTransport();
         pausePlayback();
