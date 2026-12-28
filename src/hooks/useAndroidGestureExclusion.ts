@@ -36,22 +36,66 @@ const EXCLUSION_TARGET_RULES: readonly ExclusionTargetRule[] = [
     },
 ];
 
-const isElementVisible = (element: Element): boolean => {
-    if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+const isElementHiddenAttribute = (element: Element): boolean => {
+    if (element.hasAttribute('hidden')) {
         return true;
     }
-    const style = window.getComputedStyle(element);
-    if (style.display === 'none' || style.visibility === 'hidden') {
-        return false;
+    return typeof HTMLElement !== 'undefined' && element instanceof HTMLElement && Boolean(element.hidden);
+};
+
+const isElementInert = (element: Element): boolean => {
+    if (element.hasAttribute('inert')) {
+        return true;
     }
-    const rawOpacity = style.opacity.trim();
-    if (rawOpacity !== '') {
-        const opacity = Number(rawOpacity);
-        if (Number.isFinite(opacity) && opacity <= 0) {
+    return typeof HTMLElement !== 'undefined' && element instanceof HTMLElement && element.inert;
+};
+
+/** Checks that the element and its ancestors are visible and interactive. */
+const isElementVisible = (element: Element): boolean => {
+    const canReadComputedStyle = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function';
+    for (let current: Element | null = element; current !== null; current = current.parentElement) {
+        if (
+            isElementHiddenAttribute(current)
+            || isElementInert(current)
+            || current.getAttribute('aria-hidden') === 'true'
+        ) {
             return false;
+        }
+        if (!canReadComputedStyle) {
+            continue;
+        }
+        const style = window.getComputedStyle(current);
+        if (
+            style.display === 'none'
+            || style.visibility === 'hidden'
+            || style.visibility === 'collapse'
+        ) {
+            return false;
+        }
+        if (current === element && style.pointerEvents === 'none') {
+            return false;
+        }
+        const rawOpacity = style.opacity.trim();
+        if (rawOpacity !== '') {
+            const opacity = Number(rawOpacity);
+            if (Number.isFinite(opacity) && opacity <= 0) {
+                return false;
+            }
         }
     }
     return true;
+};
+
+/** Scopes exclusion target queries to the topmost active modal overlay when one is open. */
+const resolveExclusionQueryRoot = (rootDocument: Document): ParentNode => {
+    const modalNodes = rootDocument.querySelectorAll('[aria-modal="true"]');
+    let activeModal: Element | null = null;
+    for (const modal of Array.from(modalNodes)) {
+        if (isElementVisible(modal)) {
+            activeModal = modal;
+        }
+    }
+    return activeModal ?? rootDocument;
 };
 
 /**
@@ -67,9 +111,10 @@ export const collectAndroidGestureExclusionRects = (
         return [];
     }
 
+    const queryRoot = resolveExclusionQueryRoot(rootDocument);
     const rects: AndroidGestureExclusionRect[] = [];
     for (const rule of EXCLUSION_TARGET_RULES) {
-        const nodes = rootDocument.querySelectorAll(rule.selector);
+        const nodes = queryRoot.querySelectorAll(rule.selector);
         for (const node of Array.from(nodes)) {
             if (!isElementVisible(node)) continue;
             const box = node.getBoundingClientRect();
@@ -216,7 +261,7 @@ export const useAndroidGestureExclusion = (
                 childList: true,
                 subtree: true,
                 attributes: true,
-                attributeFilter: ['class', 'style', 'hidden'],
+                attributeFilter: ['class', 'style', 'hidden', 'inert', 'aria-hidden', 'aria-modal'],
             });
         }
 
