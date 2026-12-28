@@ -2,29 +2,35 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+    ALL_KOTLIN_CONTRACT_FILES,
     COLD_START_GLOBAL_MANIFEST,
     CUSTOM_EVENT_MANIFEST,
     INTERNAL_WEBVIEW_DEDUPE_GLOBALS,
-    KOTLIN_BRIDGE_FILES,
     NOTIFY_LISTENER_EVENT_MANIFEST,
     PLUGIN_METHOD_MANIFEST,
     WEB_ONLY_TS_EVENT_CONSTANTS,
 } from './androidContractManifest';
 import type {
+    EnumLiteralConstraint,
+    KotlinEnumExtractorSpec,
     KotlinPayloadSourceSpec,
     NotifyListenerEventContractEntry,
     PluginMethodContractEntry,
 } from './androidContractManifest';
 import {
+    collectTsStringLiteralUnionPaths,
     extractAnchoredKotlinObjectBlock,
-    extractKotlinClassBody,
+    extractKotlinComparisonLiterals,
+    extractKotlinConstValPrefixValues,
     extractKotlinCustomEvents,
+    extractKotlinEnumClassWireValues,
     extractKotlinInlineJsDetailKeys,
     extractKotlinNestedOptKeys,
     extractKotlinPutKeys,
+    extractKotlinPutValueLiterals,
     extractKotlinRequestKeys,
     extractKotlinSnippetByRef,
-    extractKotlinStringLiterals,
+    extractKotlinWhenBranchLiterals,
     extractKotlinWindowGlobals,
     findTsPropertyType,
     kotlinResolvesEmpty,
@@ -41,13 +47,13 @@ import {
 import type { AstNode, KotlinFileSources, TsContractModel } from './androidContractParsers';
 
 // Cross-platform declarative manifest and bidirectional static contract verification
-// between Android's 8 Kotlin bridge files and src/utils/android/nativePlugin.ts.
+// between Android Kotlin bridge/protocol files and src/utils/android/nativePlugin.ts.
 
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const ANDROID_SRC_DIR = path.join(REPO_ROOT, 'android/app/src/main/java/top/izuna/foliamajor/android');
 const TS_RUNTIME_PATH = path.join(REPO_ROOT, 'src/utils/android/nativePlugin.ts');
 
-const kotlinSources = loadKotlinSources(ANDROID_SRC_DIR, KOTLIN_BRIDGE_FILES);
+const kotlinSources = loadKotlinSources(ANDROID_SRC_DIR, ALL_KOTLIN_CONTRACT_FILES);
 const pluginKtSource = kotlinSources.files.get('FoliaAndroidPlugin.kt') ?? '';
 const tsSource = fs.readFileSync(TS_RUNTIME_PATH, 'utf8');
 
@@ -88,6 +94,90 @@ const extractKeysFromKotlinPayloadSource = (sources: KotlinFileSources, spec: Ko
         return extractKotlinInlineJsDetailKeys(targetSnippet);
     }
     return extractKotlinPutKeys([targetSnippet], { topLevelOnly: spec.topLevelOnly });
+};
+
+/** Describes a Kotlin enum extractor in human-readable form for contract diff diagnostics. */
+const describeKotlinEnumExtractor = (spec: KotlinEnumExtractorSpec): string => {
+    switch (spec.mode) {
+        case 'enumClass':
+            return `Kotlin(${spec.file}::${spec.enumName})`;
+        case 'constValPrefix':
+            return `Kotlin(${spec.file}::${spec.prefix}*)`;
+        case 'whenBranches':
+            return `Kotlin(${spec.kotlinSourceRef})`;
+        case 'comparisonLiterals':
+            return `Kotlin(${spec.kotlinSourceRef}:${spec.varName})`;
+        case 'putKeyLiterals':
+            return `Kotlin(${spec.kotlinSourceRefs.join('+')}:${spec.keyName})`;
+    }
+};
+
+/** Extracts wire-level enum string literals from Kotlin source using a structured extractor spec. */
+const extractKotlinEnumLiterals = (sources: KotlinFileSources, spec: KotlinEnumExtractorSpec): Set<string> => {
+    switch (spec.mode) {
+        case 'enumClass': {
+            const fileSource = sources.files.get(spec.file);
+            if (fileSource === undefined) {
+                throw new Error(`Kotlin enum source file "${spec.file}" not loaded`);
+            }
+            return extractKotlinEnumClassWireValues(fileSource, spec.enumName, {
+                includeEntries: spec.includeEntries,
+                excludeValues: spec.excludeValues,
+            });
+        }
+        case 'constValPrefix': {
+            const fileSource = sources.files.get(spec.file);
+            if (fileSource === undefined) {
+                throw new Error(`Kotlin constant source file "${spec.file}" not loaded`);
+            }
+            return extractKotlinConstValPrefixValues(fileSource, spec.prefix);
+        }
+        case 'whenBranches': {
+            const snippet = extractKotlinSnippetByRef(sources, spec.kotlinSourceRef);
+            return extractKotlinWhenBranchLiterals(snippet, {
+                blockAnchor: spec.blockAnchor,
+                defaultVarName: spec.defaultVarName,
+                excludeValues: spec.excludeValues,
+            });
+        }
+        case 'comparisonLiterals': {
+            const snippet = extractKotlinSnippetByRef(sources, spec.kotlinSourceRef);
+            return extractKotlinComparisonLiterals(snippet, spec.varName);
+        }
+        case 'putKeyLiterals': {
+            const snippets = spec.kotlinSourceRefs.map(ref => extractKotlinSnippetByRef(sources, ref));
+            return extractKotlinPutValueLiterals(snippets, spec.keyName);
+        }
+    }
+};
+
+/** Verifies bidirectional enum literal equality between a TS type root and Kotlin extractors. */
+const collectEnumConstraintIssues = (
+    scopeLabel: string,
+    tsRootNode: AstNode | null,
+    constraints: readonly EnumLiteralConstraint[],
+    sources: KotlinFileSources,
+    tsModel: TsContractModel,
+): string[] => {
+    const issues: string[] = [];
+    for (const constraint of constraints) {
+        const propType = resolveTsPropertyPathType(tsRootNode, constraint.tsPropertyPath, tsModel);
+        const tsLiterals = resolveTsStringLiteralValues(propType, tsModel);
+        if (tsLiterals.size === 0) {
+            issues.push(`${scopeLabel} enum constraint "${constraint.tsPropertyPath}" resolved 0 TS string literals`);
+            continue;
+        }
+        const ktLiterals = extractKotlinEnumLiterals(sources, constraint.kotlinExtractor);
+        const diff = formatKeyDiff(
+            `${scopeLabel} enum "${constraint.tsPropertyPath}"`,
+            'TS',
+            tsLiterals,
+            describeKotlinEnumExtractor(constraint.kotlinExtractor),
+            ktLiterals,
+        );
+        if (diff) issues.push(diff);
+    }
+    return issues;
 };
 
 /** Validates a single `@PluginMethod` manifest entry against parsed Kotlin & TypeScript models. */
@@ -188,32 +278,13 @@ const collectMethodContractIssues = (
         if (diff) issues.push(diff);
     }
 
-    // 6. Explicit enum literal constraints.
-    for (const constraint of entry.enumConstraints ?? []) {
-        const propType = findTsPropertyType(tsMethod.firstParamType, constraint.tsRequestProperty, tsModel);
-        const tsLiterals = resolveTsStringLiteralValues(propType, tsModel);
-        if (tsLiterals.size === 0) {
-            issues.push(`[${entry.name}] enum constraint "${constraint.tsRequestProperty}" resolved 0 TS string literals`);
-            continue;
-        }
-        let ktSnippet: string;
-        if (constraint.kotlinTargetKind === 'type') {
-            const [fileName, typeName] = constraint.kotlinSourceRef.includes('::')
-                ? constraint.kotlinSourceRef.split('::')
-                : ['FoliaAndroidPlugin.kt', constraint.kotlinSourceRef];
-            const fileSrc = sources.files.get(fileName ?? '') ?? '';
-            ktSnippet = extractKotlinClassBody(fileSrc, typeName ?? '');
-        } else {
-            ktSnippet = extractKotlinSnippetByRef(sources, constraint.kotlinSourceRef);
-        }
-        const ktLiterals = extractKotlinStringLiterals(ktSnippet);
-        const missingLiterals = sortSet(Array.from(tsLiterals).filter(val => !ktLiterals.has(val)));
-        if (missingLiterals.length > 0) {
-            issues.push(
-                `[${entry.name}] enum "${constraint.tsRequestProperty}" missing in Kotlin(${constraint.kotlinSourceRef}): [${missingLiterals.join(', ')}]`,
-            );
-        }
-    }
+    // 6. Explicit bidirectional enum literal constraints (both request and response, including nested paths).
+    const requestEnumConstraints = (entry.enumConstraints ?? []).filter(c => (c.tsTarget ?? 'request') === 'request');
+    const responseEnumConstraints = (entry.enumConstraints ?? []).filter(c => c.tsTarget === 'response');
+    issues.push(
+        ...collectEnumConstraintIssues(`[${entry.name}] request`, tsMethod.firstParamType, requestEnumConstraints, sources, tsModel),
+        ...collectEnumConstraintIssues(`[${entry.name}] response`, tsMethod.returnType, responseEnumConstraints, sources, tsModel),
+    );
 
     return issues;
 };
@@ -302,6 +373,95 @@ const collectNotifyEventIssues = (
             nestedNotifyKeys,
         );
         if (nestedTsDiff) issues.push(nestedTsDiff);
+    }
+
+    issues.push(
+        ...collectEnumConstraintIssues(
+            `[event:${entry.eventName}]`,
+            tsPayloadNode,
+            entry.enumConstraints ?? [],
+            sources,
+            tsModel,
+        ),
+    );
+
+    return issues;
+};
+
+/** Validates that every TS string-literal union property on methods, events, and CustomEvents has an enum constraint. */
+const collectEnumCompletenessIssues = (tsModel: TsContractModel): string[] => {
+    const issues: string[] = [];
+
+    for (const entry of PLUGIN_METHOD_MANIFEST) {
+        const tsMethod = tsModel.methods.get(entry.name);
+        if (!tsMethod) continue;
+
+        const actualReqPaths = collectTsStringLiteralUnionPaths(tsMethod.firstParamType, tsModel);
+        const manifestReqPaths = new Set(
+            (entry.enumConstraints ?? [])
+                .filter(c => (c.tsTarget ?? 'request') === 'request')
+                .map(c => c.tsPropertyPath),
+        );
+        const reqDiff = formatKeyDiff(
+            `[${entry.name}] request enum constraint coverage`,
+            'TS union paths',
+            actualReqPaths,
+            'Manifest enumConstraints',
+            manifestReqPaths,
+        );
+        if (reqDiff) issues.push(reqDiff);
+
+        const actualResPaths = collectTsStringLiteralUnionPaths(tsMethod.returnType, tsModel);
+        const manifestResPaths = new Set(
+            (entry.enumConstraints ?? [])
+                .filter(c => c.tsTarget === 'response')
+                .map(c => c.tsPropertyPath),
+        );
+        const resDiff = formatKeyDiff(
+            `[${entry.name}] response enum constraint coverage`,
+            'TS union paths',
+            actualResPaths,
+            'Manifest enumConstraints',
+            manifestResPaths,
+        );
+        if (resDiff) issues.push(resDiff);
+    }
+
+    for (const entry of NOTIFY_LISTENER_EVENT_MANIFEST) {
+        const tsPayloadNode = tsModel.listenerEvents.get(entry.eventName);
+        if (!tsPayloadNode) continue;
+
+        const actualEventPaths = subtractKeys(
+            collectTsStringLiteralUnionPaths(tsPayloadNode, tsModel),
+            entry.tsWebOnlyPayloadKeys,
+        );
+        const manifestEventPaths = new Set((entry.enumConstraints ?? []).map(c => c.tsPropertyPath));
+        const eventDiff = formatKeyDiff(
+            `[event:${entry.eventName}] enum constraint coverage`,
+            'TS union paths',
+            actualEventPaths,
+            'Manifest enumConstraints',
+            manifestEventPaths,
+        );
+        if (eventDiff) issues.push(eventDiff);
+    }
+
+    for (const entry of CUSTOM_EVENT_MANIFEST) {
+        if (!entry.payloadCheck) continue;
+        const ifaceRef: AstNode = {
+            type: 'TSTypeReference',
+            typeName: { type: 'Identifier', name: entry.payloadCheck.tsInterfaceName },
+        };
+        const actualPaths = collectTsStringLiteralUnionPaths(ifaceRef, tsModel);
+        const manifestPaths = new Set((entry.payloadCheck.enumConstraints ?? []).map(c => c.tsPropertyPath));
+        const ceDiff = formatKeyDiff(
+            `[CustomEvent:${entry.eventName}] enum constraint coverage`,
+            'TS union paths',
+            actualPaths,
+            'Manifest enumConstraints',
+            manifestPaths,
+        );
+        if (ceDiff) issues.push(ceDiff);
     }
 
     return issues;
@@ -446,9 +606,28 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-plat
                     ktKeys,
                 );
                 if (diff) issues.push(diff);
+
+                const ifaceRef: AstNode = {
+                    type: 'TSTypeReference',
+                    typeName: { type: 'Identifier', name: entry.payloadCheck.tsInterfaceName },
+                };
+                issues.push(
+                    ...collectEnumConstraintIssues(
+                        `[CustomEvent:${entry.eventName}]`,
+                        ifaceRef,
+                        entry.payloadCheck.enumConstraints ?? [],
+                        kotlinSources,
+                        tsModel,
+                    ),
+                );
             }
         }
 
+        expect(issues, issues.join('\n')).toEqual([]);
+    });
+
+    it('enforces 100% enum constraint coverage across all TS string-literal unions on methods, events, and CustomEvents', () => {
+        const issues = collectEnumCompletenessIssues(tsModel);
         expect(issues, issues.join('\n')).toEqual([]);
     });
 
@@ -543,5 +722,110 @@ describe('negative contract guardrails', () => {
         );
         expect(issues.some(msg => msg.includes('unregisteredEvent'))).toBe(true);
         expect(issues.some(msg => msg.includes('folia-android-unregistered-event'))).toBe(true);
+    });
+
+    it('detects a mutated Kotlin AudioInterruptionPhase wireValue bidirectionally', () => {
+        const mutatedFiles = new Map(kotlinSources.files);
+        const observerSrc = kotlinSources.files.get('media/AudioInterruptionObserver.kt') ?? '';
+        mutatedFiles.set(
+            'media/AudioInterruptionObserver.kt',
+            observerSrc.replace('CONFLICT("conflict")', 'CONFLICT("conflict_v2")'),
+        );
+        const mutatedSources: KotlinFileSources = { files: mutatedFiles };
+
+        const entry = NOTIFY_LISTENER_EVENT_MANIFEST.find(e => e.eventName === 'audioInterruption');
+        expect(entry).toBeDefined();
+        if (!entry) return;
+
+        const issues = collectNotifyEventIssues(entry, mutatedSources, tsModel);
+        expect(issues.length).toBeGreaterThan(0);
+        expect(issues.some(msg => msg.includes('phase') && msg.includes('conflict') && msg.includes('conflict_v2'))).toBe(true);
+    });
+
+    it('detects an extra undocumented Kotlin NetworkTransportKind wireValue', () => {
+        const mutatedFiles = new Map(kotlinSources.files);
+        const networkSrc = kotlinSources.files.get('NetworkTransitionState.kt') ?? '';
+        mutatedFiles.set(
+            'NetworkTransitionState.kt',
+            networkSrc.replace('OTHER("other"),', 'OTHER("other"),\n    SATELLITE("satellite"),'),
+        );
+        const mutatedSources: KotlinFileSources = { files: mutatedFiles };
+
+        const entry = PLUGIN_METHOD_MANIFEST.find(m => m.name === 'getNetworkState');
+        expect(entry).toBeDefined();
+        if (!entry) return;
+
+        const issues = collectMethodContractIssues(entry, kotlinMethods, mutatedSources, tsModel);
+        expect(issues.length).toBeGreaterThan(0);
+        expect(issues.some(msg => msg.includes('transport') && msg.includes('satellite'))).toBe(true);
+    });
+
+    it('detects a mutated Kotlin FoldPosture wireValue on folia-android-fold-posture-changed', () => {
+        const mutatedFiles = new Map(kotlinSources.files);
+        const foldSrc = kotlinSources.files.get('FoldablePostureState.kt') ?? '';
+        mutatedFiles.set(
+            'FoldablePostureState.kt',
+            foldSrc.replace('BOOK("book")', 'BOOK("half_open_book")'),
+        );
+        const mutatedSources: KotlinFileSources = { files: mutatedFiles };
+
+        const foldEvent = CUSTOM_EVENT_MANIFEST.find(e => e.eventName === 'folia-android-fold-posture-changed');
+        expect(foldEvent?.payloadCheck?.enumConstraints).toBeDefined();
+        if (!foldEvent?.payloadCheck) return;
+
+        const ifaceRef: AstNode = {
+            type: 'TSTypeReference',
+            typeName: { type: 'Identifier', name: foldEvent.payloadCheck.tsInterfaceName },
+        };
+        const issues = collectEnumConstraintIssues(
+            `[CustomEvent:${foldEvent.eventName}]`,
+            ifaceRef,
+            foldEvent.payloadCheck.enumConstraints ?? [],
+            mutatedSources,
+            tsModel,
+        );
+        expect(issues.length).toBeGreaterThan(0);
+        expect(issues.some(msg => msg.includes('posture') && msg.includes('book') && msg.includes('half_open_book'))).toBe(true);
+    });
+
+    it('detects a mutated Kotlin MediaPlaybackService REPEAT_MODE constant', () => {
+        const mutatedFiles = new Map(kotlinSources.files);
+        const serviceSrc = kotlinSources.files.get('media/MediaPlaybackService.kt') ?? '';
+        mutatedFiles.set(
+            'media/MediaPlaybackService.kt',
+            serviceSrc.replace('const val REPEAT_MODE_ONE = "one"', 'const val REPEAT_MODE_ONE = "single"'),
+        );
+        const mutatedSources: KotlinFileSources = { files: mutatedFiles };
+
+        const entry = PLUGIN_METHOD_MANIFEST.find(m => m.name === 'updateMediaState');
+        expect(entry).toBeDefined();
+        if (!entry) return;
+
+        const issues = collectMethodContractIssues(entry, kotlinMethods, mutatedSources, tsModel);
+        expect(issues.length).toBeGreaterThan(0);
+        expect(issues.some(msg => msg.includes('repeatMode') && msg.includes('one') && msg.includes('single'))).toBe(true);
+    });
+
+    it('detects a mutated TypeScript union literal and an undeclared TS string-literal union property', () => {
+        const mutatedTsSource = tsSource
+            .replace(
+                "export type AndroidExternalIntentKind = 'share' | 'deeplink' | 'audio' | 'voice_search' | 'unsupported';",
+                "export type AndroidExternalIntentKind = 'share' | 'deeplink' | 'audio' | 'voice_search' | 'unsupported' | 'widget';",
+            )
+            .replace(
+                'export interface AndroidAppInfo {\n    versionName: string;',
+                "export interface AndroidAppInfo {\n    buildChannel?: 'stable' | 'beta';\n    versionName: string;",
+            );
+        const mutatedTsModel = parseTsContractFile(mutatedTsSource);
+
+        const intentEntry = NOTIFY_LISTENER_EVENT_MANIFEST.find(e => e.eventName === 'externalIntent');
+        expect(intentEntry).toBeDefined();
+        if (!intentEntry) return;
+
+        const eventIssues = collectNotifyEventIssues(intentEntry, kotlinSources, mutatedTsModel);
+        expect(eventIssues.some(msg => msg.includes('kind') && msg.includes('widget'))).toBe(true);
+
+        const completenessIssues = collectEnumCompletenessIssues(mutatedTsModel);
+        expect(completenessIssues.some(msg => msg.includes('getAppInfo') && msg.includes('buildChannel'))).toBe(true);
     });
 });
