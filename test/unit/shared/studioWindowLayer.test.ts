@@ -166,14 +166,15 @@ describe('Android StudioWindow responsive header, preview clearance, hotspots, a
 
         const actionsContainer = header?.lastElementChild as HTMLElement | null;
         expect(actionsContainer).not.toBeNull();
-        expect(actionsContainer?.className).toContain('min-w-0');
-        expect(actionsContainer?.className).toContain('flex-wrap');
-        expect(actionsContainer?.className).not.toMatch(/(^|\s)shrink-0(\s|$)/);
+        expect(actionsContainer?.className).toContain('shrink-0');
+        expect(actionsContainer?.className).toContain('flex-nowrap');
     });
 
-    it('gives ThemeParkPreview Android title clearance and VisPlayground Android 44px pause button and >=44px hotspots', async () => {
+    it('gives ThemeParkPreview Android dynamic title clearance without hardcoded right-[220px] and VisPlayground Android 44px pause button and >=44px hotspots', async () => {
         const previewSource = readFileSync(resolve(process.cwd(), 'src/components/modal/theme-park/ThemeParkPreview.tsx'), 'utf8');
-        expect(previewSource).toContain("isAndroid ? 'right-[220px]' : 'right-16'");
+        expect(previewSource).not.toContain('right-[220px]');
+        expect(previewSource).toContain('flex items-start justify-between gap-2');
+        expect(previewSource).toContain('right-16');
 
         const visSource = readFileSync(resolve(process.cwd(), 'src/components/visualizer/window/VisPlayground.tsx'), 'utf8');
         expect(visSource).toContain("isAndroidRuntime() ? 'h-11 w-11' : 'h-8 w-8'");

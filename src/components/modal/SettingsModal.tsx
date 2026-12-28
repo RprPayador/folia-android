@@ -380,6 +380,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const isWideSettingsLayout = useMediaQuery(
         isAndroid ? '(min-width: 768px) and (min-height: 500px)' : '(min-width: 768px)',
     );
+    const isAndroidSingleColumn = isAndroid && !isWideSettingsLayout;
     const settingsAnchorStore = useSettingsAnchorStore();
     const settingsAnchors = useSettingsAnchorList(settingsAnchorStore);
 
@@ -1442,10 +1443,15 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                             closeLabel={t('ui.close')}
                             onClose={onClose}
                             showClose={isWideSettingsLayout}
+                            safeHorizontal={isAndroidSingleColumn}
                         />
                         <div
                             ref={contentScrollRef}
                             className={`relative min-h-0 flex-1 overflow-y-auto px-4 md:px-8 ${isAndroid ? 'android-scroll pb-[calc(var(--folia-safe-bottom,0px)+32px)] md:pb-12' : '[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:border-4 [&::-webkit-scrollbar-thumb]:border-solid [&::-webkit-scrollbar-thumb]:border-transparent [&::-webkit-scrollbar-thumb]:bg-[var(--st-fill2)] [&::-webkit-scrollbar-thumb]:bg-clip-content [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar]:w-3 pb-12 md:pb-16'}`}
+                            style={isAndroidSingleColumn ? {
+                                paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
+                                paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
+                            } : undefined}
                         >
                             {isSearching ? (
                                 <SettingsSearchResults hits={searchHits} onSelect={handleSelectSearchHit} />

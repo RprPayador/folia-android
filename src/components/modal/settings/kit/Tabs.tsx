@@ -36,9 +36,11 @@ type TabsProps = {
     idPrefix?: string;
     /** The padding around the tabs. */
     className?: string;
+    /** Optional inline styles (e.g. Android safe-area horizontal padding) applied to the tab strip. */
+    style?: React.CSSProperties;
 };
 
-export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, contents, label, idPrefix, className = '' }) => {
+export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, contents, label, idPrefix, className = '', style }) => {
     const { t } = useTranslation();
     const reduced = useKitReducedMotion();
     const stripRef = useRef<HTMLDivElement>(null);
@@ -116,6 +118,27 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
         onSelect(tabs[next].id);
     };
 
+    let stripStyle = style;
+    let actionStyle: React.CSSProperties | undefined;
+    if (style !== undefined && action !== undefined) {
+        const {
+            paddingLeft,
+            paddingRight,
+            paddingInlineStart,
+            paddingInlineEnd,
+            ...restStyle
+        } = style;
+        const nextStripStyle: React.CSSProperties = { ...restStyle };
+        if (paddingLeft !== undefined) nextStripStyle.paddingLeft = paddingLeft;
+        if (paddingInlineStart !== undefined) nextStripStyle.paddingInlineStart = paddingInlineStart;
+        stripStyle = Object.keys(nextStripStyle).length > 0 ? nextStripStyle : undefined;
+
+        const nextActionStyle: React.CSSProperties = { ...restStyle };
+        if (paddingRight !== undefined) nextActionStyle.paddingRight = paddingRight;
+        if (paddingInlineEnd !== undefined) nextActionStyle.paddingInlineEnd = paddingInlineEnd;
+        actionStyle = Object.keys(nextActionStyle).length > 0 ? nextActionStyle : undefined;
+    }
+
     return (
         <div className="flex border-b border-[var(--st-line)]">
             <div className="relative flex min-w-0 flex-1">
@@ -130,6 +153,7 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
                     data-can-scroll-right={overflow.right ? 'true' : 'false'}
                     onKeyDown={contents ? handleContentsKeyDown : roving.tablistProps.onKeyDown}
                     className={`st-tabs-strip relative flex min-w-0 flex-1 gap-[18px] overflow-x-auto [scrollbar-width:none] md:gap-[22px] ${className}`}
+                    style={stripStyle}
                 >
                     {tabs.map((tab) => {
                         const current = tab.id === activeId;
@@ -191,7 +215,11 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
                 )}
             </div>
             {/* On the line of the tabs, whatever padding the strip has above them. */}
-            {action !== undefined && <div className="st-tabs-action flex h-9 shrink-0 items-center self-end pl-3">{action}</div>}
+            {action !== undefined && (
+                <div className="st-tabs-action flex h-9 shrink-0 items-center self-end pl-3" style={actionStyle}>
+                    {action}
+                </div>
+            )}
         </div>
     );
 };

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { type Theme, type SubtitleContentMode, type SubtitleOverlayLayout, type VisualizerBackgroundMode, type VisualizerMode } from '../../../types';
 import { Button, Group, PictureGrid, Reveal, Row, Segmented, Select, Tabs, Value, type PictureState } from '../../modal/settings/kit';
 import type { SettingsGroupDef } from '../../modal/settings/kit';
-import { StudioColumnBody } from '../../shared/StudioWindow';
+import { StudioColumnBody, useStudioColumnSafeHorizontalStyle } from '../../shared/StudioWindow';
 import { percent, SliderRow, ToggleRow } from '../panelRows';
 import { type VisualizerRegistryEntry } from '../registry';
 import { type VisPlaygroundEditSection } from './VisPlaygroundPreviewHotspots';
@@ -273,6 +273,8 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
         onSliderCommit,
     });
 
+    const tabsSafeStyle = useStudioColumnSafeHorizontalStyle();
+
     return (
         <>
             <Tabs
@@ -281,8 +283,9 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                 onSelect={id => onSectionChange(id as VisPlaygroundEditSection)}
                 label={t('options.lyricsStyleSettings')}
                 className="px-4 pt-2 sm:px-6"
+                style={tabsSafeStyle}
                 action={(
-                    <span className="pr-3 sm:pr-4">
+                    <span className={tabsSafeStyle ? undefined : 'pr-3 sm:pr-4'}>
                         <Button variant="quiet" disabled={!resetOpenTab} onClick={() => resetOpenTab?.()}>{t('ui.default')}</Button>
                     </span>
                 )}

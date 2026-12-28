@@ -1,0 +1,423 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// test/unit/android/androidSafeAreaAndNarrowLayout.test.ts
+// Verifies horizontal safe-area avoidance contracts for fullscreen Android modals (StudioWindow,
+// PageHeader, SettingsModal, ThemeParkColumn), compact ThemeParkHeader behavior, and narrow
+// anti-clipping layouts (PlatformColumn, search.css, LyricFilterSettingsModal).
+
+import type * as ReactI18next from 'react-i18next';
+import type * as FramerMotion from 'framer-motion';
+
+vi.mock('react-i18next', async (importOriginal) => {
+    const actual = await importOriginal<typeof ReactI18next>();
+    return {
+        ...actual,
+        useTranslation: () => ({
+            t: (key: string) => key,
+            i18n: { language: 'en' },
+        }),
+    };
+});
+
+vi.mock('framer-motion', async (importOriginal) => {
+    const actual = await importOriginal<typeof FramerMotion>();
+    const makeMock = (tag: 'div' | 'span') => React.forwardRef<HTMLElement, React.HTMLAttributes<HTMLElement>>(
+        function MockMotion(props, ref) {
+            const { children, ...rest } = props;
+            const domProps: React.HTMLAttributes<HTMLElement> & Record<string, unknown> = {};
+            for (const [key, value] of Object.entries(rest)) {
+                if (
+                    key === 'initial'
+                    || key === 'animate'
+                    || key === 'exit'
+                    || key === 'transition'
+                    || key === 'layoutId'
+                    || key === 'layoutDependency'
+                    || key === 'layoutScroll'
+                ) {
+                    continue;
+                }
+                domProps[key] = value;
+            }
+            return React.createElement(tag, { ...domProps, ref }, children);
+        },
+    );
+    return {
+        ...actual,
+        useIsPresent: () => true,
+        AnimatePresence: ({ children }: { children?: React.ReactNode }) => React.createElement(React.Fragment, null, children),
+        motion: {
+            ...actual.motion,
+            div: makeMock('div'),
+            span: makeMock('span'),
+        },
+    };
+});
+
+import StudioWindow, { StudioColumnBody } from '../../../src/components/shared/StudioWindow';
+import { PageHeader } from '../../../src/components/modal/settings/kit/PageHeader';
+import { Tabs } from '../../../src/components/modal/settings/kit/Tabs';
+import { ThemeParkHeaderActions, ThemeParkHeaderSlot } from '../../../src/components/modal/theme-park/ThemeParkHeader';
+import SceneWindow from '../../../src/components/scenes/settings/SceneWindow';
+import VisPlaygroundSettingsPanel from '../../../src/components/visualizer/window/VisPlaygroundSettingsPanel';
+import type { VisualizerRegistryEntry } from '../../../src/components/visualizer/registry';
+import type { Theme } from '../../../src/types';
+
+const setAndroidRuntime = (enabled: boolean) => {
+    const win = window as Window & {
+        Capacitor?: { isNativePlatform: () => boolean; getPlatform: () => string };
+    };
+    if (enabled) {
+        win.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android' };
+        document.documentElement.setAttribute('data-android-app', 'true');
+    } else {
+        Reflect.deleteProperty(win, 'Capacitor');
+        document.documentElement.removeAttribute('data-android-app');
+    }
+};
+
+const mockMatchMedia = (matcher: (query: string) => boolean) => {
+    Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        configurable: true,
+        value: vi.fn((query: string) => ({
+            matches: matcher(query),
+            media: query,
+            onchange: null,
+            addListener: vi.fn(),
+            removeListener: vi.fn(),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+            dispatchEvent: vi.fn(),
+        })),
+    });
+};
+
+describe('Android fullscreen modal safe-area and narrow layout contracts', () => {
+    let host: HTMLDivElement;
+    let root: Root;
+
+    beforeAll(() => {
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+        if (typeof ResizeObserver === 'undefined') {
+            class StubResizeObserver {
+                observe() {}
+                unobserve() {}
+                disconnect() {}
+            }
+            (globalThis as unknown as { ResizeObserver: typeof StubResizeObserver }).ResizeObserver = StubResizeObserver;
+        }
+    });
+
+    beforeEach(() => {
+        host = document.createElement('div');
+        document.body.appendChild(host);
+        root = createRoot(host);
+        setAndroidRuntime(false);
+        mockMatchMedia(() => false);
+    });
+
+    afterEach(async () => {
+        await act(async () => {
+            root.unmount();
+        });
+        host.remove();
+        setAndroidRuntime(false);
+        vi.restoreAllMocks();
+    });
+
+    it('applies horizontal safe-area padding to StudioWindow stage and StudioColumnBody on Android portrait and splits left/right on compact landscape', async () => {
+        setAndroidRuntime(true);
+        mockMatchMedia(() => false);
+
+        await act(async () => {
+            root.render(React.createElement(StudioWindow, {
+                title: 'Theme Park',
+                onBack: () => {},
+                backLabel: 'Back',
+                isDaylight: false,
+                stage: React.createElement('div', { 'data-testid': 'stage-content' }, 'Stage'),
+                children: React.createElement(StudioColumnBody, null, React.createElement('div', null, 'Column')),
+            }));
+        });
+
+        const section = host.querySelector('section');
+        const columnBody = host.querySelector<HTMLElement>('aside > div');
+        expect(section?.style.paddingLeft).toContain('--folia-safe-left');
+        expect(section?.style.paddingRight).toContain('--folia-safe-right');
+        expect(columnBody?.style.paddingLeft).toContain('--folia-safe-left');
+        expect(columnBody?.style.paddingRight).toContain('--folia-safe-right');
+
+        // Compact landscape (e.g. 844x390): left stage gets safe-left, right column gets safe-right.
+        mockMatchMedia(query => query === '(min-width: 768px) and (max-height: 500px)');
+        await act(async () => {
+            root.render(React.createElement(StudioWindow, {
+                title: 'Theme Park',
+                onBack: () => {},
+                backLabel: 'Back',
+                isDaylight: false,
+                stage: React.createElement('div', { 'data-testid': 'stage-content' }, 'Stage'),
+                children: React.createElement(StudioColumnBody, null, React.createElement('div', null, 'Column')),
+            }));
+        });
+
+        expect(section?.style.paddingLeft).toContain('--folia-safe-left');
+        expect(section?.style.paddingRight).not.toContain('--folia-safe-right');
+        expect(columnBody?.style.paddingLeft).not.toContain('--folia-safe-left');
+        expect(columnBody?.style.paddingRight).toContain('--folia-safe-right');
+    });
+
+    it('omits Android safe-area inline padding on desktop StudioWindow and PageHeader', async () => {
+        setAndroidRuntime(false);
+        await act(async () => {
+            root.render(React.createElement(
+                React.Fragment,
+                null,
+                React.createElement(StudioWindow, {
+                    title: 'Theme Park',
+                    onBack: () => {},
+                    backLabel: 'Back',
+                    isDaylight: false,
+                    stage: React.createElement('div', null, 'Stage'),
+                    children: React.createElement(StudioColumnBody, null, React.createElement('div', null, 'Column')),
+                }),
+                React.createElement(PageHeader, {
+                    title: 'Appearance',
+                    contents: [{ id: 'theme', label: 'Theme' }, { id: 'lyrics', label: 'Lyrics' }],
+                    activeId: 'theme',
+                    onSelect: () => {},
+                    closeLabel: 'Close',
+                    onClose: () => {},
+                    safeHorizontal: false,
+                }),
+            ));
+        });
+
+        const section = host.querySelector('section');
+        expect(section?.style.paddingLeft).toBe('');
+        expect(section?.style.paddingRight).toBe('');
+        const pageHeader = host.querySelectorAll('header')[1];
+        const titleRow = pageHeader?.firstElementChild as HTMLElement | null;
+        expect(titleRow?.style.paddingLeft).toBe('');
+        expect(titleRow?.style.paddingRight).toBe('');
+    });
+
+    it('applies horizontal safe-area padding to PageHeader title, summary, and anchor tabs when safeHorizontal is enabled', async () => {
+        setAndroidRuntime(true);
+        await act(async () => {
+            root.render(React.createElement(PageHeader, {
+                title: 'Appearance',
+                contents: [{ id: 'theme', label: 'Theme' }, { id: 'lyrics', label: 'Lyrics' }],
+                activeId: 'theme',
+                onSelect: () => {},
+                closeLabel: 'Close',
+                onClose: () => {},
+                showClose: false,
+                safeHorizontal: true,
+            }));
+        });
+
+        const header = host.querySelector('header');
+        const titleRow = header?.firstElementChild as HTMLElement | null;
+        const tabStrip = header?.querySelector<HTMLElement>('.st-tabs-strip');
+        expect(titleRow?.style.paddingLeft).toContain('--folia-safe-left');
+        expect(titleRow?.style.paddingRight).toContain('--folia-safe-right');
+        expect(tabStrip?.style.paddingLeft).toContain('--folia-safe-left');
+        expect(tabStrip?.style.paddingRight).toContain('--folia-safe-right');
+    });
+
+    it('hides targetHint and uses compact non-shrinking labels in ThemeParkHeader on Android compact viewports', async () => {
+        setAndroidRuntime(true);
+        mockMatchMedia(query => query.includes('max-width: 767px'));
+
+        await act(async () => {
+            root.render(React.createElement(
+                'div',
+                null,
+                React.createElement(ThemeParkHeaderSlot, {
+                    target: 'custom',
+                    targetHint: 'Editing your saved custom theme.',
+                    onTargetChange: () => {},
+                }),
+                React.createElement(ThemeParkHeaderActions, {
+                    target: 'custom',
+                    canSave: true,
+                    onReset: () => {},
+                    onSave: () => {},
+                }),
+            ));
+        });
+
+        expect(host.textContent).not.toContain('Editing your saved custom theme.');
+        expect(host.textContent).toContain('ui.reset');
+        expect(host.textContent).toContain('options.save');
+        const actionButtons = Array.from(host.querySelectorAll('button')).slice(-2);
+        for (const btn of actionButtons) {
+            expect(btn.className).toContain('shrink-0');
+        }
+    });
+
+    it('tightens narrow .search-kinds typography while preserving 44px touch height and stacks LyricFilterSettingsModal title row below lg', () => {
+        const searchCss = readFileSync(resolve(process.cwd(), 'src/components/app/search/search.css'), 'utf8');
+        expect(searchCss).toMatch(/@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*?\.search-kinds\s*\{[^}]*gap:\s*8px;[\s\S]*?--search-kind-size:\s*14px;/s);
+        expect(searchCss).toMatch(/\.search-kind\s*\{[^}]*min-height:\s*44px;/s);
+
+        const lyricFilterSource = readFileSync(resolve(process.cwd(), 'src/components/modal/LyricFilterSettingsModal.tsx'), 'utf8');
+        expect(lyricFilterSource).toContain('flex-col gap-0.5 px-4 pb-1.5 pt-2.5 text-[13px] text-[color:var(--st-t2)] sm:px-6 lg:flex-row lg:items-baseline lg:justify-between lg:gap-4');
+    });
+
+    it('forwards left safe-area style to .st-tabs-strip and right safe-area style to .st-tabs-action when action is present', async () => {
+        await act(async () => {
+            root.render(React.createElement(Tabs, {
+                tabs: [{ id: 'a', label: 'Tab A' }, { id: 'b', label: 'Tab B' }],
+                activeId: 'a',
+                onSelect: () => {},
+                style: {
+                    paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
+                    paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
+                },
+                action: React.createElement('button', { type: 'button' }, 'Default'),
+            }));
+        });
+
+        const strip = host.querySelector<HTMLElement>('.st-tabs-strip');
+        const actionEl = host.querySelector<HTMLElement>('.st-tabs-action');
+        expect(strip?.style.paddingLeft).toContain('--folia-safe-left');
+        expect(strip?.style.paddingRight).toBe('');
+        expect(actionEl?.style.paddingRight).toContain('--folia-safe-right');
+        expect(actionEl?.style.paddingLeft).toBe('');
+    });
+
+    it('applies Android safe-area padding to SceneWindow and VisPlaygroundSettingsPanel Tabs and Default action while keeping desktop unchanged', async () => {
+        const mockTheme: Theme = {
+            name: 'Test',
+            backgroundColor: '#000',
+            primaryColor: '#fff',
+            secondaryColor: '#999',
+            accentColor: '#38bdf8',
+            fontStyle: 'sans',
+            animationIntensity: 'normal',
+        };
+        const mockVisEntry = {
+            mode: 'minimal',
+            labelKey: 'options.visMinimal',
+            beatEffects: [],
+        } as unknown as VisualizerRegistryEntry;
+        const visProps = {
+            activeSection: 'visualizer' as const,
+            onSectionChange: () => {},
+            t: (key: string) => key,
+            isDaylight: false,
+            theme: mockTheme,
+            visualizerMode: 'minimal' as const,
+            visualizerEntry: mockVisEntry,
+            styleDraft: { tuning: {}, change: () => {}, reset: () => {} },
+            settings: {} as never,
+            controlCardBg: 'transparent',
+            rangeInputClass: '',
+            visualizerOpacity: 1,
+            previewPlaceholderId: 'default' as const,
+            previewPlaceholderOptions: [{ label: 'Default', value: 'default' as const }],
+            onPreviewPlaceholderChange: () => {},
+            fontStyleValue: 'sans' as const,
+            fontStyleOptions: [{ label: 'Sans', value: 'sans' as const }],
+            subtitleFontStyleOptions: [{ label: 'Sans', value: 'sans' as const }],
+            onFontStyleChange: () => {},
+            customFontFamily: null,
+            currentFontLabel: 'Sans',
+            fontScale: 1,
+            fontScaleOptions: [{ label: '100%', value: 1 }],
+            onFontScaleChange: () => {},
+            subtitleFontScale: 1,
+            onSubtitleFontScaleChange: () => {},
+            fontWeight: null,
+            fontWeightOptions: [{ label: '400', value: 400 }],
+            onFontWeightChange: () => {},
+            onFontWeightFollowChange: () => {},
+            hideTranslationSubtitle: false,
+            subtitleContentMode: 'translation' as const,
+            subtitleOverlayLayout: 'current' as const,
+            subtitleOverlayOpacity: 1,
+            subtitleOverlayBackground: false,
+            subtitleUpcomingLyricsBlur: false,
+            showHarmonySubtitle: false,
+            harmonySubtitleBackground: false,
+            subtitleFontInheritsLyrics: true,
+            subtitleFontStyle: 'sans' as const,
+            subtitleFontWeight: null,
+        };
+
+        // Android portrait: both left and right safe-area padding applied to Tabs strip & Default action.
+        setAndroidRuntime(true);
+        mockMatchMedia(() => false);
+        await act(async () => {
+            root.render(React.createElement(
+                React.Fragment,
+                null,
+                React.createElement(SceneWindow, { isDaylight: false, theme: mockTheme, onClose: () => {} }),
+                React.createElement('div', { 'data-testid': 'vis-panel-host' }, React.createElement(VisPlaygroundSettingsPanel, visProps)),
+            ));
+        });
+
+        const stripsPortrait = host.querySelectorAll<HTMLElement>('.st-tabs-strip');
+        const actionsPortrait = host.querySelectorAll<HTMLElement>('.st-tabs-action');
+        expect(stripsPortrait.length).toBe(2);
+        expect(actionsPortrait.length).toBe(2);
+        for (const strip of stripsPortrait) {
+            expect(strip.style.paddingLeft).toContain('--folia-safe-left');
+        }
+        for (const actionEl of actionsPortrait) {
+            expect(actionEl.style.paddingRight).toContain('--folia-safe-right');
+            expect(actionEl.firstElementChild?.className ?? '').not.toContain('pr-3');
+        }
+
+        // Android compact landscape (844x390): right column uses 16px left and safe-right on .st-tabs-action.
+        mockMatchMedia(query => query === '(min-width: 768px) and (max-height: 500px)');
+        await act(async () => {
+            root.render(React.createElement(
+                React.Fragment,
+                null,
+                React.createElement(SceneWindow, { isDaylight: false, theme: mockTheme, onClose: () => {} }),
+                React.createElement('div', { 'data-testid': 'vis-panel-host' }, React.createElement(VisPlaygroundSettingsPanel, visProps)),
+            ));
+        });
+
+        const stripsLandscape = host.querySelectorAll<HTMLElement>('.st-tabs-strip');
+        const actionsLandscape = host.querySelectorAll<HTMLElement>('.st-tabs-action');
+        for (const strip of stripsLandscape) {
+            expect(strip.style.paddingLeft).toBe('16px');
+            expect(strip.style.paddingLeft).not.toContain('--folia-safe-left');
+        }
+        for (const actionEl of actionsLandscape) {
+            expect(actionEl.style.paddingRight).toContain('--folia-safe-right');
+        }
+
+        // Desktop: no inline safe-area padding and original pr-3 sm:pr-4 wrapper preserved.
+        setAndroidRuntime(false);
+        mockMatchMedia(() => false);
+        await act(async () => {
+            root.render(React.createElement(
+                React.Fragment,
+                null,
+                React.createElement(SceneWindow, { isDaylight: false, theme: mockTheme, onClose: () => {} }),
+                React.createElement('div', { 'data-testid': 'vis-panel-host' }, React.createElement(VisPlaygroundSettingsPanel, visProps)),
+            ));
+        });
+
+        const stripsDesktop = host.querySelectorAll<HTMLElement>('.st-tabs-strip');
+        const actionsDesktop = host.querySelectorAll<HTMLElement>('.st-tabs-action');
+        for (const strip of stripsDesktop) {
+            expect(strip.style.paddingLeft).toBe('');
+            expect(strip.style.paddingRight).toBe('');
+        }
+        for (const actionEl of actionsDesktop) {
+            expect(actionEl.style.paddingRight).toBe('');
+            expect(actionEl.firstElementChild?.className).toContain('pr-3 sm:pr-4');
+        }
+    });
+});

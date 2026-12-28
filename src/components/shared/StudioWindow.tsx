@@ -65,7 +65,9 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
 }) => {
     const isAndroid = isAndroidRuntime();
     const isCompactLandscape = useMediaQuery('(min-width: 768px) and (max-height: 500px)');
+    const isWideTwoColumn = useMediaQuery('(min-width: 1024px)');
     const isAndroidCompactLandscape = isAndroid && isCompactLandscape;
+    const isAndroidTwoColumn = isAndroid && (isCompactLandscape || isWideTwoColumn);
     const reduced = useKitReducedMotion();
     // False from the moment the window starts to leave: nothing in it can be used then, and the
     // layer around it still takes the presses, so none falls through to the page behind.
@@ -223,10 +225,10 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
                         className={isAndroid
                             ? (isAndroidCompactLandscape
                                 ? 'flex min-h-[48px] min-w-0 flex-nowrap items-center gap-x-2 border-b border-[var(--st-line)] px-3 pb-1.5'
-                                : 'flex min-h-[58px] min-w-0 flex-wrap items-center gap-x-2 gap-y-2 border-b border-[var(--st-line)] px-3 pb-2.5 md:min-h-[64px] md:flex-nowrap md:border-b-0 md:px-5 md:pb-0')
+                                : 'flex min-h-[54px] min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1.5 border-b border-[var(--st-line)] px-3 pb-2 md:min-h-[64px] md:flex-nowrap md:gap-x-2 md:border-b-0 md:px-5 md:pb-0')
                             : 'flex min-w-0 items-center gap-2 pl-4 pr-5'}
                         style={isAndroid ? {
-                            paddingTop: `calc(var(--folia-safe-top, 0px) + ${isAndroidCompactLandscape ? 6 : 10}px)`,
+                            paddingTop: 'calc(var(--folia-safe-top, 0px) + 6px)',
                             paddingLeft: 'calc(var(--folia-safe-left, 0px) + 12px)',
                             paddingRight: 'calc(var(--folia-safe-right, 0px) + 12px)',
                         } : undefined}
@@ -242,14 +244,25 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
                                 <ChevronLeft size={isAndroid ? 22 : 18} />
                             </button>
                         </Tooltip>
-                        <h2 id={titleId} className={`ml-0.5 mr-1 whitespace-nowrap font-semibold ${isAndroid ? 'min-w-0 truncate text-lg leading-7 md:shrink-0 md:text-xl md:leading-8' : 'ml-1 mr-2 shrink-0 text-xl leading-8'}`}>{title}</h2>
-                        <div className={isAndroid ? 'order-3 flex min-w-0 basis-full items-center gap-2 md:order-none md:basis-auto md:flex-1' : 'flex min-w-0 flex-1 items-center gap-2'}>{slot}</div>
+                        <h2 id={titleId} className={`ml-0.5 mr-1 whitespace-nowrap font-semibold ${isAndroid ? (isAndroidCompactLandscape ? 'min-w-0 shrink-0 truncate text-lg leading-7' : 'min-w-0 flex-1 truncate text-lg leading-7 md:flex-none md:shrink-0 md:text-xl md:leading-8') : 'ml-1 mr-2 shrink-0 text-xl leading-8'}`}>{title}</h2>
+                        {isAndroid ? (
+                            slot && (
+                                <div className={isAndroidCompactLandscape
+                                    ? 'flex min-w-0 flex-1 items-center gap-2'
+                                    : 'order-3 flex min-w-0 basis-full items-center gap-2 md:order-none md:basis-auto md:flex-1'}
+                                >
+                                    {slot}
+                                </div>
+                            )
+                        ) : (
+                            <div className="flex min-w-0 flex-1 items-center gap-2">{slot}</div>
+                        )}
                         {actions && (
                             <div
                                 className={isAndroid
                                     ? (isAndroidCompactLandscape
-                                        ? 'ml-auto flex min-w-0 shrink items-center gap-1.5'
-                                        : 'ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2 md:ml-0 md:shrink-0 md:flex-nowrap')
+                                        ? 'ml-auto flex shrink-0 flex-nowrap items-center gap-1.5'
+                                        : 'ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1.5 md:ml-0 md:gap-2')
                                     : 'flex shrink-0 items-center gap-2'}
                             >
                                 {actions}
@@ -257,14 +270,34 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
                         )}
                     </header>
                     {stage === undefined ? (
-                        <div inert={hasOver} className="min-h-0 min-w-0 overflow-hidden">{children}</div>
+                        <div
+                            inert={hasOver}
+                            className="min-h-0 min-w-0 overflow-hidden"
+                            style={isAndroid ? {
+                                paddingLeft: 'var(--folia-safe-left, 0px)',
+                                paddingRight: 'var(--folia-safe-right, 0px)',
+                            } : undefined}
+                        >
+                            {children}
+                        </div>
                     ) : (
                         <div
                             inert={hasOver}
                             data-android-compact-landscape={isAndroidCompactLandscape ? 'true' : undefined}
                             className={`st-scroll min-h-0 ${isAndroidCompactLandscape ? 'grid grid-cols-[minmax(0,1fr)_minmax(300px,46%)] overflow-hidden' : 'flex flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_420px] lg:overflow-hidden'} ${isAndroid ? 'android-scroll' : ''}`}
                         >
-                            <section className={`flex min-w-0 shrink-0 flex-col gap-4 ${isAndroidCompactLandscape ? 'h-full min-h-0 overflow-y-auto px-3 pb-3 pt-2' : `px-4 sm:px-6 lg:h-auto lg:min-h-0 ${isAndroid ? 'min-h-[max(250px,40vh)] pb-5 pt-3 lg:pt-0' : 'min-h-[max(380px,64vh)] pb-6'}`}`}>{stage}</section>
+                            <section
+                                className={`flex min-w-0 shrink-0 flex-col gap-4 ${isAndroidCompactLandscape ? 'h-full min-h-0 overflow-y-auto px-3 pb-3 pt-2' : `px-4 sm:px-6 lg:h-auto lg:min-h-0 ${isAndroid ? 'min-h-[max(250px,40vh)] pb-5 pt-3 lg:pt-0' : 'min-h-[max(380px,64vh)] pb-6'}`}`}
+                                style={isAndroid ? (
+                                    isAndroidCompactLandscape
+                                        ? { paddingLeft: 'calc(var(--folia-safe-left, 0px) + 12px)', paddingRight: '12px' }
+                                        : isAndroidTwoColumn
+                                            ? { paddingLeft: 'calc(var(--folia-safe-left, 0px) + 24px)', paddingRight: '24px' }
+                                            : { paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)', paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)' }
+                                ) : undefined}
+                            >
+                                {stage}
+                            </section>
                             <aside className={`flex min-w-0 shrink-0 flex-col ${isAndroidCompactLandscape ? 'min-h-0 overflow-hidden border-l border-t-0 border-[var(--st-line)]' : 'border-t border-[var(--st-line)] lg:min-h-0 lg:border-l lg:border-t-0'}`}>
                                 {children}
                             </aside>
@@ -277,14 +310,36 @@ export const StudioWindow: React.FC<StudioWindowProps> = ({
     );
 };
 
+/** Horizontal safe-area padding for the StudioWindow right column (Tabs + StudioColumnBody) on Android. */
+export const useStudioColumnSafeHorizontalStyle = (): React.CSSProperties | undefined => {
+    const isAndroid = isAndroidRuntime();
+    const isCompactLandscape = useMediaQuery('(min-width: 768px) and (max-height: 500px)');
+    const isWideTwoColumn = useMediaQuery('(min-width: 1024px)');
+    if (!isAndroid) {
+        return undefined;
+    }
+    if (isCompactLandscape) {
+        return { paddingLeft: '16px', paddingRight: 'calc(var(--folia-safe-right, 0px) + 12px)' };
+    }
+    if (isWideTwoColumn) {
+        return { paddingLeft: '24px', paddingRight: 'calc(var(--folia-safe-right, 0px) + 12px)' };
+    }
+    return {
+        paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
+        paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
+    };
+};
+
 /** The part of the column under its tabs: it holds the open tab's groups and scrolls where the window is wide enough for two columns. */
 export const StudioColumnBody: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const isAndroid = isAndroidRuntime();
     const isCompactLandscape = useMediaQuery('(min-width: 768px) and (max-height: 500px)');
     const isAndroidCompactLandscape = isAndroid && isCompactLandscape;
+    const safeHorizontalStyle = useStudioColumnSafeHorizontalStyle();
     return (
         <div
             className={`st-scroll px-4 sm:pl-6 sm:pr-3 ${isAndroidCompactLandscape ? 'min-h-0 flex-1 overflow-y-scroll' : 'lg:min-h-0 lg:flex-1 lg:overflow-y-scroll'} ${isAndroid ? 'android-scroll pb-[calc(var(--folia-safe-bottom,0px)+28px)]' : 'pb-10'}`}
+            style={safeHorizontalStyle}
         >
             {children}
         </div>
