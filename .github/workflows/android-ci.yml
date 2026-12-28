@@ -25,8 +25,9 @@ jobs:
   android-check:
     name: Android test & build
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    # 与 pr-unit-tests.yml 分工：前端单测、Android 原生单测与 Android Lint、Android 离线 Web 构建校验均在
-    # pr-unit-tests.yml 中并行执行；本工作流专注验证 Capacitor Android 同步与 Debug APK 组装，避免重复构建与测试。
+    # 与 pr-unit-tests.yml 分工：前端单测、Android 原生单测与 :app:lintDebug 在 pr-unit-tests.yml 中执行；
+    # 本工作流负责真实离线 Web 构建、Capacitor Android 同步、Debug/Release（含 R8 混淆与资源压缩）APK 组装、
+    # :app:lintVitalRelease 检查与 Release APK 资产完整性校验。
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -72,16 +73,34 @@ jobs:
         if: steps.node-modules.outputs.cache-hit != 'true'
         run: npm ci
 
-      # Android 离线 Web 构建及约束校验已由 pr-unit-tests.yml 的 build-android-web / android-ui-tests 覆盖；
-      # 此处仅准备最小 webDir 占位文件供 Capacitor 同步并验证 Debug APK 组装，避免单次 PR 重复执行 build:android:web。
+      - name: Build Android offline web bundle
+        run: npm run build:android:web
+
       - name: Sync Capacitor Android project
-        run: |
-          mkdir -p dist android/app/src/main/assets
-          printf '<!doctype html><html></html>\n' > dist/index.html
-          npx cap sync android
+        run: npx cap sync android
 
       - name: Ensure Gradle wrapper is executable
         run: chmod +x android/gradlew
 
       - name: Build Android Debug APK
         run: node dev/android/gradle.mjs assembleDebug
+
+      - name: Build Android Release APK (R8) & run Lint Vital
+        env:
+          FOLIA_ANDROID_SIGN_RELEASE_WITH_DEBUG: 'true'
+        run: node dev/android/gradle.mjs assembleRelease :app:lintVitalRelease
+
+      - name: Verify Release APK web assets
+        run: node dev/android/verifyReleaseApk.mjs
+
+      - name: Upload Release Lint reports & R8 mapping on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-diagnostics
+          path: |
+            android/app/build/reports/lint-results-release*.txt
+            android/app/build/reports/lint-results-release*.xml
+            android/app/build/outputs/mapping/release/
+          retention-days: 7
+          if-no-files-found: ignore
