@@ -1115,36 +1115,46 @@ export const createNeteaseSource = (): FoliumSourceDef => {
             },
             // The explore page is in neteaseExplore.ts, which gets this file's normalizers handed in.
             'explore@1': createNeteaseExplore({ song: normalizeNeteaseSong, collection: normalizeNeteaseCollection }),
-            'mutations@1': {
-                async likeSong(song, liked) {
-                    const response = asNeteaseRecord(await neteaseApi.likeSong(toNeteaseId(idOf(song)), liked));
-                    const code = Number(asNeteaseRecord(response?.body)?.code ?? response?.code);
+            'mutations@1': (() => {
+                const assertMutationSuccess = (response: unknown, action: string): void => {
+                    const record = asNeteaseRecord(response);
+                    const code = Number(asNeteaseRecord(record?.body)?.code ?? record?.code);
                     if ([301, 401, 403].includes(code)) {
-                        throw neteaseError('auth-required', 'NetEase refused the like change: not signed in', { code });
+                        throw neteaseError('auth-required', `NetEase refused the ${action}: not signed in`, { code });
                     }
                     if (code !== 200) {
-                        throw neteaseError('unavailable', `NetEase refused the like change: code ${code}`, { code });
+                        throw neteaseError('unavailable', `NetEase refused the ${action}: code ${code}`, { code });
                     }
-                },
-                async updatePlaylistTracks(operation, playlist, tracks) {
-                    const response = asNeteaseRecord(await neteaseApi.updatePlaylistTracks(operation, toNeteaseId(idOf(playlist)), tracks.map(track => toNeteaseId(idOf(track)))));
-                    // The API answers a refusal (a song already in the playlist, not the owner's list, signed out) with
-                    // HTTP 200 and NetEase's own body; a success comes wrapped as { status, body: { code } }.
-                    const code = Number(asNeteaseRecord(response?.body)?.code ?? response?.code);
-                    if ([301, 401, 403].includes(code)) {
-                        throw neteaseError('auth-required', 'NetEase refused the playlist change: not signed in', { code });
-                    }
-                    if (code !== 200) {
-                        throw neteaseError('unavailable', `NetEase refused the playlist change: code ${code}`, { code });
-                    }
-                },
-                async subscribePlaylist(playlist, subscribed) {
-                    await neteaseApi.subscribePlaylist(toNeteaseId(idOf(playlist)), subscribed);
-                },
-                async subscribeAlbum(id, subscribed) {
-                    await neteaseApi.subscribeAlbum(toNeteaseId(id), subscribed);
-                },
-            },
+                };
+                return {
+                    async likeSong(song, liked) {
+                        assertMutationSuccess(
+                            await neteaseApi.likeSong(toNeteaseId(idOf(song)), liked),
+                            'like change',
+                        );
+                    },
+                    async updatePlaylistTracks(operation, playlist, tracks) {
+                        // The API answers a refusal (a song already in the playlist, not the owner's list, signed out) with
+                        // HTTP 200 and NetEase's own body; a success comes wrapped as { status, body: { code } }.
+                        assertMutationSuccess(
+                            await neteaseApi.updatePlaylistTracks(operation, toNeteaseId(idOf(playlist)), tracks.map(track => toNeteaseId(idOf(track)))),
+                            'playlist change',
+                        );
+                    },
+                    async subscribePlaylist(playlist, subscribed) {
+                        assertMutationSuccess(
+                            await neteaseApi.subscribePlaylist(toNeteaseId(idOf(playlist)), subscribed),
+                            'playlist subscription change',
+                        );
+                    },
+                    async subscribeAlbum(id, subscribed) {
+                        assertMutationSuccess(
+                            await neteaseApi.subscribeAlbum(toNeteaseId(id), subscribed),
+                            'album subscription change',
+                        );
+                    },
+                };
+            })(),
             'covers@1': neteaseCovers,
             // The raw endpoints (platform.raw): the table and the request are in neteaseRaw.ts.
             'raw@1': neteaseRaw,

@@ -174,12 +174,55 @@ const SOUNDCLOUD_RESERVED_SUBPATHS = new Set([
     'followers', 'following', 'popular-tracks', 'comments',
 ]);
 
+const BUILTIN_PLAY_DEEPLINK_PREFIXES = new Set(['local', 'navidrome']);
+
 const normalizePlayDeepLinkSourceId = (rawSourceId: string | null | undefined): string => {
     if (typeof rawSourceId !== 'string') return '';
     const trimmed = rawSourceId.trim();
     if (!trimmed) return '';
     const lowered = trimmed.toLowerCase();
+    if (BUILTIN_PLAY_DEEPLINK_PREFIXES.has(lowered)) {
+        return lowered;
+    }
     return PLAY_DEEPLINK_SOURCE_ALIASES[lowered] ?? trimmed;
+};
+
+const getRegisteredOmniProviderIds = (): string[] => {
+    const ids = new Set<string>();
+    if (typeof omni.getProviderSummaries === 'function') {
+        for (const summary of omni.getProviderSummaries()) {
+            if (summary.providerId) ids.add(summary.providerId);
+        }
+    }
+    if (typeof omni.getMatchingProviderSummaries === 'function') {
+        for (const summary of omni.getMatchingProviderSummaries()) {
+            if (summary.providerId) ids.add(summary.providerId);
+        }
+    }
+    if (typeof omni.getSourcesNotShown === 'function') {
+        for (const id of omni.getSourcesNotShown()) {
+            if (id) ids.add(id);
+        }
+    }
+    return [...ids];
+};
+
+const resolveKnownPlayDeepLinkPrefix = (rawPrefix: string): string | null => {
+    const trimmed = rawPrefix.trim();
+    if (!trimmed) return null;
+    const lowered = trimmed.toLowerCase();
+    if (BUILTIN_PLAY_DEEPLINK_PREFIXES.has(lowered)) {
+        return lowered;
+    }
+    if (Object.prototype.hasOwnProperty.call(PLAY_DEEPLINK_SOURCE_ALIASES, lowered)) {
+        return PLAY_DEEPLINK_SOURCE_ALIASES[lowered];
+    }
+    for (const registeredId of getRegisteredOmniProviderIds()) {
+        if (registeredId === trimmed || registeredId.toLowerCase() === lowered) {
+            return registeredId;
+        }
+    }
+    return null;
 };
 
 /**
@@ -326,14 +369,34 @@ export const resolvePlayDeepLinkSong = async (
     const externalUrl = extractExternalPlayUrl(payload.url);
     const rawQuery = payload.query?.trim() || '';
 
-    const colonIndex = rawTrackId.indexOf(':');
-    const hasPrefixedTrackId = colonIndex > 0 && colonIndex < rawTrackId.length - 1;
+    const trackExternalUrl = !normalizedSourceId && /^https?:\/\//i.test(rawTrackId)
+        ? extractExternalPlayUrl(rawTrackId)
+        : '';
+    const effectiveExternalUrl = externalUrl || trackExternalUrl;
 
-    // Priority 1: Exact sourceId + trackId, or trackId already carrying `<providerId>:<id>`.
+    const colonIndex = rawTrackId.indexOf(':');
+    const rawPrefix = colonIndex > 0 ? rawTrackId.slice(0, colonIndex).trim() : '';
+    const rawRemainder = colonIndex > 0 ? rawTrackId.slice(colonIndex + 1).trim() : '';
+    const knownTrackPrefix = !normalizedSourceId && !trackExternalUrl && rawPrefix && rawRemainder
+        ? resolveKnownPlayDeepLinkPrefix(rawPrefix)
+        : null;
+    const hasPrefixedTrackId = Boolean(knownTrackPrefix);
+
+    // Priority 1: Exact explicit sourceId + trackId, or trackId carrying a whitelisted `<providerId>:<id>` prefix.
     if (rawTrackId && (normalizedSourceId || hasPrefixedTrackId)) {
-        const mediaId = hasPrefixedTrackId
-            ? `${normalizePlayDeepLinkSourceId(rawTrackId.slice(0, colonIndex))}:${rawTrackId.slice(colonIndex + 1).trim()}`
-            : `${normalizedSourceId}:${rawTrackId}`;
+        let mediaId: string;
+        if (normalizedSourceId) {
+            const matchesExplicitPrefix = Boolean(
+                rawPrefix
+                && rawRemainder
+                && normalizePlayDeepLinkSourceId(rawPrefix) === normalizedSourceId,
+            );
+            mediaId = matchesExplicitPrefix
+                ? `${normalizedSourceId}:${rawRemainder}`
+                : `${normalizedSourceId}:${rawTrackId}`;
+        } else {
+            mediaId = `${knownTrackPrefix}:${rawRemainder}`;
+        }
         const matched = await resolveSongByMediaId(mediaId, options);
         if (matched) {
             return { kind: 'matched', song: matched, query: mediaId };
@@ -342,16 +405,16 @@ export const resolvePlayDeepLinkSong = async (
     }
 
     // Priority 2: External HTTP(S) track URL (native-backfilled `folia://` URIs are already filtered out).
-    if (externalUrl) {
-        const parsedRef = parseSongRefFromExternalUrl(externalUrl);
+    if (effectiveExternalUrl) {
+        const parsedRef = parseSongRefFromExternalUrl(effectiveExternalUrl);
         if (parsedRef) {
             const mediaId = `${parsedRef.sourceId}:${parsedRef.trackId}`;
             const matched = await resolveSongByMediaId(mediaId, options);
             if (matched) {
-                return { kind: 'matched', song: matched, query: externalUrl };
+                return { kind: 'matched', song: matched, query: effectiveExternalUrl };
             }
         }
-        return { kind: 'fallback_search', query: externalUrl };
+        return { kind: 'fallback_search', query: effectiveExternalUrl };
     }
 
     // Priority 3: Search query playback (or bare trackId without sourceId).

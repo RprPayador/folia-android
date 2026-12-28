@@ -7,6 +7,7 @@ import { PlayerState, type LocalSong, type SongResult, type UnifiedSong } from '
 import {
     extractExternalPlayUrl,
     parseSongRefFromExternalUrl,
+    resolvePlayDeepLinkSong,
     shouldUseDarkAndroidBarIcons,
     useAndroidNativeBridge,
 } from '../../../src/hooks/useAndroidNativeBridge';
@@ -731,6 +732,249 @@ describe('useAndroidNativeBridge unified external intent routing', () => {
             await Promise.resolve();
         });
         expect(onPlay).toHaveBeenCalledTimes(1);
+    });
+
+    it('prioritizes explicit sourceId for colon-containing URLs/local IDs, deduplicates matching prefixes, routes HTTP(S) trackId as external URL, and falls back to search for non-source colons', async () => {
+        const soundcloudTrackUrl = 'https://soundcloud.com/lofi-artist/midnight-loop';
+        const bandcampTrackUrl = 'https://artist.bandcamp.com/track/blue-hour';
+        const stagedExternalAudioId = 'android-external-audio:folia-external-audio://staged/0123456789abcdef0123456789abcdef';
+
+        const soundcloudTrack: UnifiedSong = {
+            id: soundcloudTrackUrl,
+            name: 'Midnight Loop',
+            artists: [{ id: 'lofi-artist', name: 'Lofi Artist' }],
+            album: { id: 'sc-album', name: 'Midnight Loop' },
+            durationMs: 185000,
+            sourceRef: { kind: 'online', providerId: 'soundcloud', mediaId: soundcloudTrackUrl },
+        };
+        const bandcampTrack: UnifiedSong = {
+            id: bandcampTrackUrl,
+            name: 'Blue Hour',
+            artists: [{ id: 'artist', name: 'Artist' }],
+            album: { id: 'bc-album', name: 'Blue Hour' },
+            durationMs: 210000,
+            sourceRef: { kind: 'online', providerId: 'bandcamp', mediaId: bandcampTrackUrl },
+        };
+        const neteaseTrack: UnifiedSong = {
+            id: 186016,
+            name: 'Qing Tian',
+            artists: [{ id: 6452, name: 'Jay Chou' }],
+            album: { id: 18905, name: 'Ye Hui Mei' },
+            durationMs: 269000,
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '186016' },
+        };
+        const customModTrack: UnifiedSong = {
+            id: 'mod-track-9',
+            name: 'Custom Mod Track',
+            artists: [{ id: 'mod-artist', name: 'Mod Artist' }],
+            album: { id: 'mod-album', name: 'Mod Album' },
+            durationMs: 180000,
+            sourceRef: { kind: 'online', providerId: 'customSource', mediaId: 'mod-track-9' },
+        };
+        const reZeroTrack: UnifiedSong = {
+            id: 909,
+            name: 'Re:Zero Opening',
+            artists: [{ id: 90, name: 'Myth & Roid' }],
+            album: { id: 91, name: 'STYX HELIX' },
+            durationMs: 240000,
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '909' },
+        };
+        const stagedLocalTrack: UnifiedSong = {
+            id: stagedExternalAudioId,
+            name: 'Staged External Audio',
+            artists: [{ id: 'local', name: 'Local Artist' }],
+            album: { id: 'local', name: 'Local Album' },
+            durationMs: 190000,
+            isLocal: true,
+            sourceRef: { kind: 'local', mediaId: stagedExternalAudioId },
+        };
+
+        const getSongDetailSpy = vi.spyOn(omni, 'getSongDetail').mockImplementation(async (providerId, trackId) => {
+            if (providerId === 'soundcloud' && trackId === soundcloudTrackUrl) return soundcloudTrack;
+            if (providerId === 'bandcamp' && trackId === bandcampTrackUrl) return bandcampTrack;
+            if (providerId === 'netease' && trackId === '186016') return neteaseTrack;
+            if (providerId === 'customSource' && trackId === 'mod-track-9') return customModTrack;
+            return null;
+        });
+        const searchSongsSpy = vi.spyOn(omni, 'searchSongs').mockImplementation(async query => ({
+            items: query === 'Re:Zero' ? [reZeroTrack] : [],
+            hasMore: false,
+            nextOffset: 0,
+        }));
+        vi.spyOn(omni, 'getProviderSummaries').mockReturnValue([
+            { providerId: 'customSource' } as never,
+        ]);
+
+        const emptyOptions = { currentSong: null, playQueue: [] };
+
+        // 1. Explicit sourceId + full HTTPS URL trackId for SoundCloud & Bandcamp preserves colons.
+        const scRes = await resolvePlayDeepLinkSong({
+            kind: 'deeplink',
+            route: 'play',
+            sourceId: 'soundcloud',
+            trackId: soundcloudTrackUrl,
+            url: `folia://play?source=soundcloud&id=${encodeURIComponent(soundcloudTrackUrl)}`,
+        }, emptyOptions);
+        expect(getSongDetailSpy).toHaveBeenLastCalledWith('soundcloud', soundcloudTrackUrl);
+        expect(scRes).toEqual({
+            kind: 'matched',
+            song: soundcloudTrack,
+            query: `soundcloud:${soundcloudTrackUrl}`,
+        });
+
+        const bcRes = await resolvePlayDeepLinkSong({
+            kind: 'deeplink',
+            route: 'play',
+            sourceId: 'bandcamp',
+            trackId: bandcampTrackUrl,
+        }, emptyOptions);
+        expect(getSongDetailSpy).toHaveBeenLastCalledWith('bandcamp', bandcampTrackUrl);
+        expect(bcRes).toEqual({
+            kind: 'matched',
+            song: bandcampTrack,
+            query: `bandcamp:${bandcampTrackUrl}`,
+        });
+
+        // 2. Duplicate prefix deduplication when trackId already carries the same sourceId (or alias).
+        const dedupScRes = await resolvePlayDeepLinkSong({
+            kind: 'deeplink',
+            route: 'play',
+            sourceId: 'sc',
+            trackId: `soundcloud:${soundcloudTrackUrl}`,
+        }, emptyOptions);
+        expect(getSongDetailSpy).toHaveBeenLastCalledWith('soundcloud', soundcloudTrackUrl);
+        expect(dedupScRes).toEqual({
+            kind: 'matched',
+            song: soundcloudTrack,
+            query: `soundcloud:${soundcloudTrackUrl}`,
+        });
+
+        const dedupAliasRes = await resolvePlayDeepLinkSong({
+            kind: 'deeplink',
+            route: 'play',
+            sourceId: 'netease',
+            trackId: 'wy:186016',
+        }, emptyOptions);
+        expect(getSongDetailSpy).toHaveBeenLastCalledWith('netease', '186016');
+        expect(dedupAliasRes).toEqual({
+            kind: 'matched',
+            song: neteaseTrack,
+            query: 'netease:186016',
+        });
+
+        // 3. Local staged external audio multi-colon IDs resolve cleanly with explicit source=local or local: prefix.
+        const localOptions = { currentSong: null, playQueue: [stagedLocalTrack] };
+        const explicitLocalRes = await resolvePlayDeepLinkSong({
+            kind: 'deeplink',
+            route: 'play',
+            sourceId: 'local',
+            trackId: stagedExternalAudioId,
+        }, localOptions);
+        expect(explicitLocalRes).toEqual({
+            kind: 'matched',
+            song: stagedLocalTrack,
+            query: `local:${stagedExternalAudioId}`,
+        });
+
+        const prefixedLocalRes = await resolvePlayDeepLinkSong({
+            kind: 'deeplink',
+            route: 'play',
+            trackId: `local:${stagedExternalAudioId}`,
+        }, localOptions);
+        expect(prefixedLocalRes).toEqual({
+            kind: 'matched',
+            song: stagedLocalTrack,
+            query: `local:${stagedExternalAudioId}`,
+        });
+
+        const dedupLocalRes = await resolvePlayDeepLinkSong({
+            kind: 'deeplink',
+            route: 'play',
+            sourceId: 'local',
+            trackId: `local:${stagedExternalAudioId}`,
+        }, localOptions);
+        expect(dedupLocalRes).toEqual({
+            kind: 'matched',
+            song: stagedLocalTrack,
+            query: `local:${stagedExternalAudioId}`,
+        });
+
+        // 4. Without sourceId, HTTP(S) trackId is routed through Priority 2 external URL parsing (or fallback_search).
+        const httpTrackIdMatched = await resolvePlayDeepLinkSong({
+            kind: 'deeplink',
+            route: 'play',
+            trackId: bandcampTrackUrl,
+            url: `folia://play?id=${encodeURIComponent(bandcampTrackUrl)}`,
+        }, emptyOptions);
+        expect(getSongDetailSpy).toHaveBeenLastCalledWith('bandcamp', bandcampTrackUrl);
+        expect(httpTrackIdMatched).toEqual({
+            kind: 'matched',
+            song: bandcampTrack,
+            query: bandcampTrackUrl,
+        });
+
+        const httpTrackIdFallback = await resolvePlayDeepLinkSong({
+            kind: 'deeplink',
+            route: 'play',
+            trackId: 'https://example.com/unknown/track',
+            url: 'folia://play?id=https%3A%2F%2Fexample.com%2Funknown%2Ftrack',
+        }, emptyOptions);
+        expect(httpTrackIdFallback).toEqual({
+            kind: 'fallback_search',
+            query: 'https://example.com/unknown/track',
+        });
+
+        // 5. Without sourceId, whitelisted aliases and registered omni provider prefixes still use Priority 1.
+        const aliasPrefixRes = await resolvePlayDeepLinkSong({
+            kind: 'deeplink',
+            route: 'play',
+            trackId: 'wy:186016',
+        }, emptyOptions);
+        expect(getSongDetailSpy).toHaveBeenLastCalledWith('netease', '186016');
+        expect(aliasPrefixRes).toEqual({
+            kind: 'matched',
+            song: neteaseTrack,
+            query: 'netease:186016',
+        });
+
+        const registeredProviderRes = await resolvePlayDeepLinkSong({
+            kind: 'deeplink',
+            route: 'play',
+            trackId: 'customSource:mod-track-9',
+        }, emptyOptions);
+        expect(getSongDetailSpy).toHaveBeenLastCalledWith('customSource', 'mod-track-9');
+        expect(registeredProviderRes).toEqual({
+            kind: 'matched',
+            song: customModTrack,
+            query: 'customSource:mod-track-9',
+        });
+
+        // 6. Without sourceId, non-source colon text like "Re:Zero" falls through to Priority 3 search.
+        getSongDetailSpy.mockClear();
+        const colonSearchMatched = await resolvePlayDeepLinkSong({
+            kind: 'deeplink',
+            route: 'play',
+            trackId: 'Re:Zero',
+        }, emptyOptions);
+        expect(getSongDetailSpy).not.toHaveBeenCalled();
+        expect(searchSongsSpy).toHaveBeenCalledWith('Re:Zero', { limit: 10, offset: 0 });
+        expect(colonSearchMatched).toEqual({
+            kind: 'matched',
+            song: reZeroTrack,
+            query: 'Re:Zero',
+        });
+
+        const colonSearchNotFound = await resolvePlayDeepLinkSong({
+            kind: 'deeplink',
+            route: 'play',
+            trackId: 'Unknown:Colon Track',
+        }, emptyOptions);
+        expect(getSongDetailSpy).not.toHaveBeenCalled();
+        expect(colonSearchNotFound).toEqual({
+            kind: 'not_found',
+            query: 'Unknown:Colon Track',
+            openSearch: true,
+        });
     });
 
     it('ignores stale out-of-order folia://play resolutions when a newer deep link arrives', async () => {
