@@ -2130,4 +2130,118 @@ class SourceWebViewLoginDialogLifecycleTest {
         dialog.dismiss()
         assertEquals(1, allCallbacksRemovedCount.get())
     }
+
+    @Test
+    fun configRefreshPolicyHandlesThemeLocaleMultiWindowSoundCloudAndIdempotency() {
+        // 1. Initial SoundCloud dark Chinese config.
+        val initialSc = SourceWebLoginPolicy.resolveDialogConfigRefresh(
+            previous = null,
+            sourceId = "soundcloud",
+            effectiveIsDaylight = false,
+            locale = java.util.Locale.SIMPLIFIED_CHINESE,
+            isInMultiWindowMode = false,
+        )
+        assertTrue(initialSc.shouldRefreshUi)
+        assertTrue(initialSc.themeChanged)
+        assertTrue(initialSc.localeChanged)
+        assertTrue(initialSc.multiWindowChanged)
+        assertFalse(initialSc.nextState.isDaylight)
+        assertFalse(initialSc.nextState.lightSystemBars)
+        assertTrue(initialSc.nextState.isZh)
+        assertEquals(SourceWebLoginDialogPalette.DARK, initialSc.nextState.palette)
+        assertEquals(
+            SourceWebLoginPolicy.SOUNDCLOUD_DARK_WEBVIEW_BG_INT,
+            initialSc.nextState.mainWebViewBackgroundColorInt,
+        )
+
+        // 2. Identical config is idempotent (no redundant redraw).
+        val identical = SourceWebLoginPolicy.resolveDialogConfigRefresh(
+            previous = initialSc.nextState,
+            sourceId = "soundcloud",
+            effectiveIsDaylight = false,
+            locale = java.util.Locale.SIMPLIFIED_CHINESE,
+            isInMultiWindowMode = false,
+        )
+        assertFalse(identical.shouldRefreshUi)
+        assertFalse(identical.themeChanged)
+        assertFalse(identical.localeChanged)
+        assertFalse(identical.multiWindowChanged)
+
+        // 3. Theme switches to daylight -> SoundCloud WebView switches to white and lightSystemBars becomes true.
+        val daylightSc = SourceWebLoginPolicy.resolveDialogConfigRefresh(
+            previous = initialSc.nextState,
+            sourceId = "soundcloud",
+            effectiveIsDaylight = true,
+            locale = java.util.Locale.SIMPLIFIED_CHINESE,
+            isInMultiWindowMode = false,
+        )
+        assertTrue(daylightSc.shouldRefreshUi)
+        assertTrue(daylightSc.themeChanged)
+        assertFalse(daylightSc.localeChanged)
+        assertFalse(daylightSc.multiWindowChanged)
+        assertTrue(daylightSc.nextState.isDaylight)
+        assertTrue(daylightSc.nextState.lightSystemBars)
+        assertEquals(SourceWebLoginDialogPalette.LIGHT, daylightSc.nextState.palette)
+        assertEquals(
+            SourceWebLoginPolicy.WHITE_WEBVIEW_BG_INT,
+            daylightSc.nextState.mainWebViewBackgroundColorInt,
+        )
+
+        // 4. Locale switches to English and enters multi-window mode.
+        val enMultiWindow = SourceWebLoginPolicy.resolveDialogConfigRefresh(
+            previous = daylightSc.nextState,
+            sourceId = "soundcloud",
+            effectiveIsDaylight = true,
+            locale = java.util.Locale.US,
+            isInMultiWindowMode = true,
+        )
+        assertTrue(enMultiWindow.shouldRefreshUi)
+        assertFalse(enMultiWindow.themeChanged)
+        assertTrue(enMultiWindow.localeChanged)
+        assertTrue(enMultiWindow.multiWindowChanged)
+        assertFalse(enMultiWindow.nextState.isZh)
+        assertTrue(enMultiWindow.nextState.isInMultiWindowMode)
+
+        // 5. Bandcamp always uses white main WebView background even in dark mode; SoundCloud popup also uses white.
+        assertEquals(
+            SourceWebLoginPolicy.WHITE_WEBVIEW_BG_INT,
+            SourceWebLoginPolicy.resolveMainWebViewBackgroundColorInt("bandcamp", isDaylight = false, isPopup = false),
+        )
+        assertEquals(
+            SourceWebLoginPolicy.WHITE_WEBVIEW_BG_INT,
+            SourceWebLoginPolicy.resolveMainWebViewBackgroundColorInt("soundcloud", isDaylight = false, isPopup = true),
+        )
+    }
+
+    @Test
+    fun onHostConfigurationChangedIsSafeNoOpWhenDestroyedOrHostDeadOrNotShown() {
+        val policy = SourceProxyRegistry().get("bandcamp")!!
+        val store = createSecretStore()
+
+        // 1. Live host but dialog not shown yet (viewBinding == null, dialog == null) -> safe no-op.
+        val liveHost = FakeHostActivity()
+        val liveDialog = SourceWebViewLoginDialog(
+            activity = liveHost,
+            policy = policy,
+            secretStore = store,
+            ioExecutor = DirectTestExecutor(),
+        ) { _, _ -> }
+        liveDialog.onHostConfigurationChanged(newConfig = null, isInMultiWindowMode = true)
+        assertFalse(liveDialog.isDestroyed)
+
+        // 2. Dismissed/destroyed dialog -> safe no-op.
+        liveDialog.dismiss()
+        assertTrue(liveDialog.isDestroyed)
+        liveDialog.onHostConfigurationChanged(newConfig = null, isInMultiWindowMode = false)
+
+        // 3. Finishing or destroyed host -> safe no-op.
+        val deadHost = FakeHostActivity(finishingState = true)
+        val deadHostDialog = SourceWebViewLoginDialog(
+            activity = deadHost,
+            policy = policy,
+            secretStore = store,
+            ioExecutor = DirectTestExecutor(),
+        ) { _, _ -> }
+        deadHostDialog.onHostConfigurationChanged(newConfig = null, isInMultiWindowMode = true)
+    }
 }

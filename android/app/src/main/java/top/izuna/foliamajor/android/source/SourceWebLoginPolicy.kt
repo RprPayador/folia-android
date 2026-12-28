@@ -98,12 +98,90 @@ data class PageFinishedDecision(
     val googleOAuthCheckAction: GoogleOAuthCheckAction,
 )
 
+/** 登录弹窗运行时配置刷新状态快照。 */
+internal data class LoginDialogConfigState(
+    val isDaylight: Boolean,
+    val isZh: Boolean,
+    val isInMultiWindowMode: Boolean,
+    val palette: SourceWebLoginDialogPalette,
+    val lightSystemBars: Boolean,
+    val mainWebViewBackgroundColorInt: Int,
+)
+
+/** 登录弹窗运行时配置刷新判定结果。 */
+internal data class LoginDialogConfigRefreshDecision(
+    val nextState: LoginDialogConfigState,
+    val themeChanged: Boolean,
+    val localeChanged: Boolean,
+    val multiWindowChanged: Boolean,
+    val shouldRefreshUi: Boolean,
+)
+
 /**
  * 音源 WebView 登录无状态策略与纯 Kotlin 决策集合。
  * 供 `SourceWebViewLoginDialog` 及其薄转发门面复用，并支持无 Android 运行时的确定性 JVM 单元测试。
  */
 object SourceWebLoginPolicy {
     const val MAX_MAIN_RENDERER_RECOVERY_ATTEMPTS = 1
+    internal const val SOUNDCLOUD_DARK_WEBVIEW_BG_INT: Int = 0xFF111116.toInt()
+    internal const val WHITE_WEBVIEW_BG_INT: Int = 0xFFFFFFFF.toInt()
+
+    /** 判断语言环境是否为中文（优先使用传入 Locale，缺省回退至 `Locale.getDefault()`）。 */
+    fun isChineseLocale(locale: Locale? = null): Boolean {
+        val resolved = locale ?: Locale.getDefault()
+        return resolved.language.lowercase(Locale.US).startsWith("zh")
+    }
+
+    /** 根据音源 ID、深浅色极性与是否为 OAuth 子弹窗，计算 WebView 宿主底色。 */
+    fun resolveMainWebViewBackgroundColorInt(
+        sourceId: String,
+        isDaylight: Boolean,
+        isPopup: Boolean = false,
+    ): Int {
+        val isSoundCloud = sourceId.trim().equals("soundcloud", ignoreCase = true)
+        return if (isSoundCloud && !isPopup && !isDaylight) {
+            SOUNDCLOUD_DARK_WEBVIEW_BG_INT
+        } else {
+            WHITE_WEBVIEW_BG_INT
+        }
+    }
+
+    /** 计算登录弹窗在宿主配置/多窗口/主题变更时的目标外观快照与重绘判定。 */
+    internal fun resolveDialogConfigRefresh(
+        previous: LoginDialogConfigState?,
+        sourceId: String,
+        effectiveIsDaylight: Boolean,
+        locale: Locale? = null,
+        isInMultiWindowMode: Boolean = false,
+        forceRefresh: Boolean = false,
+    ): LoginDialogConfigRefreshDecision {
+        val isZh = isChineseLocale(locale)
+        val palette = SourceWebLoginDialogPalette.resolve(effectiveIsDaylight)
+        val mainWebViewBg = resolveMainWebViewBackgroundColorInt(
+            sourceId = sourceId,
+            isDaylight = effectiveIsDaylight,
+            isPopup = false,
+        )
+        val nextState = LoginDialogConfigState(
+            isDaylight = effectiveIsDaylight,
+            isZh = isZh,
+            isInMultiWindowMode = isInMultiWindowMode,
+            palette = palette,
+            lightSystemBars = palette.lightSystemBars,
+            mainWebViewBackgroundColorInt = mainWebViewBg,
+        )
+        val themeChanged = previous == null || previous.isDaylight != nextState.isDaylight
+        val localeChanged = previous == null || previous.isZh != nextState.isZh
+        val multiWindowChanged = previous == null || previous.isInMultiWindowMode != nextState.isInMultiWindowMode
+        val shouldRefreshUi = forceRefresh || themeChanged || localeChanged || multiWindowChanged
+        return LoginDialogConfigRefreshDecision(
+            nextState = nextState,
+            themeChanged = themeChanged,
+            localeChanged = localeChanged,
+            multiWindowChanged = multiWindowChanged,
+            shouldRefreshUi = shouldRefreshUi,
+        )
+    }
 
     /**
      * Clean desktop Chrome User-Agent used for SoundCloud sign-in so `https://soundcloud.com/signin`

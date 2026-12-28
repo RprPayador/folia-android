@@ -701,6 +701,7 @@ class MainActivityLifecycleCoordinatorTest {
             latestMultiWindowProvider = { currentMultiWindow },
             clearGestureExclusionRects = { events.add("clear_gesture") },
             handleUiModeConfigurationChange = { mode -> events.add("ui_mode:$mode") },
+            notifyActiveLoginDialog = { events.add("notify_login_dialog") },
             applyImmersiveForMultiWindow = { mw -> events.add("immersive:$mw") },
             applyNativeSurfaceBackground = { events.add("native_bg") },
             requestApplyInsets = { events.add("request_insets") },
@@ -716,6 +717,7 @@ class MainActivityLifecycleCoordinatorTest {
             listOf(
                 "clear_gesture",
                 "ui_mode:32",
+                "notify_login_dialog",
                 "immersive:true",
                 "native_bg",
                 "request_insets",
@@ -733,6 +735,7 @@ class MainActivityLifecycleCoordinatorTest {
             listOf(
                 "clear_gesture",
                 "ui_mode:32",
+                "notify_login_dialog",
                 "immersive:true",
                 "native_bg",
                 "request_insets",

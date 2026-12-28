@@ -123,4 +123,72 @@ class SystemThemeStateTest {
         assertTrue(script.contains("\"systemIsDaylight\":true"))
         assertTrue(script.contains("\"effectiveIsDaylight\":false"))
     }
+
+    @Test
+    fun mapsNativeThemeModeToAppCompatAndUiModeManagerConstantsAndAlertDialogThemes() {
+        assertEquals(
+            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO,
+            SystemThemeStateTracker.resolveAppCompatNightMode(NativeThemeMode.LIGHT),
+        )
+        assertEquals(
+            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES,
+            SystemThemeStateTracker.resolveAppCompatNightMode(NativeThemeMode.DARK),
+        )
+        assertEquals(
+            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM,
+            SystemThemeStateTracker.resolveAppCompatNightMode(NativeThemeMode.SYSTEM),
+        )
+
+        assertEquals(
+            SystemThemeStateTracker.UI_MODE_MANAGER_NIGHT_NO,
+            SystemThemeStateTracker.resolveUiModeManagerNightMode(NativeThemeMode.LIGHT),
+        )
+        assertEquals(
+            SystemThemeStateTracker.UI_MODE_MANAGER_NIGHT_YES,
+            SystemThemeStateTracker.resolveUiModeManagerNightMode(NativeThemeMode.DARK),
+        )
+        assertEquals(
+            SystemThemeStateTracker.UI_MODE_MANAGER_NIGHT_AUTO,
+            SystemThemeStateTracker.resolveUiModeManagerNightMode(NativeThemeMode.SYSTEM),
+        )
+
+        val lightDialogTheme = SystemThemeStateTracker.resolveAlertDialogThemeResId(effectiveIsDaylight = true)
+        val darkDialogTheme = SystemThemeStateTracker.resolveAlertDialogThemeResId(effectiveIsDaylight = false)
+        assertEquals(androidx.appcompat.R.style.Theme_AppCompat_Light_Dialog_Alert, lightDialogTheme)
+        assertEquals(androidx.appcompat.R.style.Theme_AppCompat_Dialog_Alert, darkDialogTheme)
+        assertTrue("Light and dark AlertDialog themes must differ", lightDialogTheme != darkDialogTheme)
+    }
+
+    @Test
+    fun manualOverrideProtectsSystemPolarityWhenReturningToSystemMode() {
+        val tracker = SystemThemeStateTracker(
+            initialMode = NativeThemeMode.SYSTEM,
+            initialUiMode = Configuration.UI_MODE_NIGHT_NO,
+        )
+        assertTrue(tracker.snapshot().systemIsDaylight)
+        assertTrue(tracker.snapshot().effectiveIsDaylight)
+
+        // User manually forces DARK mode while system is in daylight.
+        val forcedDark = tracker.setThemeMode(NativeThemeMode.DARK)
+        assertNotNull(forcedDark)
+        assertTrue(forcedDark!!.systemIsDaylight)
+        assertFalse(forcedDark.effectiveIsDaylight)
+
+        // Simulated onConfigurationChanged triggered by app-level night mode override must NOT pollute systemIsDaylight.
+        assertNull(
+            tracker.updateSystemUiMode(
+                uiMode = Configuration.UI_MODE_NIGHT_YES,
+                isAppNightModeOverridden = true,
+            ),
+        )
+        assertTrue(tracker.snapshot().systemIsDaylight)
+        assertFalse(tracker.snapshot().effectiveIsDaylight)
+
+        // Switching back to SYSTEM restores accurate daylight polarity.
+        val backToSystem = tracker.setThemeMode(NativeThemeMode.SYSTEM)
+        assertNotNull(backToSystem)
+        assertEquals(NativeThemeMode.SYSTEM, backToSystem!!.mode)
+        assertTrue(backToSystem.systemIsDaylight)
+        assertTrue(backToSystem.effectiveIsDaylight)
+    }
 }

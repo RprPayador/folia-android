@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -34,6 +35,8 @@ import android.widget.TextView
 import androidx.activity.ComponentDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.view.ContextThemeWrapper
+import androidx.core.os.ConfigurationCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -149,6 +152,10 @@ class SourceWebViewLoginDialog(
     private var dialog: ComponentDialog? = null
     private var backPressedCallback: OnBackPressedCallback? = null
     private var dialogPalette: SourceWebLoginDialogPalette = SourceWebLoginDialogPalette.DARK
+    private var viewBinding: SourceWebLoginDialogViewBinding? = null
+    private var lastConfigState: LoginDialogConfigState? = null
+    private var currentLocale: Locale = Locale.getDefault()
+    private var isVerificationStepHint: Boolean = false
     private var pasteLinkDialog: AlertDialog? = null
     private var hostLifecycleObserver: DefaultLifecycleObserver? = null
     private var webContainer: FrameLayout? = null
@@ -263,18 +270,94 @@ class SourceWebViewLoginDialog(
     }
 
     private val isZh: Boolean
-        get() = Locale.getDefault().language.lowercase(Locale.US).startsWith("zh")
+        get() = SourceWebLoginPolicy.isChineseLocale(currentLocale)
 
     private fun localized(zh: String, en: String): String = if (isZh) zh else en
 
-    internal fun resolveDialogIsDaylight(): Boolean {
+    private fun resolveLocaleFromConfig(newConfig: Configuration? = null): Locale {
+        val fromNew = newConfig?.let { runCatching { ConfigurationCompat.getLocales(it)[0] }.getOrNull() }
+        if (fromNew != null) return fromNew
+        val fromActivity = activity.resources?.configuration?.let {
+            runCatching { ConfigurationCompat.getLocales(it)[0] }.getOrNull()
+        }
+        return fromActivity ?: Locale.getDefault()
+    }
+
+    internal fun resolveDialogIsDaylight(newConfig: Configuration? = null): Boolean {
         val mainActivity = activity as? MainActivity
         if (mainActivity != null) {
             return mainActivity.getSystemThemeSnapshot().effectiveIsDaylight
         }
-        val uiMode = activity.resources?.configuration?.uiMode
+        val uiMode = newConfig?.uiMode
+            ?: activity.resources?.configuration?.uiMode
             ?: SystemThemeStateTracker.UI_MODE_NIGHT_UNDEFINED
         return SystemThemeStateTracker.resolveSystemIsDaylight(uiMode, defaultDaylight = false)
+    }
+
+    /** 响应宿主配置、多窗口或应用内深浅色主题切换，实时刷新当前展示的登录弹窗外观、文案与安全区。 */
+    fun onHostConfigurationChanged(
+        newConfig: Configuration? = null,
+        isInMultiWindowMode: Boolean = false,
+    ) {
+        if (!isActiveForWork()) return
+        val binding = viewBinding
+        val activeDialogWindow = dialog?.window
+        if (binding == null && activeDialogWindow == null) return
+
+        val effectiveIsDaylight = resolveDialogIsDaylight(newConfig)
+        val targetLocale = resolveLocaleFromConfig(newConfig)
+        val decision = SourceWebLoginPolicy.resolveDialogConfigRefresh(
+            previous = lastConfigState,
+            sourceId = policy.sourceId,
+            effectiveIsDaylight = effectiveIsDaylight,
+            locale = targetLocale,
+            isInMultiWindowMode = isInMultiWindowMode,
+            forceRefresh = newConfig != null,
+        )
+        currentLocale = targetLocale
+        dialogPalette = decision.nextState.palette
+        lastConfigState = decision.nextState
+
+        if (!decision.shouldRefreshUi) return
+
+        val guidanceHint = if (isVerificationStepHint) {
+            buildVerificationStepGuidanceHint()
+        } else {
+            buildGuidanceHint(policy.sourceId)
+        }
+        if (binding != null) {
+            SourceWebLoginDialogView.applyThemeAndLocale(
+                activity = activity,
+                binding = binding,
+                palette = dialogPalette,
+                displayName = policy.displayName,
+                guidanceHint = guidanceHint,
+                isVerificationStepHint = isVerificationStepHint,
+                localized = ::localized,
+            )
+            if (lastDetectedClipboardUrl != null) {
+                binding.clipboardBannerText.text = localized(
+                    "检测到 ${policy.displayName} 验证链接，点此在软件内打开完成登录",
+                    "${policy.displayName} verification link detected — tap to open in app",
+                )
+            } else {
+                binding.clipboardBannerText.text = localized(
+                    "检测到验证链接，点此在软件内打开完成登录",
+                    "Verification link detected — tap to open in app",
+                )
+            }
+        }
+        if (activeDialogWindow != null) {
+            activeDialogWindow.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            configureDialogWindowEdgeToEdge(activeDialogWindow, effectiveIsDaylight)
+        }
+        webView?.setBackgroundColor(decision.nextState.mainWebViewBackgroundColorInt)
+        if (binding != null) {
+            ViewCompat.requestApplyInsets(binding.root)
+        }
     }
 
     internal fun syncBackInterceptionState(
@@ -303,8 +386,18 @@ class SourceWebViewLoginDialog(
             return
         }
         activateHostBinding()
+        currentLocale = resolveLocaleFromConfig(null)
+        isVerificationStepHint = false
         val isDaylight = resolveDialogIsDaylight()
-        dialogPalette = SourceWebLoginDialogPalette.resolve(isDaylight)
+        val initialDecision = SourceWebLoginPolicy.resolveDialogConfigRefresh(
+            previous = null,
+            sourceId = policy.sourceId,
+            effectiveIsDaylight = isDaylight,
+            locale = currentLocale,
+            isInMultiWindowMode = activity.isInMultiWindowMode,
+        )
+        dialogPalette = initialDecision.nextState.palette
+        lastConfigState = initialDecision.nextState
         val dlg = object : ComponentDialog(activity, R.style.AppTheme_FullScreenDialog) {
             override fun onWindowFocusChanged(hasFocus: Boolean) {
                 super.onWindowFocusChanged(hasFocus)
@@ -382,6 +475,7 @@ class SourceWebViewLoginDialog(
         }
 
         dialog = dlg
+        this.viewBinding = viewBinding
         webContainer = viewBinding.webContainer
         webView = wv
         progressBar = viewBinding.progressBar
@@ -453,13 +547,12 @@ class SourceWebViewLoginDialog(
     @SuppressLint("SetJavaScriptEnabled")
     private fun createConfiguredWebView(isPopup: Boolean): WebView {
         val wv = WebView(activity)
-        val isSoundCloud = policy.sourceId.equals("soundcloud", ignoreCase = true)
         wv.setBackgroundColor(
-            if (isSoundCloud && !isPopup && !dialogPalette.isDaylight) {
-                Color.parseColor("#111116")
-            } else {
-                Color.WHITE
-            },
+            SourceWebLoginPolicy.resolveMainWebViewBackgroundColorInt(
+                sourceId = policy.sourceId,
+                isDaylight = dialogPalette.isDaylight,
+                isPopup = isPopup,
+            ),
         )
         wv.settings.apply {
             javaScriptEnabled = true
@@ -836,12 +929,16 @@ class SourceWebViewLoginDialog(
         )
     }
 
+    private fun buildVerificationStepGuidanceHint(): String = localized(
+        "请复制邮件里的验证链接点「粘贴验证链接」打开，或在外部点完后点右上角「刷新检查」。",
+        "Copy the email verification link and tap Paste Verify Link, or tap Check after verifying.",
+    )
+
     private fun updateContextualGuidance(url: String) {
-        if (SourceWebLoginPolicy.isVerificationStepUrl(policy.sourceId, url)) {
-            hintTextView?.text = localized(
-                "请复制邮件里的验证链接点「粘贴验证链接」打开，或在外部点完后点右上角「刷新检查」。",
-                "Copy the email verification link and tap Paste Verify Link, or tap Check after verifying.",
-            )
+        val isVerificationStep = SourceWebLoginPolicy.isVerificationStepUrl(policy.sourceId, url)
+        isVerificationStepHint = isVerificationStep
+        if (isVerificationStep) {
+            hintTextView?.text = buildVerificationStepGuidanceHint()
             hintTextView?.setTextColor(Color.parseColor(dialogPalette.hintHighlightTextHex))
         } else {
             hintTextView?.text = buildGuidanceHint(policy.sourceId)
@@ -1134,7 +1231,9 @@ class SourceWebViewLoginDialog(
             8f,
             activity.resources.displayMetrics,
         ).toInt()
-        val input = EditText(activity).apply {
+        val alertThemeResId = SystemThemeStateTracker.resolveAlertDialogThemeResId(resolveDialogIsDaylight())
+        val dialogContext = ContextThemeWrapper(activity, alertThemeResId)
+        val input = EditText(dialogContext).apply {
             hint = "https://${if (policy.sourceId == "bandcamp") "bandcamp.com" else "soundcloud.com"}/..."
             setSingleLine(true)
             setText(clipText.orEmpty())
@@ -1143,11 +1242,11 @@ class SourceWebViewLoginDialog(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             )
         }
-        val inputContainer = FrameLayout(activity).apply {
+        val inputContainer = FrameLayout(dialogContext).apply {
             setPadding(inputHorizontalPad, inputTopPad, inputHorizontalPad, 0)
             addView(input)
         }
-        val alert = AlertDialog.Builder(activity)
+        val alert = AlertDialog.Builder(dialogContext, alertThemeResId)
             .setTitle(localized("粘贴 ${policy.displayName} 验证链接", "Paste ${policy.displayName} Verification Link"))
             .setMessage(
                 localized(
@@ -1474,6 +1573,9 @@ class SourceWebViewLoginDialog(
         dismissPasteLinkDialog()
         destroyPopupWebView()
         destroyWebView()
+        viewBinding = null
+        lastConfigState = null
+        isVerificationStepHint = false
         webContainer = null
         progressBar = null
         backBtn = null

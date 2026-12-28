@@ -2,6 +2,7 @@ package top.izuna.foliamajor.android
 
 import android.Manifest
 import android.app.SearchManager
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -21,6 +22,7 @@ import android.view.View
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
@@ -167,6 +169,8 @@ class MainActivity : BridgeActivity() {
         get() = backInterceptionController.isEnabled
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val initialThemeMode = readPersistedNativeThemeMode()
+        applyApplicationNightMode(initialThemeMode)
         val splashScreen = installSplashScreen()
         splashHoldController.markStarted()
         splashScreen.setKeepOnScreenCondition { splashHoldController.shouldKeepOnScreen() }
@@ -183,8 +187,8 @@ class MainActivity : BridgeActivity() {
         lastNotificationPermissionGranted = initialPermissionGranted
         lastNotificationsUsable = areNotificationsUsable(runtimePermissionGranted = initialPermissionGranted)
         systemThemeTracker = SystemThemeStateTracker(
-            initialMode = readPersistedNativeThemeMode(),
-            initialUiMode = resources.configuration.uiMode,
+            initialMode = initialThemeMode,
+            initialUiMode = readSystemUiMode(resources.configuration.uiMode),
         )
         val initialLightBars = if (savedInstanceState != null) {
             intentState.lightSystemBarsRequested
@@ -461,6 +465,38 @@ class MainActivity : BridgeActivity() {
         }
     }
 
+    private fun readSystemUiMode(fallbackUiMode: Int): Int {
+        return runCatching {
+            applicationContext?.resources?.configuration?.uiMode
+        }.getOrNull() ?: fallbackUiMode
+    }
+
+    private fun applyApplicationNightMode(mode: NativeThemeMode) {
+        runCatching {
+            AppCompatDelegate.setDefaultNightMode(SystemThemeStateTracker.resolveAppCompatNightMode(mode))
+        }
+        if (isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider)) {
+            runCatching {
+                val uiModeManager = getSystemService(UiModeManager::class.java)
+                uiModeManager?.setApplicationNightMode(SystemThemeStateTracker.resolveUiModeManagerNightMode(mode))
+            }
+        }
+    }
+
+    private fun notifyActiveLoginDialogOfHostConfigChange(
+        newConfig: Configuration? = null,
+        multiWindowMode: Boolean = isInMultiWindowMode,
+    ) {
+        if (isFinishing || isDestroyed) return
+        val activeLoginDialog = SourceWebViewLoginDialog.activeDialog ?: return
+        if (activeLoginDialog.isAttachedTo(this)) {
+            activeLoginDialog.onHostConfigurationChanged(
+                newConfig = newConfig,
+                isInMultiWindowMode = multiWindowMode,
+            )
+        }
+    }
+
     internal fun getSystemThemeSnapshot(): SystemThemeSnapshot = systemThemeTracker.snapshot()
 
     internal fun setNativeThemeMode(rawMode: String?): SystemThemeSnapshot {
@@ -468,8 +504,14 @@ class MainActivity : BridgeActivity() {
         persistNativeThemeMode(mode)
         val changed = systemThemeTracker.setThemeMode(mode)
         val snapshot = changed ?: systemThemeTracker.snapshot()
+        systemBarsTracker.setLightSystemBars(snapshot.effectiveIsDaylight)
         runOnUiThread {
-            applyNativeSurfaceBackground(snapshot.effectiveIsDaylight)
+            applyApplicationNightMode(mode)
+            applySystemBarAppearanceToWindow(snapshot.effectiveIsDaylight)
+            notifyActiveLoginDialogOfHostConfigChange(
+                newConfig = resources.configuration,
+                multiWindowMode = isInMultiWindowMode,
+            )
         }
         if (changed != null) {
             dispatchSystemThemeChanged(changed)
@@ -478,8 +520,15 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun handleUiModeConfigurationChange(uiMode: Int) {
-        val next = systemThemeTracker.updateSystemUiMode(uiMode) ?: return
-        applyNativeSurfaceBackground(next.effectiveIsDaylight)
+        val systemUiMode = readSystemUiMode(uiMode)
+        val isAppNightModeOverridden = isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider) &&
+            systemThemeTracker.snapshot().mode != NativeThemeMode.SYSTEM
+        val next = systemThemeTracker.updateSystemUiMode(
+            uiMode = systemUiMode,
+            isAppNightModeOverridden = isAppNightModeOverridden,
+        ) ?: return
+        systemBarsTracker.setLightSystemBars(next.effectiveIsDaylight)
+        applySystemBarAppearanceToWindow(next.effectiveIsDaylight)
         dispatchSystemThemeChanged(next)
     }
 
@@ -1169,6 +1218,12 @@ class MainActivity : BridgeActivity() {
             latestMultiWindowProvider = { isInMultiWindowMode },
             clearGestureExclusionRects = ::clearGestureExclusionRects,
             handleUiModeConfigurationChange = ::handleUiModeConfigurationChange,
+            notifyActiveLoginDialog = {
+                notifyActiveLoginDialogOfHostConfigChange(
+                    newConfig = newConfig,
+                    multiWindowMode = isInMultiWindowMode,
+                )
+            },
             applyImmersiveForMultiWindow = { multiWindow ->
                 applyImmersiveToWindow(resolveEffectiveImmersive(multiWindow))
             },
@@ -1199,6 +1254,12 @@ class MainActivity : BridgeActivity() {
             latestMultiWindowProvider = { this.isInMultiWindowMode },
             clearGestureExclusionRects = ::clearGestureExclusionRects,
             handleUiModeConfigurationChange = ::handleUiModeConfigurationChange,
+            notifyActiveLoginDialog = {
+                notifyActiveLoginDialogOfHostConfigChange(
+                    newConfig = newConfig,
+                    multiWindowMode = isInMultiWindowMode,
+                )
+            },
             applyImmersiveForMultiWindow = { multiWindow ->
                 applyImmersiveToWindow(resolveEffectiveImmersive(multiWindow))
                 syncMultiWindowSystemBarsState(multiWindow)
