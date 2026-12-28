@@ -34,6 +34,7 @@ const subscribers = new Set<IdleSubscriber>();
 let lastActivityAt = 0;
 let sharedTimer: number | null = null;
 let listenersAttached = false;
+let modalityMountCount = 0;
 let lastInputModality: InputModality = 'unknown';
 
 const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -156,12 +157,36 @@ const handleFocusOut = (event: FocusEvent) => {
 
 const handlePointerDown = () => {
     lastInputModality = 'pointer';
-    handleActivity();
+    if (subscribers.size > 0) {
+        handleActivity();
+    }
 };
 
 const handleKeyDown = () => {
     lastInputModality = 'keyboard';
-    handleActivity();
+    if (subscribers.size > 0) {
+        handleActivity();
+    }
+};
+
+const attachModalityListeners = () => {
+    if (typeof window === 'undefined') return;
+    modalityMountCount += 1;
+    if (modalityMountCount === 1) {
+        window.addEventListener('pointerdown', handlePointerDown, { passive: true, capture: true });
+        window.addEventListener('keydown', handleKeyDown, { passive: true, capture: true });
+    }
+};
+
+const detachModalityListeners = () => {
+    if (typeof window === 'undefined') return;
+    if (modalityMountCount <= 0) return;
+    modalityMountCount -= 1;
+    if (modalityMountCount === 0) {
+        window.removeEventListener('pointerdown', handlePointerDown, { capture: true });
+        window.removeEventListener('keydown', handleKeyDown, { capture: true });
+        lastInputModality = 'unknown';
+    }
 };
 
 const attachListeners = () => {
@@ -169,9 +194,7 @@ const attachListeners = () => {
     listenersAttached = true;
     lastActivityAt = nowMs();
     // 触屏的 pointermove 在拖动墙面时一直在发，也算活动；鼠标的移动同样算。
-    window.addEventListener('pointerdown', handlePointerDown, { passive: true });
     window.addEventListener('pointermove', handleActivity, { passive: true });
-    window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('wheel', handleActivity, { passive: true });
     window.addEventListener('focusin', handleActivity);
     window.addEventListener('focusout', handleFocusOut);
@@ -180,14 +203,11 @@ const attachListeners = () => {
 const detachListenersIfUnused = () => {
     if (!listenersAttached || subscribers.size > 0) return;
     listenersAttached = false;
-    lastInputModality = 'unknown';
     if (sharedTimer !== null) {
         window.clearTimeout(sharedTimer);
         sharedTimer = null;
     }
-    window.removeEventListener('pointerdown', handlePointerDown);
     window.removeEventListener('pointermove', handleActivity);
-    window.removeEventListener('keydown', handleKeyDown);
     window.removeEventListener('wheel', handleActivity);
     window.removeEventListener('focusin', handleActivity);
     window.removeEventListener('focusout', handleFocusOut);
@@ -207,6 +227,14 @@ export function useWallChromeIdle(
     const [isIdle, setIsIdle] = useState(false);
     const pauseTargetsRef = useRef<WallChromeIdleFocusTarget | undefined>(options?.pauseOnFocusWithin);
     pauseTargetsRef.current = options?.pauseOnFocusWithin;
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        attachModalityListeners();
+        return () => {
+            detachModalityListeners();
+        };
+    }, []);
 
     useEffect(() => {
         if (!enabled) {
