@@ -17,6 +17,7 @@ import {
     resolveSectionDisplayCount,
     resolveStreamingProviderAvatarSrc,
     resolveTypeBadgeLabel,
+    shouldShowSectionCardSourceBadge,
     toggleAccordionSectionId,
     TRACK_ROW_HEIGHT_PX,
 } from '../../../src/components/android/streamingSectionModels';
@@ -103,6 +104,39 @@ describe('streamingSectionModels', () => {
             expect(resolveSectionDisplayCount({ items: [makeCardItem('1'), makeCardItem('2')], totalCount: 1 })).toBe(2);
             expect(resolveSectionDisplayCount({ items: [makeCardItem('1'), makeCardItem('2')], totalCount: 0 })).toBe(2);
             expect(resolveSectionDisplayCount({ items: [makeCardItem('1')], totalCount: undefined })).toBe(1);
+        });
+    });
+
+    describe('shouldShowSectionCardSourceBadge', () => {
+        it('returns false when showSourceBadges is disabled', () => {
+            const mixedSection = makeSection({
+                items: [makeCardItem('1', 'netease'), makeCardItem('2', 'bandcamp')],
+            });
+            expect(shouldShowSectionCardSourceBadge(mixedSection, false)).toBe(false);
+        });
+
+        it('returns false when section heading already names the provider and all items match it', () => {
+            const singleProviderSection = makeSection({
+                providerId: 'netease',
+                providerLabel: 'NetEase',
+                items: [makeCardItem('1', 'netease'), makeCardItem('2', 'netease')],
+            });
+            expect(shouldShowSectionCardSourceBadge(singleProviderSection, true)).toBe(false);
+        });
+
+        it('returns true when cross-provider items exist or providerLabel is blank', () => {
+            const mixedSection = makeSection({
+                providerId: 'netease',
+                providerLabel: 'NetEase',
+                items: [makeCardItem('1', 'netease'), makeCardItem('2', 'bandcamp')],
+            });
+            const unlabeledSection = makeSection({
+                providerId: 'netease',
+                providerLabel: '   ',
+                items: [makeCardItem('1', 'netease')],
+            });
+            expect(shouldShowSectionCardSourceBadge(mixedSection, true)).toBe(true);
+            expect(shouldShowSectionCardSourceBadge(unlabeledSection, true)).toBe(true);
         });
     });
 

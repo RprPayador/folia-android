@@ -399,6 +399,9 @@ describe('AndroidStreamingSectionList interactions', () => {
         });
 
         expect(container.querySelector('[data-layout-mode="carousel"]')).not.toBeNull();
+        // Carousel overview shows count in the right-side "All N" button and omits duplicate left count.
+        const secAHead = container.querySelector('[data-section-id="bandcamp-albums"] .android-section-head');
+        expect(secAHead?.querySelector('[data-testid="android-section-count"]')).toBeNull();
         const allBtn = container.querySelector<HTMLButtonElement>(
             '[data-testid="android-carousel-all-btn"][data-section-id="bandcamp-albums"]',
         );
@@ -409,7 +412,7 @@ describe('AndroidStreamingSectionList interactions', () => {
         });
         expect(props.onExpandedCarouselSectionChange).toHaveBeenCalledWith('bandcamp-albums');
 
-        // Re-render in expanded sub-view and click back button.
+        // Re-render in expanded sub-view and verify expanded header keeps android-section-count.
         await act(async () => {
             root.render(React.createElement(AndroidStreamingSectionList, {
                 ...props,
@@ -419,11 +422,106 @@ describe('AndroidStreamingSectionList interactions', () => {
         });
 
         expect(container.querySelector('[data-layout-mode="carousel-expanded"]')).not.toBeNull();
+        const expandedHeader = container.querySelector('[data-testid="android-carousel-expanded-header"]');
+        expect(expandedHeader?.querySelector('[data-testid="android-section-count"]')?.textContent).toBe('12');
         const backBtn = container.querySelector<HTMLButtonElement>('[data-testid="android-carousel-back-btn"]');
         await act(async () => {
             backBtn?.click();
         });
         expect(props.onExpandedCarouselSectionChange).toHaveBeenLastCalledWith(null);
+    });
+
+    it('deduplicates single-provider card eyebrow prefixes across single, carousel, carousel-expanded, and accordion layouts while preserving mixed-source prefixes', async () => {
+        const neteaseSection = makeCardSection('netease-playlists', 'netease', 'Playlists', {
+            items: [
+                {
+                    collection: { ...makeCollection('ne-1', 'netease'), type: 'playlist' },
+                    providerId: 'netease',
+                    providerLabel: 'NetEase',
+                    providerMark: { color: '#e60026', letter: 'N' },
+                    subtitle: 'Creator',
+                    groupTag: 'playlist',
+                },
+            ],
+        });
+        const bandcampSection = makeCardSection('bandcamp-albums', 'bandcamp', 'Collection');
+        const mixedSection = makeCardSection('mixed-playlists', 'netease', 'Playlists', {
+            items: [
+                {
+                    collection: { ...makeCollection('mix-ne', 'netease'), type: 'playlist' },
+                    providerId: 'netease',
+                    providerLabel: 'NetEase',
+                    providerMark: { color: '#e60026', letter: 'N' },
+                    subtitle: 'Creator',
+                    groupTag: 'playlist',
+                },
+                {
+                    collection: makeCollection('mix-bc', 'bandcamp'),
+                    providerId: 'bandcamp',
+                    providerLabel: 'Bandcamp',
+                    providerMark: { color: '#1da0c3', letter: 'B' },
+                    subtitle: 'Artist',
+                    groupTag: 'album',
+                },
+            ],
+        });
+
+        const props = baseListProps();
+
+        // 1) Single mode: keeps left android-section-count and omits repeated provider prefix on single-provider cards.
+        await act(async () => {
+            root.render(React.createElement(AndroidStreamingSectionList, {
+                ...props,
+                sections: [neteaseSection],
+            }));
+        });
+        expect(container.querySelector('[data-layout-mode="single"]')).not.toBeNull();
+        expect(container.querySelector('[data-testid="android-section-count"]')?.textContent).toBe('12');
+        expect(container.querySelector('[data-testid="android-card-source-badge"]')?.textContent).toBe('android.badges.playlist');
+
+        // 2) Carousel overview: omits repeated provider prefix on single-provider cards.
+        await act(async () => {
+            root.render(React.createElement(AndroidStreamingSectionList, {
+                ...props,
+                layoutMode: 'carousel',
+                sections: [neteaseSection, bandcampSection],
+            }));
+        });
+        const carouselBadges = Array.from(container.querySelectorAll('[data-testid="android-card-source-badge"]')).map(el => el.textContent);
+        expect(carouselBadges).toEqual(['android.badges.playlist', 'android.badges.album']);
+
+        // 3) Carousel expanded: omits repeated provider prefix on single-provider cards.
+        await act(async () => {
+            root.render(React.createElement(AndroidStreamingSectionList, {
+                ...props,
+                layoutMode: 'carousel',
+                expandedCarouselSectionId: neteaseSection.id,
+                sections: [neteaseSection, bandcampSection],
+            }));
+        });
+        expect(container.querySelector('[data-testid="android-card-source-badge"]')?.textContent).toBe('android.badges.playlist');
+
+        // 4) Accordion mode: omits repeated provider prefix on single-provider cards.
+        await act(async () => {
+            root.render(React.createElement(AndroidStreamingSectionList, {
+                ...props,
+                layoutMode: 'accordion',
+                sections: [neteaseSection, bandcampSection],
+            }));
+        });
+        expect(container.querySelector('[data-testid="android-card-source-badge"]')?.textContent).toBe('android.badges.playlist');
+
+        // 5) Cross-provider mixed section with showSourceBadges=true retains provider prefix.
+        await act(async () => {
+            root.render(React.createElement(AndroidStreamingSectionList, {
+                ...props,
+                layoutMode: 'carousel',
+                sections: [mixedSection, bandcampSection],
+            }));
+        });
+        const mixedRow = container.querySelector(`[data-testid="android-carousel-row-${mixedSection.id}"]`);
+        const mixedBadges = Array.from(mixedRow?.querySelectorAll('[data-testid="android-card-source-badge"]') ?? []).map(el => el.textContent);
+        expect(mixedBadges).toEqual(['NetEase · android.badges.playlist', 'Bandcamp · android.badges.album']);
     });
 
     it('recovers from section errors via retry, dispatches pagination load-more, card select, and feed track playback', async () => {

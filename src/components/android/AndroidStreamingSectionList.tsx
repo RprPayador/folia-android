@@ -42,6 +42,7 @@ import {
     resolveAccordionExpandedId,
     resolveExpandedCarouselSection,
     resolveSectionDisplayCount,
+    shouldShowSectionCardSourceBadge,
     toggleAccordionSectionId,
 } from './streamingSectionModels';
 import {
@@ -77,6 +78,7 @@ export {
     resolveExpandedCarouselSection,
     resolveSectionDisplayCount,
     resolveStreamingProviderAvatarSrc,
+    shouldShowSectionCardSourceBadge,
     toggleAccordionSectionId,
     type StreamingProviderAccordionGroup,
 } from './streamingSectionModels';
@@ -140,6 +142,11 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
         setAccordionScrollEl(node);
     }, []);
     const singleScrollRef = useRef<HTMLDivElement | null>(null);
+    const [singleScrollEl, setSingleScrollEl] = useState<HTMLDivElement | null>(null);
+    const setSingleScrollNode = useCallback((node: HTMLDivElement | null) => {
+        singleScrollRef.current = node;
+        setSingleScrollEl(node);
+    }, []);
     const containerWidth = useElementContentWidth(virtualContainerEl);
     const accordionInnerWidth = useElementContentWidth(accordionScrollEl);
     const gridInnerWidth = useMemo(() => {
@@ -303,8 +310,8 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     }, [alignSubsection, handlePlayBandcampQueue, onRefreshProvider, queueLoadingProvider, t]);
 
     const accordionLayoutSignal = useMemo(
-        () => `${resolvedAccordionId ?? ''}:${collapsed.size}:${sections.map(s => `${s.id}:${s.items.length}:${s.songs?.length ?? 0}`).join(',')}`,
-        [collapsed.size, resolvedAccordionId, sections],
+        () => `${resolvedAccordionId ?? ''}:${collapsed.size}:${accordionScrollEl ? 1 : 0}:${singleScrollEl ? 1 : 0}:${sections.map(s => `${s.id}:${s.items.length}:${s.songs?.length ?? 0}`).join(',')}`,
+        [accordionScrollEl, collapsed.size, resolvedAccordionId, sections, singleScrollEl],
     );
 
     const renderSectionStatusOrGrid = (
@@ -429,7 +436,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                             items={section.items}
                             gridColumns={gridColumns}
                             fallbackWidth={scrollRootRef === accordionScrollRef ? accordionInnerWidth : gridInnerWidth}
-                            showSourceBadge={showSourceBadges && scrollRootRef !== accordionScrollRef}
+                            showSourceBadge={shouldShowSectionCardSourceBadge(section, showSourceBadges)}
                             selectedCollection={selectedCollection}
                             onSelectCollection={onSelectCollection}
                             scrollRootRef={scrollRootRef}
@@ -482,6 +489,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     /** 分区标题行：平台头像 + 标题 + 数量；右边是「全部 N ›」或登录入口。 */
     const renderSectionHead = useCallback((section: StreamingSectionBlock, options: { viewAll?: boolean } = {}) => {
         const displayCount = resolveSectionDisplayCount(section);
+        const showViewAllButton = Boolean(options.viewAll) && (displayCount > 0 || section.items.length > 0);
         return (
             <div className="android-section-head">
                 <div className="flex min-w-0 items-center gap-2.5">
@@ -493,7 +501,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                     <h2 className="android-section-title">
                         {formatStreamingSectionHeading(section.providerLabel, section.title)}
                     </h2>
-                    {!section.needsSignIn && displayCount > 0 && (
+                    {!section.needsSignIn && displayCount > 0 && !showViewAllButton && (
                         <span data-testid="android-section-count" className="android-section-count">
                             {displayCount}
                         </span>
@@ -502,7 +510,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                 <div className="flex shrink-0 items-center gap-1">
                     {renderFeedActions(section)}
                     {options.viewAll
-                        ? (displayCount > 0 || section.items.length > 0) && (
+                        ? showViewAllButton && (
                             <button
                                 type="button"
                                 data-testid="android-carousel-all-btn"
@@ -561,12 +569,17 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
 
         if (isSingleMode) {
             const onlySection = sections[0];
-            rows.push({ kind: 'section-head', section: onlySection, height: 52 });
+            rows.push({
+                kind: 'section-head',
+                section: onlySection,
+                height: 52,
+                measureKey: `${onlySection.id}:section-head`,
+            });
             rows.push(...buildSectionContentVirtualRows(
                 onlySection,
                 columns,
                 gridInnerWidth,
-                showSourceBadges,
+                shouldShowSectionCardSourceBadge(onlySection, showSourceBadges),
                 measuredVirtualCardRowHeight,
             ));
             rows.push({ kind: 'spacer', height: scrollBottomPaddingPx });
@@ -578,7 +591,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                 expandedCarouselSection,
                 columns,
                 gridInnerWidth,
-                showSourceBadges,
+                shouldShowSectionCardSourceBadge(expandedCarouselSection, showSourceBadges),
                 measuredVirtualCardRowHeight,
             ));
             rows.push({ kind: 'spacer', height: scrollBottomPaddingPx });
@@ -914,6 +927,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
     return (
         <div
             {...panelProps}
+            ref={setSingleScrollNode}
             data-testid="android-streaming-sections"
             data-layout-mode="carousel"
             className="android-scroll flex-1 overflow-y-auto pt-1"
@@ -922,6 +936,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
             <div className="space-y-9">
                 {sections.map(section => {
                     const previewItems = section.items.slice(0, CAROUSEL_PREVIEW_LIMIT);
+                    const showCardSourceBadge = shouldShowSectionCardSourceBadge(section, showSourceBadges);
                     const showRow = !section.needsSignIn
                         && !(section.isLoading && section.items.length === 0)
                         && !(section.error && section.items.length === 0)
@@ -957,7 +972,7 @@ export const AndroidStreamingSectionList: React.FC<AndroidStreamingSectionListPr
                                                 key={`${item.providerId}:${item.collection.type}:${item.collection.id}:${idx}`}
                                                 item={item}
                                                 isSelected={isSelected}
-                                                showSourceBadge={showSourceBadges}
+                                                showSourceBadge={showCardSourceBadge}
                                                 onSelect={onSelectCollection}
                                                 className="w-[158px] shrink-0 snap-start sm:w-[204px] lg:w-[216px]"
                                             />
