@@ -424,10 +424,13 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
         }
     }, [buildOmniCollection, collection.type, effectiveProviderId, isFoliaPlaylist, isLocalCollection]);
 
+    const collectionKey = `${collection.type}:${effectiveProviderId}:${collection.id}:${localAlbumName}:${localArtistName}`;
+
     useEffect(() => {
         scrollTopRef.current = 0;
         setIsStickyTitleVisible(false);
-    }, [collection.id, collection.type, effectiveProviderId, localAlbumName, localArtistName]);
+        setMeasuredHero(prev => (prev && prev.key === collectionKey ? prev : null));
+    }, [collectionKey]);
 
     useEffect(() => {
         void loadInitial();
@@ -503,7 +506,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
     const videoTagLabel = t('status.songVideoTag');
 
     const [heroEl, setHeroEl] = useState<HTMLDivElement | null>(null);
-    const [measuredHeroHeight, setMeasuredHeroHeight] = useState<number | null>(null);
+    const [measuredHero, setMeasuredHero] = useState<{ key: string; height: number } | null>(null);
     const safeBottomPx = useSafeAreaBottomPx();
 
     const heroNode = useMemo(() => (
@@ -571,17 +574,22 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
             const marginBottom = style ? parseFloat(style.marginBottom) || 0 : 0;
             const total = Math.ceil(rect.height + marginTop + marginBottom);
             if (total <= 0) return;
-            setMeasuredHeroHeight(prev => (prev !== null && Math.abs(prev - total) <= 1 ? prev : total));
+            setMeasuredHero(prev => (
+                prev !== null && prev.key === collectionKey && Math.abs(prev.height - total) <= 1
+                    ? prev
+                    : { key: collectionKey, height: total }
+            ));
         };
         measure();
         if (typeof ResizeObserver === 'undefined') return undefined;
         const observer = new ResizeObserver(measure);
         observer.observe(heroEl);
         return () => observer.disconnect();
-    }, [collection.id, collection.name, extraDescription, heroEl, subtitle, tracks.length]);
+    }, [collectionKey, collection.name, extraDescription, heroEl, subtitle, tracks.length]);
 
+    const activeMeasuredHeroHeight = measuredHero?.key === collectionKey ? measuredHero.height : null;
     const fallbackHeroHeight = HERO_ROW_HEIGHT + (extraDescription ? HERO_ROW_DESCRIPTION_EXTRA : 0);
-    const heroHeight = measuredHeroHeight ?? fallbackHeroHeight;
+    const heroHeight = activeMeasuredHeroHeight ?? fallbackHeroHeight;
     const stickyTitleThreshold = Math.max(96, heroHeight - 72);
     const footerHeight = FOOTER_BASE_HEIGHT
         + (effectiveHasMore ? (effectiveLoadMoreError ? FOOTER_LOAD_MORE_ERROR_EXTRA : FOOTER_LOAD_MORE_EXTRA) : 0)
@@ -668,7 +676,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
             {/* 抬头一行：返回 + 滚动吸顶标题 + 刷新 */}
             <div
                 data-testid="android-collection-detail-header"
-                className="android-detail-header relative grid shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 px-[var(--android-gutter,16px)] py-2"
+                className={`android-detail-header relative grid shrink-0 grid-cols-[44px_minmax(0,1fr)_44px] items-center gap-2 px-[var(--android-gutter,16px)] py-2${isStickyTitleVisible ? ' is-scrolled' : ''}`}
             >
                 <button
                     type="button"

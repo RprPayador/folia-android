@@ -119,6 +119,134 @@ test.describe('android-touch: foldable postures, gesture exclusion & touch panel
         await expect.poll(() => readFirstGalleryGridColumnCount(page), { timeout: 10_000 }).toBe(5);
     });
 
+    test('foldable Book narrow left-pane anti-collapse: bottom nav, 2-col grid, mini-player >= 300px & reachable subtabs across 884x737 / 768x884 / 680x760', async ({ page }) => {
+        const bookCases = [
+            {
+                name: 'Fold6 884x737',
+                viewport: { width: 884, height: 737 },
+                fold: {
+                    posture: 'book' as const,
+                    orientation: 'vertical' as const,
+                    isSeparating: true,
+                    occlusionType: 'none' as const,
+                    left: 434,
+                    top: 0,
+                    right: 450,
+                    bottom: 737,
+                    width: 16,
+                    height: 737,
+                },
+            },
+            {
+                name: 'Narrow Book 768x884',
+                viewport: { width: 768, height: 884 },
+                fold: {
+                    posture: 'book' as const,
+                    orientation: 'vertical' as const,
+                    isSeparating: true,
+                    occlusionType: 'none' as const,
+                    left: 376,
+                    top: 0,
+                    right: 392,
+                    bottom: 884,
+                    width: 16,
+                    height: 884,
+                },
+            },
+            {
+                name: 'Dual-screen 680x760',
+                viewport: { width: 680, height: 760 },
+                fold: {
+                    posture: 'book' as const,
+                    orientation: 'vertical' as const,
+                    isSeparating: true,
+                    occlusionType: 'full' as const,
+                    left: 332,
+                    top: 0,
+                    right: 348,
+                    bottom: 760,
+                    width: 16,
+                    height: 760,
+                },
+            },
+        ];
+
+        await page.setViewportSize(bookCases[0].viewport);
+        await setupAndroidSession(page, {
+            nativeBridge: true,
+            foldPosture: bookCases[0].fold,
+        });
+        await waitForAndroidHome(page);
+
+        // Start playback once so the floating mini-player is mounted on Home.
+        await openFirstTrackInPlayer(page);
+        await dispatchAndroidBack(page);
+        await page.getByTestId('android-home-surface').waitFor({ state: 'visible', timeout: 15_000 });
+        await page.getByTestId('android-mini-player').waitFor({ state: 'visible', timeout: 15_000 });
+
+        for (const testCase of bookCases) {
+            await page.setViewportSize(testCase.viewport);
+            await applyFoldPosture(page, testCase.fold);
+
+            // Ensure detail split pane is open.
+            if (await page.getByTestId('android-collection-detail-slot').count() === 0) {
+                await page.getByTestId('android-collection-card').first().click();
+            }
+            const detailSlot = page.getByTestId('android-collection-detail-slot');
+            const hingeGap = page.getByTestId('android-fold-hinge-gap');
+            await detailSlot.waitFor({ state: 'visible', timeout: 15_000 });
+            await hingeGap.waitFor({ state: 'visible', timeout: 15_000 });
+            await expect(detailSlot).toHaveAttribute('data-layout-mode', 'split');
+            await expect(detailSlot).toHaveAttribute('data-fold-aligned', 'book');
+
+            // Narrow book split must disable left rail and constrain bottom nav + mini-player to left pane.
+            await expect(page.getByTestId('android-left-rail')).toHaveCount(0);
+            const metrics = await page.evaluate(() => {
+                const main = document.querySelector<HTMLElement>('#main-content');
+                const bottomNav = document.querySelector<HTMLElement>('.android-bottom-nav');
+                const miniPlayer = document.querySelector<HTMLElement>('[data-testid="android-mini-player"]');
+                const hinge = document.querySelector<HTMLElement>('[data-testid="android-fold-hinge-gap"]');
+                const subtabsStrip = document.querySelector<HTMLElement>('[data-testid="android-mobile-subtabs-strip"]');
+                const subtabs = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="android-mobile-subtabs-strip"] .android-subtab'));
+                const miniButtons = miniPlayer
+                    ? Array.from(miniPlayer.querySelectorAll<HTMLButtonElement>('button')).map(btn => {
+                        const rect = btn.getBoundingClientRect();
+                        return { left: rect.left, right: rect.right, width: rect.width, height: rect.height };
+                    })
+                    : [];
+                return {
+                    mainWidth: main ? Math.round(main.getBoundingClientRect().width) : 0,
+                    hingeLeft: hinge ? Math.round(hinge.getBoundingClientRect().left) : 0,
+                    bottomNavRight: bottomNav ? Math.round(bottomNav.getBoundingClientRect().right) : 0,
+                    miniPlayerWidth: miniPlayer ? Math.round(miniPlayer.getBoundingClientRect().width) : 0,
+                    miniPlayerRight: miniPlayer ? Math.round(miniPlayer.getBoundingClientRect().right) : 0,
+                    miniButtons,
+                    subtabsStripScrollable: subtabsStrip ? subtabsStrip.scrollWidth >= subtabsStrip.clientWidth : false,
+                    subtabsCount: subtabs.length,
+                    subtabsMinHeight: subtabs.length > 0 ? Math.min(...subtabs.map(el => Math.round(el.getBoundingClientRect().height))) : 0,
+                };
+            });
+
+            expect(metrics.mainWidth, `${testCase.name} main width`).toBeGreaterThanOrEqual(testCase.fold.left - 2);
+            expect(metrics.bottomNavRight, `${testCase.name} bottom nav right`).toBeLessThanOrEqual(metrics.hingeLeft + 1);
+            expect(metrics.miniPlayerWidth, `${testCase.name} mini-player width`).toBeGreaterThanOrEqual(300);
+            expect(metrics.miniPlayerRight, `${testCase.name} mini-player right`).toBeLessThanOrEqual(metrics.hingeLeft + 1);
+            expect(metrics.miniButtons.length, `${testCase.name} mini-player buttons`).toBeGreaterThanOrEqual(2);
+            for (let i = 0; i < metrics.miniButtons.length; i += 1) {
+                const btn = metrics.miniButtons[i];
+                expect(btn.width, `${testCase.name} mini button ${i} width`).toBeGreaterThanOrEqual(43.5);
+                expect(btn.height, `${testCase.name} mini button ${i} height`).toBeGreaterThanOrEqual(43.5);
+                if (i > 0) {
+                    expect(btn.left, `${testCase.name} mini button ${i} non-overlap`).toBeGreaterThanOrEqual(metrics.miniButtons[i - 1].right - 1);
+                }
+            }
+            expect(metrics.subtabsCount, `${testCase.name} compact subtabs count`).toBeGreaterThanOrEqual(2);
+            expect(metrics.subtabsMinHeight, `${testCase.name} compact subtabs hit height`).toBeGreaterThanOrEqual(44);
+            expect(metrics.subtabsStripScrollable, `${testCase.name} subtabs strip`).toBe(true);
+            await expect.poll(() => readFirstGalleryGridColumnCount(page), { timeout: 10_000 }).toBe(2);
+        }
+    });
+
     test('foldable Player dynamic transitions: Book hinge split -> Tabletop upper/lower decks with 44px hitboxes -> Flat cleanup', async ({ page }) => {
         await page.setViewportSize(ANDROID_VIEWPORTS.foldableBook);
         await setupAndroidSession(page, { nativeBridge: true });

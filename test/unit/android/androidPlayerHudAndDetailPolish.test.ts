@@ -685,4 +685,188 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
             expect(label.className).not.toMatch(/(?:^|\s)w-9(?:\s|$)/);
         }
     });
+
+    it('aligns detail hero to flex-start, toggles is-scrolled on non-split header (list and non-list), and resets measuredHeroHeight on collection switch', async () => {
+        const androidCss = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
+        expect(androidCss).toMatch(/\.android-detail-hero\s*\{[^}]*align-items:\s*flex-start;[^}]*padding:\s*12px 0 24px;/s);
+        expect(androidCss).toContain('.android-detail:not(.is-split) .android-detail-header.is-scrolled');
+        expect(androidCss).toContain('box-shadow: inset 0 -1px var(--android-rule);');
+        const detailHeaderBlock = androidCss.slice(
+            androidCss.indexOf('.android-detail-header {'),
+            androidCss.indexOf('.android-detail-hero {'),
+        );
+        expect(detailHeaderBlock).not.toContain('backdrop-filter');
+
+        const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+        let mockHeroHeight = 284;
+        let triggerResizeObserver = true;
+        const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            if (this.classList.contains('android-detail-hero')) {
+                return {
+                    top: 0,
+                    left: 0,
+                    right: 358,
+                    bottom: mockHeroHeight,
+                    width: 358,
+                    height: mockHeroHeight,
+                    x: 0,
+                    y: 0,
+                    toJSON: () => ({}),
+                } as DOMRect;
+            }
+            return origGetBoundingClientRect.call(this);
+        });
+
+        class ControlledResizeObserver {
+            private cb: ResizeObserverCallback;
+            constructor(cb: ResizeObserverCallback) {
+                this.cb = cb;
+            }
+            observe(target: Element) {
+                if (!triggerResizeObserver && target.classList.contains('android-detail-hero')) return;
+                this.cb(
+                    [{
+                        target,
+                        contentRect: { width: 390, height: 680, top: 0, left: 0, bottom: 680, right: 390, x: 0, y: 0, toJSON: () => ({}) },
+                    } as ResizeObserverEntry],
+                    this as unknown as ResizeObserver,
+                );
+            }
+            unobserve() {}
+            disconnect() {}
+        }
+        vi.stubGlobal('ResizeObserver', ControlledResizeObserver);
+
+        try {
+            const localSongs = Array.from({ length: 4 }, (_, idx) => ({
+                id: `ls-${idx}`,
+                fileName: `ls-${idx}.flac`,
+                filePath: `Music/A/ls-${idx}.flac`,
+                folderName: 'Music/A',
+                title: `Track ${idx + 1}`,
+                titleOrigin: 'import' as const,
+                importedMetadata: {
+                    title: `Track ${idx + 1}`,
+                    titleSource: 'embedded' as const,
+                    artistNames: ['Artist A'],
+                    albumName: idx < 2 ? 'Long Desc Album' : 'Short Album',
+                },
+                duration: 200_000,
+                fileSize: 1024,
+                fileLastModified: 1_700_000_000_000,
+                fileSignature: `sig-${idx}`,
+                mimeType: 'audio/flac',
+                bitrate: 800_000,
+                addedAt: 1_700_000_000_000,
+                embeddedMetadataVersion: 2,
+            }));
+
+            const longCollection: ProviderCollection = {
+                id: 'local_album:Long Desc Album',
+                type: 'local_album',
+                name: 'Long Desc Album',
+                description: 'Extended editorial notes spanning multiple lines in the hero area.',
+                providerId: 'local',
+                providerData: { localAlbumName: 'Long Desc Album' },
+                trackCount: 2,
+            };
+
+            await act(async () => {
+                root.render(
+                    React.createElement(AndroidCollectionDetail, {
+                        collection: longCollection,
+                        providerId: 'local',
+                        localSongs,
+                        isSplitPane: false,
+                        onPlaySong: vi.fn(),
+                        onClose: vi.fn(),
+                    }),
+                );
+                await Promise.resolve();
+            });
+
+            const header = container.querySelector<HTMLElement>('[data-testid="android-collection-detail-header"]');
+            expect(header).not.toBeNull();
+            expect(header?.classList.contains('is-scrolled')).toBe(false);
+
+            const heroWrapperBefore = container.querySelector<HTMLElement>('.android-detail-hero')?.parentElement;
+            expect(heroWrapperBefore).not.toBeNull();
+            expect(parseFloat(heroWrapperBefore!.style.height)).toBe(284);
+
+            // Scroll past sticky threshold -> header attaches is-scrolled class.
+            const scrollEl = container.querySelector<HTMLElement>('.android-scroll');
+            expect(scrollEl).not.toBeNull();
+            act(() => {
+                Object.defineProperty(scrollEl, 'scrollTop', { value: 300, configurable: true, writable: true });
+                scrollEl?.dispatchEvent(new Event('scroll', { bubbles: true }));
+            });
+            expect(header?.classList.contains('is-scrolled')).toBe(true);
+
+            // Switch to a short collection when DOM measurement temporarily returns 0:
+            // heroHeight must immediately fall back to 212px instead of carrying over 284px.
+            mockHeroHeight = 0;
+            triggerResizeObserver = false;
+            const shortCollection: ProviderCollection = {
+                id: 'local_album:Short Album',
+                type: 'local_album',
+                name: 'Short Album',
+                providerId: 'local',
+                providerData: { localAlbumName: 'Short Album' },
+                trackCount: 2,
+            };
+
+            await act(async () => {
+                root.render(
+                    React.createElement(AndroidCollectionDetail, {
+                        collection: shortCollection,
+                        providerId: 'local',
+                        localSongs,
+                        isSplitPane: false,
+                        onPlaySong: vi.fn(),
+                        onClose: vi.fn(),
+                    }),
+                );
+                await Promise.resolve();
+            });
+
+            expect(header?.classList.contains('is-scrolled')).toBe(false);
+            const heroWrapperAfter = container.querySelector<HTMLElement>('.android-detail-hero')?.parentElement;
+            expect(heroWrapperAfter).not.toBeNull();
+            expect(parseFloat(heroWrapperAfter!.style.height)).toBe(212);
+
+            // Non-list scroll container also toggles is-scrolled cleanly.
+            await act(async () => {
+                root.render(
+                    React.createElement(AndroidCollectionDetail, {
+                        collection: {
+                            id: 'local_album:Empty Album',
+                            type: 'local_album',
+                            name: 'Empty Album',
+                            providerId: 'local',
+                            providerData: { localAlbumName: 'Empty Album' },
+                            trackCount: 0,
+                        },
+                        providerId: 'local',
+                        localSongs: [],
+                        isSplitPane: false,
+                        onPlaySong: vi.fn(),
+                        onClose: vi.fn(),
+                    }),
+                );
+                await Promise.resolve();
+            });
+
+            const nonListScroll = container.querySelector<HTMLElement>('[data-testid="android-collection-nonlist-scroll"]');
+            expect(nonListScroll).not.toBeNull();
+            expect(header?.classList.contains('is-scrolled')).toBe(false);
+            act(() => {
+                Object.defineProperty(nonListScroll, 'scrollTop', { value: 260, configurable: true, writable: true });
+                nonListScroll?.dispatchEvent(new Event('scroll', { bubbles: true }));
+            });
+            expect(header?.classList.contains('is-scrolled')).toBe(true);
+        } finally {
+            rectSpy.mockRestore();
+            vi.unstubAllGlobals();
+        }
+    });
 });
