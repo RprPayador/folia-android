@@ -2,6 +2,7 @@
 import type { Container, Sprite } from 'pixi.js';
 import { createRng } from '../lumiereRandom';
 import { hexOf, mixRgb, WHITE, type Rgb } from '../color';
+import { fromParams, type TransformParams } from '../lumiereKernel';
 import type { BurstSpec } from '../types';
 import type { LightSprites } from './sprites';
 
@@ -81,13 +82,25 @@ interface BurstSprites {
     ring: Sprite;
 }
 
+export interface CrossBurstOptions {
+    sprites: LightSprites;
+    /** 分屏右侧安全区左边界（逻辑像素，缺省或 0 时跳过左侧软淡出）。 */
+    safeLeft?: number;
+    /** 分屏右侧安全区宽度（逻辑像素，用于计算软淡出过渡带宽度）。 */
+    safeWidth?: number;
+}
+
 export interface CrossBurstLayer {
     view: Container;
-    update: (events: readonly BurstEvent[]) => void;
+    update: (events: readonly BurstEvent[], camera?: TransformParams) => void;
     destroy: () => void;
 }
 
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+const smooth = (value: number) => {
+    const t = clamp01(value);
+    return t * t * (3 - 2 * t);
+};
 const easeOutExpo = (value: number) => {
     const t = clamp01(value);
     return t >= 1 ? 1 : 1 - 2 ** (-10 * t);
@@ -97,8 +110,11 @@ const easeOutCubic = (value: number) => 1 - (1 - clamp01(value)) ** 3;
 /** 一个小十字给光场的提亮（多个叠加时由调用方封顶）。 */
 export const burstLightBoost = (age: number) => (age < 0 ? 0 : 0.18 * Math.exp(-age / 0.1));
 
-export const createCrossBurst = (pixi: PixiModule, options: { sprites: LightSprites }): CrossBurstLayer => {
+export const createCrossBurst = (pixi: PixiModule, options: CrossBurstOptions): CrossBurstLayer => {
     const { sprites } = options;
+    const safeLeft = Math.max(0, options.safeLeft ?? 0);
+    const hasSafeLeft = safeLeft > 0;
+    const baseFadeZone = Math.max(48, (options.safeWidth ?? 0) * 0.05);
     const view = new pixi.Container();
     const pool: BurstSprites[] = Array.from({ length: MAX_BURSTS }, () => {
         const holder = new pixi.Container();
@@ -121,7 +137,20 @@ export const createCrossBurst = (pixi: PixiModule, options: { sprites: LightSpri
         return { holder, flash, verticalGlow, verticalCore, horizontalGlow, horizontalCore, ring };
     });
 
-    const update = (events: readonly BurstEvent[]) => {
+    const update = (events: readonly BurstEvent[], camera?: TransformParams) => {
+        const camAffine = hasSafeLeft && camera ? fromParams(camera) : null;
+        const camScale = hasSafeLeft && camera ? camera.scale : 1;
+        const camRot = hasSafeLeft && camera ? camera.rotation : 0;
+        const camCos = Math.abs(Math.cos(camRot));
+        const camSin = Math.abs(Math.sin(camRot));
+        const leftFadeAt = (stageX: number, stageY: number, halfW: number, halfH: number, length: number): number => {
+            if (!hasSafeLeft) return 1;
+            const worldX = camAffine ? camAffine.a * stageX + camAffine.c * stageY + camAffine.tx : stageX;
+            const worldHalfX = (halfW * camCos + halfH * camSin) * camScale;
+            const fadeZone = Math.max(baseFadeZone, length * 0.35);
+            return smooth((worldX - worldHalfX - safeLeft) / fadeZone);
+        };
+
         pool.forEach((burst, index) => {
             const event = events[index];
             if (!event || event.age < 0 || event.age > BURST_DURATION) {
@@ -141,45 +170,51 @@ export const createCrossBurst = (pixi: PixiModule, options: { sprites: LightSpri
 
             // 竖直光柱：从字脚下 0.3L 到字上方 0.7L（拉丁十字），80ms 内拉满。
             const verticalLength = L * easeOutExpo(age / 0.08);
+            const verticalW = Math.max(1, verticalLength);
             for (const [sprite, thickness, alpha, tint] of [
                 [burst.verticalGlow, L * 0.1 * spread, 0.6, glowColor],
                 [burst.verticalCore, L * 0.02 * spread, 1, coreColor],
             ] as const) {
+                const leftFade = leftFadeAt(event.x, event.y - L * 0.2, thickness / 2, verticalW / 2, L);
                 sprite.position.set(0, -L * 0.2);
-                sprite.width = Math.max(1, verticalLength);
+                sprite.width = verticalW;
                 sprite.height = thickness;
-                sprite.alpha = alpha * envelope;
+                sprite.alpha = alpha * envelope * leftFade;
                 sprite.tint = tint;
             }
 
             // 横条：晚 20ms，100ms 内展开，交点在光柱上段。
             const horizontalLength = L * 0.62 * easeOutExpo((age - 0.02) / 0.1);
+            const horizontalW = Math.max(1, horizontalLength);
             for (const [sprite, thickness, alpha, tint] of [
                 [burst.horizontalGlow, L * 0.09 * spread, 0.55, glowColor],
                 [burst.horizontalCore, L * 0.018 * spread, 0.95, coreColor],
             ] as const) {
+                const leftFade = leftFadeAt(event.x, event.y - L * 0.42, horizontalW / 2, thickness / 2, L);
                 sprite.position.set(0, -L * 0.42);
-                sprite.width = Math.max(1, horizontalLength);
+                sprite.width = horizontalW;
                 sprite.height = thickness;
-                sprite.alpha = alpha * envelope * clamp01((age - 0.02) / 0.03);
+                sprite.alpha = alpha * envelope * clamp01((age - 0.02) / 0.03) * leftFade;
                 sprite.tint = tint;
             }
 
             // 引爆的白闪。
             const flashSize = L * (0.35 + age * 0.8);
+            const flashFade = leftFadeAt(event.x, event.y - L * 0.42, flashSize / 2, flashSize / 2, L);
             burst.flash.position.set(0, -L * 0.42);
             burst.flash.width = flashSize;
             burst.flash.height = flashSize;
-            burst.flash.alpha = Math.exp(-age / 0.07);
+            burst.flash.alpha = Math.exp(-age / 0.07) * flashFade;
             burst.flash.tint = coreColor;
 
             // 小冲击环。
             const ring = easeOutCubic(age / 0.4);
             const ringSize = L * 0.9 * ring;
+            const ringFade = leftFadeAt(event.x, event.y - L * 0.42, ringSize / 2, ringSize / 2, L);
             burst.ring.position.set(0, -L * 0.42);
             burst.ring.width = ringSize;
             burst.ring.height = ringSize;
-            burst.ring.alpha = 0.35 * (1 - ring) * clamp01(age / 0.03);
+            burst.ring.alpha = 0.35 * (1 - ring) * clamp01(age / 0.03) * ringFade;
             burst.ring.tint = glowColor;
         });
     };

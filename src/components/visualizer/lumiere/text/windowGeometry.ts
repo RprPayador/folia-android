@@ -291,26 +291,39 @@ export const createWindowGeometry = ({
                 });
             }
         }
-        // 太长时整体缩小，不出画框（横排看宽度、竖排看长度；单行 / 折行按折行程度混合）。
+        // 太长时整体缩小，不出画框（横排看宽度、竖排看长度；折行过渡期前段保持单行尺度，避免 w=0.49 放大超宽）。
         const o = clamp01(orient);
         const w = clamp01(wrap);
+        const wrapBlend = smooth((w - 0.5) / 0.5);
         const [hSingle, hWrapped] = view.flow[0];
         const [vSingle, vWrapped] = view.flow[1];
-        const fitH = lerp(fitScale(hSingle.along, widthCap, scale), fitScale(hWrapped.along, widthCap, scale), w);
-        const fitV = lerp(fitScale(vSingle.along, columnCap, scale), fitScale(vWrapped.along, columnCap, scale), w);
-        const fitted = scale * lerp(fitH, fitV, o);
+        const hAlong = lerp(hSingle.along, hWrapped.along, wrapBlend);
+        const vAlong = lerp(vSingle.along, vWrapped.along, wrapBlend);
+        const fitH = fitScale(hAlong, widthCap, scale);
+        const fitV = fitScale(vAlong, columnCap, scale);
+        const baseFitted = scale * lerp(fitH, fitV, o);
+        // 基于真实 inkWidth / inkHeight 的旋转投影反推缩放上限，并预留 1.025 呼吸缩放与 ±0.03 rad 摆动余量，
+        // 防止超宽行触发 clampInto 居中退化。
+        const rawInkW = lerp(lerp(hSingle.inkWidth, hWrapped.inkWidth, wrapBlend), lerp(vSingle.inkWidth, vWrapped.inkWidth, wrapBlend), o) / height;
+        const rawInkH = lerp(lerp(hSingle.inkHeight, hWrapped.inkHeight, wrapBlend), lerp(vSingle.inkHeight, vWrapped.inkHeight, wrapBlend), o) / height;
+        const absRot = Math.abs(rotation);
+        const maxCos = absRot <= 0.03 ? 1 : Math.abs(Math.cos(absRot - 0.03));
+        const maxSin = Math.sin(Math.min(Math.PI / 2, absRot + 0.03));
+        const projectedUnitX = rawInkW * maxCos + rawInkH * maxSin;
+        const bandWidth = Math.max(1e-6, band.right - band.left);
+        const rawExtentX = projectedUnitX * baseFitted * 1.025;
+        const extentCap = projectedUnitX > 1e-6 ? bandWidth / (projectedUnitX * 1.025) : Number.POSITIVE_INFINITY;
+        const fitted = Math.min(baseFitted, extentCap);
         // 错落只作用在固定槽位的邻行上（横排时横向、竖排时纵向），当前行居中。
         const jitter = jitterOn * view.jitter * region.w * clamp01((1 - scale) / 0.5);
         // 固定槽位里每一行沿自己的方向不出画框（横排左右、竖排上下）；纵横交错的邻行已在上下与当前行错开，
-        // 水平方向同样钳进画框，防止窄画幅下宽文本向左右边缘溢出。漂移不算在里面，照常漂。
+        // 水平方向同样钳进画框，防止窄画幅下宽文本向左右边缘溢出。
         const baseX = region.cx + dx + jitter * (1 - orient);
         const baseY = region.cy + dy + jitter * 0.5 * orient;
-        const inkW = (lerp(lerp(hSingle.inkWidth, hWrapped.inkWidth, w), lerp(vSingle.inkWidth, vWrapped.inkWidth, w), o) / height) * fitted;
-        const inkH = (lerp(lerp(hSingle.inkHeight, hWrapped.inkHeight, w), lerp(vSingle.inkHeight, vWrapped.inkHeight, w), o) / height) * fitted;
-        const extentX = inkW * Math.abs(Math.cos(rotation)) + inkH * Math.abs(Math.sin(rotation));
-        const alongV = (lerp(vSingle.inkHeight, vWrapped.inkHeight, w) / height) * fitted;
+        const extentX = projectedUnitX * fitted * 1.025;
+        const alongV = (lerp(vSingle.inkHeight, vWrapped.inkHeight, wrapBlend) / height) * fitted;
         const clampXWeight = lerp(1, 1 - o, jitterOn);
-        const x = baseX + (clampInto(baseX, extentX, band.left, band.right) - baseX) * clampXWeight;
+        const clampedBaseX = baseX + (clampInto(baseX, extentX, band.left, band.right) - baseX) * clampXWeight;
         const y = baseY + (clampInto(baseY, alongV, band.top, band.bottom) - baseY) * o * jitterOn;
         // 永不停止的漂移：以这一行开始唱的时刻为零点匀速漂（唱的时候正好在槽位上），再叠一点绕行、摆动与呼吸。
         // 让开当前行（lineClearance）：邻行朝当前行的那一份翻成背离；当前行不越漂越远，绕一个小圆，速度不变。
@@ -322,11 +335,18 @@ export const createWindowGeometry = ({
         const held = clamp01(hero);
         const driftX = lerp(awayDrift((vx * age + orbitX) * driftScale, awayX), (heldDrift(vx, vy, age, 0) + orbitX) * driftScale, held);
         const driftY = lerp(awayDrift((vy * age + orbitY) * driftScale, awayY), (heldDrift(vx, vy, age, 1) + orbitY) * driftScale, held);
+        // 分屏态（safeLeft > 0）或超宽行将 driftX 纳入水平钳位，防止邻行在 awayX === 0 时无限左漂，
+        // 同时保持非分屏普通行的原生漂移观感与过渡连续性。
+        const hasSafeLeft = (options.safeLeft ?? 0) > 0;
+        const clampDriftWeight = hasSafeLeft ? 1 : smooth((rawExtentX / bandWidth - 1) / 0.05);
+        const finalX = clampDriftWeight > 0
+            ? lerp(clampedBaseX + driftX, clampInto(baseX + driftX, extentX, band.left, band.right), clampDriftWeight)
+            : clampedBaseX + driftX;
         const settledOrient = latest ? latest.after.orient : initial.orient;
         const settledWrap = latest ? latest.after.wrap : initial.wrap;
         return {
             current,
-            x: (x + driftX) * height,
+            x: finalX * height,
             y: (y + driftY) * height,
             scale: fitted * (1 + 0.025 * Math.sin(time * 0.43 + m)),
             rotation: rotation + 0.03 * Math.sin(time * 0.23 + m * 0.7),

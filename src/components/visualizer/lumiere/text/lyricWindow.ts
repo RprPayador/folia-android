@@ -5,6 +5,7 @@ import { compressLight, lightAt, type ResolvedBeam } from '../light/rig';
 import type { LightSprites } from '../light/sprites';
 import { hexOf, mixRgb, WHITE, type Rgb } from '../color';
 import { createTextMeasurer, frameBand } from './lineWrap';
+import { fromParams, type TransformParams } from '../lumiereKernel';
 import { flashEnvelope } from './reveal';
 import { MAX_WORD_SCALE } from './wordStyle';
 import { keywordColorsOf, lineTimingOf, type LineView, type Point } from './windowLines';
@@ -61,6 +62,8 @@ export { freePlacements } from './windowSlots';
 export interface LyricWindowOptions {
     width: number;
     height: number;
+    /** 分屏右侧安全区左边界（逻辑像素，缺省或 0 时跳过左侧软淡出与分屏漂移钳位）。 */
+    safeLeft?: number;
     lines: Line[];
     font: string;
     weight: number;
@@ -99,6 +102,8 @@ export interface LyricWindowFrame {
     intensity: number;
     /** 隐藏全部径迹，不改变字的飞行路径；不给时保持原有效果。 */
     hideTrails?: boolean;
+    /** 当前帧场景运镜变换（用于将前景元素换算到屏幕世界坐标以执行 safeLeft 左侧软淡出）。 */
+    camera?: TransformParams;
 }
 
 export type { GlyphFlight } from './windowLines';
@@ -170,13 +175,24 @@ export const createLyricWindow = (pixi: PixiModule, options: LyricWindowOptions)
         aspect: options.width / Math.max(height, 1),
     });
     const frameTransforms: LineTransform[] = new Array<LineTransform>(lineCount);
+    const safeLeft = Math.max(0, options.safeLeft ?? 0);
+    const hasSafeLeft = safeLeft > 0;
+    const fadeZone = Math.max(heroPx * 0.5, options.width * 0.05);
 
     /**
      * 径迹：字在画面上过去 TRACK_TIME 秒里真正走过的路（叠加了行本身的移动、转动与缩放），加一点
      * 垂直方向的抖动，像云室里的粒子径迹；字到位后尾端追上来，径迹收拢消失。只画这一次滑动开始之后的部分。
      */
     let tracksDrawn = false;
-    const drawTracks = (index: number, view: LineView, time: number, transform: LineTransform, alpha: number, color: number) => {
+    const drawTracks = (
+        index: number,
+        view: LineView,
+        time: number,
+        transform: LineTransform,
+        alpha: number,
+        color: number,
+        leftFadeAt: (lx: number, ly: number, halfX: number) => number,
+    ) => {
         if (alpha <= 0.003 || !Number.isFinite(transform.slideStart)) return;
         if (time > transform.slideStart + SLIDE + TRACK_TIME) return;
         const from = Math.max(transform.slideStart, time - TRACK_TIME);
@@ -192,6 +208,7 @@ export const createLyricWindow = (pixi: PixiModule, options: LyricWindowOptions)
             let previous: Point | null = null;
             let fontPx = heroPx;
             let flying = 0;
+            let trackLeftFade = 1;
             samples.forEach((sample, i) => {
                 const local = glyphLocal(view, glyph, sample, transforms[i]!);
                 const world = toWorld(transforms[i]!, local);
@@ -200,6 +217,9 @@ export const createLyricWindow = (pixi: PixiModule, options: LyricWindowOptions)
                 const wobble = Math.sin(i * 0.9 + glyph.flight.wobble + sample * 6) * heroPx * 0.02;
                 const x = world.x + wobble;
                 const y = world.y - wobble * 0.6;
+                if (hasSafeLeft) {
+                    trackLeftFade = Math.min(trackLeftFade, leftFadeAt(x, y, width));
+                }
                 if (previous) {
                     length += Math.hypot(x - previous.x, y - previous.y);
                     trackLayer.lineTo(x, y);
@@ -213,14 +233,25 @@ export const createLyricWindow = (pixi: PixiModule, options: LyricWindowOptions)
             const strength = Math.min(1, length / (heroPx * 3));
             const head = previous as Point | null;
             const shield = head ? protection.shield(index, head.x, head.y, fontPx / 2, flying) : 1;
-            // 几乎不动的字不留径迹：路径直接丢掉，不让一条看不见的线也去三角化。
-            if (strength > 0.05) trackLayer.stroke({ width, color, alpha: alpha * 0.55 * strength * shield, cap: 'round', join: 'round' });
-            else trackLayer.beginPath();
+            // 几乎不动的字或越过左边界软淡出归零的径迹直接丢掉，不让看不见的线去三角化。
+            if (strength > 0.05 && (!hasSafeLeft || trackLeftFade > 0.003)) {
+                trackLayer.stroke({ width, color, alpha: alpha * 0.55 * strength * shield * trackLeftFade, cap: 'round', join: 'round' });
+            } else if (typeof trackLayer.beginPath === 'function') {
+                trackLayer.beginPath();
+            }
         });
     };
 
     const update = (frame: LyricWindowFrame) => {
         const { time, beams, litColor, unlitColor, unlitAlpha, intensity } = frame;
+        const camAffine = hasSafeLeft && frame.camera ? fromParams(frame.camera) : null;
+        const camScale = hasSafeLeft && frame.camera ? frame.camera.scale : 1;
+        const leftFadeAt = (lx: number, ly: number, halfX: number): number => {
+            if (!hasSafeLeft) return 1;
+            const stageX = lx + safeLeft;
+            const worldX = camAffine ? camAffine.a * stageX + camAffine.c * ly + camAffine.tx : stageX;
+            return smooth((worldX - halfX * camScale - safeLeft) / fadeZone);
+        };
         trackLayer.visible = frame.hideTrails !== true;
         // 径迹只在行滑动时有；空着的层不再每帧 clear（clear 一个空 Graphics 也会让它重新合批）。
         if (tracksDrawn) {
@@ -251,7 +282,7 @@ export const createLyricWindow = (pixi: PixiModule, options: LyricWindowOptions)
             const passedAge = passed ? time - view.line.endTime : 0;
             const passedDim = passed ? lerp(1, 0.75, clamp01(passedAge / 2.5)) : 1;
             const lineFontPx = heroPx * scale;
-            if (trackLayer.visible) drawTracks(index, view, time, transform, lineAlpha * passedDim, litHex);
+            if (trackLayer.visible) drawTracks(index, view, time, transform, lineAlpha * passedDim, litHex, leftFadeAt);
 
             for (const glyph of view.glyphs) {
                 if (glyph.blank) continue;
@@ -278,7 +309,9 @@ export const createLyricWindow = (pixi: PixiModule, options: LyricWindowOptions)
                 // 落进当前行的保护框就压暗（字身、光晕、闪点一起），当前行始终清楚。飞行途中的字一闪而过、本来就在发亮，
                 // 不压（按飞行强度渐变）：否则它们高速穿过框边时透明度会一帧一帧地陡变。
                 const shield = protection.shield(index, gx, gy, fontPx / 2, local.flying);
-                const glyphAlpha = lineAlpha * passedDim * dissolve * (0.35 + 0.65 * local.gather) * shield;
+                const baseGlyphAlpha = lineAlpha * passedDim * dissolve * (0.35 + 0.65 * local.gather) * shield;
+                const glyphLeftFade = leftFadeAt(gx, gy, fontPx * 0.5);
+                const glyphAlpha = baseGlyphAlpha * glyphLeftFade;
 
                 glyph.glyph.visible = true;
                 // 没唱到的字也会被光柱照出来（冷色、半亮），唱到之后才是暖金色并带辉光；飞行中的字像带电粒子一样发亮。
@@ -291,34 +324,40 @@ export const createLyricWindow = (pixi: PixiModule, options: LyricWindowOptions)
                 glyph.glyph.tint = hexOf(mixRgb(cold, hot, lit));
 
                 // bloom 已经很强，光晕与闪点只做「局部更亮」的那一点，不能叠成一团白。
-                const haloAlpha = glyphAlpha * lit * (0.03 + 0.14 * illumination + 0.08 * flash) * (tints ? KEYWORD_HALO_GAIN : 1);
+                const haloSize = fontPx * (2.2 + 0.8 * illumination);
+                const haloLeftFade = leftFadeAt(gx, gy, haloSize * 0.5);
+                const haloAlpha = baseGlyphAlpha * haloLeftFade * lit * (0.03 + 0.14 * illumination + 0.08 * flash) * (tints ? KEYWORD_HALO_GAIN : 1);
                 // 光晕与闪点在一行里此起彼伏地亮灭。用 visible 藏的话，每亮灭一次 Pixi 都要把整个渲染组的绘制指令重排一遍；
                 // 所以行可见时它们一直留在绘制指令里，不亮的缩成零大小：零面积的四边形不出任何像素，画面与藏起来一样。
                 glyph.halo.visible = true;
                 if (haloAlpha > 0.003) {
                     glyph.halo.position.set(gx, gy);
-                    const size = fontPx * (2.2 + 0.8 * illumination);
-                    glyph.halo.width = size;
-                    glyph.halo.height = size * 0.9;
+                    glyph.halo.width = haloSize;
+                    glyph.halo.height = haloSize * 0.9;
                     glyph.halo.alpha = haloAlpha;
                     glyph.halo.tint = tints ? tints.halo : litHex;
                 } else {
+                    glyph.halo.alpha = 0;
                     glyph.halo.scale.set(0);
                 }
 
-                const starAlpha = lineAlpha * flash * 0.55 * shield;
+                const star = glyph.starShape;
+                const starX = gx + fontPx * star.dx;
+                const starY = gy + fontPx * star.dy;
+                const starSize = fontPx * star.size * (0.8 + 0.5 * flash);
+                const starLeftFade = leftFadeAt(starX, starY, starSize * 0.5);
+                const starAlpha = lineAlpha * flash * 0.55 * shield * starLeftFade;
                 glyph.star.visible = true;
                 if (starAlpha > 0.003) {
                     // 亮点避开笔画中心，按种子上下错落；闪的过程中略微转动。
-                    const star = glyph.starShape;
-                    glyph.star.position.set(gx + fontPx * star.dx, gy + fontPx * star.dy);
+                    glyph.star.position.set(starX, starY);
                     glyph.star.rotation = star.rotation * (1 + (1 - flash) * 0.6);
-                    const size = fontPx * star.size * (0.8 + 0.5 * flash);
-                    glyph.star.width = size;
-                    glyph.star.height = size;
+                    glyph.star.width = starSize;
+                    glyph.star.height = starSize;
                     glyph.star.alpha = starAlpha;
                     glyph.star.tint = tints ? tints.star : starHex;
                 } else {
+                    glyph.star.alpha = 0;
                     glyph.star.scale.set(0);
                 }
             }
@@ -328,8 +367,7 @@ export const createLyricWindow = (pixi: PixiModule, options: LyricWindowOptions)
             const spotAlpha = visible
                 ? lineAlpha * smooth((time - view.singStart + 0.3) / 0.3) * (1 - smooth((time - view.singEnd) / 0.6))
                 : 0;
-            view.spot.visible = spotAlpha > 0.003;
-            if (view.spot.visible) {
+            if (spotAlpha > 0.003) {
                 // 光斑沿行心线（横排）或列心线（竖排）按阅读顺序走：折行时走完一行（一列）跳到下一行（下一列）的开头，
                 // 两个坐标用同一套插值，跳的那一下也被时间平均抹平。
                 const vertical = transform.toOrient >= 0.5;
@@ -343,12 +381,24 @@ export const createLyricWindow = (pixi: PixiModule, options: LyricWindowOptions)
                 const local = transform.wrap <= 0 ? spotOf(0) : transform.wrap >= 1 ? spotOf(1) : lerpPoint(spotOf(0), spotOf(1), transform.wrap);
                 const position = toWorld(transform, local);
                 const size = lineFontPx * 5;
-                view.spot.position.set(position.x, position.y);
-                view.spot.rotation = transform.rotation;
-                view.spot.width = size * (vertical ? 1 : 1.6);
-                view.spot.height = size * (vertical ? 1.6 : 1);
-                view.spot.alpha = 0.07 * spotAlpha;
-                view.spot.tint = litHex;
+                const spotW = size * (vertical ? 1 : 1.6);
+                const spotH = size * (vertical ? 1.6 : 1);
+                const spotHalfX = (spotW * Math.abs(Math.cos(transform.rotation)) + spotH * Math.abs(Math.sin(transform.rotation))) * 0.5;
+                const finalSpotAlpha = 0.07 * spotAlpha * leftFadeAt(position.x, position.y, spotHalfX);
+                view.spot.visible = finalSpotAlpha > 0.003;
+                if (view.spot.visible) {
+                    view.spot.position.set(position.x, position.y);
+                    view.spot.rotation = transform.rotation;
+                    view.spot.width = spotW;
+                    view.spot.height = spotH;
+                    view.spot.alpha = finalSpotAlpha;
+                    view.spot.tint = litHex;
+                } else {
+                    view.spot.alpha = 0;
+                }
+            } else {
+                view.spot.visible = false;
+                view.spot.alpha = 0;
             }
         }
         lines.prebuild(high);
