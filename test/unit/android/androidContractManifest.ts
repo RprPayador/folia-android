@@ -18,7 +18,25 @@ export const KOTLIN_BRIDGE_FILES = [
     'FoldablePostureState.kt',
 ] as const;
 
+/** Additional Kotlin source files defining wire-protocol enum literals referenced by bridge methods and events. */
+export const KOTLIN_PROTOCOL_ENUM_FILES = [
+    'NetworkTransitionState.kt',
+    'media/AudioInterruptionObserver.kt',
+    'media/MediaPlaybackService.kt',
+    'ai/AndroidAiHttpProxy.kt',
+    'ai/AndroidKeystoreSecretStore.kt',
+    'source/AndroidSourceHttpProxy.kt',
+    'source/SoundCloudOAuthManager.kt',
+    'local/AndroidLocalLibraryHelper.kt',
+] as const;
+
+export const ALL_KOTLIN_CONTRACT_FILES = [
+    ...KOTLIN_BRIDGE_FILES,
+    ...KOTLIN_PROTOCOL_ENUM_FILES,
+] as const;
+
 export type KotlinBridgeFile = (typeof KOTLIN_BRIDGE_FILES)[number];
+export type KotlinContractFile = (typeof ALL_KOTLIN_CONTRACT_FILES)[number];
 
 export interface NestedRequestObjectContract {
     /** Property path on the TS request parameter type (e.g. `queue`, `rects`). */
@@ -40,13 +58,58 @@ export interface NestedResponseObjectContract {
     tsWebOnlyKeys?: readonly string[];
 }
 
+export type KotlinEnumExtractorSpec =
+    | {
+        mode: 'enumClass';
+        /** Kotlin file path relative to the Android package dir. */
+        file: KotlinContractFile;
+        /** Kotlin `enum class` name containing `(val wireValue: String)` entries. */
+        enumName: string;
+        /** Optional allowlist of Kotlin enum constant identifiers (e.g. lyric-only subset). */
+        includeEntries?: readonly string[];
+        /** Optional wire values filtered out before serialization (e.g. internal `.foliaignore`). */
+        excludeValues?: readonly string[];
+    }
+    | {
+        mode: 'constValPrefix';
+        /** Kotlin file path relative to the Android package dir. */
+        file: KotlinContractFile;
+        /** Constant name prefix (e.g. `REPEAT_MODE_`, `KIND_`, `KEY_`). */
+        prefix: string;
+    }
+    | {
+        mode: 'whenBranches';
+        /** Kotlin function ref (`fnName` or `File.kt::Class.fnName`). */
+        kotlinSourceRef: string;
+        /** Optional anchor regex to select a specific `when (...)` block inside the function. */
+        blockAnchor?: RegExp;
+        /** Optional `val <varName> = ... ?: "<default>"` variable whose fallback literal is also valid. */
+        defaultVarName?: string;
+        /** Optional internal-only branch values mapped to other wire actions before emission. */
+        excludeValues?: readonly string[];
+    }
+    | {
+        mode: 'comparisonLiterals';
+        /** Kotlin function ref (`fnName` or `File.kt::Class.fnName`). */
+        kotlinSourceRef: string;
+        /** Variable name compared via `==` / `!=` against wire string literals. */
+        varName: string;
+    }
+    | {
+        mode: 'putKeyLiterals';
+        /** Kotlin function refs containing `put("<keyName>", ...)` calls for this response field. */
+        kotlinSourceRefs: readonly string[];
+        /** JSON key name written by `put("<keyName>", ...)`. */
+        keyName: string;
+    };
+
 export interface EnumLiteralConstraint {
-    /** Request property name on the TS parameter type whose string literal union values are verified. */
-    tsRequestProperty: string;
-    /** Kotlin function or class ref (`fnName` or `File.kt::ClassName`) where all enum wire literals must appear. */
-    kotlinSourceRef: string;
-    /** Whether `kotlinSourceRef` targets a Kotlin class/enum (`type`) or function (`function`). */
-    kotlinTargetKind?: 'function' | 'type';
+    /** Dot-separated property path on the TS type (e.g. `mode`, `pendingAction.action`, `files.kind`). */
+    tsPropertyPath: string;
+    /** For `@PluginMethod` entries, specifies whether `tsPropertyPath` is on the request or response type. */
+    tsTarget?: 'request' | 'response';
+    /** Precise Kotlin wire-literal extractor for bidirectional comparison. */
+    kotlinExtractor: KotlinEnumExtractorSpec;
 }
 
 export interface PluginMethodContractEntry {
@@ -100,6 +163,8 @@ export interface NotifyListenerEventContractEntry {
     kotlinEvaluateJsSources: readonly KotlinPayloadSourceSpec[];
     /** Nested object / array item contracts verified across both channels and TS. */
     nestedObjects?: readonly DualChannelNestedContract[];
+    /** Explicit bidirectional enum string literal constraints on the event payload. */
+    enumConstraints?: readonly EnumLiteralConstraint[];
     /** Optional TS-only fields added by the Web bridge (e.g. `verified`, `readOutcome`). */
     tsWebOnlyPayloadKeys?: readonly string[];
 }
@@ -115,6 +180,7 @@ export interface CustomEventContractEntry {
     payloadCheck?: {
         tsInterfaceName: string;
         kotlinSource: KotlinPayloadSourceSpec;
+        enumConstraints?: readonly EnumLiteralConstraint[];
     };
 }
 
@@ -127,6 +193,62 @@ export interface ColdStartGlobalContractEntry {
     kotlinFile: KotlinBridgeFile;
 }
 
+const MEDIA_REPEAT_MODE_EXTRACTOR: KotlinEnumExtractorSpec = {
+    mode: 'constValPrefix',
+    file: 'media/MediaPlaybackService.kt',
+    prefix: 'REPEAT_MODE_',
+};
+
+const MEDIA_SHUFFLE_MODE_EXTRACTOR: KotlinEnumExtractorSpec = {
+    mode: 'constValPrefix',
+    file: 'media/MediaPlaybackService.kt',
+    prefix: 'SHUFFLE_MODE_',
+};
+
+const MEDIA_ACTION_EXTRACTOR: KotlinEnumExtractorSpec = {
+    mode: 'whenBranches',
+    kotlinSourceRef: 'media/MediaPlaybackService.kt::MediaPlaybackService.handleControlAction',
+    blockAnchor: /\bwhen\s*\(\s*rawAction\s*\)\s*\{\s*"toggle"/,
+    // `stop` maps to wire `"pause"`; `fastForward`/`rewind` map to wire `"seekTo"` before invoking listeners.
+    excludeValues: ['stop', 'fastForward', 'rewind'],
+};
+
+const AUDIO_INTERRUPTION_PHASE_EXTRACTOR: KotlinEnumExtractorSpec = {
+    mode: 'enumClass',
+    file: 'media/AudioInterruptionObserver.kt',
+    enumName: 'AudioInterruptionPhase',
+};
+
+const AUDIO_INTERRUPTION_KIND_EXTRACTOR: KotlinEnumExtractorSpec = {
+    mode: 'enumClass',
+    file: 'media/AudioInterruptionObserver.kt',
+    enumName: 'AudioInterruptionKind',
+};
+
+const NETWORK_TRANSPORT_EXTRACTOR: KotlinEnumExtractorSpec = {
+    mode: 'enumClass',
+    file: 'NetworkTransitionState.kt',
+    enumName: 'NetworkTransportKind',
+};
+
+const NATIVE_THEME_MODE_EXTRACTOR: KotlinEnumExtractorSpec = {
+    mode: 'enumClass',
+    file: 'SystemThemeState.kt',
+    enumName: 'NativeThemeMode',
+};
+
+const EXTERNAL_INTENT_KIND_EXTRACTOR: KotlinEnumExtractorSpec = {
+    mode: 'constValPrefix',
+    file: 'IncomingIntentParser.kt',
+    prefix: 'KIND_',
+};
+
+const AI_KEY_NAME_EXTRACTOR: KotlinEnumExtractorSpec = {
+    mode: 'constValPrefix',
+    file: 'ai/AndroidKeystoreSecretStore.kt',
+    prefix: 'KEY_',
+};
+
 /** All 46 `@PluginMethod` declarations in `FoliaAndroidPlugin.kt`. */
 export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
     {
@@ -138,18 +260,54 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
                 kotlinSourceRef: 'buildMediaActionPayload',
             },
         ],
+        enumConstraints: [
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'pendingAction.action',
+                kotlinExtractor: MEDIA_ACTION_EXTRACTOR,
+            },
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'pendingAction.repeatMode',
+                kotlinExtractor: MEDIA_REPEAT_MODE_EXTRACTOR,
+            },
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'pendingAction.shuffleMode',
+                kotlinExtractor: MEDIA_SHUFFLE_MODE_EXTRACTOR,
+            },
+        ],
     },
     {
         name: 'getAudioInterruptionState',
         returnKind: 'object',
         includeMethodBodyPuts: false,
         kotlinResponseHelpers: ['buildAudioInterruptionPayload'],
+        enumConstraints: [
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'phase',
+                kotlinExtractor: AUDIO_INTERRUPTION_PHASE_EXTRACTOR,
+            },
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'kind',
+                kotlinExtractor: AUDIO_INTERRUPTION_KIND_EXTRACTOR,
+            },
+        ],
     },
     {
         name: 'getNetworkState',
         returnKind: 'object',
         includeMethodBodyPuts: false,
         kotlinResponseHelpers: ['buildNetworkStatePayload'],
+        enumConstraints: [
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'transport',
+                kotlinExtractor: NETWORK_TRANSPORT_EXTRACTOR,
+            },
+        ],
     },
     {
         name: 'updateMediaState',
@@ -158,6 +316,18 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
             {
                 tsProperty: 'queue',
                 kotlinParserHelper: 'parseMediaQueueItems',
+            },
+        ],
+        enumConstraints: [
+            {
+                tsTarget: 'request',
+                tsPropertyPath: 'repeatMode',
+                kotlinExtractor: MEDIA_REPEAT_MODE_EXTRACTOR,
+            },
+            {
+                tsTarget: 'request',
+                tsPropertyPath: 'shuffleMode',
+                kotlinExtractor: MEDIA_SHUFFLE_MODE_EXTRACTOR,
             },
         ],
     },
@@ -215,6 +385,13 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         returnKind: 'object',
         includeMethodBodyPuts: false,
         kotlinResponseHelpers: ['buildSystemThemePayload'],
+        enumConstraints: [
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'mode',
+                kotlinExtractor: NATIVE_THEME_MODE_EXTRACTOR,
+            },
+        ],
     },
     {
         name: 'setNativeTheme',
@@ -223,9 +400,14 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         kotlinResponseHelpers: ['buildSystemThemePayload'],
         enumConstraints: [
             {
-                tsRequestProperty: 'mode',
-                kotlinSourceRef: 'SystemThemeState.kt::NativeThemeMode',
-                kotlinTargetKind: 'type',
+                tsTarget: 'request',
+                tsPropertyPath: 'mode',
+                kotlinExtractor: NATIVE_THEME_MODE_EXTRACTOR,
+            },
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'mode',
+                kotlinExtractor: NATIVE_THEME_MODE_EXTRACTOR,
             },
         ],
     },
@@ -244,6 +426,13 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
                 kotlinBlockAnchor: /arr\.put\(/,
             },
         ],
+        enumConstraints: [
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'intent.kind',
+                kotlinExtractor: EXTERNAL_INTENT_KIND_EXTRACTOR,
+            },
+        ],
     },
     {
         name: 'getAppInfo',
@@ -252,6 +441,17 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
     {
         name: 'openExternalUrl',
         returnKind: 'object',
+        enumConstraints: [
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'mode',
+                kotlinExtractor: {
+                    mode: 'enumClass',
+                    file: 'source/SoundCloudOAuthManager.kt',
+                    enumName: 'BrowserLaunchMode',
+                },
+            },
+        ],
     },
     {
         name: 'getAiCredentialStatus',
@@ -266,8 +466,9 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         kotlinResponseHelpers: ['buildAiStatusPayload'],
         enumConstraints: [
             {
-                tsRequestProperty: 'keyName',
-                kotlinSourceRef: 'buildAiStatusPayload',
+                tsTarget: 'request',
+                tsPropertyPath: 'keyName',
+                kotlinExtractor: AI_KEY_NAME_EXTRACTOR,
             },
         ],
     },
@@ -278,14 +479,40 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         kotlinResponseHelpers: ['buildAiStatusPayload'],
         enumConstraints: [
             {
-                tsRequestProperty: 'keyName',
-                kotlinSourceRef: 'buildAiStatusPayload',
+                tsTarget: 'request',
+                tsPropertyPath: 'keyName',
+                kotlinExtractor: AI_KEY_NAME_EXTRACTOR,
             },
         ],
     },
     {
         name: 'aiHttpRequest',
         returnKind: 'object',
+        enumConstraints: [
+            {
+                tsTarget: 'request',
+                tsPropertyPath: 'method',
+                kotlinExtractor: {
+                    mode: 'comparisonLiterals',
+                    kotlinSourceRef: 'ai/AndroidAiHttpProxy.kt::AndroidAiHttpProxy.execute',
+                    varName: 'method',
+                },
+            },
+            {
+                tsTarget: 'request',
+                tsPropertyPath: 'authSlot',
+                kotlinExtractor: AI_KEY_NAME_EXTRACTOR,
+            },
+            {
+                tsTarget: 'request',
+                tsPropertyPath: 'authScheme',
+                kotlinExtractor: {
+                    mode: 'whenBranches',
+                    kotlinSourceRef: 'ai/AndroidAiHttpProxy.kt::AndroidAiHttpProxy.execute',
+                    blockAnchor: /\bwhen\s*\(\s*req\.authScheme\b/,
+                },
+            },
+        ],
     },
     {
         name: 'getSystemHealthStatus',
@@ -298,8 +525,14 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         returnKind: 'void',
         enumConstraints: [
             {
-                tsRequestProperty: 'target',
-                kotlinSourceRef: 'openAppSettings',
+                tsTarget: 'request',
+                tsPropertyPath: 'target',
+                kotlinExtractor: {
+                    mode: 'whenBranches',
+                    kotlinSourceRef: 'openAppSettings',
+                    blockAnchor: /\bwhen\s*\(\s*target\s*\)/,
+                    defaultVarName: 'target',
+                },
             },
         ],
     },
@@ -319,6 +552,17 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         name: 'beginStagedExport',
         returnKind: 'object',
         kotlinResponseHelpers: ['buildFailedPayload'],
+        enumConstraints: [
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'status',
+                kotlinExtractor: {
+                    mode: 'putKeyLiterals',
+                    kotlinSourceRefs: ['beginStagedExport', 'buildFailedPayload'],
+                    keyName: 'status',
+                },
+            },
+        ],
     },
     {
         name: 'commitStagedExport',
@@ -328,6 +572,17 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
             'handleExportFileResult',
             'shareStagedExportFile',
             'buildFailedPayload',
+        ],
+        enumConstraints: [
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'status',
+                kotlinExtractor: {
+                    mode: 'putKeyLiterals',
+                    kotlinSourceRefs: ['handleExportFileResult', 'shareStagedExportFile', 'buildFailedPayload'],
+                    keyName: 'status',
+                },
+            },
         ],
     },
     {
@@ -345,8 +600,22 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         ],
         enumConstraints: [
             {
-                tsRequestProperty: 'encoding',
-                kotlinSourceRef: 'exportFile',
+                tsTarget: 'request',
+                tsPropertyPath: 'encoding',
+                kotlinExtractor: {
+                    mode: 'comparisonLiterals',
+                    kotlinSourceRef: 'exportFile',
+                    varName: 'encoding',
+                },
+            },
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'status',
+                kotlinExtractor: {
+                    mode: 'putKeyLiterals',
+                    kotlinSourceRefs: ['handleExportFileResult', 'shareStagedExportFile', 'buildFailedPayload'],
+                    keyName: 'status',
+                },
             },
         ],
     },
@@ -369,6 +638,17 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
     {
         name: 'sourceHttpRequest',
         returnKind: 'object',
+        enumConstraints: [
+            {
+                tsTarget: 'request',
+                tsPropertyPath: 'method',
+                kotlinExtractor: {
+                    mode: 'comparisonLiterals',
+                    kotlinSourceRef: 'source/AndroidSourceHttpProxy.kt::AndroidSourceHttpProxy.execute',
+                    varName: 'initialMethod',
+                },
+            },
+        ],
     },
     {
         name: 'getSourceAuthStatus',
@@ -395,6 +675,17 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
             'buildSourceAuthStatusPayload',
             'resolveSoundCloudOAuthCall',
         ],
+        enumConstraints: [
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'status',
+                kotlinExtractor: {
+                    mode: 'putKeyLiterals',
+                    kotlinSourceRefs: ['openSourceWebLogin'],
+                    keyName: 'status',
+                },
+            },
+        ],
     },
     {
         name: 'getSourceExternalApps',
@@ -409,6 +700,17 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         name: 'pickLocalDirectory',
         returnKind: 'object',
         kotlinResponseHelpers: ['handlePickLocalDirectoryResult', 'buildFailedPayload'],
+        enumConstraints: [
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'status',
+                kotlinExtractor: {
+                    mode: 'putKeyLiterals',
+                    kotlinSourceRefs: ['handlePickLocalDirectoryResult', 'buildFailedPayload'],
+                    keyName: 'status',
+                },
+            },
+        ],
     },
     {
         name: 'listLocalDirectories',
@@ -457,6 +759,29 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
                 kotlinBlockAnchor: /coversArr\.put\(/,
             },
         ],
+        enumConstraints: [
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'files.kind',
+                kotlinExtractor: {
+                    mode: 'enumClass',
+                    file: 'local/AndroidLocalLibraryHelper.kt',
+                    enumName: 'LocalFileKind',
+                    // `.foliaignore` (`IGNORE_FILE`) is filtered out before emitting `files` in AndroidSafLocalLibrary.
+                    excludeValues: ['ignore'],
+                },
+            },
+            {
+                tsTarget: 'response',
+                tsPropertyPath: 'lyrics.kind',
+                kotlinExtractor: {
+                    mode: 'enumClass',
+                    file: 'local/AndroidLocalLibraryHelper.kt',
+                    enumName: 'LocalFileKind',
+                    includeEntries: ['LYRIC', 'TRANSLATION_LYRIC'],
+                },
+            },
+        ],
     },
 ];
 
@@ -468,6 +793,20 @@ export const NOTIFY_LISTENER_EVENT_MANIFEST: readonly NotifyListenerEventContrac
         tsEventConstant: 'ANDROID_MEDIA_ACTION_EVENT',
         kotlinNotifySources: [{ ref: 'buildMediaActionPayload', mode: 'put' }],
         kotlinEvaluateJsSources: [{ ref: 'buildMediaActionDispatchScript', mode: 'put' }],
+        enumConstraints: [
+            {
+                tsPropertyPath: 'action',
+                kotlinExtractor: MEDIA_ACTION_EXTRACTOR,
+            },
+            {
+                tsPropertyPath: 'repeatMode',
+                kotlinExtractor: MEDIA_REPEAT_MODE_EXTRACTOR,
+            },
+            {
+                tsPropertyPath: 'shuffleMode',
+                kotlinExtractor: MEDIA_SHUFFLE_MODE_EXTRACTOR,
+            },
+        ],
     },
     {
         eventName: 'appBackgroundChanged',
@@ -482,6 +821,16 @@ export const NOTIFY_LISTENER_EVENT_MANIFEST: readonly NotifyListenerEventContrac
         tsEventConstant: 'ANDROID_AUDIO_INTERRUPTION_EVENT',
         kotlinNotifySources: [{ ref: 'buildAudioInterruptionPayload', mode: 'put' }],
         kotlinEvaluateJsSources: [{ ref: 'buildAudioInterruptionDispatchScript', mode: 'put' }],
+        enumConstraints: [
+            {
+                tsPropertyPath: 'phase',
+                kotlinExtractor: AUDIO_INTERRUPTION_PHASE_EXTRACTOR,
+            },
+            {
+                tsPropertyPath: 'kind',
+                kotlinExtractor: AUDIO_INTERRUPTION_KIND_EXTRACTOR,
+            },
+        ],
     },
     {
         eventName: 'networkStateChanged',
@@ -489,6 +838,12 @@ export const NOTIFY_LISTENER_EVENT_MANIFEST: readonly NotifyListenerEventContrac
         tsEventConstant: 'ANDROID_NETWORK_CHANGED_EVENT',
         kotlinNotifySources: [{ ref: 'buildNetworkStatePayload', mode: 'put' }],
         kotlinEvaluateJsSources: [{ ref: 'buildNetworkStateDispatchScript', mode: 'put' }],
+        enumConstraints: [
+            {
+                tsPropertyPath: 'transport',
+                kotlinExtractor: NETWORK_TRANSPORT_EXTRACTOR,
+            },
+        ],
     },
     {
         eventName: 'safeAreaInsetsChanged',
@@ -503,6 +858,12 @@ export const NOTIFY_LISTENER_EVENT_MANIFEST: readonly NotifyListenerEventContrac
         tsEventConstant: 'ANDROID_SYSTEM_THEME_CHANGED_EVENT',
         kotlinNotifySources: [{ ref: 'buildSystemThemePayload', mode: 'put' }],
         kotlinEvaluateJsSources: [{ ref: 'SystemThemeState.kt::SystemThemeSnapshot.toJsonObject', mode: 'put' }],
+        enumConstraints: [
+            {
+                tsPropertyPath: 'mode',
+                kotlinExtractor: NATIVE_THEME_MODE_EXTRACTOR,
+            },
+        ],
     },
     {
         eventName: 'externalIntent',
@@ -522,6 +883,12 @@ export const NOTIFY_LISTENER_EVENT_MANIFEST: readonly NotifyListenerEventContrac
                     ref: 'IncomingIntentParser.kt::ExternalAudioIntentItem.toJsonObject',
                     mode: 'put',
                 },
+            },
+        ],
+        enumConstraints: [
+            {
+                tsPropertyPath: 'kind',
+                kotlinExtractor: EXTERNAL_INTENT_KIND_EXTRACTOR,
             },
         ],
     },
@@ -621,6 +988,32 @@ export const CUSTOM_EVENT_MANIFEST: readonly CustomEventContractEntry[] = [
                 ref: 'FoldablePostureState.kt::FoldablePostureState.buildWebSyncScript',
                 mode: 'inlineJsDetail',
             },
+            enumConstraints: [
+                {
+                    tsPropertyPath: 'posture',
+                    kotlinExtractor: {
+                        mode: 'enumClass',
+                        file: 'FoldablePostureState.kt',
+                        enumName: 'FoldPosture',
+                    },
+                },
+                {
+                    tsPropertyPath: 'orientation',
+                    kotlinExtractor: {
+                        mode: 'enumClass',
+                        file: 'FoldablePostureState.kt',
+                        enumName: 'FoldOrientation',
+                    },
+                },
+                {
+                    tsPropertyPath: 'occlusionType',
+                    kotlinExtractor: {
+                        mode: 'enumClass',
+                        file: 'FoldablePostureState.kt',
+                        enumName: 'FoldOcclusionType',
+                    },
+                },
+            ],
         },
     },
 ];

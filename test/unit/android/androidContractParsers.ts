@@ -348,11 +348,14 @@ export const findTsPropertyType = (
     if (!inner || isVoidLikeNode(inner)) return null;
 
     if (inner.type === 'TSUnionType') {
+        const foundTypes: AstNode[] = [];
         for (const member of getAstArray(inner.types)) {
-            const found = findTsPropertyType(member, propertyName, model, visited);
-            if (found) return found;
+            const found = findTsPropertyType(member, propertyName, model, new Set(visited));
+            if (found) foundTypes.push(found);
         }
-        return null;
+        if (foundTypes.length === 0) return null;
+        if (foundTypes.length === 1) return foundTypes[0];
+        return { type: 'TSUnionType', types: foundTypes };
     }
 
     if (inner.type === 'TSTypeLiteral') {
@@ -405,12 +408,16 @@ export const unwrapTsElementType = (node: AstNode | null): AstNode | null => {
     const inner = unwrapTypeAnnotation(node);
     if (!inner) return null;
     if (inner.type === 'TSUnionType') {
+        const nonVoid: AstNode[] = [];
         for (const member of getAstArray(inner.types)) {
             if (!isVoidLikeNode(member)) {
-                return unwrapTsElementType(member);
+                const unwrapped = unwrapTsElementType(member);
+                if (unwrapped) nonVoid.push(unwrapped);
             }
         }
-        return null;
+        if (nonVoid.length === 0) return null;
+        if (nonVoid.length === 1) return nonVoid[0];
+        return { type: 'TSUnionType', types: nonVoid };
     }
     if (inner.type === 'TSArrayType') {
         return unwrapTypeAnnotation(inner.elementType);
@@ -458,6 +465,102 @@ export const resolveTsStringLiteralValues = (
     }
 
     return values;
+};
+
+/** Recursively collects dot-separated property paths whose TypeScript type resolves to string literal values. */
+export const collectTsStringLiteralUnionPaths = (
+    node: AstNode | null,
+    model: TsContractModel,
+    prefix = '',
+    visited = new Set<string>(),
+): Set<string> => {
+    const paths = new Set<string>();
+    const inner = unwrapTypeAnnotation(node);
+    if (!inner || isVoidLikeNode(inner)) return paths;
+
+    if (inner.type === 'TSUnionType') {
+        for (const member of getAstArray(inner.types)) {
+            for (const p of collectTsStringLiteralUnionPaths(member, model, prefix, new Set(visited))) {
+                paths.add(p);
+            }
+        }
+        return paths;
+    }
+
+    if (inner.type === 'TSArrayType') {
+        return collectTsStringLiteralUnionPaths(inner.elementType ?? null, model, prefix, visited);
+    }
+
+    if (inner.type === 'TSTypeLiteral') {
+        for (const member of getAstArray(inner.members)) {
+            const propName = extractIdentifierName(member.key);
+            if (!propName) continue;
+            const propType = unwrapTypeAnnotation(member.typeAnnotation);
+            const nextPath = prefix ? `${prefix}.${propName}` : propName;
+            if (resolveTsStringLiteralValues(propType, model).size > 0) {
+                paths.add(nextPath);
+            } else {
+                for (const nested of collectTsStringLiteralUnionPaths(propType, model, nextPath, new Set(visited))) {
+                    paths.add(nested);
+                }
+            }
+        }
+        return paths;
+    }
+
+    if (inner.type === 'TSTypeReference') {
+        const refName = getTypeRefName(inner);
+        if (!refName) return paths;
+        if (refName === 'Promise' || refName === 'Array') {
+            const args = getTypeRefArgs(inner);
+            return collectTsStringLiteralUnionPaths(args[0] ?? null, model, prefix, visited);
+        }
+        if (refName === 'Record') {
+            const args = getTypeRefArgs(inner);
+            return collectTsStringLiteralUnionPaths(args[1] ?? null, model, prefix, visited);
+        }
+        if (visited.has(refName)) return paths;
+        const nextVisited = new Set(visited);
+        nextVisited.add(refName);
+
+        const iface = model.interfaces.get(refName);
+        if (iface) {
+            for (const heritage of getAstArray(iface.extends)) {
+                const baseName = extractIdentifierName(heritage.expression);
+                if (baseName) {
+                    const baseRef: AstNode = {
+                        type: 'TSTypeReference',
+                        typeName: { type: 'Identifier', name: baseName },
+                    };
+                    for (const p of collectTsStringLiteralUnionPaths(baseRef, model, prefix, new Set(nextVisited))) {
+                        paths.add(p);
+                    }
+                }
+            }
+            const ifaceBody = asAstNode(iface.body);
+            for (const member of getAstArray(ifaceBody?.body)) {
+                const propName = extractIdentifierName(member.key);
+                if (!propName) continue;
+                const propType = unwrapTypeAnnotation(member.typeAnnotation);
+                const nextPath = prefix ? `${prefix}.${propName}` : propName;
+                if (resolveTsStringLiteralValues(propType, model).size > 0) {
+                    paths.add(nextPath);
+                } else {
+                    for (const nested of collectTsStringLiteralUnionPaths(propType, model, nextPath, new Set(nextVisited))) {
+                        paths.add(nested);
+                    }
+                }
+            }
+            return paths;
+        }
+
+        const alias = model.typeAliases.get(refName);
+        if (alias) {
+            return collectTsStringLiteralUnionPaths(alias, model, prefix, nextVisited);
+        }
+    }
+
+    return paths;
 };
 
 // --- Multi-file Kotlin static parser ---
@@ -932,4 +1035,288 @@ export const extractKotlinStringLiterals = (snippet: string): Set<string> => {
         match = regex.exec(snippet);
     }
     return literals;
+};
+
+/** Strips line and block comments from a Kotlin snippet while preserving string literals. */
+const stripKotlinComments = (source: string): string => {
+    let result = '';
+    let inLineComment = false;
+    let inBlockComment = false;
+    let inTripleQuote = false;
+    let quote: '"' | '\'' | null = null;
+
+    for (let i = 0; i < source.length; i += 1) {
+        const ch = source[i] ?? '';
+        const next = source[i + 1] ?? '';
+        const next2 = source[i + 2] ?? '';
+
+        if (inLineComment) {
+            if (ch === '\n') {
+                inLineComment = false;
+                result += ch;
+            }
+            continue;
+        }
+        if (inBlockComment) {
+            if (ch === '*' && next === '/') {
+                inBlockComment = false;
+                i += 1;
+            }
+            continue;
+        }
+        if (inTripleQuote) {
+            result += ch;
+            if (ch === '"' && next === '"' && next2 === '"') {
+                result += '""';
+                inTripleQuote = false;
+                i += 2;
+            }
+            continue;
+        }
+        if (quote) {
+            result += ch;
+            if (ch === '\\' && i + 1 < source.length) {
+                result += next;
+                i += 1;
+                continue;
+            }
+            if (ch === quote) quote = null;
+            continue;
+        }
+        if (ch === '/' && next === '/') {
+            inLineComment = true;
+            i += 1;
+            continue;
+        }
+        if (ch === '/' && next === '*') {
+            inBlockComment = true;
+            i += 1;
+            continue;
+        }
+        if (ch === '"' && next === '"' && next2 === '"') {
+            inTripleQuote = true;
+            result += '"""';
+            i += 2;
+            continue;
+        }
+        if (ch === '"' || ch === '\'') {
+            quote = ch;
+            result += ch;
+            continue;
+        }
+        result += ch;
+    }
+    return result;
+};
+
+/** Extracts constructor wire-value string literals from a Kotlin `enum class Name(val wireValue: String)`. */
+export const extractKotlinEnumClassWireValues = (
+    source: string,
+    enumName: string,
+    options?: {
+        includeEntries?: readonly string[];
+        excludeValues?: readonly string[];
+    },
+): Set<string> => {
+    const classBody = extractKotlinClassBody(source, enumName);
+    const inner = stripKotlinComments(classBody.slice(1, -1));
+    // Enum constants precede the first top-level semicolon (if methods or companion object exist).
+    let entrySection = inner;
+    let depth = 0;
+    let inString = false;
+    for (let i = 0; i < inner.length; i += 1) {
+        const ch = inner[i];
+        if (inString) {
+            if (ch === '\\') {
+                i += 1;
+                continue;
+            }
+            if (ch === '"') inString = false;
+            continue;
+        }
+        if (ch === '"') {
+            inString = true;
+        } else if (ch === '(' || ch === '{') {
+            depth += 1;
+        } else if (ch === ')' || ch === '}') {
+            depth -= 1;
+        } else if (ch === ';' && depth === 0) {
+            entrySection = inner.slice(0, i);
+            break;
+        }
+    }
+
+    const includeSet = options?.includeEntries ? new Set(options.includeEntries) : null;
+    const excludeSet = options?.excludeValues ? new Set(options.excludeValues) : null;
+    const values = new Set<string>();
+    const entryRegex = /\b([A-Z][A-Z0-9_]*)\s*\(\s*"([^"\\]*(?:\\.[^"\\]*)*)"/g;
+    let match: RegExpExecArray | null = entryRegex.exec(entrySection);
+    while (match) {
+        const entryName = match[1];
+        const wireValue = match[2];
+        if (entryName && wireValue !== undefined) {
+            if ((!includeSet || includeSet.has(entryName)) && (!excludeSet || !excludeSet.has(wireValue))) {
+                values.add(wireValue);
+            }
+        }
+        match = entryRegex.exec(entrySection);
+    }
+    return values;
+};
+
+/** Extracts values of `const val <PREFIX>* = "..."` string constants from a Kotlin file or class snippet. */
+export const extractKotlinConstValPrefixValues = (source: string, prefix: string): Set<string> => {
+    const constants = extractKotlinStringConstants(source);
+    const values = new Set<string>();
+    for (const [name, value] of constants.entries()) {
+        if (name.startsWith(prefix)) {
+            values.add(value);
+        }
+    }
+    return values;
+};
+
+/** Extracts top-level string literal branch conditions from a Kotlin `when (...) { ... }` block. */
+export const extractKotlinWhenBranchLiterals = (
+    snippet: string,
+    options?: {
+        blockAnchor?: RegExp;
+        defaultVarName?: string;
+        excludeValues?: readonly string[];
+    },
+): Set<string> => {
+    const clean = stripKotlinComments(snippet);
+    const anchor = options?.blockAnchor ?? /\bwhen\s*\(/;
+    const anchorMatch = anchor.exec(clean);
+    if (!anchorMatch) {
+        throw new Error(`Kotlin when-block anchor ${String(anchor)} not found`);
+    }
+    const whenOpenBrace = clean.indexOf('{', anchorMatch.index);
+    if (whenOpenBrace < 0) {
+        throw new Error(`Kotlin when-block has no opening brace after ${String(anchor)}`);
+    }
+    const whenCloseBrace = findMatchingDelimiter(clean, whenOpenBrace, '{', '}');
+    if (whenCloseBrace < 0) {
+        throw new Error(`Unmatched brace in Kotlin when-block after ${String(anchor)}`);
+    }
+
+    const body = clean.slice(whenOpenBrace + 1, whenCloseBrace);
+    const values = new Set<string>();
+    const excludeSet = options?.excludeValues ? new Set(options.excludeValues) : null;
+
+    // Walk `when { ... }` tracking brace/paren depth and extract string literals only from condition lines before top-level `->`.
+    let depth = 0;
+    let inString = false;
+    for (let i = 0; i < body.length; i += 1) {
+        const ch = body[i];
+        const next = body[i + 1];
+        if (inString) {
+            if (ch === '\\') {
+                i += 1;
+                continue;
+            }
+            if (ch === '"') inString = false;
+            continue;
+        }
+        if (ch === '"') {
+            inString = true;
+            continue;
+        }
+        if (ch === '{' || ch === '(') {
+            depth += 1;
+            continue;
+        }
+        if (ch === '}' || ch === ')') {
+            depth -= 1;
+            continue;
+        }
+        if (depth === 0 && ch === '-' && next === '>') {
+            // Walk back to the start of the current condition line (and any preceding comma-continued condition lines).
+            let lineStart = body.lastIndexOf('\n', i - 1) + 1;
+            while (lineStart > 0) {
+                const prevLineEnd = lineStart - 1;
+                const prevLineStart = body.lastIndexOf('\n', prevLineEnd - 1) + 1;
+                const prevLineTrimmed = body.slice(prevLineStart, prevLineEnd).trimEnd();
+                if (prevLineTrimmed.endsWith(',')) {
+                    lineStart = prevLineStart;
+                } else {
+                    break;
+                }
+            }
+            const condSegment = body.slice(lineStart, i);
+            const litRegex = /"([^"\\]*(?:\\.[^"\\]*)*)"/g;
+            let litMatch: RegExpExecArray | null = litRegex.exec(condSegment);
+            while (litMatch) {
+                const val = litMatch[1];
+                if (val !== undefined && (!excludeSet || !excludeSet.has(val))) {
+                    values.add(val);
+                }
+                litMatch = litRegex.exec(condSegment);
+            }
+            i += 1;
+        }
+    }
+
+    if (options?.defaultVarName) {
+        const defaultRegex = new RegExp(`\\bval\\s+${options.defaultVarName}\\b[^\\n]*\\?:\\s*"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"`);
+        const defaultMatch = defaultRegex.exec(clean);
+        const defaultVal = defaultMatch?.[1];
+        if (defaultVal !== undefined && (!excludeSet || !excludeSet.has(defaultVal))) {
+            values.add(defaultVal);
+        }
+    }
+
+    return values;
+};
+
+/** Extracts string literals compared via `==` or `!=` against a Kotlin variable name. */
+export const extractKotlinComparisonLiterals = (snippet: string, varName: string): Set<string> => {
+    const clean = stripKotlinComments(snippet);
+    const values = new Set<string>();
+    const lhsRegex = new RegExp(`\\b${varName}\\s*(?:==|!=)\\s*"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"`, 'g');
+    let match: RegExpExecArray | null = lhsRegex.exec(clean);
+    while (match) {
+        const val = match[1];
+        if (val !== undefined) values.add(val);
+        match = lhsRegex.exec(clean);
+    }
+    const rhsRegex = new RegExp(`"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"\\s*(?:==|!=)\\s*${varName}\\b`, 'g');
+    match = rhsRegex.exec(clean);
+    while (match) {
+        const val = match[1];
+        if (val !== undefined) values.add(val);
+        match = rhsRegex.exec(clean);
+    }
+    return values;
+};
+
+/** Extracts string literal values written to `put("<keyName>", ...)` across one or more Kotlin snippets. */
+export const extractKotlinPutValueLiterals = (snippets: readonly string[], keyName: string): Set<string> => {
+    const values = new Set<string>();
+    const putStartRegex = new RegExp(`\\bput\\s*\\(\\s*"${keyName}"\\s*,`, 'g');
+
+    for (const raw of snippets) {
+        const clean = stripKotlinComments(raw);
+        putStartRegex.lastIndex = 0;
+        let match: RegExpExecArray | null = putStartRegex.exec(clean);
+        while (match) {
+            const openParen = clean.indexOf('(', match.index);
+            const closeParen = openParen >= 0 ? findMatchingDelimiter(clean, openParen, '(', ')') : -1;
+            if (closeParen < 0) break;
+            const valueExpr = clean.slice(match.index + match[0].length, closeParen).trim();
+            const directLit = /^"([^"\\]*(?:\\.[^"\\]*)*)"$/.exec(valueExpr);
+            if (directLit?.[1] !== undefined) {
+                values.add(directLit[1]);
+            } else if (/^when\b/.test(valueExpr)) {
+                const arrowLitRegex = /->\s*"([^"\\]*(?:\\.[^"\\]*)*)"/g;
+                let arrowMatch: RegExpExecArray | null = arrowLitRegex.exec(valueExpr);
+                while (arrowMatch) {
+                    if (arrowMatch[1] !== undefined) values.add(arrowMatch[1]);
+                    arrowMatch = arrowLitRegex.exec(valueExpr);
+                }
+            }
+            match = putStartRegex.exec(clean);
+        }
+    }
+    return values;
 };
