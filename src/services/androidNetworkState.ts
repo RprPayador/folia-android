@@ -1,15 +1,66 @@
 import { getAndroidNativePlugin, isCapacitorNativeAndroid } from '../platform/runtime';
-import type { AndroidNetworkStateEvent } from '../utils/androidRuntime';
+import type { AndroidNetworkStateEvent, AndroidNetworkTransportKind } from '../utils/androidRuntime';
 
 // Tracks native Android ConnectivityManager and browser online/offline transitions for playback recovery.
+
+export interface AndroidNetworkRecoveryRecord {
+    readonly generation: number;
+    readonly timestampMs: number;
+    readonly seq: number;
+    readonly transport: AndroidNetworkTransportKind;
+    readonly networkHandle?: string;
+    readonly reason?: string;
+}
 
 let lastNetworkSeq = 0;
 let nativeNetworkState: AndroidNetworkStateEvent | null = null;
 let hasAuthoritativeNativeState = false;
 let stateGeneration = 0;
+let recoveryGeneration = 0;
+let lastNetworkRecovery: AndroidNetworkRecoveryRecord | null = null;
 const recoveryListeners = new Set<(state: AndroidNetworkStateEvent) => void>();
 const changeListeners = new Set<(state: AndroidNetworkStateEvent) => void>();
 let browserEventsBound = false;
+
+const normalizeNetworkHandle = (raw: unknown): string | undefined => {
+    if (typeof raw === 'string') {
+        const trimmed = raw.trim();
+        return trimmed.length > 0 ? trimmed : undefined;
+    }
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+        return String(raw);
+    }
+    return undefined;
+};
+
+const isMeaningfulNetworkHandle = (handle: string | undefined): handle is string => (
+    typeof handle === 'string' && handle.length > 0 && handle !== '0'
+);
+
+const normalizeGeneration = (raw: unknown): number | undefined => (
+    typeof raw === 'number' && Number.isFinite(raw) && raw >= 0
+        ? Math.floor(raw)
+        : undefined
+);
+
+const recordRecoveryTransition = (state: AndroidNetworkStateEvent, seq: number): AndroidNetworkRecoveryRecord => {
+    const incomingGen = normalizeGeneration(state.generation);
+    if (incomingGen !== undefined && incomingGen > recoveryGeneration) {
+        recoveryGeneration = incomingGen;
+    } else {
+        recoveryGeneration += 1;
+    }
+    const record: AndroidNetworkRecoveryRecord = {
+        generation: recoveryGeneration,
+        timestampMs: Date.now(),
+        seq,
+        transport: state.transport ?? 'other',
+        networkHandle: state.networkHandle,
+        reason: state.reason,
+    };
+    lastNetworkRecovery = record;
+    return record;
+};
 
 const emitRecovery = (state: AndroidNetworkStateEvent): void => {
     for (const listener of recoveryListeners) {
@@ -58,8 +109,11 @@ const handleBrowserOnline = (): void => {
         reason: 'browser-online',
     };
     nativeNetworkState = next;
-    emitChange(next);
-    emitRecovery(next);
+    const record = recordRecoveryTransition(next, 0);
+    const enriched: AndroidNetworkStateEvent = { ...next, generation: record.generation };
+    nativeNetworkState = enriched;
+    emitChange(enriched);
+    emitRecovery(enriched);
 };
 
 const handleBrowserOffline = (): void => {
@@ -76,6 +130,7 @@ const handleBrowserOffline = (): void => {
         reason: 'browser-offline',
     };
     nativeNetworkState = next;
+    lastNetworkRecovery = null;
     emitChange(next);
 };
 
@@ -102,6 +157,8 @@ export const isAndroidDataSaverEnabled = (): boolean => Boolean(nativeNetworkSta
 
 export const getAndroidNetworkState = (): AndroidNetworkStateEvent | null => nativeNetworkState;
 
+export const getLastAndroidNetworkRecovery = (): AndroidNetworkRecoveryRecord | null => lastNetworkRecovery;
+
 export const recordAndroidNetworkState = (event: AndroidNetworkStateEvent): boolean => {
     hasAuthoritativeNativeState = true;
     const seq = typeof event.seq === 'number' && Number.isFinite(event.seq) ? event.seq : 0;
@@ -112,9 +169,17 @@ export const recordAndroidNetworkState = (event: AndroidNetworkStateEvent): bool
         lastNetworkSeq = seq;
     }
 
+    const prev = nativeNetworkState;
     const wasOffline = isNetworkDefinitelyOffline();
-    const prevTransport = nativeNetworkState?.transport ?? 'none';
+    const prevConnected = prev?.connected ?? false;
+    const prevValidated = prev?.validated ?? false;
+    const prevTransport = prev?.transport ?? 'none';
+    const prevHandle = prev?.networkHandle;
+    const prevGeneration = normalizeGeneration(prev?.generation);
     const nextTransport = event.connected ? (event.transport ?? 'other') : 'none';
+    const rawHandle = normalizeNetworkHandle(event.networkHandle);
+    const nextHandle = event.connected ? rawHandle : (rawHandle !== undefined ? '0' : undefined);
+    const nextGeneration = normalizeGeneration(event.generation);
     const normalized: AndroidNetworkStateEvent = {
         ...event,
         connected: event.connected,
@@ -122,9 +187,14 @@ export const recordAndroidNetworkState = (event: AndroidNetworkStateEvent): bool
         transport: nextTransport,
         metered: event.connected ? Boolean(event.metered) : false,
         dataSaver: Boolean(event.dataSaver),
+        ...(nextHandle !== undefined ? { networkHandle: nextHandle } : {}),
+        ...(nextGeneration !== undefined ? { generation: nextGeneration } : {}),
     };
 
     nativeNetworkState = normalized;
+    if (!normalized.connected) {
+        lastNetworkRecovery = null;
+    }
     emitChange(normalized);
 
     const transportSwitched = normalized.connected
@@ -132,8 +202,26 @@ export const recordAndroidNetworkState = (event: AndroidNetworkStateEvent): bool
         && prevTransport !== 'none'
         && nextTransport !== 'none'
         && prevTransport !== nextTransport;
+    const validatedBecameTrue = normalized.connected
+        && prevConnected
+        && !prevValidated
+        && normalized.validated === true;
+    const handleSwitched = normalized.connected
+        && prevConnected
+        && isMeaningfulNetworkHandle(prevHandle)
+        && isMeaningfulNetworkHandle(normalized.networkHandle)
+        && prevHandle !== normalized.networkHandle;
+    const generationAdvanced = normalized.connected
+        && prevConnected
+        && nextGeneration !== undefined
+        && nextGeneration > 0
+        && (prevGeneration === undefined || nextGeneration > prevGeneration);
 
-    if (normalized.connected && (wasOffline || transportSwitched)) {
+    if (
+        normalized.connected
+        && (wasOffline || transportSwitched || validatedBecameTrue || handleSwitched || generationAdvanced)
+    ) {
+        recordRecoveryTransition(normalized, seq);
         emitRecovery(normalized);
     }
 
@@ -163,6 +251,8 @@ export const subscribeAndroidNetworkState = (
 export const resetAndroidNetworkStateForTests = (): void => {
     stateGeneration += 1;
     lastNetworkSeq = 0;
+    recoveryGeneration = 0;
+    lastNetworkRecovery = null;
     nativeNetworkState = null;
     hasAuthoritativeNativeState = false;
     recoveryListeners.clear();

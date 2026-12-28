@@ -1431,6 +1431,8 @@ class FoliaAndroidPluginMethodsTest {
             assertEquals("other", fallbackPayload?.getString("transport"))
             assertEquals(false, fallbackPayload?.getBoolean("metered"))
             assertEquals(false, fallbackPayload?.getBoolean("dataSaver"))
+            assertEquals("0", fallbackPayload?.getString("networkHandle"))
+            assertEquals(0L, fallbackPayload?.getLong("generation"))
             assertEquals("initial", fallbackPayload?.getString("reason"))
 
             // 2) With MainActivity attached via Bridge, resolves live currentNetworkSnapshot.
@@ -1447,6 +1449,7 @@ class FoliaAndroidPluginMethodsTest {
                 networkHandle = 88L,
                 seq = 12L,
                 reason = "capabilities_changed",
+                generation = 5L,
             )
             MainActivity::class.java.getDeclaredField("networkTracker").apply {
                 isAccessible = true
@@ -1470,6 +1473,8 @@ class FoliaAndroidPluginMethodsTest {
             assertEquals("cellular", livePayload?.getString("transport"))
             assertEquals(true, livePayload?.getBoolean("metered"))
             assertEquals(true, livePayload?.getBoolean("dataSaver"))
+            assertEquals("88", livePayload?.getString("networkHandle"))
+            assertEquals(5L, livePayload?.getLong("generation"))
             assertEquals("capabilities_changed", livePayload?.getString("reason"))
         } finally {
             plugin.bridge = null

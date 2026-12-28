@@ -374,6 +374,8 @@ class FoliaAndroidPlugin : Plugin() {
                 put("transport", snapshot.transport.wireValue)
                 put("metered", snapshot.metered)
                 put("dataSaver", snapshot.dataSaver)
+                put("networkHandle", snapshot.networkHandle.toString())
+                put("generation", snapshot.generation)
                 put("reason", snapshot.reason)
             }
             return "(function(){window.dispatchEvent(new CustomEvent('$NETWORK_CHANGED_BROWSER_EVENT',{detail:$detail}));})();"
@@ -1385,13 +1387,15 @@ class FoliaAndroidPlugin : Plugin() {
         }
     }
 
-    private fun buildNetworkStatePayload(snapshot: NetworkSnapshot): JSObject = JSObject().apply {
+    internal fun buildNetworkStatePayload(snapshot: NetworkSnapshot): JSObject = JSObject().apply {
         put("seq", snapshot.seq)
         put("connected", snapshot.connected)
         put("validated", snapshot.validated)
         put("transport", snapshot.transport.wireValue)
         put("metered", snapshot.metered)
         put("dataSaver", snapshot.dataSaver)
+        put("networkHandle", snapshot.networkHandle.toString())
+        put("generation", snapshot.generation)
         put("reason", snapshot.reason)
     }
 

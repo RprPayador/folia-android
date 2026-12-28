@@ -1,6 +1,7 @@
 package top.izuna.foliamajor.android
 
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -109,6 +110,8 @@ class NetworkTransitionStateTest {
         assertTrue(script.contains("\"wifi\""))
         assertTrue(script.contains("\"metered\":false"))
         assertTrue(script.contains("\"dataSaver\":true"))
+        assertTrue(script.contains("\"networkHandle\":\"303\""))
+        assertTrue(script.contains("\"generation\":2"))
     }
 
     @Test
@@ -183,5 +186,123 @@ class NetworkTransitionStateTest {
         assertFalse(
             NetworkTransitionTracker.isDataSaverRestricted(ConnectivityManager.RESTRICT_BACKGROUND_STATUS_WHITELISTED),
         )
+    }
+
+    @Test
+    fun classifyCapabilitiesPrioritizesVpnOverUnderlyingWifiCellularAndEthernet() {
+        val vpnOverWifi = NetworkTransitionTracker.classifyCapabilities(
+            hasInternet = true,
+            validated = true,
+            hasTransport = { transport ->
+                transport == NetworkCapabilities.TRANSPORT_VPN || transport == NetworkCapabilities.TRANSPORT_WIFI
+            },
+        )
+        assertEquals(Triple(true, true, NetworkTransportKind.VPN), vpnOverWifi)
+
+        val vpnOverCellular = NetworkTransitionTracker.classifyCapabilities(
+            hasInternet = true,
+            validated = false,
+            hasTransport = { transport ->
+                transport == NetworkCapabilities.TRANSPORT_VPN || transport == NetworkCapabilities.TRANSPORT_CELLULAR
+            },
+        )
+        assertEquals(Triple(true, false, NetworkTransportKind.VPN), vpnOverCellular)
+
+        val vpnOverEthernet = NetworkTransitionTracker.classifyCapabilities(
+            hasInternet = true,
+            validated = true,
+            hasTransport = { transport ->
+                transport == NetworkCapabilities.TRANSPORT_VPN || transport == NetworkCapabilities.TRANSPORT_ETHERNET
+            },
+        )
+        assertEquals(Triple(true, true, NetworkTransportKind.VPN), vpnOverEthernet)
+
+        val wifiOnly = NetworkTransitionTracker.classifyCapabilities(
+            hasInternet = true,
+            validated = true,
+            hasTransport = { transport -> transport == NetworkCapabilities.TRANSPORT_WIFI },
+        )
+        assertEquals(Triple(true, true, NetworkTransportKind.WIFI), wifiOnly)
+
+        val noInternet = NetworkTransitionTracker.classifyCapabilities(
+            hasInternet = false,
+            validated = true,
+            hasTransport = { transport -> transport == NetworkCapabilities.TRANSPORT_VPN },
+        )
+        assertEquals(Triple(false, false, NetworkTransportKind.NONE), noInternet)
+
+        assertEquals(Triple(false, false, NetworkTransportKind.NONE), NetworkTransitionTracker.classifyCapabilities(null))
+    }
+
+    @Test
+    fun advancesGenerationOnCaptivePortalValidationAndHandleSwitchAndSerializes64BitHandleAsString() {
+        val tracker = NetworkTransitionTracker()
+        val largeHandle1 = 9_007_199_254_740_993L // > IEEE-754 MAX_SAFE_INTEGER
+        val largeHandle2 = 9_007_199_254_740_995L
+
+        // Initial unvalidated Captive Portal Wi-Fi snapshot does not advance generation yet.
+        val portalUnvalidated = tracker.onNetworkState(
+            connected = true,
+            validated = false,
+            transport = NetworkTransportKind.WIFI,
+            networkHandle = largeHandle1,
+            reason = "initial",
+        )
+        assertEquals(1L, portalUnvalidated.snapshot.seq)
+        assertEquals(0L, portalUnvalidated.snapshot.generation)
+        assertFalse(portalUnvalidated.shouldEvictConnections)
+
+        // Captive Portal validation passes -> generation increments and idle pool is evicted.
+        val portalValidated = tracker.onNetworkState(
+            connected = true,
+            validated = true,
+            transport = NetworkTransportKind.WIFI,
+            networkHandle = largeHandle1,
+            reason = "capabilities",
+        )
+        assertEquals(2L, portalValidated.snapshot.seq)
+        assertEquals(1L, portalValidated.snapshot.generation)
+        assertTrue(portalValidated.shouldNotifyWeb)
+        assertTrue(portalValidated.shouldEvictConnections)
+        assertFalse(portalValidated.shouldAbortActiveStreams)
+
+        // Metered flag change alone keeps generation unchanged.
+        val meteredOnly = tracker.onNetworkState(
+            connected = true,
+            validated = true,
+            transport = NetworkTransportKind.WIFI,
+            networkHandle = largeHandle1,
+            reason = "capabilities",
+            metered = true,
+        )
+        assertEquals(3L, meteredOnly.snapshot.seq)
+        assertEquals(1L, meteredOnly.snapshot.generation)
+
+        // Same-transport networkHandle change (AP roam) advances generation and aborts stale streams.
+        val handleSwitched = tracker.onNetworkState(
+            connected = true,
+            validated = true,
+            transport = NetworkTransportKind.WIFI,
+            networkHandle = largeHandle2,
+            reason = "available",
+            metered = true,
+        )
+        assertEquals(4L, handleSwitched.snapshot.seq)
+        assertEquals(2L, handleSwitched.snapshot.generation)
+        assertTrue(handleSwitched.shouldAbortActiveStreams)
+        assertTrue(handleSwitched.shouldNotifyWeb)
+
+        // Dispatch script preserves full 64-bit networkHandle precision as JSON string and includes generation.
+        val script = FoliaAndroidPlugin.buildNetworkStateDispatchScript(handleSwitched.snapshot)
+        assertTrue(script.contains("\"networkHandle\":\"9007199254740995\""))
+        assertTrue(script.contains("\"generation\":2"))
+        assertTrue(script.contains("\"seq\":4"))
+
+        // Plugin payload builder also serializes networkHandle as string and includes generation.
+        val plugin = FoliaAndroidPlugin()
+        val payload = plugin.buildNetworkStatePayload(handleSwitched.snapshot)
+        assertEquals("9007199254740995", payload.getString("networkHandle"))
+        assertEquals(2L, payload.getLong("generation"))
+        assertEquals(4L, payload.getLong("seq"))
     }
 }
