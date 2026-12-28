@@ -40,6 +40,7 @@ import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.media.RecentPlaybackStore
 import top.izuna.foliamajor.android.media.RecentPlaybackTrack
+import top.izuna.foliamajor.android.media.VoiceSearchQueryResolver
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.CustomTabsLauncher
@@ -920,10 +921,49 @@ class FoliaAndroidPlugin : Plugin() {
         MediaPlaybackService.onFrontendBridgeDetached()
     }
 
-    internal fun handleColdStartMediaResume(mediaId: String?) {
+    internal fun handleColdStartMediaResume(
+        mediaId: String?,
+        query: String? = null,
+        mediaFocus: String? = null,
+        title: String? = null,
+        artist: String? = null,
+        album: String? = null,
+    ) {
+        val resolvedSearch = VoiceSearchQueryResolver.parse(
+            rawQuery = query,
+            mediaFocus = mediaFocus,
+            title = title,
+            artist = artist,
+            album = album,
+        )
+        val cleanQuery = resolvedSearch.query.takeIf { it.isNotEmpty() }
+        if (cleanQuery != null) {
+            dispatchMediaAction(
+                action = "playFromSearch",
+                positionMs = null,
+                mediaId = null,
+                query = cleanQuery,
+                mediaFocus = resolvedSearch.mediaFocus,
+                title = resolvedSearch.title,
+                artist = resolvedSearch.artist,
+                album = resolvedSearch.album,
+            )
+            return
+        }
         val cleanId = mediaId?.trim()?.takeIf { it.isNotEmpty() }
         val action = if (cleanId != null) "playFromMediaId" else "play"
         dispatchMediaAction(action, positionMs = null, mediaId = cleanId)
+    }
+
+    internal fun handleColdStartMediaResume(resume: ParsedIncomingIntent.ColdStartMediaResume) {
+        handleColdStartMediaResume(
+            mediaId = resume.mediaId,
+            query = resume.query,
+            mediaFocus = resume.mediaFocus,
+            title = resume.title,
+            artist = resume.artist,
+            album = resume.album,
+        )
     }
 
     override fun load() {
@@ -1088,7 +1128,7 @@ class FoliaAndroidPlugin : Plugin() {
         if (!mediaBridgeReady.get()) {
             synchronized(pendingMediaActionLock) {
                 if (!mediaBridgeReady.get()) {
-                    pendingMediaAction = PendingMediaAction(
+                    val incoming = PendingMediaAction(
                         seq = seq,
                         action = action,
                         positionMs = positionMs,
@@ -1100,6 +1140,10 @@ class FoliaAndroidPlugin : Plugin() {
                         artist = normalizedArtist,
                         album = normalizedAlbum,
                     )
+                    val existing = pendingMediaAction
+                    if (existing == null || !(isGenericPlayAction(incoming) && isSpecificResumeAction(existing))) {
+                        pendingMediaAction = incoming
+                    }
                     return
                 }
             }
@@ -1148,7 +1192,16 @@ class FoliaAndroidPlugin : Plugin() {
         }
     }
 
-    internal fun markMediaBridgeReadyAndConsumePending(): JSObject? {
+    private fun isGenericPlayAction(action: PendingMediaAction): Boolean =
+        action.action == "play" && action.mediaId.isNullOrBlank() && action.query.isNullOrBlank()
+
+    private fun isSpecificResumeAction(action: PendingMediaAction): Boolean =
+        (action.action == "playFromSearch" && !action.query.isNullOrBlank()) ||
+            (action.action == "playFromMediaId" && !action.mediaId.isNullOrBlank())
+
+    internal fun markMediaBridgeReadyAndConsumePending(
+        activityResumeOverride: ParsedIncomingIntent.ColdStartMediaResume? = null,
+    ): JSObject? {
         val buffered = synchronized(pendingMediaActionLock) {
             mediaBridgeReady.set(true)
             val current = pendingMediaAction
@@ -1157,42 +1210,90 @@ class FoliaAndroidPlugin : Plugin() {
         }
         MediaPlaybackService.onFrontendBridgeReady()
         val servicePending = MediaPlaybackService.consumePendingResumeCommand()
-        val activityResume = (resolveActivity() as? MainActivity)?.consumePendingColdStartMediaResume()
-        val hasActivityResume = activityResume?.first == true
-        val activityMediaId = activityResume?.second?.trim()?.takeIf { it.isNotEmpty() }
+        val activityResume = activityResumeOverride
+            ?: (resolveActivity() as? MainActivity)?.consumePendingColdStartMediaResumeRequest()
+        val activityMediaId = activityResume?.mediaId?.trim()?.takeIf { it.isNotEmpty() }
 
-        val resolved = when {
-            buffered != null -> buffered
-            servicePending != null -> {
-                val resolvedQuery = servicePending.query?.trim()?.takeIf { it.isNotEmpty() }
-                val resolvedMediaId = servicePending.mediaId?.trim()?.takeIf { it.isNotEmpty() } ?: activityMediaId
-                val resolvedAction = when {
-                    servicePending.action == "playFromSearch" && resolvedQuery != null -> "playFromSearch"
-                    servicePending.action == "playFromMediaId" || resolvedMediaId != null -> "playFromMediaId"
-                    else -> servicePending.action
-                }
-                PendingMediaAction(
-                    seq = nextMediaActionSeq(),
-                    action = resolvedAction,
-                    positionMs = null,
-                    mediaId = if (resolvedAction == "playFromSearch") null else resolvedMediaId,
-                    closeGeneration = null,
-                    query = if (resolvedAction == "playFromSearch") resolvedQuery else null,
-                    mediaFocus = if (resolvedAction == "playFromSearch") servicePending.mediaFocus else null,
-                    title = if (resolvedAction == "playFromSearch") servicePending.searchTitle else null,
-                    artist = if (resolvedAction == "playFromSearch") servicePending.searchArtist else null,
-                    album = if (resolvedAction == "playFromSearch") servicePending.searchAlbum else null,
+        val serviceAction = servicePending?.let { pending ->
+            val resolvedSearch = if (pending.action == "playFromSearch") {
+                VoiceSearchQueryResolver.parse(
+                    rawQuery = pending.query,
+                    mediaFocus = pending.mediaFocus,
+                    title = pending.searchTitle,
+                    artist = pending.searchArtist,
+                    album = pending.searchAlbum,
                 )
+            } else {
+                null
             }
-            hasActivityResume -> {
-                PendingMediaAction(
+            val resolvedQuery = resolvedSearch?.query?.takeIf { it.isNotEmpty() }
+            val resolvedMediaId = pending.mediaId?.trim()?.takeIf { it.isNotEmpty() } ?: activityMediaId
+            val resolvedAction = when {
+                pending.action == "playFromSearch" && resolvedQuery != null -> "playFromSearch"
+                pending.action == "playFromMediaId" || resolvedMediaId != null -> "playFromMediaId"
+                else -> pending.action
+            }
+            PendingMediaAction(
+                seq = nextMediaActionSeq(),
+                action = resolvedAction,
+                positionMs = null,
+                mediaId = if (resolvedAction == "playFromSearch") null else resolvedMediaId,
+                closeGeneration = null,
+                query = if (resolvedAction == "playFromSearch") resolvedQuery else null,
+                mediaFocus = if (resolvedAction == "playFromSearch") resolvedSearch?.mediaFocus else null,
+                title = if (resolvedAction == "playFromSearch") resolvedSearch?.title else null,
+                artist = if (resolvedAction == "playFromSearch") resolvedSearch?.artist else null,
+                album = if (resolvedAction == "playFromSearch") resolvedSearch?.album else null,
+            )
+        }
+
+        val activityAction = activityResume?.let { resume ->
+            val resolvedSearch = VoiceSearchQueryResolver.parse(
+                rawQuery = resume.query,
+                mediaFocus = resume.mediaFocus,
+                title = resume.title,
+                artist = resume.artist,
+                album = resume.album,
+            )
+            val resolvedQuery = resolvedSearch.query.takeIf { it.isNotEmpty() }
+            when {
+                resolvedQuery != null -> PendingMediaAction(
                     seq = nextMediaActionSeq(),
-                    action = if (activityMediaId != null) "playFromMediaId" else "play",
+                    action = "playFromSearch",
+                    positionMs = null,
+                    mediaId = null,
+                    closeGeneration = null,
+                    query = resolvedQuery,
+                    mediaFocus = resolvedSearch.mediaFocus,
+                    title = resolvedSearch.title,
+                    artist = resolvedSearch.artist,
+                    album = resolvedSearch.album,
+                )
+                activityMediaId != null -> PendingMediaAction(
+                    seq = nextMediaActionSeq(),
+                    action = "playFromMediaId",
                     positionMs = null,
                     mediaId = activityMediaId,
                     closeGeneration = null,
                 )
+                else -> PendingMediaAction(
+                    seq = nextMediaActionSeq(),
+                    action = "play",
+                    positionMs = null,
+                    mediaId = null,
+                    closeGeneration = null,
+                )
             }
+        }
+
+        val resolved = when {
+            buffered != null && !isGenericPlayAction(buffered) -> buffered
+            buffered != null && serviceAction != null && isSpecificResumeAction(serviceAction) -> serviceAction
+            buffered != null && activityAction != null && isSpecificResumeAction(activityAction) -> activityAction
+            buffered != null -> buffered
+            serviceAction != null && isGenericPlayAction(serviceAction) && activityAction != null && isSpecificResumeAction(activityAction) -> activityAction
+            serviceAction != null -> serviceAction
+            activityAction != null -> activityAction
             else -> null
         }
         return resolved?.let {

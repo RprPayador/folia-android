@@ -54,6 +54,7 @@ internal data class IncomingIntentInput(
     val skippedAudioCount: Int = 0,
     val expectedOAuthRedirectUri: String = "",
     val coldStartResumeMediaId: String? = null,
+    val coldStartResumeQuery: String? = null,
     val hasColdStartResumeExtra: Boolean = false,
     val searchQuery: String? = null,
     val mediaFocus: String? = null,
@@ -134,7 +135,14 @@ internal sealed class ParsedIncomingIntent {
     data object Ignored : ParsedIncomingIntent()
     data class OAuthCallback(val rawUrl: String) : ParsedIncomingIntent()
     data class VerificationLink(val detected: DetectedVerificationLink) : ParsedIncomingIntent()
-    data class ColdStartMediaResume(val mediaId: String?) : ParsedIncomingIntent()
+    data class ColdStartMediaResume(
+        val mediaId: String? = null,
+        val query: String? = null,
+        val mediaFocus: String? = null,
+        val title: String? = null,
+        val artist: String? = null,
+        val album: String? = null,
+    ) : ParsedIncomingIntent()
     data class ExternalIntent(
         val dedupeKind: String,
         val dedupeKey: String,
@@ -177,8 +185,27 @@ internal object IncomingIntentParser {
         }
 
         val normalizedColdStartMediaId = input.coldStartResumeMediaId?.trim()?.takeIf { it.isNotEmpty() }
-        if (input.hasColdStartResumeExtra || normalizedColdStartMediaId != null) {
-            return ParsedIncomingIntent.ColdStartMediaResume(mediaId = normalizedColdStartMediaId)
+        val coldStartSearch = if (input.hasColdStartResumeExtra || !input.coldStartResumeQuery.isNullOrBlank()) {
+            VoiceSearchQueryResolver.parse(
+                rawQuery = input.coldStartResumeQuery,
+                mediaFocus = input.mediaFocus,
+                title = input.mediaTitle,
+                artist = input.mediaArtist,
+                album = input.mediaAlbum,
+            )
+        } else {
+            null
+        }
+        val normalizedColdStartQuery = coldStartSearch?.query?.takeIf { it.isNotEmpty() }
+        if (input.hasColdStartResumeExtra || normalizedColdStartMediaId != null || normalizedColdStartQuery != null) {
+            return ParsedIncomingIntent.ColdStartMediaResume(
+                mediaId = if (normalizedColdStartQuery != null) null else normalizedColdStartMediaId,
+                query = normalizedColdStartQuery,
+                mediaFocus = if (normalizedColdStartQuery != null) coldStartSearch.mediaFocus else null,
+                title = if (normalizedColdStartQuery != null) coldStartSearch.title else null,
+                artist = if (normalizedColdStartQuery != null) coldStartSearch.artist else null,
+                album = if (normalizedColdStartQuery != null) coldStartSearch.album else null,
+            )
         }
 
         val action = input.action?.trim().orEmpty()

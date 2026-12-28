@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -72,14 +73,64 @@ internal class MediaNotificationBuilder(
         internal fun resolveNotificationSmallIcon(isPlaying: Boolean): Int =
             if (isPlaying) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause
 
-        internal fun buildColdStartResumeIntentSpec(mediaId: String?): ColdStartResumeIntentSpec =
-            ColdStartResumeIntentSpec(
+        internal fun buildColdStartResumeIntentSpec(
+            mediaId: String?,
+            query: String? = null,
+            mediaFocus: String? = null,
+            searchTitle: String? = null,
+            searchArtist: String? = null,
+            searchAlbum: String? = null,
+        ): ColdStartResumeIntentSpec {
+            val resolvedSearch = VoiceSearchQueryResolver.parse(
+                rawQuery = query,
+                mediaFocus = mediaFocus,
+                title = searchTitle,
+                artist = searchArtist,
+                album = searchAlbum,
+            )
+            val normalizedQuery = resolvedSearch.query.takeIf { it.isNotEmpty() }
+            return ColdStartResumeIntentSpec(
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP,
                 mediaIdExtraKey = MediaPlaybackService.EXTRA_COLD_START_RESUME_MEDIA_ID,
-                mediaIdExtraValue = mediaId?.trim().orEmpty(),
+                mediaIdExtraValue = if (normalizedQuery != null) "" else mediaId?.trim().orEmpty(),
+                queryExtraKey = MediaPlaybackService.EXTRA_COLD_START_RESUME_QUERY,
+                queryExtraValue = normalizedQuery,
+                mediaFocus = if (normalizedQuery != null) resolvedSearch.mediaFocus else null,
+                searchTitle = if (normalizedQuery != null) resolvedSearch.title else null,
+                searchArtist = if (normalizedQuery != null) resolvedSearch.artist else null,
+                searchAlbum = if (normalizedQuery != null) resolvedSearch.album else null,
             )
+        }
+
+        internal fun buildColdStartResumeIntentSpec(pending: PendingResumeCommand): ColdStartResumeIntentSpec {
+            return if (pending.action == "playFromSearch") {
+                buildColdStartResumeIntentSpec(
+                    mediaId = null,
+                    query = pending.query,
+                    mediaFocus = pending.mediaFocus,
+                    searchTitle = pending.searchTitle,
+                    searchArtist = pending.searchArtist,
+                    searchAlbum = pending.searchAlbum,
+                )
+            } else {
+                buildColdStartResumeIntentSpec(mediaId = pending.mediaId)
+            }
+        }
+
+        internal fun applyColdStartResumeIntentSpec(
+            intent: Intent,
+            spec: ColdStartResumeIntentSpec,
+        ): Intent = intent.apply {
+            flags = spec.flags
+            putExtra(spec.mediaIdExtraKey, spec.mediaIdExtraValue)
+            spec.queryExtraValue?.let { putExtra(spec.queryExtraKey, it) }
+            spec.mediaFocus?.let { putExtra(MediaStore.EXTRA_MEDIA_FOCUS, it) }
+            spec.searchTitle?.let { putExtra(MediaStore.EXTRA_MEDIA_TITLE, it) }
+            spec.searchArtist?.let { putExtra(MediaStore.EXTRA_MEDIA_ARTIST, it) }
+            spec.searchAlbum?.let { putExtra(MediaStore.EXTRA_MEDIA_ALBUM, it) }
+        }
 
         internal fun buildMediaMetadataSpec(
             title: String,
@@ -175,10 +226,15 @@ internal class MediaNotificationBuilder(
             positionMs: Long,
             updateTimeMs: Long,
             errorMessage: String,
+            query: String? = null,
         ): PlaybackStateCompat {
+            val cleanQuery = VoiceSearchQueryResolver.parse(rawQuery = query).query.takeIf { it.isNotEmpty() }
             val extras = Bundle().apply {
                 if (!mediaId.isNullOrBlank()) {
                     putString(MediaPlaybackService.EXTRA_COLD_START_RESUME_MEDIA_ID, mediaId)
+                }
+                if (cleanQuery != null) {
+                    putString(MediaPlaybackService.EXTRA_COLD_START_RESUME_QUERY, cleanQuery)
                 }
             }
             return PlaybackStateCompat.Builder()
@@ -203,11 +259,32 @@ internal class MediaNotificationBuilder(
             playLabel: String,
             hasResumePendingIntent: Boolean,
         ): BalResumeFallbackNotificationSpec {
-            val matchedTrack = pending.mediaId?.takeIf { it.isNotBlank() }?.let { targetId ->
-                snapshot?.queue?.firstOrNull { it.mediaId == targetId }
-                    ?: snapshot?.recentTrack?.takeIf { it.mediaId == targetId }
-            } ?: snapshot?.recentTrack
-            val title = matchedTrack?.title?.takeIf { it.isNotBlank() } ?: fallbackTitle.ifBlank { "Folia" }
+            val searchTitle = if (pending.action == "playFromSearch") {
+                val resolved = VoiceSearchQueryResolver.parse(
+                    rawQuery = pending.query,
+                    mediaFocus = pending.mediaFocus,
+                    title = pending.searchTitle,
+                    artist = pending.searchArtist,
+                    album = pending.searchAlbum,
+                )
+                resolved.query.takeIf { it.isNotEmpty() }
+                    ?: resolved.title
+                    ?: resolved.artist
+                    ?: resolved.album
+            } else {
+                null
+            }
+            val matchedTrack = if (searchTitle == null) {
+                pending.mediaId?.takeIf { it.isNotBlank() }?.let { targetId ->
+                    snapshot?.queue?.firstOrNull { it.mediaId == targetId }
+                        ?: snapshot?.recentTrack?.takeIf { it.mediaId == targetId }
+                } ?: snapshot?.recentTrack
+            } else {
+                null
+            }
+            val title = searchTitle
+                ?: matchedTrack?.title?.takeIf { it.isNotBlank() }
+                ?: fallbackTitle.ifBlank { "Folia" }
             return BalResumeFallbackNotificationSpec(
                 channelId = MediaPlaybackService.CHANNEL_ID,
                 smallIconRes = android.R.drawable.ic_media_play,
@@ -335,19 +412,28 @@ internal class MediaNotificationBuilder(
             )
     }
 
-    fun buildColdStartResumeIntent(mediaId: String?): Intent {
-        val spec = buildColdStartResumeIntentSpec(mediaId)
-        return Intent(context, MainActivity::class.java).apply {
-            flags = spec.flags
-            putExtra(spec.mediaIdExtraKey, spec.mediaIdExtraValue)
-        }
-    }
+    fun buildColdStartResumeIntent(spec: ColdStartResumeIntentSpec): Intent =
+        applyColdStartResumeIntentSpec(Intent(context, MainActivity::class.java), spec)
+
+    fun buildColdStartResumeIntent(mediaId: String?): Intent =
+        buildColdStartResumeIntent(buildColdStartResumeIntentSpec(mediaId))
+
+    fun buildColdStartResumeIntent(pending: PendingResumeCommand): Intent =
+        buildColdStartResumeIntent(buildColdStartResumeIntentSpec(pending))
 
     fun createBalResumePendingIntent(mediaId: String?): PendingIntent? =
         PendingIntent.getActivity(
             context,
             6,
             buildColdStartResumeIntent(mediaId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    fun createBalResumePendingIntent(pending: PendingResumeCommand): PendingIntent? =
+        PendingIntent.getActivity(
+            context,
+            6,
+            buildColdStartResumeIntent(pending),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 

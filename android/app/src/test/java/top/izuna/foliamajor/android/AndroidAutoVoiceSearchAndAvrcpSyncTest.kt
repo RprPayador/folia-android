@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.net.TestUri
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
@@ -26,6 +27,7 @@ import org.junit.Test
 import top.izuna.foliamajor.android.media.ArtworkConnectivitySnapshot
 import top.izuna.foliamajor.android.media.MediaArtworkCache
 import top.izuna.foliamajor.android.media.MediaBrowserAccessPolicy
+import top.izuna.foliamajor.android.media.MediaNotificationBuilder
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.media.PendingResumeCommand
@@ -77,6 +79,8 @@ class AndroidAutoVoiceSearchAndAvrcpSyncTest {
         var artworkContentUriResolver: ((File) -> Uri?)? = null
         var launchHostResult: Boolean = true
         val launchedMediaIds = mutableListOf<String?>()
+        val launchedPendingCommands = mutableListOf<PendingResumeCommand>()
+        val balPendingIntentCommands = mutableListOf<PendingResumeCommand>()
         val balNotifications = mutableListOf<PendingResumeCommand>()
         val playbackStates = mutableListOf<PlaybackStateCompat>()
         val publishedMetadata = mutableListOf<MediaMetadataCompat>()
@@ -122,7 +126,16 @@ class AndroidAutoVoiceSearchAndAvrcpSyncTest {
             launchedMediaIds.add(mediaId)
             return launchHostResult
         }
+        override fun performLaunchHostForResume(pending: PendingResumeCommand): Boolean {
+            launchedPendingCommands.add(pending)
+            launchedMediaIds.add(pending.mediaId)
+            return launchHostResult
+        }
         override fun createBalResumePendingIntent(mediaId: String?): PendingIntent? = null
+        override fun createBalResumePendingIntent(pending: PendingResumeCommand): PendingIntent? {
+            balPendingIntentCommands.add(pending)
+            return null
+        }
         override fun buildBalResumeFallbackNotification(
             pending: PendingResumeCommand,
             resumePendingIntent: PendingIntent?,
@@ -603,5 +616,151 @@ class AndroidAutoVoiceSearchAndAvrcpSyncTest {
         service.onStartCommand(intent, 0, 1)
         assertTrue(service.publishedQueues.isNotEmpty())
         assertEquals(2, service.publishedQueues.last().size)
+    }
+
+    @Test
+    fun coldStartPlayFromSearchPropagatesFullPayloadThroughLaunchIntentParserCoordinatorAndPlugin() {
+        val previousActionListener = MediaPlaybackService.actionListener
+        val previousSearchListener = MediaPlaybackService.searchActionListener
+        val previousReady = MediaPlaybackService.frontendBridgeReady
+        val previousPending = MediaPlaybackService.pendingResumeCommand
+        val plugin = FoliaAndroidPlugin()
+        try {
+            MediaPlaybackService.actionListener = null
+            MediaPlaybackService.searchActionListener = null
+            MediaPlaybackService.frontendBridgeReady = false
+            MediaPlaybackService.pendingResumeCommand = null
+
+            val service = HarnessService().apply {
+                launchHostResult = true
+            }
+            service.handleControlAction(
+                rawAction = "playFromSearch",
+                requestedSearch = VoiceSearchRequest(
+                    query = "Nujabes Aruarian Dance",
+                    mediaFocus = "vnd.android.cursor.item/audio",
+                    title = "Aruarian Dance",
+                    artist = "Nujabes",
+                    album = "Samurai Champloo",
+                ),
+            )
+
+            assertEquals(1, service.launchedPendingCommands.size)
+            val launched = service.launchedPendingCommands.single()
+            assertEquals("playFromSearch", launched.action)
+            assertEquals("Nujabes Aruarian Dance", launched.query)
+            assertEquals("Aruarian Dance", launched.searchTitle)
+            assertEquals("Nujabes", launched.searchArtist)
+            assertEquals("Samurai Champloo", launched.searchAlbum)
+
+            // Verify cold-start Intent carries normalized voice search extras
+            val spec = service.buildColdStartResumeIntentSpec(launched)
+            val recordedIntent = MediaNotificationBuilder.applyColdStartResumeIntentSpec(RecordingIntent(), spec)
+            assertEquals("", recordedIntent.getStringExtra(MediaPlaybackService.EXTRA_COLD_START_RESUME_MEDIA_ID))
+            assertEquals("Nujabes Aruarian Dance", recordedIntent.getStringExtra(MediaPlaybackService.EXTRA_COLD_START_RESUME_QUERY))
+            assertEquals("vnd.android.cursor.item/audio", recordedIntent.getStringExtra(MediaStore.EXTRA_MEDIA_FOCUS))
+            assertEquals("Aruarian Dance", recordedIntent.getStringExtra(MediaStore.EXTRA_MEDIA_TITLE))
+            assertEquals("Nujabes", recordedIntent.getStringExtra(MediaStore.EXTRA_MEDIA_ARTIST))
+            assertEquals("Samurai Champloo", recordedIntent.getStringExtra(MediaStore.EXTRA_MEDIA_ALBUM))
+
+            // Simulate MainActivity.onCreate() parsing Intent and immediately delivering to loaded plugin while mediaBridgeReady == false
+            val coordinator = MainActivityPendingHandoffCoordinator(MainActivityIntentState())
+            coordinator.handleIncomingIntent(
+                input = IncomingIntentInput(
+                    action = "android.intent.action.MAIN",
+                    coldStartResumeMediaId = recordedIntent.getStringExtra(MediaPlaybackService.EXTRA_COLD_START_RESUME_MEDIA_ID),
+                    coldStartResumeQuery = recordedIntent.getStringExtra(MediaPlaybackService.EXTRA_COLD_START_RESUME_QUERY),
+                    hasColdStartResumeExtra = true,
+                    mediaFocus = recordedIntent.getStringExtra(MediaStore.EXTRA_MEDIA_FOCUS),
+                    mediaTitle = recordedIntent.getStringExtra(MediaStore.EXTRA_MEDIA_TITLE),
+                    mediaArtist = recordedIntent.getStringExtra(MediaStore.EXTRA_MEDIA_ARTIST),
+                    mediaAlbum = recordedIntent.getStringExtra(MediaStore.EXTRA_MEDIA_ALBUM),
+                ),
+                isPluginReady = true,
+                isWebViewLoaded = false,
+                nextSeq = { 1L },
+                onClearConsumedIntent = {},
+                onDeliverOAuthImmediately = {},
+                onDeliverVerificationImmediately = {},
+                onDeliverExternalIntentImmediately = {},
+                onDeliverColdStartMediaResumeRequestImmediately = { resume ->
+                    plugin.handleColdStartMediaResume(resume)
+                },
+            )
+
+            // Frontend bridge notifies ready -> must receive playFromSearch with full fields, never degraded to "play"
+            val consumed = plugin.markMediaBridgeReadyAndConsumePending()
+            assertNotNull(consumed)
+            assertEquals("playFromSearch", consumed?.getString("action"))
+            assertEquals("Nujabes Aruarian Dance", consumed?.getString("query"))
+            assertEquals("vnd.android.cursor.item/audio", consumed?.getString("mediaFocus"))
+            assertEquals("Aruarian Dance", consumed?.getString("title"))
+            assertEquals("Nujabes", consumed?.getString("artist"))
+            assertEquals("Samurai Champloo", consumed?.getString("album"))
+        } finally {
+            MediaPlaybackService.actionListener = previousActionListener
+            MediaPlaybackService.searchActionListener = previousSearchListener
+            MediaPlaybackService.frontendBridgeReady = previousReady
+            MediaPlaybackService.pendingResumeCommand = previousPending
+            plugin.aiExecutor.shutdownNow()
+            plugin.pluginIoExecutor.shutdownNow()
+            plugin.stagedExportExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun balFallbackPlayFromSearchPassesFullCommandToPendingIntentAndShowsSearchTitleOverRecentTrack() {
+        val previousActionListener = MediaPlaybackService.actionListener
+        val previousSearchListener = MediaPlaybackService.searchActionListener
+        val previousReady = MediaPlaybackService.frontendBridgeReady
+        val previousPending = MediaPlaybackService.pendingResumeCommand
+        try {
+            MediaPlaybackService.actionListener = null
+            MediaPlaybackService.searchActionListener = null
+            MediaPlaybackService.frontendBridgeReady = false
+            MediaPlaybackService.pendingResumeCommand = null
+
+            val store = RecentPlaybackStore(InMemoryRecentStorage())
+            store.recordState(
+                MediaPlaybackStateSnapshot(
+                    title = "Previously Played Song",
+                    artist = "Old Artist",
+                    album = "Old Album",
+                    coverUrl = "",
+                    isPlaying = false,
+                    durationMs = 180_000L,
+                    positionMs = 0L,
+                    mediaId = "netease:old-1",
+                ),
+            )
+            val service = HarnessService().apply {
+                testRecentStore = store
+                launchHostResult = false
+            }
+
+            service.handleControlAction(
+                rawAction = "playFromSearch",
+                requestedSearch = VoiceSearchRequest(
+                    query = "Bohemian Rhapsody",
+                    mediaFocus = "vnd.android.cursor.item/audio",
+                    title = "Bohemian Rhapsody",
+                    artist = "Queen",
+                ),
+            )
+
+            assertEquals(1, service.balPendingIntentCommands.size)
+            val balPending = service.balPendingIntentCommands.single()
+            assertEquals("playFromSearch", balPending.action)
+            assertEquals("Bohemian Rhapsody", balPending.query)
+            assertEquals("Queen", balPending.searchArtist)
+
+            val spec = service.buildBalResumeFallbackNotificationSpec(balPending, hasResumePendingIntent = true)
+            assertEquals("Bohemian Rhapsody", spec.title)
+        } finally {
+            MediaPlaybackService.actionListener = previousActionListener
+            MediaPlaybackService.searchActionListener = previousSearchListener
+            MediaPlaybackService.frontendBridgeReady = previousReady
+            MediaPlaybackService.pendingResumeCommand = previousPending
+        }
     }
 }
