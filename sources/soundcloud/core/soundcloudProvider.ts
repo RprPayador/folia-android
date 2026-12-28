@@ -30,6 +30,7 @@ import {
     extractSoundCloudNumericId,
     extractSoundCloudSystemPlaylistUrn,
     parseSoundCloudCharts,
+    parseSoundCloudJsonObject,
     parseSoundCloudLibrary,
     parseSoundCloudMediaUrlResponse,
     parseSoundCloudMixedSelections,
@@ -39,7 +40,7 @@ import {
     parseSoundCloudStream,
     parseSoundCloudTrack,
     parseSoundCloudTrackLikes,
-    parseSoundCloudUser,
+    parseSoundCloudUserObject,
     rankSoundCloudTranscodings,
     readStoredTranscodings,
     SOUNDCLOUD_LIKES_COLLECTION_ID,
@@ -238,6 +239,10 @@ const registerExploreCursor = (prefix: 'charts' | 'stream', nextHref: string | u
     return key;
 };
 
+const isHtmlContentType = (contentType: string | undefined): boolean => (
+    typeof contentType === 'string' && /\b(?:text\/html|application\/xhtml\+xml)\b/i.test(contentType)
+);
+
 const fetchAccountProfile = async (
     prefetchedAuth?: { hasCookie: boolean; updatedAt?: number | null },
 ): Promise<SoundCloudAccountProfile | null> => {
@@ -261,7 +266,11 @@ const fetchAccountProfile = async (
         );
     }
     if (!res.ok) {
-        if (res.status === 401 || res.status === 403) {
+        if (res.status === 401) {
+            cachedProfile = null;
+            return null;
+        }
+        if (res.status === 403 && !isHtmlContentType(res.contentType) && parseSoundCloudJsonObject(res.bodyText) !== null) {
             cachedProfile = null;
             return null;
         }
@@ -269,7 +278,18 @@ const fetchAccountProfile = async (
             httpStatus: res.status || undefined,
         });
     }
-    const profile = parseSoundCloudUser(res.bodyText);
+    if (isHtmlContentType(res.contentType)) {
+        throw soundcloudError('network', 'SoundCloud account response returned HTML instead of JSON', {
+            httpStatus: res.status || undefined,
+        });
+    }
+    const payload = parseSoundCloudJsonObject(res.bodyText);
+    if (!payload) {
+        throw soundcloudError('network', 'SoundCloud account response was not valid JSON', {
+            httpStatus: res.status || undefined,
+        });
+    }
+    const profile = parseSoundCloudUserObject(payload);
     cachedProfile = profile;
     return profile;
 };
@@ -370,7 +390,14 @@ const fetchUserLibrarySnapshot = async (userId: string): Promise<CachedLibrarySn
         if (res.status === 401 || res.status === 403) {
             throw soundcloudError('auth-required', 'SoundCloud sign-in expired', { httpStatus: res.status });
         }
-        return { userId, fetchedAt: now, playlists: [], albums: [] };
+        throw soundcloudError('network', res.errorMessage || `SoundCloud library request failed (${res.status})`, {
+            httpStatus: res.status || undefined,
+        });
+    }
+    if (isHtmlContentType(res.contentType) || !parseSoundCloudJsonObject(res.bodyText)) {
+        throw soundcloudError('network', 'SoundCloud library response was not valid JSON', {
+            httpStatus: res.status || undefined,
+        });
     }
     const parsed = parseSoundCloudLibrary(res.bodyText);
     const snapshot: CachedLibrarySnapshot = {
@@ -411,7 +438,14 @@ const fetchUserLikesPage = async (userId: string, desiredCount: number): Promise
             if (res.status === 401 || res.status === 403) {
                 throw soundcloudError('auth-required', 'SoundCloud sign-in expired', { httpStatus: res.status });
             }
-            return { userId, fetchedAt: now, tracks: [] };
+            throw soundcloudError('network', res.errorMessage || `SoundCloud likes request failed (${res.status})`, {
+                httpStatus: res.status || undefined,
+            });
+        }
+        if (isHtmlContentType(res.contentType) || !parseSoundCloudJsonObject(res.bodyText)) {
+            throw soundcloudError('network', 'SoundCloud likes response was not valid JSON', {
+                httpStatus: res.status || undefined,
+            });
         }
         const page = parseSoundCloudTrackLikes(res.bodyText);
         rememberSongs(page.tracks);

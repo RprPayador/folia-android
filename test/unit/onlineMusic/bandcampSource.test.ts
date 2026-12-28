@@ -1803,9 +1803,10 @@ describe('Bandcamp pagination stop conditions, feed/playback error grading, and 
         num_streamable_tracks: 4,
     });
 
-    it('handles fan items 401/403 as auth-required with session reset, degrades non-auth errors to hasMore=false, and resets session on initial page failure', async () => {
+    it('handles fan items 401/403 as auth-required, throws network on 500/Fastly/non-JSON without poisoning session cache, and allows clean retry', async () => {
         let collectionCalls = 0;
-        let mode: 'auth-401' | 'server-500' | 'throw-initial' | 'ok' = 'auth-401';
+        let mode: 'auth-401' | 'server-500' | 'fastly-html' | 'non-json' | 'throw-initial' | 'empty-ok' | 'ok' = 'auth-401';
+        const fastlyHtml = '<!DOCTYPE html><html><head><script src="/_fs-ch-123/script.js"></script></head><body>client-challenge</body></html>';
 
         const transport: BandcampTransport = {
             request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
@@ -1817,8 +1818,22 @@ describe('Bandcamp pagination stop conditions, feed/playback error grading, and 
                     if (mode === 'server-500') {
                         return { ok: false, status: 500, statusText: 'Server Error', bodyText: '' };
                     }
+                    if (mode === 'fastly-html') {
+                        return { ok: true, status: 200, statusText: 'OK', bodyText: fastlyHtml };
+                    }
+                    if (mode === 'non-json') {
+                        return { ok: true, status: 200, statusText: 'OK', bodyText: '{"items": [' };
+                    }
                     if (mode === 'throw-initial') {
                         throw new Error('Socket hang up');
+                    }
+                    if (mode === 'empty-ok') {
+                        return {
+                            ok: true,
+                            status: 200,
+                            statusText: 'OK',
+                            bodyText: JSON.stringify({ more_available: false, collection_count: 0, items: [] }),
+                        };
                     }
                     return {
                         ok: true,
@@ -1833,6 +1848,14 @@ describe('Bandcamp pagination stop conditions, feed/playback error grading, and 
                     };
                 }
                 if (req.url.includes('/api/fancollection/1/wishlist_items')) {
+                    if (mode === 'empty-ok') {
+                        return {
+                            ok: true,
+                            status: 200,
+                            statusText: 'OK',
+                            bodyText: JSON.stringify({ more_available: false, wishlist_count: 0, items: [] }),
+                        };
+                    }
                     return {
                         ok: true,
                         status: 200,
@@ -1868,18 +1891,28 @@ describe('Bandcamp pagination stop conditions, feed/playback error grading, and 
             mode = 'throw-initial';
             await expect(library.getUserAlbums('4242', 10, 0)).rejects.toThrow('Socket hang up');
 
-            // 3. Subsequent healthy call starts a fresh session and fetches both streams.
+            // 3. Initial 500, Fastly challenge HTML, and truncated JSON throw network and never poison cachedAlbumSession.
+            mode = 'server-500';
+            await expectFoliumSourceError(() => library.getUserAlbums?.('4242', 10, 0) ?? Promise.resolve(), 'network', 500);
+
+            mode = 'fastly-html';
+            await expectFoliumSourceError(() => library.getUserAlbums?.('4242', 10, 0) ?? Promise.resolve(), 'network', 200);
+
+            mode = 'non-json';
+            await expectFoliumSourceError(() => library.getUserAlbums?.('4242', 10, 0) ?? Promise.resolve(), 'network', 200);
+
+            // 4. Subsequent healthy retry starts a fresh session and fetches both streams cleanly.
             mode = 'ok';
             const recovered = await library.getUserAlbums('4242', 10, 0);
             expect(recovered.items).toHaveLength(2);
-            expect(collectionCalls).toBe(3);
+            expect(collectionCalls).toBe(6);
 
-            // 4. Non-auth 500 degrades stream.hasMore to false without throwing.
+            // 5. Real empty library (HTTP 200 valid JSON with empty items) returns empty list without throwing.
             resetBandcampRuntimeCache();
-            mode = 'server-500';
-            const degraded = await library.getUserAlbums('4242', 10, 0);
-            expect(degraded.items).toHaveLength(1);
-            expect(degraded.hasMore).toBe(false);
+            mode = 'empty-ok';
+            const emptyLibrary = await library.getUserAlbums('4242', 10, 0);
+            expect(emptyLibrary.items).toEqual([]);
+            expect(emptyLibrary.hasMore).toBe(false);
         } finally {
             disposeSource();
             resetBandcampRuntimeCache();
@@ -2251,6 +2284,131 @@ describe('Bandcamp pagination stop conditions, feed/playback error grading, and 
             expect(disc1Page.items).toHaveLength(1);
             expect(disc1Page.moreCursor).toBe('disc:next-v1-cursor');
             expect(discoverV1Cursors).toEqual(['cursor-abc-123']);
+        } finally {
+            disposeSource();
+            resetBandcampRuntimeCache();
+        }
+    });
+
+    it('throws network on Fastly challenge or truncated JSON during getLoginStatus and submitLoginForm without calling clearAuth', async () => {
+        const fastlyHtml = '<!DOCTYPE html><html><head><script src="/_fs-ch-999/script.js"></script></head><body>client-challenge</body></html>';
+        let response: BandcampProxyResponse = { ok: false, status: 403, statusText: 'Forbidden', bodyText: fastlyHtml };
+        const clearAuth = vi.fn(async () => ({ hasCookie: false, updatedAt: null }));
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async () => response),
+            getAuthStatus: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth,
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        try {
+            resetBandcampRuntimeCache();
+            const def = createSource(createTestEnv(transport));
+            const auth = def.capabilities['auth@1']!;
+
+            // HTTP 403 Fastly challenge -> network, not null / not auth-required.
+            await expectFoliumSourceError(() => auth.getLoginStatus(), 'network', 403);
+            await expectFoliumSourceError(() => auth.submitLoginForm!({ cookie: 'identity=valid' }), 'network', 403);
+
+            // HTTP 200 truncated JSON -> network.
+            response = { ok: true, status: 200, statusText: 'OK', bodyText: '{"collection_summary":{' };
+            await expectFoliumSourceError(() => auth.getLoginStatus(), 'network', 200);
+            expect(clearAuth).not.toHaveBeenCalled();
+
+            // Valid JSON with error: true -> null (explicitly logged out).
+            response = { ok: true, status: 200, statusText: 'OK', bodyText: JSON.stringify({ error: true }) };
+            expect(await auth.getLoginStatus()).toBeNull();
+        } finally {
+            disposeSource();
+            resetBandcampRuntimeCache();
+        }
+    });
+
+    it('advances searchSongs and searchAlbums nextOffset by full page size so consecutive pages increment pageNo cleanly', async () => {
+        const makeSearchHtml = (kind: 'track' | 'album', pageNo: number, count: number, hasNextLink: boolean): string => {
+            const items = Array.from({ length: count }, (_, idx) => {
+                const n = (pageNo - 1) * 10 + idx + 1;
+                const slug = `${kind}-${n}`;
+                return `
+                    <li class="searchresult data-search" data-search="{&quot;type&quot;:&quot;${kind === 'track' ? 't' : 'a'}&quot;,&quot;id&quot;:${1000 + n}}">
+                        <div class="result-info">
+                            <div class="itemtype">${kind.toUpperCase()}</div>
+                            <div class="heading"><a href="https://demo.bandcamp.com/${kind}/${slug}">${kind} Title ${n}</a></div>
+                            <div class="subhead">by Demo Artist</div>
+                        </div>
+                    </li>
+                `;
+            }).join('');
+            const nextLink = hasNextLink
+                ? `<a class="nextprev next" href="/search?q=ambient&amp;page=${pageNo + 1}">next</a>`
+                : '';
+            return `<html><body><ul class="result-items">${items}</ul>${nextLink}</body></html>`;
+        };
+
+        const requestedUrls: string[] = [];
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                requestedUrls.push(req.url);
+                const parsedUrl = new URL(req.url);
+                const pageNo = Number(parsedUrl.searchParams.get('page') ?? '1');
+                const itemType = parsedUrl.searchParams.get('item_type');
+                const kind = itemType === 'a' ? 'album' : 'track';
+                if (pageNo === 1) {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: makeSearchHtml(kind, 1, 2, true) };
+                }
+                if (pageNo === 2) {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: makeSearchHtml(kind, 2, 2, true) };
+                }
+                // Page 3 returns empty items even if next link is present -> must terminate cleanly.
+                return { ok: true, status: 200, statusText: 'OK', bodyText: makeSearchHtml(kind, 3, 0, true) };
+            }),
+            getAuthStatus: async () => ({ hasCookie: false, updatedAt: null }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
+            openWebLogin: async () => ({ status: 'cancelled', hasCookie: false, updatedAt: null }),
+        };
+
+        try {
+            resetBandcampRuntimeCache();
+            const def = createSource(createTestEnv(transport));
+            const search = def.capabilities['search@1']!;
+
+            // searchSongs with limit=30 and 2 items per page
+            const songsP1 = await search.searchSongs('ambient', 30, 0);
+            expect(songsP1.items).toHaveLength(2);
+            expect(songsP1.hasMore).toBe(true);
+            expect(songsP1.nextOffset).toBe(30);
+
+            const songsP2 = await search.searchSongs('ambient', 30, songsP1.nextOffset!);
+            expect(songsP2.items).toHaveLength(2);
+            expect(songsP2.hasMore).toBe(true);
+            expect(songsP2.nextOffset).toBe(60);
+            expect(requestedUrls[1]).toContain('page=2');
+
+            const songsP3 = await search.searchSongs('ambient', 30, songsP2.nextOffset!);
+            expect(songsP3.items).toEqual([]);
+            expect(songsP3.hasMore).toBe(false);
+            expect(songsP3.nextOffset).toBe(60);
+            expect(requestedUrls[2]).toContain('page=3');
+
+            // searchAlbums with limit=30 and 2 items per page
+            const albumsP1 = await search.searchAlbums!('ambient', 30, 0);
+            expect(albumsP1.items).toHaveLength(2);
+            expect(albumsP1.hasMore).toBe(true);
+            expect(albumsP1.nextOffset).toBe(30);
+
+            const albumsP2 = await search.searchAlbums!('ambient', 30, albumsP1.nextOffset!);
+            expect(albumsP2.items).toHaveLength(2);
+            expect(albumsP2.hasMore).toBe(true);
+            expect(albumsP2.nextOffset).toBe(60);
+            expect(requestedUrls[4]).toContain('page=2');
+
+            const albumsP3 = await search.searchAlbums!('ambient', 30, albumsP2.nextOffset!);
+            expect(albumsP3.items).toEqual([]);
+            expect(albumsP3.hasMore).toBe(false);
+            expect(albumsP3.nextOffset).toBe(60);
         } finally {
             disposeSource();
             resetBandcampRuntimeCache();
