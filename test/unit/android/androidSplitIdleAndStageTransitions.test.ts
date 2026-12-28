@@ -364,6 +364,123 @@ describe('Split-stage controls-only idle auto-hide & fullscreen HUD exit transit
         }
     });
 
+    it('auto-hides the 4 split-stage control groups 3.5s after touch-resuming from paused while keeping play button focus, and still pauses countdown when resumed via keyboard', async () => {
+        vi.useFakeTimers();
+        setViewportSize(1480, 924);
+        const onTogglePlay = vi.fn();
+
+        // Start in paused state (enabled=false for useWallChromeIdle).
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, createProps({
+                playerState: PlayerState.PAUSED,
+                onTogglePlay,
+            })));
+        });
+
+        const splitAside = container.querySelector('[data-testid="android-split-stage-left"]') as HTMLElement;
+        const coverFrame = splitAside.querySelector('.android-cover-frame') as HTMLElement;
+        const trackTitle = splitAside.querySelector('h2') as HTMLElement;
+        const trackSubtitle = splitAside.querySelector('.android-player-subtitle') as HTMLElement;
+        const topBar = splitAside.querySelector('[data-testid="android-split-top-bar"]') as HTMLElement;
+        const likeRow = splitAside.querySelector('[data-testid="android-split-like-row"]') as HTMLElement;
+        const transport = splitAside.querySelector('[data-testid="android-split-transport"]') as HTMLElement;
+        const actionBar = splitAside.querySelector('[data-testid="android-split-action-bar"]') as HTMLElement;
+        const controlGroups = [topBar, likeRow, transport, actionBar];
+        const playBtn = transport.querySelector('[data-testid="android-player-toggle-play"]') as HTMLButtonElement;
+
+        // Touch tap play button while paused: pointerdown -> focus -> click -> state switches to PLAYING.
+        await act(async () => {
+            playBtn.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            playBtn.focus();
+            playBtn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+            playBtn.click();
+        });
+        expect(onTogglePlay).toHaveBeenCalledTimes(1);
+        expect(document.activeElement).toBe(playBtn);
+
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, createProps({
+                playerState: PlayerState.PLAYING,
+                onTogglePlay,
+            })));
+        });
+        expect(document.activeElement).toBe(playBtn);
+
+        // After 3.5s, only the 4 control groups enter idle hidden (inert + aria-hidden),
+        // while aside, cover, title, artist, and album stay visible and accessible.
+        await act(async () => {
+            vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
+        });
+        expect(document.activeElement).toBe(playBtn);
+        expect(splitAside.getAttribute('data-split-idle')).toBe('true');
+        expect(splitAside.hasAttribute('inert')).toBe(false);
+        expect(splitAside.getAttribute('aria-hidden')).toBeNull();
+        expect(splitAside.className).not.toContain('is-idle-hidden');
+        expect(coverFrame.hasAttribute('inert')).toBe(false);
+        expect(coverFrame.getAttribute('aria-hidden')).toBeNull();
+        expect(coverFrame.closest('[inert]')).toBeNull();
+        expect(coverFrame.closest('[aria-hidden="true"]')).toBeNull();
+        expect(trackTitle.textContent).toBe('Midnight Promenade');
+        expect(trackTitle.closest('[inert]')).toBeNull();
+        expect(trackTitle.closest('[aria-hidden="true"]')).toBeNull();
+        expect(trackSubtitle.textContent).toContain('Folia Quartet');
+        expect(trackSubtitle.textContent).toContain('Tabletop Echoes');
+        expect(trackSubtitle.closest('[inert]')).toBeNull();
+        expect(trackSubtitle.closest('[aria-hidden="true"]')).toBeNull();
+        for (const group of controlGroups) {
+            expect(group.className).toContain('android-split-idle-control');
+            expect(group.className).toContain('is-idle-hidden');
+            expect(group.getAttribute('data-idle-hidden')).toBe('true');
+            expect(group.hasAttribute('inert')).toBe(true);
+            expect(group.getAttribute('aria-hidden')).toBe('true');
+        }
+
+        // Return to paused state and resume via keyboard -> keyboard focus keep-alive must pause countdown.
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, createProps({
+                playerState: PlayerState.PAUSED,
+                onTogglePlay,
+            })));
+        });
+        await act(async () => {
+            playBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            playBtn.focus();
+            playBtn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+            playBtn.click();
+        });
+        expect(onTogglePlay).toHaveBeenCalledTimes(2);
+
+        await act(async () => {
+            root.render(React.createElement(AndroidPlayerOverlay, createProps({
+                playerState: PlayerState.PLAYING,
+                onTogglePlay,
+            })));
+            vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 1500);
+        });
+        expect(splitAside.getAttribute('data-split-idle')).toBe('false');
+        expect(splitAside.hasAttribute('inert')).toBe(false);
+        expect(splitAside.getAttribute('aria-hidden')).toBeNull();
+        for (const group of controlGroups) {
+            expect(group.hasAttribute('inert')).toBe(false);
+            expect(group.getAttribute('aria-hidden')).toBeNull();
+            expect(group.getAttribute('data-idle-hidden')).toBe('false');
+        }
+
+        // Blurring keyboard focus resumes the 3.5s countdown.
+        await act(async () => {
+            playBtn.blur();
+            window.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+            vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
+        });
+        expect(splitAside.getAttribute('data-split-idle')).toBe('true');
+        expect(splitAside.hasAttribute('inert')).toBe(false);
+        for (const group of controlGroups) {
+            expect(group.hasAttribute('inert')).toBe(true);
+            expect(group.getAttribute('aria-hidden')).toBe('true');
+            expect(group.getAttribute('data-idle-hidden')).toBe('true');
+        }
+    });
+
     it('fades out fullscreen HUD over 220ms with immediate inert & pointer-events-none when switching back to split-landscape, and handles rapid re-toggle & reduced motion', async () => {
         vi.useFakeTimers();
         setViewportSize(1480, 924);

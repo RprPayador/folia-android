@@ -204,6 +204,122 @@ describe('useWallChromeIdle', () => {
         expect(idleState).toBe(true);
     });
 
+    it('preserves pointer modality captured while enabled=false so focusing a button before resuming still transitions to idle', () => {
+        let idleState = false;
+
+        const ToggleableConsumer = ({ enabled }: { enabled: boolean }) => {
+            const boxRef = useRef<HTMLDivElement>(null);
+            idleState = useWallChromeIdle(enabled, 1000, { pauseOnFocusWithin: boxRef });
+            return createElement(
+                'div',
+                { ref: boxRef, 'data-testid': 'suspended-box' },
+                createElement('button', { type: 'button', 'data-testid': 'resume-btn' }, 'Play'),
+            );
+        };
+
+        act(() => root.render(createElement(ToggleableConsumer, { enabled: false })));
+        const btn = container.querySelector('[data-testid="resume-btn"]') as HTMLButtonElement;
+
+        // While suspended (enabled=false), pointer tap focuses button and then re-enables idle tracking.
+        act(() => {
+            btn.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            btn.focus();
+            btn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+        });
+        expect(document.activeElement).toBe(btn);
+        expect(idleState).toBe(false);
+
+        act(() => root.render(createElement(ToggleableConsumer, { enabled: true })));
+        expect(document.activeElement).toBe(btn);
+        expect(idleState).toBe(false);
+
+        act(() => {
+            vi.advanceTimersByTime(1100);
+        });
+        expect(document.activeElement).toBe(btn);
+        expect(idleState).toBe(true);
+    });
+
+    it('preserves keyboard modality captured while enabled=false so focusing a button before resuming keeps countdown paused until blur', () => {
+        let idleState = false;
+
+        const ToggleableConsumer = ({ enabled }: { enabled: boolean }) => {
+            const boxRef = useRef<HTMLDivElement>(null);
+            idleState = useWallChromeIdle(enabled, 1000, { pauseOnFocusWithin: boxRef });
+            return createElement(
+                'div',
+                { ref: boxRef, 'data-testid': 'suspended-kbd-box' },
+                createElement('button', { type: 'button', 'data-testid': 'resume-kbd-btn' }, 'Play'),
+            );
+        };
+
+        act(() => root.render(createElement(ToggleableConsumer, { enabled: false })));
+        const btn = container.querySelector('[data-testid="resume-kbd-btn"]') as HTMLButtonElement;
+
+        // While suspended (enabled=false), keyboard activation focuses button and then re-enables idle tracking.
+        act(() => {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            btn.focus();
+            btn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+        });
+        act(() => root.render(createElement(ToggleableConsumer, { enabled: true })));
+        expect(document.activeElement).toBe(btn);
+
+        act(() => {
+            vi.advanceTimersByTime(3000);
+        });
+        expect(idleState).toBe(false);
+
+        act(() => {
+            btn.blur();
+            window.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+            vi.advanceTimersByTime(1100);
+        });
+        expect(idleState).toBe(true);
+    });
+
+    it('captures pointer modality in capture phase even when a child pointerdown handler calls stopPropagation()', () => {
+        let idleState = false;
+        const onChildPointerDown = vi.fn((event: Event) => {
+            event.stopPropagation();
+        });
+
+        const StopPropConsumer = () => {
+            const boxRef = useRef<HTMLDivElement>(null);
+            idleState = useWallChromeIdle(true, 1000, { pauseOnFocusWithin: boxRef });
+            return createElement(
+                'div',
+                { ref: boxRef, 'data-testid': 'stop-prop-box' },
+                createElement('button', { type: 'button', 'data-testid': 'stop-prop-btn' }, 'Tap'),
+            );
+        };
+
+        act(() => root.render(createElement(StopPropConsumer)));
+        const btn = container.querySelector('[data-testid="stop-prop-btn"]') as HTMLButtonElement;
+        btn.addEventListener('pointerdown', onChildPointerDown);
+
+        const bubbleSpy = vi.fn();
+        window.addEventListener('pointerdown', bubbleSpy);
+
+        act(() => {
+            btn.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            btn.focus();
+            btn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+        });
+        expect(onChildPointerDown).toHaveBeenCalledTimes(1);
+        expect(bubbleSpy).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(btn);
+        expect(idleState).toBe(false);
+
+        act(() => {
+            vi.advanceTimersByTime(1100);
+        });
+        expect(idleState).toBe(true);
+
+        window.removeEventListener('pointerdown', bubbleSpy);
+        btn.removeEventListener('pointerdown', onChildPointerDown);
+    });
+
     it('applies inert and aria-hidden on WallBackButton after idle only on Android, never on desktop', () => {
         // Desktop mode: isAndroidApp() === false -> never sets inert even after idle.
         vi.spyOn(androidRuntime, 'isAndroidApp').mockReturnValue(false);
