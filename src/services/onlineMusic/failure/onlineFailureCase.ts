@@ -173,6 +173,11 @@ export const logOnlineFailure = (shown: OnlineFailure, thrown?: unknown): void =
     }, ...(thrown === undefined ? [] : [thrown]));
 };
 
+export interface NetworkRecoveryPauseContext {
+    originatedFromMediaNetworkError?: boolean;
+    hasPendingNetworkTransition?: boolean;
+}
+
 /**
  * Whether an unreachable failure should pause in place (preserving the track breakpoint for
  * automatic resume upon network recovery) instead of auto-skipping through the queue.
@@ -180,9 +185,20 @@ export const logOnlineFailure = (shown: OnlineFailure, thrown?: unknown): void =
 export const shouldPauseForNetworkRecovery = (
     shown: OnlineFailure | undefined,
     isOffline: boolean,
+    context?: NetworkRecoveryPauseContext,
 ): boolean => {
     if (!shown || shown.case !== 'unreachable') {
         return false;
     }
-    return isOffline || shown.operation === 'media';
+    if (isOffline) {
+        return true;
+    }
+    const isMediaNetworkFailure = shown.operation === 'media' || context?.originatedFromMediaNetworkError === true;
+    if (!isMediaNetworkFailure) {
+        return false;
+    }
+    if (context?.hasPendingNetworkTransition !== undefined) {
+        return context.hasPendingNetworkTransition;
+    }
+    return true;
 };

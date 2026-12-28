@@ -38,10 +38,13 @@ vi.mock('@/utils/onlineLyricsState', () => ({
 }));
 
 import { askForSong, askedSongKeyRef, startOfAskedSong } from '@/components/app/playback/currentSong';
+import { handleOnlineMediaFailure } from '@/components/app/playback/handleOnlineMediaFailure';
+import { BUFFERED_NETWORK_RESUME_DELAY_MS } from '@/components/app/playback/start/networkResumeBuffer';
 import { usePlaybackQueueController } from '@/components/app/playback/start/usePlaybackQueueController';
 import { recordAndroidNetworkState, resetAndroidNetworkStateForTests } from '@/services/androidNetworkState';
 import { mediaFailureOf, onlineFailureOf } from '@/services/onlineMusic/failure/onlineFailureCase';
 import { omni } from '@/services/onlineMusic/omni';
+import { noteExplicitPauseIntent } from '@/services/playbackFade';
 import { useAudioSettingsStore } from '@/stores/useAudioSettingsStore';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
 import { useStatusMessageStore } from '@/stores/useStatusMessageStore';
@@ -421,5 +424,289 @@ describe('usePlaybackQueueController network resume linkage', () => {
             reason: 'available',
         });
         expect(secondRetry).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['retry exhaustion returning operation: audio', { recovered: false as const, failure: unreachableAudio() }],
+        ['re-entry guard falling back to mediaFailure', { recovered: false as const }],
+    ])('anchors >3000ms recovery retries to MEDIA_ERR_NETWORK failure time and auto-resumes uniformly (%s)', async (_label, recoveryOutcome) => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+            askForSong(songA);
+            usePlaybackStore.setState({
+                currentSong: songA,
+                playQueue: [songA, songB],
+                playerState: PlayerState.PLAYING,
+            });
+
+            // Initial Wi-Fi followed by Wi-Fi -> Cellular switch BEFORE MEDIA_ERR_NETWORK.
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                networkHandle: '101',
+                generation: 0,
+                reason: 'initial',
+            });
+            recordAndroidNetworkState({
+                seq: 2,
+                connected: true,
+                validated: true,
+                transport: 'cellular',
+                networkHandle: '202',
+                generation: 1,
+                reason: 'capabilities',
+            });
+
+            // 500ms later, <audio> fires MEDIA_ERR_NETWORK and recovery takes 3500ms (> 3000ms window).
+            vi.advanceTimersByTime(500);
+            const { getController, audioElement, pendingResumeTimeRef } = mountQueueController({
+                audioElement: { currentTime: 84.5, pause: vi.fn() },
+            });
+            const recoverOnlinePlaybackSource = vi.fn()
+                .mockImplementationOnce(async () => {
+                    vi.advanceTimersByTime(3_500);
+                    return recoveryOutcome;
+                })
+                .mockResolvedValueOnce({ recovered: true });
+
+            await act(async () => {
+                await handleOnlineMediaFailure({
+                    audioElement: { error: { code: 2 }, currentTime: 84.5 } as unknown as HTMLAudioElement,
+                    failedSrc: 'https://cdn.example/net-song-a.mp3',
+                    song: songA,
+                    autoplay: true,
+                    recoverOnlinePlaybackSource,
+                    skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+                });
+            });
+
+            expect(audioElement.pause).toHaveBeenCalledTimes(1);
+            expect(pendingResumeTimeRef.current).toBe(84.5);
+            expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+            expect(useStatusMessageStore.getState().message).toMatchObject({ actionLabel: 'ui.retry' });
+            expect(recoverOnlinePlaybackSource).toHaveBeenCalledTimes(1);
+
+            await act(async () => {
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                await flushMicrotasks();
+            });
+
+            expect(recoverOnlinePlaybackSource).toHaveBeenCalledTimes(2);
+            expect(recoverOnlinePlaybackSource).toHaveBeenLastCalledWith({
+                force: true,
+                autoplay: true,
+                resumeAt: 84.5,
+                bypassMediaCache: false,
+            });
+            expect(useStatusMessageStore.getState().message).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('auto-resumes when a network switch arrives during the recovery backoff wait', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+            askForSong(songA);
+            usePlaybackStore.setState({
+                currentSong: songA,
+                playQueue: [songA, songB],
+                playerState: PlayerState.PLAYING,
+            });
+
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                networkHandle: '101',
+                generation: 0,
+                reason: 'initial',
+            });
+
+            const { getController } = mountQueueController({
+                audioElement: { currentTime: 30, pause: vi.fn() },
+            });
+            const recoverOnlinePlaybackSource = vi.fn()
+                .mockImplementationOnce(async () => {
+                    vi.advanceTimersByTime(1_500);
+                    // Switch completes mid-recovery, before skipAfterPlaybackFailure is called.
+                    recordAndroidNetworkState({
+                        seq: 2,
+                        connected: true,
+                        validated: true,
+                        transport: 'cellular',
+                        networkHandle: '202',
+                        generation: 1,
+                        reason: 'capabilities',
+                    });
+                    vi.advanceTimersByTime(2_000);
+                    return { recovered: false as const, failure: unreachableAudio() };
+                })
+                .mockResolvedValueOnce({ recovered: true });
+
+            await act(async () => {
+                await handleOnlineMediaFailure({
+                    audioElement: { error: { code: 2 }, currentTime: 30 } as unknown as HTMLAudioElement,
+                    failedSrc: 'https://cdn.example/net-song-a.mp3',
+                    song: songA,
+                    autoplay: true,
+                    recoverOnlinePlaybackSource,
+                    skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+                });
+            });
+
+            expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+
+            await act(async () => {
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                await flushMicrotasks();
+            });
+
+            expect(recoverOnlinePlaybackSource).toHaveBeenCalledTimes(2);
+            expect(useStatusMessageStore.getState().message).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('does not leave playback stuck in PAUSED when online with no unconsumed network transition', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                networkHandle: '101',
+                generation: 0,
+                reason: 'initial',
+            });
+
+            // Single-song queue: without a wake source, falls back to IDLE with explicit manual retry.
+            askForSong(songA);
+            useAudioSettingsStore.setState({ loopMode: 'off' });
+            usePlaybackStore.setState({
+                currentSong: songA,
+                playQueue: [songA],
+                playerState: PlayerState.PLAYING,
+            });
+
+            const { getController } = mountQueueController({
+                audioElement: { currentTime: 18, pause: vi.fn() },
+            });
+            const recoverOnlinePlaybackSource = vi.fn().mockResolvedValue({ recovered: false as const });
+
+            await act(async () => {
+                await handleOnlineMediaFailure({
+                    audioElement: { error: { code: 2 }, currentTime: 18 } as unknown as HTMLAudioElement,
+                    failedSrc: 'https://cdn.example/net-song-a.mp3',
+                    song: songA,
+                    autoplay: true,
+                    recoverOnlinePlaybackSource,
+                    skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+                });
+            });
+
+            expect(usePlaybackStore.getState().playerState).toBe(PlayerState.IDLE);
+            expect(useStatusMessageStore.getState().message).toMatchObject({ actionLabel: 'ui.retry' });
+
+            // Multi-song queue: without a wake source, follows existing timed-skip queue policy.
+            act(() => {
+                usePlaybackStore.setState({
+                    currentSong: songA,
+                    playQueue: [songA, songB],
+                    playerState: PlayerState.PLAYING,
+                });
+            });
+            await act(async () => {
+                await handleOnlineMediaFailure({
+                    audioElement: { error: { code: 2 }, currentTime: 18 } as unknown as HTMLAudioElement,
+                    failedSrc: 'https://cdn.example/net-song-a.mp3',
+                    song: songA,
+                    autoplay: true,
+                    recoverOnlinePlaybackSource,
+                    skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+                });
+            });
+
+            expect(usePlaybackStore.getState().playerState).not.toBe(PlayerState.PAUSED);
+            expect(useStatusMessageStore.getState().message).toMatchObject({
+                actionLabel: 'status.skipUnavailableAction',
+            });
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('drops buffered auto-resume if the user explicitly paused during the recovery backoff wait', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+            askForSong(songA);
+            usePlaybackStore.setState({
+                currentSong: songA,
+                playQueue: [songA, songB],
+                playerState: PlayerState.PLAYING,
+            });
+
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                networkHandle: '101',
+                generation: 0,
+                reason: 'initial',
+            });
+            recordAndroidNetworkState({
+                seq: 2,
+                connected: true,
+                validated: true,
+                transport: 'cellular',
+                networkHandle: '202',
+                generation: 1,
+                reason: 'capabilities',
+            });
+
+            vi.advanceTimersByTime(300);
+            const { getController } = mountQueueController({
+                audioElement: { currentTime: 40, pause: vi.fn() },
+            });
+            const recoverOnlinePlaybackSource = vi.fn().mockImplementationOnce(async () => {
+                vi.advanceTimersByTime(1_000);
+                noteExplicitPauseIntent(Date.now());
+                vi.advanceTimersByTime(2_500);
+                return { recovered: false as const, failure: unreachableAudio() };
+            });
+
+            await act(async () => {
+                await handleOnlineMediaFailure({
+                    audioElement: { error: { code: 2 }, currentTime: 40 } as unknown as HTMLAudioElement,
+                    failedSrc: 'https://cdn.example/net-song-a.mp3',
+                    song: songA,
+                    autoplay: true,
+                    recoverOnlinePlaybackSource,
+                    skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+                });
+            });
+
+            expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+
+            await act(async () => {
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS + 500);
+                await flushMicrotasks();
+            });
+
+            // Explicit user pause during backoff must prevent auto-resume.
+            expect(recoverOnlinePlaybackSource).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

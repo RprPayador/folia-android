@@ -15,6 +15,7 @@ export interface PendingNetworkResume {
     failedStart: number;
     transportIntent: TransportIntentMark;
     resume: () => void;
+    failedAtMs?: number;
 }
 
 export interface NetworkResumeControllerDeps {
@@ -30,7 +31,7 @@ export interface NetworkResumeControllerDeps {
 }
 
 export interface NetworkResumeController {
-    registerPending: (pending: PendingNetworkResume) => void;
+    registerPending: (pending: PendingNetworkResume) => boolean;
     handleNetworkRecovery: () => void;
     clear: () => void;
     hasPending: () => boolean;
@@ -114,23 +115,35 @@ export const createNetworkResumeController = (
         pending = null;
     };
 
-    const registerPending = (nextPending: PendingNetworkResume): void => {
+    const registerPending = (nextPending: PendingNetworkResume): boolean => {
         cancelBufferedTimer();
         pending = nextPending;
 
         if (isOffline()) {
-            return;
+            return true;
         }
         const recent = getLastRecovery();
         if (!recent || recent.generation <= 0) {
-            return;
+            return false;
         }
-        const elapsedMs = now() - recent.timestampMs;
-        if (elapsedMs < 0 || elapsedMs > recentWindowMs) {
-            return;
+        const currentNowMs = now();
+        if (recent.timestampMs > currentNowMs) {
+            return false;
+        }
+        const referenceTimeMs = nextPending.failedAtMs !== undefined && Number.isFinite(nextPending.failedAtMs)
+            ? Math.min(nextPending.failedAtMs, currentNowMs)
+            : currentNowMs;
+        const occurredBeforeFailureWithinWindow =
+            recent.timestampMs <= referenceTimeMs
+            && referenceTimeMs - recent.timestampMs <= recentWindowMs;
+        const occurredDuringRecovery =
+            recent.timestampMs >= referenceTimeMs
+            && recent.timestampMs <= currentNowMs;
+        if (!occurredBeforeFailureWithinWindow && !occurredDuringRecovery) {
+            return false;
         }
         if (isGenerationConsumed(nextPending.songKey, recent.generation)) {
-            return;
+            return false;
         }
 
         const targetGeneration = recent.generation;
@@ -145,6 +158,7 @@ export const createNetworkResumeController = (
             }
             executePendingResume(targetGeneration);
         }, bufferedDelayMs);
+        return true;
     };
 
     const handleNetworkRecovery = (): void => {

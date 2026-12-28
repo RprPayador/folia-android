@@ -5,7 +5,7 @@ import { listOnlineMusicProviders } from '@/services/onlineMusic/providerRegistr
 import { OnlineProviderError } from '@/types/onlineMusic';
 import type { OnlineFailureDetail, ProviderErrorCode } from '@/types/onlineMusic';
 import {
-    ONLINE_FAILURE_CASE_IDS, autoRetryDelaysMs, logOnlineFailure, mediaFailureOf, noteOnlineFailure, offersRetry, onlineFailureOf, stopsPlayback,
+    ONLINE_FAILURE_CASE_IDS, autoRetryDelaysMs, logOnlineFailure, mediaFailureOf, noteOnlineFailure, offersRetry, onlineFailureOf, shouldPauseForNetworkRecovery, stopsPlayback,
 } from '@/services/onlineMusic/failure/onlineFailureCase';
 import { OnlineRequestTimeout } from '@/services/onlineMusic/failure/onlineRequestLimit';
 
@@ -134,6 +134,38 @@ describe('the table', () => {
     it('offers a retry where asking again may help', () => {
         const retrying = ONLINE_FAILURE_CASE_IDS.filter(id => offersRetry(audio({ case: id })));
         expect(retrying.sort()).toEqual(['local-service-stopped', 'refused', 'unknown', 'unreachable']);
+    });
+
+    it('unifies network recovery pause decisions for media-originated unreachable failures across media and audio operations', () => {
+        const audioUnreachable = audio({ case: 'unreachable' });
+        const mediaUnreachable = mediaFailureOf({ code: 2 }, 'netease');
+        const audioRefused = audio({ case: 'refused' });
+
+        // Offline always pauses for unreachable regardless of operation or transition context.
+        expect(shouldPauseForNetworkRecovery(audioUnreachable, true)).toBe(true);
+        expect(shouldPauseForNetworkRecovery(audioUnreachable, true, { hasPendingNetworkTransition: false })).toBe(true);
+        expect(shouldPauseForNetworkRecovery(mediaUnreachable, true, { hasPendingNetworkTransition: false })).toBe(true);
+
+        // Online audio failure originating from MEDIA_ERR_NETWORK is treated identically to media failure.
+        expect(shouldPauseForNetworkRecovery(audioUnreachable, false)).toBe(false);
+        expect(shouldPauseForNetworkRecovery(audioUnreachable, false, { originatedFromMediaNetworkError: true })).toBe(true);
+        expect(shouldPauseForNetworkRecovery(mediaUnreachable, false)).toBe(true);
+
+        // Explicit no-transition context prevents online pause without a wake source for both media and audio.
+        expect(shouldPauseForNetworkRecovery(audioUnreachable, false, {
+            originatedFromMediaNetworkError: true,
+            hasPendingNetworkTransition: true,
+        })).toBe(true);
+        expect(shouldPauseForNetworkRecovery(audioUnreachable, false, {
+            originatedFromMediaNetworkError: true,
+            hasPendingNetworkTransition: false,
+        })).toBe(false);
+        expect(shouldPauseForNetworkRecovery(mediaUnreachable, false, {
+            hasPendingNetworkTransition: false,
+        })).toBe(false);
+
+        // Non-unreachable cases never pause for network recovery.
+        expect(shouldPauseForNetworkRecovery(audioRefused, true, { originatedFromMediaNetworkError: true })).toBe(false);
     });
 });
 
