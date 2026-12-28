@@ -9,7 +9,7 @@ import { getSizedCoverUrl } from '../../../../utils/coverUrl';
 import { getSongCoverUrl } from '../../../../services/onlineMusic/songMetadata';
 import type { LibraryArtistResource } from '../../../core/artist/artist.contract';
 import type { LibraryPlaybackPort } from '../../../core/shared/ports.contract';
-import type { LibraryDeclaredActions } from '../../../core/suite/suite.contract';
+import type { LibraryCatalogLinkHint, LibraryDeclaredActions } from '../../../core/suite/suite.contract';
 import type { LibraryCollectionDescriptor } from '../../../core/collection/collection.contract';
 import { useArtistResourceState } from '../../../core/artist/useArtistResourceState';
 import { useArtistView } from '../../../core/artist/useArtistView';
@@ -80,7 +80,7 @@ import { setStatusMessage } from '../../../../stores/useStatusMessageStore';
  */
 
 interface ArtistGridViewProps {
-    collection: any; // GridViewCollectionDescriptor
+    collection: LibraryCollectionDescriptor;
     /** 宿主持有的歌手资源（没有时按加载中处理）。 */
     resource: LibraryArtistResource | null;
     /** 播放端口：单曲播放 / 入队、播放全部与静默整批入队（「加入热门歌曲」）。 */
@@ -90,8 +90,8 @@ interface ArtistGridViewProps {
     onBack: () => void;
     /** 返回按钮：看完了（宿主清会话与布局记录再返回）。 */
     onDone: () => void;
-    onSelectAlbum?: (albumId: number | string, album?: any, track?: SongResult) => void;
-    onSelectArtist?: (artistId: number | string, artist?: any, track?: SongResult) => void;
+    onSelectAlbum?: (albumId: number | string, album?: LibraryCatalogLinkHint, track?: SongResult) => void;
+    onSelectArtist?: (artistId: number | string, artist?: LibraryCatalogLinkHint, track?: SongResult) => void;
     theme: Theme;
     isDaylight: boolean;
     onEditEntity?: (entityId: string) => void;
@@ -109,6 +109,8 @@ interface ArtistGridViewProps {
     morphPlan?: CollectionMorphPlan | null;
 }
 
+type ArtistAlbumLink = ReturnType<typeof artistAlbumLink>;
+
 interface GridItem {
     id: string | number;
     name: React.ReactNode;
@@ -117,7 +119,7 @@ interface GridItem {
     description?: string;
     rawTrack?: SongResult;
     rawTrackIndex?: number;
-    rawCollection?: any;
+    rawCollection?: ArtistAlbumLink;
 }
 
 /** 网格自己的布局记录：相机位置与当时焦点卡的下标（语义焦点在浏览会话里）。 */
@@ -494,7 +496,7 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
     const focusedIndexRef = useRef(0);
     const [focusedIndex, setFocusedIndex] = useState(0);
     const lastUpdateRef = useRef(0);
-    const pendingTimeoutRef = useRef<any>(null);
+    const pendingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     useEffect(() => {
         if (!isInteractive) return;
@@ -610,7 +612,7 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
     const handleSelectArtist = offers('open-artist') ? onSelectArtist : undefined;
     const handleSelectAlbumLink = offers('open-album') ? onSelectAlbum : undefined;
     const shouldAnimateItemEntrance = useProgressiveItemEntrance(
-        `${String(collection.source)}:${String(collection.id)}`
+        `${collection.source}:${String(collection.id)}`
     );
 
     // Spacing coordinates matching

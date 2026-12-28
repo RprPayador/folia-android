@@ -242,10 +242,12 @@ export const DesktopGrid3DSurface: React.FC<DesktopGrid3DSurfaceProps> = ({
                             closeGridMap();
                             onFocusedIndexChange(index);
                         }}
-                        onActivateCollection={(collection, index) => {
+                        onActivateCollection={(_, index) => {
                             closeGridMap();
                             onFocusedIndexChange(index);
-                            onSelect(collection, index);
+                            if (index >= 0 && index < items.length) {
+                                onSelect(items[index], index);
+                            }
                         }}
                         isInteractive={isInteractive}
                         theme={theme}

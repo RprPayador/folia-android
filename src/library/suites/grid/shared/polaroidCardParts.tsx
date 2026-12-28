@@ -1,7 +1,9 @@
 import React from 'react';
+import type { TFunction } from 'i18next';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Disc, NotebookPen, Pause, Play, Plus, Star, X } from 'lucide-react';
 import type { SongResult, UnifiedSong } from '../../../../types';
+import type { LibraryCatalogLinkHint } from '../../../core/suite/suite.contract';
 import { getSizedCoverUrl } from '../../../../utils/coverUrl';
 import { canResolveSongCatalogRef } from '../../../../services/onlineMusic/catalogRefs';
 import { resolveTrackArtistTargetId } from '../../../core/shared/trackLinks';
@@ -21,7 +23,7 @@ export interface GridItem {
     description?: string;
     rawTrack?: SongResult;
     rawTrackIndex?: number;
-    rawCollection?: any;
+    rawCollection?: unknown;
 }
 
 export type PolaroidCardMode = 'collection' | 'tracks';
@@ -125,7 +127,7 @@ export const PolaroidCardRemoveButton: React.FC<{ show: boolean; onRemove?: () =
 export const PolaroidCardArtists: React.FC<{
     item: GridItem;
     mode: PolaroidCardMode;
-    onSelectArtist?: (artistId: number | string, artist?: any, track?: SongResult) => void;
+    onSelectArtist?: (artistId: number | string, artist?: LibraryCatalogLinkHint, track?: SongResult) => void;
     onBeforeNestedNavigate?: () => void;
 }> = ({ item, mode, onSelectArtist, onBeforeNestedNavigate }) => {
     if (!(mode === 'tracks' && onSelectArtist && item.rawTrack?.artists)) {
@@ -161,7 +163,7 @@ export const PolaroidCardArtists: React.FC<{
                         onClick={(e) => {
                             e.stopPropagation();
                             onBeforeNestedNavigate?.();
-                            onSelectArtist(artistTargetId, artist, item.rawTrack);
+                            onSelectArtist(artistTargetId, { ...artist }, item.rawTrack);
                         }}
                         className="relative z-10 inline border-0 bg-transparent p-0 text-left font-inherit text-inherit hover:underline hover:opacity-100 cursor-pointer text-current font-semibold focus-visible:outline-none focus-visible:underline"
                     >
@@ -188,7 +190,7 @@ export const PolaroidCardActions: React.FC<{
      * （useGridStayPlayback）。null / 不给时是普通的「播放」。
      */
     playbackMark?: GridPlaybackMark | null;
-    t: any;
+    t: TFunction;
 }> = ({ mode, isEditMode, isUnavailable, onSelect, onAddQueue, playbackMark = null, t }) => (
     <div className="flex items-center gap-1.5 shrink-0">
         {mode === 'tracks' && !isEditMode && (
@@ -199,7 +201,7 @@ export const PolaroidCardActions: React.FC<{
                 }}
                 style={{
                     opacity: 'var(--play-opacity, 0)',
-                    pointerEvents: 'var(--play-pe, none)' as any,
+                    pointerEvents: 'var(--play-pe, none)' as React.CSSProperties['pointerEvents'],
                     transform: 'scale(var(--play-scale, 0.8))',
                     transition: 'opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1), transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s ease, color 0.2s ease',
                 }}
@@ -219,7 +221,10 @@ export const PolaroidCardActions: React.FC<{
                     e.stopPropagation();
                     onAddQueue();
                 }}
-                style={{ opacity: 'var(--queue-opacity, 1)' as any, pointerEvents: 'var(--queue-pe, auto)' as any }}
+                style={{
+                    opacity: 'var(--queue-opacity, 1)',
+                    pointerEvents: 'var(--queue-pe, auto)' as React.CSSProperties['pointerEvents'],
+                }}
                 className="w-9 h-9 rounded-full bg-zinc-800/10 dark:bg-zinc-100/10 hover:bg-zinc-900 hover:text-zinc-100 dark:hover:bg-zinc-100 dark:hover:text-zinc-900 text-current flex items-center justify-center transition-colors shadow-sm pointer-events-auto"
                 title={t('navidrome.addToQueue')}
             >
@@ -239,7 +244,7 @@ export const PolaroidCardQuickActions: React.FC<{
     onCollect?: () => void;
     onSaveToPlaylist?: () => void;
     isFocused: boolean;
-    t: any;
+    t: TFunction;
 }> = ({ onCollect, onSaveToPlaylist, isFocused, t }) => {
     if (!onCollect && !onSaveToPlaylist) return null;
     const buttons = [

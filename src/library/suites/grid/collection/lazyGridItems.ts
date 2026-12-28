@@ -47,7 +47,7 @@ export const createLazyGridItems = (
     tracks: SongResult[],
     occurrences: ReadonlyMap<number, number>,
 ): GridItem[] => {
-    const target: GridItem[] = new Array(tracks.length);
+    const target: GridItem[] = new Array<GridItem>(tracks.length);
     const shaped = new Map<number, GridItem>();
     const shapeAt = (index: number): GridItem => {
         const cached = shaped.get(index);
@@ -66,7 +66,9 @@ export const createLazyGridItems = (
     return new Proxy(target, {
         get(array, property, receiver) {
             const index = isIndex(property);
-            return index === null ? Reflect.get(array, property, receiver) : shapeAt(index);
+            if (index !== null) return shapeAt(index);
+            const value: unknown = Reflect.get(array, property, receiver);
+            return value;
         },
         has(array, property) {
             const index = isIndex(property);
