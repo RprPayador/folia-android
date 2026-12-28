@@ -23,9 +23,10 @@ import { comments, globals, js, reactHooks, stylistic, tseslint } from './dev/de
 const TYPED = [
     'src/**/*.{ts,tsx}', 'test/**/*.{ts,tsx,mts}', 'dev/**/*.{ts,tsx}', 'api-ts/**/*.ts', 'worker/**/*.ts', '*.ts',
     'sources/**/*.{ts,tsx}', 'packages/folium-source-kit/**/*.ts',
+    'sync-server/src/**/*.ts', 'sync-server/test/**/*.ts',
 ];
 /** 测试文件：类型感知的严格规则不管（见下面测试那一段）。 */
-const TESTS = ['test/**/*.{ts,tsx,mts}', '**/*.test.{ts,tsx}', '**/*.spec.{ts,tsx}'];
+const TESTS = ['test/**/*.{ts,tsx,mts}', 'sync-server/test/**/*.ts', '**/*.test.{ts,tsx}', '**/*.spec.{ts,tsx}'];
 /** 测试里也留着的类型感知规则：漏写 await、await 了不是 Promise 的东西、对数组用 delete / for-in，都是真 bug。 */
 const TEST_KEEP = new Set([
     '@typescript-eslint/no-floating-promises', '@typescript-eslint/no-misused-promises', '@typescript-eslint/await-thenable',
@@ -108,12 +109,6 @@ export default tseslint.config(
     {
         files: ['**/*.cjs'],
         languageOptions: { sourceType: 'commonjs' },
-    },
-
-    // sync-server：有自己的 tsconfig 和依赖，v1 只做不需要类型信息的检查
-    {
-        files: ['sync-server/**/*.ts'],
-        extends: [tseslint.configs.strict],
     },
 
     // 带类型信息的 TypeScript：strictTypeChecked 全套，调松两条（和 React 的写法冲突、误报多）
