@@ -2,6 +2,13 @@
 
 export const KOTLIN_BRIDGE_FILES = [
     'FoliaAndroidPlugin.kt',
+    'PluginBridgeRuntime.kt',
+    'PluginMediaBridgeHandler.kt',
+    'PluginSystemBridgeHandler.kt',
+    'PluginAiBridgeHandler.kt',
+    'PluginExportCacheCoordinator.kt',
+    'PluginSourceAuthCoordinator.kt',
+    'PluginSafLibraryHandler.kt',
     'IncomingIntentParser.kt',
     'IncomingShareIntentResolver.kt',
     'SystemThemeState.kt',
@@ -311,7 +318,7 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
     {
         name: 'beginStagedExport',
         returnKind: 'object',
-        kotlinResponseHelpers: ['buildExportFailurePayload'],
+        kotlinResponseHelpers: ['buildFailedPayload'],
     },
     {
         name: 'commitStagedExport',
@@ -320,7 +327,7 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         kotlinResponseHelpers: [
             'handleExportFileResult',
             'shareStagedExportFile',
-            'buildExportFailurePayload',
+            'buildFailedPayload',
         ],
     },
     {
@@ -334,7 +341,7 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         kotlinResponseHelpers: [
             'handleExportFileResult',
             'shareStagedExportFile',
-            'buildExportFailurePayload',
+            'buildFailedPayload',
         ],
         enumConstraints: [
             {
@@ -401,7 +408,7 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
     {
         name: 'pickLocalDirectory',
         returnKind: 'object',
-        kotlinResponseHelpers: ['handlePickLocalDirectoryResult'],
+        kotlinResponseHelpers: ['handlePickLocalDirectoryResult', 'buildFailedPayload'],
     },
     {
         name: 'listLocalDirectories',
@@ -535,37 +542,37 @@ export const NOTIFY_LISTENER_EVENT_MANIFEST: readonly NotifyListenerEventContrac
     },
 ];
 
-/** All 13 native-injected browser `CustomEvent` names across the 8 Kotlin bridge files. */
+/** All 13 native-injected browser `CustomEvent` names across the Kotlin bridge files. */
 export const CUSTOM_EVENT_MANIFEST: readonly CustomEventContractEntry[] = [
     {
         eventName: 'folia-android-media-action',
         tsConstantName: 'ANDROID_MEDIA_ACTION_EVENT',
-        kotlinFiles: ['FoliaAndroidPlugin.kt'],
+        kotlinFiles: ['PluginMediaBridgeHandler.kt'],
     },
     {
         eventName: 'folia-android-background',
         tsConstantName: 'ANDROID_BACKGROUND_EVENT',
-        kotlinFiles: ['FoliaAndroidPlugin.kt'],
+        kotlinFiles: ['PluginSystemBridgeHandler.kt'],
     },
     {
         eventName: 'folia-android-audio-interruption',
         tsConstantName: 'ANDROID_AUDIO_INTERRUPTION_EVENT',
-        kotlinFiles: ['FoliaAndroidPlugin.kt'],
+        kotlinFiles: ['PluginMediaBridgeHandler.kt'],
     },
     {
         eventName: 'folia-android-network-changed',
         tsConstantName: 'ANDROID_NETWORK_CHANGED_EVENT',
-        kotlinFiles: ['FoliaAndroidPlugin.kt'],
+        kotlinFiles: ['PluginMediaBridgeHandler.kt'],
     },
     {
         eventName: 'folia-android-source-auth-changed',
         tsConstantName: 'ANDROID_SOURCE_AUTH_CHANGED_EVENT',
-        kotlinFiles: ['FoliaAndroidPlugin.kt'],
+        kotlinFiles: ['PluginSourceAuthCoordinator.kt'],
     },
     {
         eventName: 'folia-android-local-scan-progress',
         tsConstantName: 'ANDROID_LOCAL_SCAN_PROGRESS_EVENT',
-        kotlinFiles: ['FoliaAndroidPlugin.kt'],
+        kotlinFiles: ['PluginSafLibraryHandler.kt'],
     },
     {
         eventName: 'folia-android-external-intent',
