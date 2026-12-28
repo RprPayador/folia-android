@@ -78,6 +78,7 @@ import { loadOnlineSongAudio } from '../source/songAudioSource';
 import { onlineFailureToast } from '../source/onlineFailureToast';
 import { offersRetry, onlineFailureOf, shouldPauseForNetworkRecovery, stopsPlayback, type OnlineFailure } from '../../../../services/onlineMusic/failure/onlineFailureCase';
 import { isNetworkDefinitelyOffline, subscribeNetworkRecovery } from '../../../../services/androidNetworkState';
+import { createNetworkResumeController, type NetworkResumeController } from './networkResumeBuffer';
 import { openLoginWindow } from '../../../login/loginWindowStore';
 import { announceQueueEnd } from '../../../scenes/engine/queueEnd';
 import { useTranslation } from 'react-i18next';
@@ -427,6 +428,18 @@ export function usePlaybackQueueController({
         }
     }, [pendingUnavailableSkipIntervalRef, pendingUnavailableSkipTimerRef]);
 
+    const networkResumeControllerRef = useRef<NetworkResumeController | null>(null);
+    const getNetworkResumeController = useCallback((): NetworkResumeController => {
+        if (networkResumeControllerRef.current === null) {
+            networkResumeControllerRef.current = createNetworkResumeController({
+                getAskedSongKey: () => askedSongKeyRef.current,
+                getStartOfAskedSong: () => startOfAskedSong(),
+                onBeforeResume: () => setStatusMsg(null),
+            });
+        }
+        return networkResumeControllerRef.current;
+    }, []);
+
     // Keeps unavailable provider entries in the queue so they can be retried after configuration changes.
     // Returns the array directly without cloning so unchanged queue references stay stable for memoized views.
     const getPlayableOnlineQueue = useCallback((queue: SongResult[]) => {
@@ -619,6 +632,7 @@ export function usePlaybackQueueController({
         // A new play takes the place of the previous song's dialog of another version.
         setPendingUnavailableReplacement(null);
         clearPendingUnavailableSkip();
+        getNetworkResumeController().clear();
         setStatusMsg(prev => prev?.persistent || prev?.activity === 'loading' || prev?.activity === 'success' ? null : prev);
         const shouldNavigateToPlayer = options.shouldNavigateToPlayer ?? true;
         const wasFmMode = usePlaybackStore.getState().isFmMode;
@@ -760,17 +774,17 @@ export function usePlaybackQueueController({
                     if (onFmLanding && !rewritten && retryFm && isLatestPlaybackRequest() && playSongCallIdRef.current === playSongCallId) registerPersonalFmLanding(retryQueue, onFmLanding);
                     void latestQueueActionsRef.current.playSong(song, retryQueue, retryFm, { ...deferredPlayOptions, unavailableSkipCount: 0 });
                 };
-                pendingNetworkResumeRef.current = {
+                getNetworkResumeController().registerPending({
                     songKey: askedSongKeyRef.current,
                     failedStart: startOfAskedSong(),
                     transportIntent: captureTransportIntentMark(),
                     resume: retryPlay,
-                };
+                });
                 setStatusMsg({
                     ...said,
                     actionLabel: t('ui.retry'),
                     onAction: () => {
-                        pendingNetworkResumeRef.current = null;
+                        getNetworkResumeController().clear();
                         setStatusMsg(null);
                         retryPlay();
                     },
@@ -1610,28 +1624,16 @@ export function usePlaybackQueueController({
     const latestQueueActionsRef = useRef({ handleNextTrack, playSong });
     latestQueueActionsRef.current = { handleNextTrack, playSong };
 
-    const pendingNetworkResumeRef = useRef<{
-        songKey: string | null;
-        failedStart: number;
-        transportIntent: ReturnType<typeof captureTransportIntentMark>;
-        resume: () => void;
-    } | null>(null);
-
-    useEffect(() => subscribeNetworkRecovery(() => {
-        const pending = pendingNetworkResumeRef.current;
-        if (!pending) return;
-        if (
-            (pending.songKey && askedSongKeyRef.current !== pending.songKey)
-            || startOfAskedSong() !== pending.failedStart
-            || wasExplicitlyPausedSince(pending.transportIntent)
-        ) {
-            pendingNetworkResumeRef.current = null;
-            return;
-        }
-        pendingNetworkResumeRef.current = null;
-        setStatusMsg(null);
-        pending.resume();
-    }), []);
+    useEffect(() => {
+        const controller = getNetworkResumeController();
+        const unsubscribe = subscribeNetworkRecovery(() => {
+            controller.handleNetworkRecovery();
+        });
+        return () => {
+            unsubscribe();
+            controller.clear();
+        };
+    }, [getNetworkResumeController]);
 
     // `shown`: why an online song could not be played. A local or Navidrome song has none, and says
     // only that it could not be played. See PlaybackFailureSkipOptions for `options`.
@@ -1642,7 +1644,7 @@ export function usePlaybackQueueController({
             && (failedStart === undefined || startOfAskedSong() === failedStart);
         if (!isFailedPlaybackCurrent()) return;
         clearPendingUnavailableSkip();
-        pendingNetworkResumeRef.current = null;
+        getNetworkResumeController().clear();
         const skipCount = playbackAutoSkipCountRef.current;
         const currentIndex = queueIndexOf(playQueue, currentSong);
         const hasNextTrack = hasTrackToSkipTo(playQueue.length, currentIndex, loopMode, isFmMode);
@@ -1677,18 +1679,18 @@ export function usePlaybackQueueController({
                 void latestQueueActionsRef.current.playSong(currentSong, live.playQueue, live.isFmMode, { shouldNavigateToPlayer: false });
             } : undefined);
             if (retryPlay) {
-                pendingNetworkResumeRef.current = {
+                getNetworkResumeController().registerPending({
                     songKey: failedSongKey ?? (currentSong ? getPlaybackSongKey(currentSong) : null),
                     failedStart: failedStart ?? startOfAskedSong(),
                     transportIntent: captureTransportIntentMark(),
                     resume: retryPlay,
-                };
+                });
             }
             setStatusMsg(retryPlay ? {
                 ...said,
                 actionLabel: t('ui.retry'),
                 onAction: () => {
-                    pendingNetworkResumeRef.current = null;
+                    getNetworkResumeController().clear();
                     setStatusMsg(null);
                     if (isFailedPlaybackCurrent()) retryPlay();
                 },

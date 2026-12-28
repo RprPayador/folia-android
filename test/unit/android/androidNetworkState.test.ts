@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     getAndroidNetworkState,
+    getLastAndroidNetworkRecovery,
     isAndroidDataSaverEnabled,
     isAndroidNetworkMetered,
     isNetworkDefinitelyOffline,
@@ -361,5 +362,110 @@ describe('androidNetworkState', () => {
         });
         expect(getAndroidNetworkPolicyMode()).toBe('unmetered');
         expect(getAndroidNetworkPolicy().allowRemotePrefetch).toBe(true);
+    });
+
+    it('emits recovery on Captive Portal validation pass, same-transport handle switch, and generation advance', () => {
+        const recoveries: AndroidNetworkStateEvent[] = [];
+        const unsub = subscribeNetworkRecovery(state => recoveries.push(state));
+
+        try {
+            // Initial connected but unvalidated Wi-Fi (Captive Portal) does not emit recovery.
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: true,
+                validated: false,
+                transport: 'wifi',
+                networkHandle: '9007199254740993',
+                generation: 0,
+                reason: 'initial',
+            });
+            expect(recoveries).toHaveLength(0);
+            expect(getLastAndroidNetworkRecovery()).toBeNull();
+
+            // Captive Portal authentication completes: validated false -> true triggers recovery.
+            recordAndroidNetworkState({
+                seq: 2,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                networkHandle: '9007199254740993',
+                generation: 1,
+                reason: 'capabilities',
+            });
+            expect(recoveries).toHaveLength(1);
+            expect(recoveries[0]).toMatchObject({
+                validated: true,
+                transport: 'wifi',
+                networkHandle: '9007199254740993',
+                generation: 1,
+            });
+            expect(getLastAndroidNetworkRecovery()).toMatchObject({
+                generation: 1,
+                seq: 2,
+                transport: 'wifi',
+                networkHandle: '9007199254740993',
+            });
+
+            // Same-network metered toggle without handle/generation/validation change does NOT trigger recovery.
+            recordAndroidNetworkState({
+                seq: 3,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                metered: true,
+                networkHandle: '9007199254740993',
+                generation: 1,
+                reason: 'capabilities',
+            });
+            expect(recoveries).toHaveLength(1);
+
+            // Same transport (wifi -> wifi) but 64-bit networkHandle changes (AP roam) triggers recovery even without generation bump.
+            recordAndroidNetworkState({
+                seq: 4,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                metered: true,
+                networkHandle: '9007199254740995',
+                reason: 'available',
+            });
+            expect(recoveries).toHaveLength(2);
+            expect(getLastAndroidNetworkRecovery()).toMatchObject({
+                generation: 2,
+                seq: 4,
+                networkHandle: '9007199254740995',
+            });
+
+            // Explicit generation advance on same transport triggers recovery.
+            recordAndroidNetworkState({
+                seq: 5,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                networkHandle: '9007199254740995',
+                generation: 5,
+                reason: 'vpn-route-refresh',
+            });
+            expect(recoveries).toHaveLength(3);
+            expect(getLastAndroidNetworkRecovery()).toMatchObject({
+                generation: 5,
+                seq: 5,
+            });
+
+            // Going offline clears the recent recovery record so stale transitions are not reused while offline.
+            recordAndroidNetworkState({
+                seq: 6,
+                connected: false,
+                validated: false,
+                transport: 'none',
+                networkHandle: '0',
+                generation: 5,
+                reason: 'lost',
+            });
+            expect(getLastAndroidNetworkRecovery()).toBeNull();
+            expect(recoveries).toHaveLength(3);
+        } finally {
+            unsub();
+        }
     });
 });

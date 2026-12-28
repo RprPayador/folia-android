@@ -161,6 +161,8 @@ export interface AndroidNetworkStateEvent {
     transport?: AndroidNetworkTransportKind;
     metered?: boolean;
     dataSaver?: boolean;
+    networkHandle?: string;
+    generation?: number;
     reason?: string;
 }
 

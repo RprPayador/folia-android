@@ -21,6 +21,7 @@ data class NetworkSnapshot(
     val networkHandle: Long = 0L,
     val seq: Long = 0L,
     val reason: String = "initial",
+    val generation: Long = 0L,
 )
 
 data class NetworkTransitionDecision(
@@ -98,9 +99,20 @@ class NetworkTransitionTracker(
             normalizedHandle != 0L &&
             prev.networkHandle != normalizedHandle
 
+        val validatedBecameTrue = wasInitialized &&
+            prev.connected &&
+            connected &&
+            !prev.validated &&
+            normalizedValidated
+        val networkTransitioned = transitionedToOnline ||
+            transportChanged ||
+            handleChanged ||
+            validatedBecameTrue
+
         val shouldAbortActiveStreams = transitionedToOffline || transportChanged || handleChanged
-        val shouldEvict = shouldAbortActiveStreams || transitionedToOnline
+        val shouldEvict = shouldAbortActiveStreams || transitionedToOnline || validatedBecameTrue
         val nextSeq = prev.seq + 1L
+        val nextGeneration = if (networkTransitioned) prev.generation + 1L else prev.generation
         val next = NetworkSnapshot(
             connected = connected,
             validated = normalizedValidated,
@@ -110,6 +122,7 @@ class NetworkTransitionTracker(
             networkHandle = normalizedHandle,
             seq = nextSeq,
             reason = reason,
+            generation = nextGeneration,
         )
         currentSnapshot = next
 
@@ -174,16 +187,26 @@ class NetworkTransitionTracker(
             if (capabilities == null) {
                 return Triple(false, false, NetworkTransportKind.NONE)
             }
-            val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            return classifyCapabilities(
+                hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                hasTransport = { transport -> capabilities.hasTransport(transport) },
+            )
+        }
+
+        internal fun classifyCapabilities(
+            hasInternet: Boolean,
+            validated: Boolean,
+            hasTransport: (Int) -> Boolean,
+        ): Triple<Boolean, Boolean, NetworkTransportKind> {
             if (!hasInternet) {
                 return Triple(false, false, NetworkTransportKind.NONE)
             }
-            val validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             val transport = when {
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkTransportKind.WIFI
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetworkTransportKind.CELLULAR
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkTransportKind.ETHERNET
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> NetworkTransportKind.VPN
+                hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> NetworkTransportKind.VPN
+                hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkTransportKind.WIFI
+                hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetworkTransportKind.CELLULAR
+                hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkTransportKind.ETHERNET
                 else -> NetworkTransportKind.OTHER
             }
             return Triple(true, validated, transport)
