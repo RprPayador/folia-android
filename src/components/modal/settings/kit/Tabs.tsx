@@ -36,9 +36,11 @@ type TabsProps = {
     idPrefix?: string;
     /** The padding around the tabs. */
     className?: string;
+    /** Optional inline styles (e.g. Android safe-area horizontal padding) applied to the tab strip. */
+    style?: React.CSSProperties;
 };
 
-export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, contents, label, idPrefix, className = '' }) => {
+export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, contents, label, idPrefix, className = '', style }) => {
     const { t } = useTranslation();
     const reduced = useKitReducedMotion();
     const stripRef = useRef<HTMLDivElement>(null);
@@ -130,6 +132,7 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
                     data-can-scroll-right={overflow.right ? 'true' : 'false'}
                     onKeyDown={contents ? handleContentsKeyDown : roving.tablistProps.onKeyDown}
                     className={`st-tabs-strip relative flex min-w-0 flex-1 gap-[18px] overflow-x-auto [scrollbar-width:none] md:gap-[22px] ${className}`}
+                    style={style}
                 >
                     {tabs.map((tab) => {
                         const current = tab.id === activeId;

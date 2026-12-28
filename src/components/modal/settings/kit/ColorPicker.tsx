@@ -218,7 +218,7 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({ value, onChange, onDra
                         onKeyDown={(event) => {
                             if (event.key === 'Enter' && !event.nativeEvent.isComposing) commitTyped();
                         }}
-                        className="st-color-hex-input min-w-0 flex-1 bg-transparent uppercase tracking-[0.04em] text-[color:var(--st-t1)]"
+                        className="st-color-hex-input h-full min-w-0 flex-1 bg-transparent uppercase tracking-[0.04em] text-[color:var(--st-t1)]"
                     />
                 </label>
             </div>

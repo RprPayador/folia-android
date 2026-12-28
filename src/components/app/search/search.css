@@ -425,16 +425,22 @@
 }
 
 @media (max-width: 640px) {
-    .search-kinds { gap: 10px; }
+    .search-kinds {
+        gap: 8px;
+        padding-right: 4px;
+    }
     .search-kind {
-        --search-kind-size: 16px;
-        --search-kind-pad-left: 13px;
-        gap: 5px;
+        --search-kind-size: 14px;
+        --search-kind-pad-left: 11px;
+        gap: 4px;
+    }
+    .search-kind-number {
+        font-size: 10px;
     }
     .search-kind-mark {
-        width: 8px;
-        height: 8px;
-        margin-top: -4px;
+        width: 7px;
+        height: 7px;
+        margin-top: -3.5px;
     }
 }
 

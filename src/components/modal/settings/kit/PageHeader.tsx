@@ -25,17 +25,27 @@ type PageHeaderProps = {
      * 默认画，宽屏照旧。
      */
     showClose?: boolean;
+    /** Android 单栏全屏态下为页眉标题、摘要与锚点页签叠加左右安全区，与顶部 SettingsCompactNav 对齐。 */
+    safeHorizontal?: boolean;
 };
 
 const UNDER_ROW_PADDING = 'px-4 pt-1 md:px-8 md:pt-2';
+const ANDROID_SAFE_HORIZONTAL_STYLE: React.CSSProperties = {
+    paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
+    paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
+};
 
-export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeId, onSelect, summary, closeLabel, onClose, showClose = true }) => {
+export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeId, onSelect, summary, closeLabel, onClose, showClose = true, safeHorizontal = false }) => {
     const isAndroid = isAndroidRuntime();
     const hasTabs = summary === undefined && contents.length > 1;
+    const horizontalStyle = safeHorizontal ? ANDROID_SAFE_HORIZONTAL_STYLE : undefined;
 
     return (
         <header className="shrink-0">
-            <div className={`flex items-center justify-between gap-3 pl-4 pr-3 pt-4 md:pl-8 md:pr-4 md:pt-5${hasTabs || summary !== undefined ? '' : ' border-b border-[var(--st-line)] pb-3 md:pb-4'}`}>
+            <div
+                className={`flex items-center justify-between gap-3 pl-4 pr-3 pt-4 md:pl-8 md:pr-4 md:pt-5${hasTabs || summary !== undefined ? '' : ' border-b border-[var(--st-line)] pb-3 md:pb-4'}`}
+                style={horizontalStyle}
+            >
                 <h2 className="min-w-0 truncate text-xl font-semibold leading-8 text-[color:var(--st-t1)]">{title}</h2>
                 {showClose && (
                     <button
@@ -50,9 +60,23 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeI
                 )}
             </div>
             {summary !== undefined && (
-                <div className={`border-b border-[var(--st-line)] ${UNDER_ROW_PADDING} truncate text-[13px] leading-9 text-[color:var(--st-t2)]`}>{summary}</div>
+                <div
+                    className={`border-b border-[var(--st-line)] ${UNDER_ROW_PADDING} truncate text-[13px] leading-9 text-[color:var(--st-t2)]`}
+                    style={horizontalStyle}
+                >
+                    {summary}
+                </div>
             )}
-            {hasTabs && <Tabs contents tabs={contents} activeId={activeId} onSelect={onSelect} className={UNDER_ROW_PADDING} />}
+            {hasTabs && (
+                <Tabs
+                    contents
+                    tabs={contents}
+                    activeId={activeId}
+                    onSelect={onSelect}
+                    className={UNDER_ROW_PADDING}
+                    style={horizontalStyle}
+                />
+            )}
         </header>
     );
 };

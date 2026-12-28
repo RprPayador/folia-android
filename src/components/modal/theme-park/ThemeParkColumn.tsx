@@ -1,5 +1,7 @@
 import React, { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useMediaQuery } from '../../../hooks/useMediaQuery';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { Tabs, useSettingsKitTheme } from '../settings/kit';
 import { settingsTokens } from '../settings/kit/kitTheme';
 import { kitMotionTokens, useKitReducedMotion } from '../settings/kit/motion';
@@ -34,6 +36,10 @@ type ThemeParkColumnProps = {
 
 const ThemeParkColumn: React.FC<ThemeParkColumnProps> = ({ editor, recommendedColors, promptSource }) => {
     const { t } = useTranslation();
+    const isAndroid = isAndroidRuntime();
+    const isCompactLandscape = useMediaQuery('(min-width: 768px) and (max-height: 500px)');
+    const isWideTwoColumn = useMediaQuery('(min-width: 1024px)');
+    const isAndroidTwoColumn = isAndroid && (isCompactLandscape || isWideTwoColumn);
     const { isDaylight, theme } = useSettingsKitTheme();
     const reduced = useKitReducedMotion();
     const [activeTab, setActiveTab] = useState<ThemeParkTab>('colors');
@@ -57,6 +63,11 @@ const ThemeParkColumn: React.FC<ThemeParkColumnProps> = ({ editor, recommendedCo
                     setActiveTab(id as ThemeParkTab);
                 }}
                 className="px-6 pt-2"
+                style={isAndroid ? (
+                    isAndroidTwoColumn
+                        ? { paddingLeft: '16px', paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)' }
+                        : { paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)', paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)' }
+                ) : undefined}
             />
 
             {/* A new pane starts at its top: the key makes the scrolling view anew. */}
@@ -65,7 +76,12 @@ const ThemeParkColumn: React.FC<ThemeParkColumnProps> = ({ editor, recommendedCo
                 id={`${tabsId}-panel-${activeTab}`}
                 role="tabpanel"
                 aria-labelledby={`${tabsId}-tab-${activeTab}`}
-                className={`st-scroll min-h-0 flex-1 overflow-y-scroll pb-10 pl-6 pr-3${tabChangedRef.current ? ' st-page-in' : ''}`}
+                className={`st-scroll min-h-0 flex-1 overflow-y-scroll ${isAndroid ? 'android-scroll pb-[calc(var(--folia-safe-bottom,0px)+28px)]' : 'pb-10 pl-6 pr-3'}${tabChangedRef.current ? ' st-page-in' : ''}`}
+                style={isAndroid ? (
+                    isAndroidTwoColumn
+                        ? { paddingLeft: '16px', paddingRight: 'calc(var(--folia-safe-right, 0px) + 12px)' }
+                        : { paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)', paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)' }
+                ) : undefined}
             >
                 {activeTab === 'colors' && (
                     <ThemeParkColorPanel editor={editor} recommendedColors={recommendedColors} />

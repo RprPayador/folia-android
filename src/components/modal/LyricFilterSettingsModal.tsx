@@ -300,8 +300,8 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
                         </span>
                     </div>
                     {tab === 'song' && (
-                        <div className="flex shrink-0 items-baseline justify-between gap-4 px-6 pb-1.5 pt-2.5 text-[13px] text-[color:var(--st-t2)]">
-                            <span className="min-w-0 truncate">{currentSongTitle || t('lyricFilter.previewFallback')}</span>
+                        <div className="flex shrink-0 flex-col gap-0.5 px-4 pb-1.5 pt-2.5 text-[13px] text-[color:var(--st-t2)] sm:px-6 lg:flex-row lg:items-baseline lg:justify-between lg:gap-4">
+                            <span className="min-w-0 max-w-full truncate">{currentSongTitle || t('lyricFilter.previewFallback')}</span>
                             <span className="shrink-0 text-xs text-[color:var(--st-t3)]">{t('lyricFilter.pickHint')}</span>
                         </div>
                     )}

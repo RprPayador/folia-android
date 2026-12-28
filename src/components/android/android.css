@@ -1646,13 +1646,13 @@ html[data-android-app='true'] .st-window .st-console-search {
 html[data-android-app='true'] .st-window .st-color-hex-field,
 html[data-android-app='true'] .st-pop .st-color-hex-field {
     height: auto;
-    min-height: 44px;
+    min-height: 46px;
     touch-action: manipulation;
 }
 
 html[data-android-app='true'] .st-window .st-color-hex-input,
 html[data-android-app='true'] .st-pop .st-color-hex-input {
-    min-height: 42px;
+    min-height: 44px;
     font-size: 14px;
 }
 
@@ -1887,13 +1887,13 @@ html[data-android-app='true'] .st-window .st-playlist-picker-add {
     .st-window .st-color-hex-field,
     .st-pop .st-color-hex-field {
         height: auto;
-        min-height: 44px;
+        min-height: 46px;
         touch-action: manipulation;
     }
 
     .st-window .st-color-hex-input,
     .st-pop .st-color-hex-input {
-        min-height: 42px;
+        min-height: 44px;
         font-size: 14px;
     }
 
