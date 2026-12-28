@@ -84,7 +84,7 @@ export async function dropDeletedSongsFromPlaylists(songIds: string[]): Promise<
 }
 
 // Get audio duration from file
-async function getAudioDuration(file: File): Promise<number> {
+export async function getAudioDuration(file: File): Promise<number> {
     const playbackInput = await repairFlacMetadata(file, true);
     return new Promise((resolve) => {
         const audio = new Audio();
@@ -462,7 +462,7 @@ export function createAndroidImportHooks(): AndroidLocalImportHooks {
  * say this folder is that root, and putting a partial copy (a phone's "Music") in its place would delete the
  * songs it lacks from the library and from every playlist. Short of that it imports as a new root.
  */
-async function isLostRootPickedAgain(dirHandle: FileSystemDirectoryHandle): Promise<boolean> {
+export async function isLostRootPickedAgain(dirHandle: FileSystemDirectoryHandle): Promise<boolean> {
     const rootFolderName = dirHandle.name;
     const rootSongs = (await getLocalSongs()).filter(song => resolveLocalSongRootFolderName(song) === rootFolderName && song.filePath);
     if (rootSongs.length === 0) return false;
