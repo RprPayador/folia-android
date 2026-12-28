@@ -1,6 +1,7 @@
 package top.izuna.foliamajor.android
 
 // 纯 Kotlin 系统深浅色主题解析与去重跟踪器：解析 Configuration.uiMode 掩码、三态主题映射与 WebView 事件脚本构建。
+import androidx.appcompat.app.AppCompatDelegate
 import org.json.JSONObject
 import java.util.Locale
 
@@ -58,6 +59,15 @@ internal class SystemThemeStateTracker(
         /** Matches `android.content.res.Configuration.UI_MODE_NIGHT_YES`. */
         const val UI_MODE_NIGHT_YES = 0x20
 
+        /** Matches `android.app.UiModeManager.MODE_NIGHT_AUTO`. */
+        const val UI_MODE_MANAGER_NIGHT_AUTO = 0
+
+        /** Matches `android.app.UiModeManager.MODE_NIGHT_NO`. */
+        const val UI_MODE_MANAGER_NIGHT_NO = 1
+
+        /** Matches `android.app.UiModeManager.MODE_NIGHT_YES`. */
+        const val UI_MODE_MANAGER_NIGHT_YES = 2
+
         const val WEB_EVENT_NAME = "folia-android-system-theme-changed"
         const val WEB_STATE_GLOBAL = "__foliaSystemTheme"
 
@@ -79,6 +89,33 @@ internal class SystemThemeStateTracker(
                 NativeThemeMode.LIGHT -> true
                 NativeThemeMode.DARK -> false
                 NativeThemeMode.SYSTEM -> systemIsDaylight
+            }
+        }
+
+        /** 将用户主题模式映射为 `AppCompatDelegate.setDefaultNightMode(...)` 所需常量。 */
+        fun resolveAppCompatNightMode(mode: NativeThemeMode): Int {
+            return when (mode) {
+                NativeThemeMode.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+                NativeThemeMode.DARK -> AppCompatDelegate.MODE_NIGHT_YES
+                NativeThemeMode.SYSTEM -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            }
+        }
+
+        /** 将用户主题模式映射为 API 31+ `UiModeManager.setApplicationNightMode(...)` 所需常量。 */
+        fun resolveUiModeManagerNightMode(mode: NativeThemeMode): Int {
+            return when (mode) {
+                NativeThemeMode.LIGHT -> UI_MODE_MANAGER_NIGHT_NO
+                NativeThemeMode.DARK -> UI_MODE_MANAGER_NIGHT_YES
+                NativeThemeMode.SYSTEM -> UI_MODE_MANAGER_NIGHT_AUTO
+            }
+        }
+
+        /** 根据当前有效深浅色极性解析原生 AppCompat `AlertDialog` 主题资源标识。 */
+        fun resolveAlertDialogThemeResId(effectiveIsDaylight: Boolean): Int {
+            return if (effectiveIsDaylight) {
+                androidx.appcompat.R.style.Theme_AppCompat_Light_Dialog_Alert
+            } else {
+                androidx.appcompat.R.style.Theme_AppCompat_Dialog_Alert
             }
         }
 
@@ -119,9 +156,18 @@ internal class SystemThemeStateTracker(
     /**
      * Updates the tracked system `uiMode`. Returns the new [SystemThemeSnapshot] if the resolved
      * system light/dark polarity changed, or `null` when unchanged (preventing duplicate dispatches).
+     *
+     * When [isAppNightModeOverridden] is `true` and [currentMode] is a manual override (`LIGHT` / `DARK`),
+     * ignores the incoming `uiMode` so app-level night mode overrides do not pollute `systemIsDaylight`.
      */
     @Synchronized
-    fun updateSystemUiMode(uiMode: Int): SystemThemeSnapshot? {
+    fun updateSystemUiMode(
+        uiMode: Int,
+        isAppNightModeOverridden: Boolean = false,
+    ): SystemThemeSnapshot? {
+        if (isAppNightModeOverridden && currentMode != NativeThemeMode.SYSTEM) {
+            return null
+        }
         val nextSystemDaylight = resolveSystemIsDaylight(uiMode, defaultDaylight = currentSystemIsDaylight)
         if (nextSystemDaylight == currentSystemIsDaylight) {
             return null

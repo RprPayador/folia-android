@@ -482,6 +482,7 @@ internal object MainActivityWindowResyncCoordinator {
         latestMultiWindowProvider: () -> Boolean,
         clearGestureExclusionRects: () -> Unit,
         handleUiModeConfigurationChange: (Int) -> Unit,
+        notifyActiveLoginDialog: () -> Unit = {},
         applyImmersiveForMultiWindow: (Boolean) -> Unit,
         applyNativeSurfaceBackground: () -> Unit,
         requestApplyInsets: () -> Unit,
@@ -491,6 +492,7 @@ internal object MainActivityWindowResyncCoordinator {
     ) {
         clearGestureExclusionRects()
         handleUiModeConfigurationChange(uiMode)
+        notifyActiveLoginDialog()
         val reapply: (Boolean) -> Unit = { multiWindow ->
             applyImmersiveForMultiWindow(multiWindow)
             applyNativeSurfaceBackground()
