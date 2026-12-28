@@ -6,6 +6,7 @@ import { splitLyricGraphemes } from './graphemeTiming';
 /** Spreads a line-synced lyric over evenly weighted tokens: one per CJK character, one per spaced word otherwise. */
 export const buildTimedWords = (text: string, startTime: number, endTime: number): Word[] => {
     const duration = Math.max(endTime - startTime, 0.1);
+    const effectiveEndTime = startTime + duration;
     const rawTokens = text.split(/\s+/).filter(token => token);
     const words: Word[] = [];
     const tokens: Array<{ text: string; weight: number }> = [];
@@ -54,8 +55,8 @@ export const buildTimedWords = (text: string, startTime: number, endTime: number
 
     if (words.length > 0) {
         const lastWord = words[words.length - 1];
-        if (lastWord.endTime > endTime) {
-            const scale = (endTime - startTime) / (lastWord.endTime - startTime);
+        if (lastWord.endTime > effectiveEndTime) {
+            const scale = (effectiveEndTime - startTime) / (lastWord.endTime - startTime);
             words.forEach(word => {
                 word.startTime = startTime + ((word.startTime - startTime) * scale);
                 word.endTime = startTime + ((word.endTime - startTime) * scale);
