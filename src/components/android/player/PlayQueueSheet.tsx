@@ -7,7 +7,8 @@ import { computeAndroidQueueListHeight } from '../../../utils/androidRuntime';
 import { useDialogA11y } from '../../shared/useDialogA11y';
 import { AndroidPlayerBottomSheet } from './AndroidPlayerBottomSheet';
 import { QueueDrawerRow, type QueueDrawerRowProps } from './QueueDrawerRow';
-import { QUEUE_ROW_HEIGHT, readSafeBottomPx } from './playerUtils';
+import { useSafeAreaBottomPx } from '../androidVirtualLayout';
+import { QUEUE_ROW_HEIGHT } from './playerUtils';
 
 // Virtualized play queue bottom sheet owning dialog accessibility, list ref, and active-track center scrolling.
 
@@ -72,7 +73,8 @@ export const PlayQueueSheet: FC<PlayQueueSheetProps> = ({
         onSelectSong: handleQueueSelectSong,
     }), [currentSongKey, handleQueueSelectSong, playQueue, unknownArtistLabel]);
 
-    const queueSafeBottomPx = isOpen ? readSafeBottomPx() : 0;
+    const safeBottomPx = useSafeAreaBottomPx();
+    const queueSafeBottomPx = isOpen ? safeBottomPx : 0;
     const queueListHeight = computeAndroidQueueListHeight(
         viewportHeight,
         playQueue.length,
