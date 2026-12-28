@@ -119,7 +119,12 @@ describe('Android player stage HUD behavioral tests', () => {
             const header = container.querySelector('[data-testid="android-tabletop-header"]') as HTMLElement;
             const footer = container.querySelector('[data-testid="android-tabletop-controls"]') as HTMLElement;
             expect(header.className).toContain('is-daylight');
-            expect(footer.style.top).toBe('var(--android-fold-bottom, 50%)');
+            expect(footer.className).toContain('android-player-controls-surface');
+            expect(footer.className).toContain('android-hud-scrim-bottom');
+            expect(footer.className).toContain('justify-start');
+            expect(footer.className).not.toContain('justify-center');
+            expect(footer.firstElementChild?.className).toContain('my-auto');
+            expect(footer.style.top).toBe('var(--android-player-fold-bottom, var(--android-fold-bottom, 50%))');
             expect(footer.style.paddingTop).toBe('10px');
             expect(footer.style.paddingLeft).toContain('28px');
             // Empty artwork falls back to Disc3 SVG placeholder; empty title falls back to 'Folia'.
@@ -206,9 +211,14 @@ describe('Android player stage HUD behavioral tests', () => {
             expect(panel.getAttribute('data-fold-aligned')).toBe('book');
             expect(panel.getAttribute('data-compact-split')).toBe('true');
             expect(panel.getAttribute('data-split-idle')).toBe('true');
-            expect(panel.style.getPropertyValue('--folia-split-stage-left-width')).toBe('var(--android-fold-left)');
+            expect(panel.className).toContain('android-player-controls-surface');
+            expect(panel.style.getPropertyValue('--folia-split-stage-left-width')).toBe('var(--android-player-fold-left, var(--android-fold-left))');
             expect(panel.className).toContain('is-on');
             expect(panel.getAttribute('aria-hidden')).toBeNull();
+            expect(topBarRef.current?.className).toContain('z-20');
+            const scrollBody = panel.querySelector('.android-scroll.overflow-y-auto.justify-start');
+            expect(scrollBody).not.toBeNull();
+            expect(scrollBody?.firstElementChild?.className).toContain('my-auto');
 
             // All 4 control containers are ref-forwarded, marked idle-hidden, inert, and aria-hidden.
             const idleContainers = [topBarRef.current, likeRowRef.current, transportRef.current, actionBarRef.current];
@@ -298,6 +308,9 @@ describe('Android player stage HUD behavioral tests', () => {
 
             const header = container.querySelector('[data-testid="android-player-header"]') as HTMLElement;
             const footer = container.querySelector('[data-testid="android-player-footer"]') as HTMLElement;
+            expect(header.className).toContain('android-player-controls-surface');
+            expect(footer.className).toContain('android-player-controls-surface');
+            expect(footer.className).toContain('android-hud-scrim-bottom');
             expect(header.getAttribute('data-hud-exiting')).toBe('true');
             expect(header.hasAttribute('inert')).toBe(true);
             expect(header.getAttribute('aria-hidden')).toBe('true');

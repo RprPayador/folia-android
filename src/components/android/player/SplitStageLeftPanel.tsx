@@ -74,7 +74,7 @@ export const SplitStageLeftPanel: FC<SplitStageLeftPanelProps> = ({
         paddingLeft: 'calc(var(--folia-safe-left) + 24px)',
     };
     if (isBookAligned) {
-        panelStyle['--folia-split-stage-left-width'] = 'var(--android-fold-left)';
+        panelStyle['--folia-split-stage-left-width'] = 'var(--android-player-fold-left, var(--android-fold-left))';
     }
 
     const idleControlClass = splitIdleHidden
@@ -94,14 +94,14 @@ export const SplitStageLeftPanel: FC<SplitStageLeftPanelProps> = ({
             data-fold-aligned={isBookAligned ? 'book' : undefined}
             inert={!isSplitLandscape}
             aria-hidden={!isSplitLandscape ? true : undefined}
-            className={`android-surface-tokens android-split-panel${isDaylight ? ' is-daylight' : ''} fixed inset-y-0 left-0 z-10 flex flex-col overflow-hidden px-7 ${isSplitLandscape ? 'is-on' : ''}`}
+            className={`android-surface-tokens android-split-panel android-player-controls-surface${isDaylight ? ' is-daylight' : ''} fixed inset-y-0 left-0 z-10 flex flex-col overflow-hidden px-7 ${isSplitLandscape ? 'is-on' : ''}`}
             style={panelStyle}
         >
             <div
                 ref={splitTopBarRef}
                 data-testid="android-split-top-bar"
                 {...idleControlProps}
-                className={`${idleControlClass} pointer-events-auto relative z-10 flex shrink-0 items-center justify-between gap-2`}
+                className={`${idleControlClass} pointer-events-auto relative z-20 flex shrink-0 items-center justify-between gap-2`}
             >
                 <button
                     type="button"
@@ -124,79 +124,79 @@ export const SplitStageLeftPanel: FC<SplitStageLeftPanelProps> = ({
                 )}
             </div>
 
-            {/* Unified centered vertical rhythm stack: keeps cover, metadata, likes, scrubber, transport & dock cohesive; switches to compact top-aligned scroll stack below 720px height. */}
+            {/* 统一安全居中垂直韵律栈：无论是否紧凑态均启用 overflow-y-auto + 外层 justify-start / 内层 my-auto，并按安全区约束封面尺寸上限，防止溢出压盖 z-20 顶栏。 */}
             <div
-                className={
-                    isCompactSplitHeight
-                        ? 'android-scroll relative z-10 flex min-h-0 flex-1 flex-col items-center justify-start overflow-y-auto py-1.5'
-                        : 'relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center py-2'
-                }
+                className={`android-scroll relative z-10 flex min-h-0 flex-1 flex-col items-center justify-start overflow-y-auto ${
+                    isCompactSplitHeight ? 'py-1.5' : 'py-2'
+                }`}
             >
-                <div
-                    className={
-                        isCompactSplitHeight
-                            ? 'relative aspect-square shrink-0 w-[min(clamp(136px,22vw,240px),32vh)] max-w-full'
-                            : 'relative aspect-square w-[min(clamp(280px,34vw,400px),41vh)] max-w-full'
-                    }
-                >
-                    <div className="android-cover-frame relative h-full w-full overflow-hidden rounded-[26px] border">
-                        {largeArtwork ? (
-                            <img
-                                src={largeArtwork}
-                                alt={currentSongName}
-                                decoding="async"
-                                className="h-full w-full object-cover"
-                            />
-                        ) : (
-                            <div className="flex h-full w-full items-center justify-center opacity-35">
-                                <Disc3 size={64} />
-                            </div>
-                        )}
+                <div className="my-auto flex w-full flex-col items-center">
+                    <div
+                        className={
+                            isCompactSplitHeight
+                                ? 'relative aspect-square shrink-0 w-[min(clamp(136px,22vw,240px),32vh,max(120px,calc(100dvh-var(--folia-safe-top)-var(--folia-safe-bottom)-360px)))] max-w-full'
+                                : 'relative aspect-square shrink-0 w-[min(clamp(280px,34vw,400px),41vh,max(160px,calc(100dvh-var(--folia-safe-top)-var(--folia-safe-bottom)-420px)))] max-w-full'
+                        }
+                    >
+                        <div className="android-cover-frame relative h-full w-full overflow-hidden rounded-[26px] border">
+                            {largeArtwork ? (
+                                <img
+                                    src={largeArtwork}
+                                    alt={currentSongName}
+                                    decoding="async"
+                                    className="h-full w-full object-cover"
+                                />
+                            ) : (
+                                <div className="flex h-full w-full items-center justify-center opacity-35">
+                                    <Disc3 size={64} />
+                                </div>
+                            )}
+                        </div>
                     </div>
-                </div>
 
-                <div className={`${isCompactSplitHeight ? 'mt-2' : 'mt-4'} w-full max-w-[420px] text-center`}>
-                    <h2 className="android-split-readable-text truncate text-xl font-bold tracking-tight sm:text-2xl">
-                        {currentSongName || 'Folia'}
-                    </h2>
-                    <p className="android-player-subtitle android-split-readable-text mt-1 truncate text-sm sm:text-[15px]">
-                        {artistLabel}{albumLabel ? ` · ${albumLabel}` : ''}
-                    </p>
-                </div>
+                    <div className={`${isCompactSplitHeight ? 'mt-2' : 'mt-4'} w-full max-w-[420px] text-center`}>
+                        <h2 className="android-split-readable-text truncate text-xl font-bold tracking-tight sm:text-2xl">
+                            {currentSongName || 'Folia'}
+                        </h2>
+                        <p className="android-player-subtitle android-split-readable-text mt-1 truncate text-sm sm:text-[15px]">
+                            {artistLabel}{albumLabel ? ` · ${albumLabel}` : ''}
+                        </p>
+                    </div>
 
-                <div
-                    ref={splitLikeRowRef}
-                    data-testid="android-split-like-row"
-                    {...idleControlProps}
-                    className={`${idleControlClass} ${isCompactSplitHeight ? 'mt-2' : 'mt-3'} pointer-events-auto w-full max-w-[420px]`}
-                >
-                    <PlayerDualLikeRow mode="tablet" isActiveSurface={isSplitLandscape} likeState={likeState} />
-                </div>
+                    <div
+                        ref={splitLikeRowRef}
+                        data-testid="android-split-like-row"
+                        {...idleControlProps}
+                        className={`${idleControlClass} ${isCompactSplitHeight ? 'mt-2' : 'mt-3'} pointer-events-auto w-full max-w-[420px]`}
+                    >
+                        <PlayerDualLikeRow mode="tablet" isActiveSurface={isSplitLandscape} likeState={likeState} />
+                    </div>
 
-                <div
-                    ref={splitTransportRef}
-                    data-testid="android-split-transport"
-                    {...idleControlProps}
-                    className={`${idleControlClass} ${isCompactSplitHeight ? 'mt-2 space-y-1.5' : 'mt-4 space-y-2'} pointer-events-auto w-full max-w-[420px]`}
-                >
-                    <AndroidScrubber
-                        currentTime={currentTime}
-                        safeDuration={safeDuration}
-                        onSeek={onSeek}
-                        seekLabel={t('android.actions.seekProgress')}
-                        compact={isCompactSplitHeight}
-                        isDaylight={isDaylight}
-                    />
-                    <PlayerTransportRow mode="tablet" isActiveSurface={isSplitLandscape} transport={transport} />
-                </div>
+                    <div
+                        ref={splitTransportRef}
+                        data-testid="android-split-transport"
+                        {...idleControlProps}
+                        className={`${idleControlClass} ${isCompactSplitHeight ? 'mt-2 space-y-1.5' : 'mt-4 space-y-2'} pointer-events-auto w-full max-w-[420px]`}
+                    >
+                        <AndroidScrubber
+                            currentTime={currentTime}
+                            safeDuration={safeDuration}
+                            onSeek={onSeek}
+                            seekLabel={t('android.actions.seekProgress')}
+                            compact={isCompactSplitHeight}
+                            isDaylight={isDaylight}
+                        />
+                        <PlayerTransportRow mode="tablet" isActiveSurface={isSplitLandscape} transport={transport} />
+                    </div>
 
-                <div
-                    ref={splitActionBarRef}
-                    data-testid="android-split-action-bar"
-                    {...idleControlProps}
-                    className={`${idleControlClass} pointer-events-auto ${isCompactSplitHeight ? 'mt-2' : 'mt-4'} w-full max-w-[496px]`}
-                >
-                    <PlayerActionBar mode="tablet" isActiveSurface={isSplitLandscape} likeState={likeState} actions={actions} />
+                    <div
+                        ref={splitActionBarRef}
+                        data-testid="android-split-action-bar"
+                        {...idleControlProps}
+                        className={`${idleControlClass} pointer-events-auto ${isCompactSplitHeight ? 'mt-2' : 'mt-4'} w-full max-w-[496px]`}
+                    >
+                        <PlayerActionBar mode="tablet" isActiveSurface={isSplitLandscape} likeState={likeState} actions={actions} />
+                    </div>
                 </div>
             </div>
         </aside>

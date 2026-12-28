@@ -247,46 +247,50 @@ const isUnresolvedCssExpression = (raw: string): boolean => (
     raw.length > 0 && !Number.isFinite(Number.parseFloat(raw))
 );
 
-const createSafeAreaBottomProbe = (): HTMLDivElement => {
+export interface SafeAreaInsetsPx {
+    top: number;
+    bottom: number;
+}
+
+const createSafeAreaInsetsProbe = (): HTMLDivElement => {
     const probe = document.createElement('div');
     probe.setAttribute('aria-hidden', 'true');
-    probe.style.cssText = 'position:fixed;bottom:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-bottom:var(--folia-safe-bottom,0px);';
+    probe.style.cssText = 'position:fixed;bottom:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-top:var(--folia-safe-top,0px);padding-bottom:var(--folia-safe-bottom,0px);';
     return probe;
 };
 
-/**
- * Resolves the effective bottom safe-area inset in pixels from `--folia-safe-bottom`
- * (covering both CSS `env(safe-area-inset-bottom)` and native-injected `--android-safe-bottom`).
- * Returns `0` in non-DOM environments.
- */
-export function readSafeAreaBottomPx(probeEl?: HTMLElement | null): number {
+const readSafeAreaEdgePx = (edge: 'top' | 'bottom', probeEl?: HTMLElement | null): number => {
     if (typeof document === 'undefined') return 0;
     const root = document.documentElement;
     if (!root) return 0;
 
-    const inlineAndroid = root.style.getPropertyValue('--android-safe-bottom').trim();
-    const inlineFolia = root.style.getPropertyValue('--folia-safe-bottom').trim();
+    const androidVar = edge === 'top' ? '--android-safe-top' : '--android-safe-bottom';
+    const foliaVar = edge === 'top' ? '--folia-safe-top' : '--folia-safe-bottom';
+    const paddingProp = edge === 'top' ? 'paddingTop' : 'paddingBottom';
+
+    const inlineAndroid = root.style.getPropertyValue(androidVar).trim();
+    const inlineFolia = root.style.getPropertyValue(foliaVar).trim();
     let resolved = Math.max(parseCssPx(inlineAndroid), parseCssPx(inlineFolia));
 
     if (typeof getComputedStyle === 'function') {
         const rootStyle = getComputedStyle(root);
-        const computedAndroid = rootStyle.getPropertyValue('--android-safe-bottom').trim();
-        const computedFolia = rootStyle.getPropertyValue('--folia-safe-bottom').trim();
+        const computedAndroid = rootStyle.getPropertyValue(androidVar).trim();
+        const computedFolia = rootStyle.getPropertyValue(foliaVar).trim();
         resolved = Math.max(
             resolved,
             parseCssPx(computedAndroid),
             parseCssPx(computedFolia),
         );
         if (probeEl) {
-            resolved = Math.max(resolved, parseCssPx(getComputedStyle(probeEl).paddingBottom));
+            resolved = Math.max(resolved, parseCssPx(getComputedStyle(probeEl)[paddingProp]));
         } else if (
             document.body
             && (isUnresolvedCssExpression(computedFolia) || isUnresolvedCssExpression(inlineFolia))
         ) {
-            const tempProbe = createSafeAreaBottomProbe();
+            const tempProbe = createSafeAreaInsetsProbe();
             document.body.appendChild(tempProbe);
             try {
-                resolved = Math.max(resolved, parseCssPx(getComputedStyle(tempProbe).paddingBottom));
+                resolved = Math.max(resolved, parseCssPx(getComputedStyle(tempProbe)[paddingProp]));
             } finally {
                 tempProbe.remove();
             }
@@ -294,28 +298,54 @@ export function readSafeAreaBottomPx(probeEl?: HTMLElement | null): number {
     }
 
     return resolved;
+};
+
+/**
+ * Resolves the effective top safe-area inset in pixels from `--folia-safe-top`
+ * (covering both CSS `env(safe-area-inset-top)` and native-injected `--android-safe-top`).
+ * Returns `0` in non-DOM environments.
+ */
+export function readSafeAreaTopPx(probeEl?: HTMLElement | null): number {
+    return readSafeAreaEdgePx('top', probeEl);
 }
 
 /**
- * Subscribes to the live bottom safe-area inset (`--folia-safe-bottom` / `--android-safe-bottom`),
- * reacting to native style mutations on `document.documentElement`, `folia-android-insets-changed`,
- * and viewport resizes.
+ * Resolves the effective bottom safe-area inset in pixels from `--folia-safe-bottom`
+ * (covering both CSS `env(safe-area-inset-bottom)` and native-injected `--android-safe-bottom`).
+ * Returns `0` in non-DOM environments.
  */
-export function useSafeAreaBottomPx(): number {
-    const [safeBottomPx, setSafeBottomPx] = useState<number>(() => readSafeAreaBottomPx());
+export function readSafeAreaBottomPx(probeEl?: HTMLElement | null): number {
+    return readSafeAreaEdgePx('bottom', probeEl);
+}
+
+/**
+ * Subscribes to live top and bottom safe-area insets (`--folia-safe-top/bottom` and
+ * `--android-safe-top/bottom`), reacting to native style mutations on `document.documentElement`,
+ * `folia-android-insets-changed`, and viewport resizes.
+ */
+export function useSafeAreaInsetsPx(): SafeAreaInsetsPx {
+    const [insets, setInsets] = useState<SafeAreaInsetsPx>(() => ({
+        top: readSafeAreaTopPx(),
+        bottom: readSafeAreaBottomPx(),
+    }));
 
     useLayoutEffect(() => {
         if (typeof document === 'undefined' || !document.documentElement) return undefined;
 
         let probeEl: HTMLDivElement | null = null;
         if (document.body) {
-            probeEl = createSafeAreaBottomProbe();
+            probeEl = createSafeAreaInsetsProbe();
             document.body.appendChild(probeEl);
         }
 
         const sync = () => {
-            const next = readSafeAreaBottomPx(probeEl);
-            setSafeBottomPx(prev => (Math.abs(prev - next) <= 0.5 ? prev : next));
+            const nextTop = readSafeAreaTopPx(probeEl);
+            const nextBottom = readSafeAreaBottomPx(probeEl);
+            setInsets(prev => (
+                Math.abs(prev.top - nextTop) <= 0.5 && Math.abs(prev.bottom - nextBottom) <= 0.5
+                    ? prev
+                    : { top: nextTop, bottom: nextBottom }
+            ));
         };
 
         sync();
@@ -344,7 +374,16 @@ export function useSafeAreaBottomPx(): number {
         };
     }, []);
 
-    return safeBottomPx;
+    return insets;
+}
+
+/**
+ * Subscribes to the live bottom safe-area inset (`--folia-safe-bottom` / `--android-safe-bottom`),
+ * reacting to native style mutations on `document.documentElement`, `folia-android-insets-changed`,
+ * and viewport resizes.
+ */
+export function useSafeAreaBottomPx(): number {
+    return useSafeAreaInsetsPx().bottom;
 }
 
 /** Numeric bottom clearance (px) matching computeStreamingBottomPadding for virtualized bottom spacer rows. */

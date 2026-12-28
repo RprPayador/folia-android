@@ -139,7 +139,7 @@ describe('Solution 1: Unified full-bleed background, lyric safe-zone & Android s
         const glassBlock = css.match(/\.android-glass-chrome\s*\{[^}]*\}/)?.[0] ?? '';
         const dockBlock = css.match(/\.android-utility-dock\s*\{[^}]*\}/)?.[0] ?? '';
         const dockItemBlock = css.match(/\.android-dock-item\s*\{[^}]*\}/)?.[0] ?? '';
-        const daylightDockItemBlock = css.match(/\.android-fullscreen-hud\.is-daylight\s+\.android-dock-item,\s*\.android-split-panel\.is-daylight\s+\.android-dock-item\s*\{[^}]*\}/)?.[0] ?? '';
+        const daylightDockItemBlock = css.match(/\.android-player-controls-surface\.is-daylight\s+\.android-dock-item\s*\{[^}]*\}/)?.[0] ?? '';
 
         expect(glassBlock).not.toBe('');
         expect(dockBlock).not.toBe('');
@@ -458,10 +458,11 @@ describe('Solutions 2 & 3: Centered vertical rhythm, dual-theme adaptation & sin
         expect(leftPane?.querySelector('h2.android-split-readable-text')).not.toBeNull();
         expect(leftPane?.querySelector('p.android-split-readable-text')).not.toBeNull();
 
-        // Centered vertical rhythm stack inside left pane (no my-auto dead space)
-        const leftStack = leftPane?.querySelector('.flex-1.flex.flex-col.items-center.justify-center');
+        // Safe-centered scrollable vertical rhythm stack inside left pane (outer justify-start + inner my-auto, top bar z-20)
+        const leftStack = leftPane?.querySelector('.android-scroll.overflow-y-auto.justify-start');
         expect(leftStack).not.toBeNull();
-        expect(leftPane?.innerHTML).not.toContain('my-auto');
+        expect(leftStack?.firstElementChild?.className).toContain('my-auto');
+        expect(leftPane?.querySelector('[data-testid="android-split-top-bar"]')?.className).toContain('z-20');
 
         // Enlarged responsive album cover
         const coverFrame = leftPane?.querySelector('.android-cover-frame');

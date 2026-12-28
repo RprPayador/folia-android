@@ -86,11 +86,13 @@ export const TabletopStageHud: FC<TabletopStageHudProps> = ({
 
             <footer
                 data-testid="android-tabletop-controls"
-                className={`android-surface-tokens android-tabletop-controls android-hud-scrim-bottom android-scroll${isDaylight ? ' is-daylight' : ''} pointer-events-auto fixed inset-x-0 bottom-0 z-10 flex flex-col justify-center overflow-y-auto`}
+                className={`android-surface-tokens android-tabletop-controls android-player-controls-surface android-hud-scrim-bottom android-scroll${isDaylight ? ' is-daylight' : ''} pointer-events-auto fixed inset-x-0 bottom-0 z-10 flex flex-col justify-start overflow-y-auto`}
                 style={{
-                    top: 'var(--android-fold-bottom, 50%)',
+                    top: 'var(--android-player-fold-bottom, var(--android-fold-bottom, 50%))',
                     paddingTop: isCompactBottom ? '10px' : '16px',
-                    paddingBottom: 'calc(var(--folia-safe-bottom) + 14px)',
+                    paddingBottom: isCompactBottom
+                        ? 'calc(var(--folia-safe-bottom) + 10px)'
+                        : 'calc(var(--folia-safe-bottom) + 14px)',
                     paddingLeft: isTablet
                         ? 'calc(var(--folia-safe-left) + 28px)'
                         : 'calc(var(--folia-safe-left) + 16px)',
@@ -99,9 +101,9 @@ export const TabletopStageHud: FC<TabletopStageHudProps> = ({
                         : 'calc(var(--folia-safe-right) + 16px)',
                 }}
             >
-                <div className={`mx-auto flex w-full max-w-[680px] flex-col ${isCompactBottom ? 'gap-2' : 'gap-3'}`}>
+                <div className={`mx-auto my-auto flex w-full max-w-[680px] flex-col ${isCompactBottom ? 'gap-1.5' : 'gap-3'}`}>
                     <div className="flex min-w-0 items-center gap-3">
-                        <div className="android-cover-frame h-11 w-11 shrink-0 overflow-hidden rounded-xl border">
+                        <div className={`android-cover-frame shrink-0 overflow-hidden rounded-xl border ${isCompactBottom ? 'h-10 w-10' : 'h-11 w-11'}`}>
                             {headerArtwork ? (
                                 <img src={headerArtwork} alt="" decoding="async" className="h-full w-full object-cover" />
                             ) : (
@@ -122,7 +124,7 @@ export const TabletopStageHud: FC<TabletopStageHudProps> = ({
 
                     <PlayerDualLikeRow mode={controlMode} isActiveSurface={true} likeState={likeState} />
 
-                    <div className="mx-auto w-full max-w-[540px] space-y-1.5">
+                    <div className={`mx-auto w-full max-w-[540px] ${isCompactBottom ? 'space-y-1' : 'space-y-1.5'}`}>
                         <AndroidScrubber
                             currentTime={currentTime}
                             safeDuration={safeDuration}
@@ -134,7 +136,7 @@ export const TabletopStageHud: FC<TabletopStageHudProps> = ({
                         <PlayerTransportRow mode={controlMode} isActiveSurface={true} transport={transport} />
                     </div>
 
-                    <div className="pt-0.5">
+                    <div className={isCompactBottom ? '' : 'pt-0.5'}>
                         <PlayerActionBar mode={controlMode} isActiveSurface={true} likeState={likeState} actions={actions} />
                     </div>
                 </div>

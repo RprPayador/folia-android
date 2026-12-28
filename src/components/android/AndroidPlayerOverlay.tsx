@@ -12,6 +12,7 @@ import { useReducedMotionFor } from '../../hooks/useReducedMotionFor';
 import { schedulePrewarmLatticeLyricsChunk } from '../app/lattice/lyrics/prewarmLatticeLyrics';
 import { resolveAndroidDualLikeState } from './androidLikeState';
 import { useAndroidUiStore } from './androidUiStore';
+import { useSafeAreaInsetsPx } from './androidVirtualLayout';
 import { useAndroidViewport } from './useAndroidViewport';
 import { resolveAndroidFoldLayout } from '../../utils/android/viewport';
 import { AudioQualitySheet } from './player/AudioQualitySheet';
@@ -48,6 +49,21 @@ export {
 // 分屏的左栏常驻挂载、靠 transform 滑进滑出（合成器动画），全屏顶底栏切回分屏时立即失活并在 220ms 内平滑淡出，
 // 与右边的歌词层 420ms 几何过渡自然衔接。
 
+const ANDROID_SPLIT_COMPACT_EFFECTIVE_HEIGHT_PX = 690;
+const ANDROID_TABLETOP_COMPACT_EFFECTIVE_HEIGHT_PX = 320;
+const PLAYER_FOLD_CSS_VARS = [
+    '--android-player-fold-left',
+    '--android-player-fold-right',
+    '--android-player-fold-top',
+    '--android-player-fold-bottom',
+] as const;
+
+const clearPlayerFoldCssVars = (root: HTMLElement): void => {
+    for (const prop of PLAYER_FOLD_CSS_VARS) {
+        root.style.removeProperty(prop);
+    }
+};
+
 const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = props => {
     const {
         currentSong, coverUrl, playerState, currentTime, duration, loopMode, isLiked,
@@ -61,6 +77,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = props => 
 
     const { t } = useTranslation();
     const viewport = useAndroidViewport();
+    const safeAreaInsets = useSafeAreaInsetsPx();
     const isPresent = useIsPresent();
     const reduceMicroMotion = useReducedMotionFor('uiMicroMotion');
     const onlineAccounts = useOnlineProviderAccountStore(state => state.accounts);
@@ -105,20 +122,45 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = props => 
             : (canSplitLandscape && (stageStyle === 'split' || (stageStyle === 'auto' && viewport.profile === 'tablet-landscape')))
     );
     const isBookAlignedSplit = isSplitLandscape && isBookSplit;
-    const isCompactSplitHeight = isSplitLandscape && viewport.height < 720;
+    const physicalBookHingeWidth = isBookAlignedSplit
+        ? Math.max(viewport.fold.width, Math.max(0, viewport.fold.right - viewport.fold.left))
+        : 0;
+    const bookExtraHingeGap = isBookAlignedSplit
+        ? Math.max(0, foldLayout.hingeGapWidth - physicalBookHingeWidth)
+        : 0;
+    const bookStartExtraPx = Math.floor(bookExtraHingeGap / 2);
+    const bookEndExtraPx = bookExtraHingeGap - bookStartExtraPx;
+
+    const physicalTabletopHingeHeight = isTabletop
+        ? Math.max(viewport.fold.height, Math.max(0, viewport.fold.bottom - viewport.fold.top))
+        : 0;
+    const tabletopExtraHingeGap = isTabletop
+        ? Math.max(0, foldLayout.hingeGapHeight - physicalTabletopHingeHeight)
+        : 0;
+    const tabletopTopExtraPx = Math.floor(tabletopExtraHingeGap / 2);
+    const tabletopBottomExtraPx = tabletopExtraHingeGap - tabletopTopExtraPx;
+
+    const effectiveSplitHeight = Math.max(0, viewport.height - safeAreaInsets.top - safeAreaInsets.bottom);
+    const isCompactSplitHeight = isSplitLandscape && effectiveSplitHeight < ANDROID_SPLIT_COMPACT_EFFECTIVE_HEIGHT_PX;
+    const effectiveTabletopBottomHeight = Math.max(
+        0,
+        foldLayout.bottomControlHeight - safeAreaInsets.bottom - tabletopBottomExtraPx,
+    );
+    const isCompactTabletopBottom = effectiveTabletopBottomHeight < ANDROID_TABLETOP_COMPACT_EFFECTIVE_HEIGHT_PX;
     const stageMode = isTabletop ? 'tabletop' : isSplitLandscape ? 'split-landscape' : 'fullscreen';
     const handleToggleStageStyle = useCallback(
         () => toggleStageStyle(isSplitLandscape),
         [isSplitLandscape, toggleStageStyle],
     );
 
-    // Sync HTML attributes driving Split / Tabletop Stage framing; release immediately on AnimatePresence exit.
+    // Sync HTML attributes and player fold hinge avoidance CSS variables; release immediately on AnimatePresence exit or flat posture.
     useEffect(() => {
         const root = document.documentElement;
         if (!isPresent) {
             root.removeAttribute('data-android-stage');
             root.removeAttribute('data-android-fold-aligned');
             root.removeAttribute('data-android-player-hud');
+            clearPlayerFoldCssVars(root);
             return undefined;
         }
         root.setAttribute('data-android-stage', stageMode);
@@ -127,13 +169,45 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = props => 
         } else {
             root.removeAttribute('data-android-fold-aligned');
         }
+        clearPlayerFoldCssVars(root);
+        if (isBookAlignedSplit && bookExtraHingeGap > 0) {
+            const safeLeftEdge = Math.max(0, foldLayout.leftPaneWidth - bookStartExtraPx);
+            const rawRightEdge = Math.max(foldLayout.leftPaneWidth, Math.min(viewport.width, viewport.fold.right));
+            const safeRightEdge = Math.min(viewport.width, rawRightEdge + bookEndExtraPx);
+            root.style.setProperty('--android-player-fold-left', `${safeLeftEdge}px`);
+            root.style.setProperty('--android-player-fold-right', `${safeRightEdge}px`);
+        } else if (isTabletop && tabletopExtraHingeGap > 0) {
+            const safeTopEdge = Math.max(0, foldLayout.topStageHeight - tabletopTopExtraPx);
+            const rawBottomEdge = Math.max(foldLayout.topStageHeight, Math.min(viewport.height, viewport.fold.bottom));
+            const safeBottomEdge = Math.min(viewport.height, rawBottomEdge + tabletopBottomExtraPx);
+            root.style.setProperty('--android-player-fold-top', `${safeTopEdge}px`);
+            root.style.setProperty('--android-player-fold-bottom', `${safeBottomEdge}px`);
+        }
         root.setAttribute('data-android-player-hud', 'active');
         return () => {
             root.removeAttribute('data-android-stage');
             root.removeAttribute('data-android-fold-aligned');
             root.removeAttribute('data-android-player-hud');
+            clearPlayerFoldCssVars(root);
         };
-    }, [isBookAlignedSplit, isPresent, stageMode]);
+    }, [
+        bookEndExtraPx,
+        bookExtraHingeGap,
+        bookStartExtraPx,
+        foldLayout.leftPaneWidth,
+        foldLayout.topStageHeight,
+        isBookAlignedSplit,
+        isPresent,
+        isTabletop,
+        stageMode,
+        tabletopBottomExtraPx,
+        tabletopExtraHingeGap,
+        tabletopTopExtraPx,
+        viewport.fold.bottom,
+        viewport.fold.right,
+        viewport.height,
+        viewport.width,
+    ]);
 
     // Warm the Lattice lyric/Pixi JS chunk off the enter path so entering Lattice never stalls on cold eval.
     useEffect(() => schedulePrewarmLatticeLyricsChunk(400), []);
@@ -257,7 +331,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = props => 
                 <TabletopStageHud
                     {...sharedStageProps}
                     isTablet={viewport.isTablet}
-                    isCompactBottom={foldLayout.bottomControlHeight < 300}
+                    isCompactBottom={isCompactTabletopBottom}
                     headerArtwork={rawArtwork ? getSizedCoverUrl(rawArtwork, HEADER_ARTWORK_PX) : ''}
                 />
             )}
