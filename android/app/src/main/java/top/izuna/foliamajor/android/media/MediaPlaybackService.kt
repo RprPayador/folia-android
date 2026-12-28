@@ -94,6 +94,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         const val EXTRA_ARTIST = "artist"
         const val EXTRA_ALBUM = "album"
         const val EXTRA_COVER_URL = "coverUrl"
+        const val EXTRA_COVER_PROVIDED = "coverProvided"
         const val EXTRA_IS_PLAYING = "isPlaying"
         const val EXTRA_IS_BUFFERING = "isBuffering"
         const val EXTRA_REQUIRES_NETWORK = "requiresNetwork"
@@ -587,8 +588,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     ),
                 )
                 token
-            } else {
+            } else if (state.queueProvided) {
                 clearPendingColdStartQueue()
+                0L
+            } else {
                 0L
             }
             val serializedQueueJson = if (state.queue.isNotEmpty()) {
@@ -602,6 +605,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 putExtra(EXTRA_ARTIST, state.artist)
                 putExtra(EXTRA_ALBUM, state.album)
                 putExtra(EXTRA_COVER_URL, intentCoverUrl)
+                putExtra(EXTRA_COVER_PROVIDED, state.coverProvided)
                 putExtra(EXTRA_IS_PLAYING, state.isPlaying)
                 putExtra(EXTRA_IS_BUFFERING, state.isBuffering)
                 putExtra(EXTRA_REQUIRES_NETWORK, state.requiresNetwork)
@@ -2702,6 +2706,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     artist = intent.getStringExtra(EXTRA_ARTIST).orEmpty(),
                     album = intent.getStringExtra(EXTRA_ALBUM).orEmpty(),
                     coverUrl = intent.getStringExtra(EXTRA_COVER_URL).orEmpty(),
+                    coverProvided = intent.getBooleanExtra(EXTRA_COVER_PROVIDED, true),
                     isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false),
                     durationMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L).coerceAtLeast(0L),
                     positionMs = intent.getLongExtra(EXTRA_POSITION_MS, 0L).coerceAtLeast(0L),

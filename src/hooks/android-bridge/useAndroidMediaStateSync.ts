@@ -28,6 +28,7 @@ const POSITION_SYNC_INTERVAL_MS = 10000;
 export interface UseAndroidMediaStateSyncParams {
     runtime: AndroidBridgeRuntime;
     refs: AndroidBridgeSharedRefs;
+    isPlaybackHydrated: boolean;
     currentSong: SongResult | null;
     cachedCoverUrl: string | null;
     duration: number;
@@ -50,6 +51,7 @@ export interface UseAndroidMediaStateSyncParams {
 export const useAndroidMediaStateSync = ({
     runtime,
     refs,
+    isPlaybackHydrated,
     currentSong,
     cachedCoverUrl,
     duration,
@@ -83,6 +85,9 @@ export const useAndroidMediaStateSync = ({
             refs.stopPositionSyncTimerRef.current = null;
             refs.localCoverCacheRef.current = null;
             refs.lastSyncedMediaStructureRef.current = null;
+            if (!isPlaybackHydrated) {
+                return undefined;
+            }
             void plugin.clearMediaState().catch((error: unknown) => console.warn('[AndroidBridge] Failed to clear media state', error));
             return undefined;
         }
@@ -253,5 +258,5 @@ export const useAndroidMediaStateSync = ({
                 refs.stopPositionSyncTimerRef.current = null;
             }
         };
-    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, effectiveRepeatMode, effectiveShuffleMode, getDisplayAudioElement, isBuffering, isPlaying, isShowingTail, playQueue, refs, runtime, storeAudioSrc, unknownArtistLabel]);
+    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, effectiveRepeatMode, effectiveShuffleMode, getDisplayAudioElement, isBuffering, isPlaybackHydrated, isPlaying, isShowingTail, playQueue, refs, runtime, storeAudioSrc, unknownArtistLabel]);
 };

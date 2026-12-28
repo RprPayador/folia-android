@@ -690,6 +690,116 @@ class MainActivityLifecycleCoordinatorTest {
     }
 
     @Test
+    fun handlePageReloadStartedResetsWebViewPageLoadedAndStagesExternalIntentAndSharedContentUntilNextPageReady() {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafeField = unsafeClass.getDeclaredField("theUnsafe").apply {
+            isAccessible = true
+        }
+        val unsafe = theUnsafeField.get(null)
+        val allocateInstance = unsafeClass.getMethod("allocateInstance", Class::class.java)
+        val activity = allocateInstance.invoke(unsafe, MainActivity::class.java) as MainActivity
+
+        MainActivity::class.java.getDeclaredField("backInterceptionController").apply {
+            isAccessible = true
+            set(activity, BackInterceptionStateController())
+        }
+        MainActivity::class.java.getDeclaredField("gestureExclusionTracker").apply {
+            isAccessible = true
+            set(activity, SystemGestureExclusionTracker())
+        }
+        val sdk24: SdkIntProvider = { 24 }
+        MainActivity::class.java.getDeclaredField("sdkIntProvider").apply {
+            isAccessible = true
+            set(activity, sdk24)
+        }
+        MainActivity::class.java.getDeclaredField("backCallbackEnabledSetter").apply {
+            isAccessible = true
+            set(activity, { _: Boolean -> })
+        }
+
+        // 1. Page was previously loaded; handlePageReloadStarted must reset webViewPageLoaded to false.
+        activity.webViewPageLoaded = true
+        activity.handlePageReloadStarted(
+            onResetMediaBridge = {},
+            onResetStagedExport = {},
+        )
+        assertFalse("handlePageReloadStarted must reset webViewPageLoaded to false", activity.webViewPageLoaded)
+
+        // 2. External intent and shared content arriving during the reload window must be staged, not delivered.
+        val coordinator = MainActivityPendingHandoffCoordinator(MainActivityIntentState())
+        val seq = AtomicLong(10L)
+        val deliveredExternal = mutableListOf<ExternalIntentPayload>()
+        val deliveredShared = mutableListOf<SharedContentPayload>()
+
+        coordinator.handleIncomingIntent(
+            input = IncomingIntentInput(
+                action = MainActivityPendingHandoffCoordinator.ACTION_VIEW,
+                dataUri = "folia://search?q=Chopin",
+            ),
+            isPluginReady = true,
+            isWebViewLoaded = activity.webViewPageLoaded,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = {},
+            onDeliverOAuthImmediately = {},
+            onDeliverVerificationImmediately = {},
+            onDeliverExternalIntentImmediately = { deliveredExternal.add(it) },
+        )
+        coordinator.handleIncomingShareIntent(
+            input = IncomingShareInput(
+                action = IncomingShareIntentResolver.ACTION_SEND,
+                mimeType = "text/plain",
+                flags = 0,
+                extraText = "https://music.163.com/#/song?id=123456",
+                extraSubject = "Shared Song",
+            ),
+            isPluginReady = true,
+            isWebViewLoaded = activity.webViewPageLoaded,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = {},
+            onDeliverVerificationImmediately = {},
+            onFlushSharedContent = { deliveredShared.add(it) },
+        )
+
+        assertTrue("External intent must be staged while reload is in progress", deliveredExternal.isEmpty())
+        assertTrue("Shared content must be staged while reload is in progress", deliveredShared.isEmpty())
+
+        // 3. Early onResume during reload must keep staged shared content intact.
+        coordinator.dispatchOnResume(
+            pluginAvailable = true,
+            onDeliverOAuth = {},
+            onHostResumed = {},
+            onDeliverVerification = {},
+            webViewPageLoaded = activity.webViewPageLoaded,
+            onFlushSharedContent = { deliveredShared.add(it) },
+        )
+        assertTrue("onResume must not flush shared content before page reload finishes", deliveredShared.isEmpty())
+
+        // 4. Next onPageReady restores webViewPageLoaded = true and flushes both staged payloads once.
+        activity.webViewPageLoaded = true
+        coordinator.consumePendingSharedContent()?.let { deliveredShared.add(it) }
+        coordinator.flushPendingExternalIntentIfReady(
+            isPluginReady = true,
+            isWebViewLoaded = activity.webViewPageLoaded,
+            onDeliver = { deliveredExternal.add(it) },
+        )
+
+        assertEquals(1, deliveredExternal.size)
+        assertEquals("deeplink", deliveredExternal.single().kind)
+        assertEquals("Chopin", deliveredExternal.single().query)
+        assertEquals(1, deliveredShared.size)
+        assertEquals("https://music.163.com/#/song?id=123456", deliveredShared.single().text)
+
+        // Second flush does not duplicate delivery.
+        coordinator.flushPendingExternalIntentIfReady(
+            isPluginReady = true,
+            isWebViewLoaded = activity.webViewPageLoaded,
+            onDeliver = { deliveredExternal.add(it) },
+        )
+        assertNull(coordinator.consumePendingSharedContent())
+        assertEquals(1, deliveredExternal.size)
+    }
+
+    @Test
     fun windowResyncCoordinatorPreservesExecutionOrderAndUsesLatestMultiWindowOnPostedFrame() {
         val events = mutableListOf<String>()
         val postedTasks = mutableListOf<Runnable>()

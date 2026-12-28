@@ -901,4 +901,60 @@ class FoliaAndroidPluginLifecycleTest {
             MediaPlaybackService.frontendBridgeReady = previousReady
         }
     }
+
+    @Test
+    fun clearMediaStateSkipsClearBeforeMediaBridgeReadyAndExecutesAfterHandshake() {
+        val previousPending = MediaPlaybackService.pendingResumeCommand
+        val previousReady = MediaPlaybackService.frontendBridgeReady
+        val clearedCount = AtomicInteger(0)
+        val plugin = FoliaAndroidPlugin().apply {
+            isOnMainThreadOverride = { true }
+            mainThreadPosterOverride = { it.run() }
+            mainThreadClearOverride = {}
+            mediaClearDispatcherOverride = { clearedCount.incrementAndGet() }
+        }
+        try {
+            MediaPlaybackService.pendingResumeCommand = null
+            MediaPlaybackService.frontendBridgeReady = false
+            plugin.mediaBridgeHandler.resetStateForLoad()
+            FoliaAndroidPlugin.setActiveExternalAudioIds(setOf("ext-cold-1"))
+
+            // 1) Before media bridge handshake completes: clearMediaState resolves as no-op and preserves protection.
+            assertFalse(plugin.mediaBridgeHandler.isMediaBridgeReady())
+            val earlyClearCall = CapturingPluginCall("clearMediaState")
+            plugin.clearMediaState(earlyClearCall)
+            assertEquals(1, earlyClearCall.resolveCount.get())
+            assertEquals(0, clearedCount.get())
+            assertEquals(setOf("ext-cold-1"), FoliaAndroidPlugin.activeExternalAudioIdsSnapshot())
+
+            // 2) After notifyMediaBridgeReady: clearMediaState clears external audio protection and dispatches clear.
+            val readyCall = CapturingPluginCall("notifyMediaBridgeReady")
+            plugin.notifyMediaBridgeReady(readyCall)
+            assertEquals(1, readyCall.resolveCount.get())
+            assertTrue(plugin.mediaBridgeHandler.isMediaBridgeReady())
+
+            val readyClearCall = CapturingPluginCall("clearMediaState")
+            plugin.clearMediaState(readyClearCall)
+            assertEquals(1, readyClearCall.resolveCount.get())
+            assertEquals(1, clearedCount.get())
+            assertTrue(FoliaAndroidPlugin.activeExternalAudioIdsSnapshot().isEmpty())
+
+            // 3) After page reload resets bridge readiness: late clearMediaState is blocked again.
+            plugin.resetMediaBridgeForPageReload()
+            assertFalse(plugin.mediaBridgeHandler.isMediaBridgeReady())
+            FoliaAndroidPlugin.setActiveExternalAudioIds(setOf("ext-reload-1"))
+            val postReloadClearCall = CapturingPluginCall("clearMediaState")
+            plugin.clearMediaState(postReloadClearCall)
+            assertEquals(1, postReloadClearCall.resolveCount.get())
+            assertEquals(1, clearedCount.get())
+            assertEquals(setOf("ext-reload-1"), FoliaAndroidPlugin.activeExternalAudioIdsSnapshot())
+        } finally {
+            FoliaAndroidPlugin.clearActiveExternalAudioIds()
+            if (!plugin.isDestroyed.get()) {
+                invokeHandleOnDestroy(plugin)
+            }
+            MediaPlaybackService.pendingResumeCommand = previousPending
+            MediaPlaybackService.frontendBridgeReady = previousReady
+        }
+    }
 }

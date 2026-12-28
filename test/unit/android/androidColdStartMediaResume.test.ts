@@ -575,4 +575,78 @@ describe('useAndroidNativeBridge cold-start readiness handshake and playFromMedi
         expect(onPlaySong).toHaveBeenCalledTimes(1);
         expect(useStatusMessageStore.getState().message?.text).toContain('Missing Song 404');
     });
+
+    it('suppresses clearMediaState during cold start until playback hydration settles', async () => {
+        usePlaybackStore.setState({
+            currentSong: null,
+            playQueue: [],
+            audioSrc: null,
+            playerState: PlayerState.PAUSED,
+            isLoadingToPlay: false,
+            duration: 0,
+            sessionStateHydrated: false,
+            sessionRestoreSettled: false,
+        });
+        fake = createFakeFoliaAndroidPlugin();
+        fake.install();
+
+        const currentTime = motionValue(0);
+        const Harness = ({ song, hydrated }: { song: SongResult | null; hydrated: boolean }) => {
+            useAndroidNativeBridge({
+                currentSong: song,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PAUSED,
+                duration: song ? 240 : 0,
+                currentTime,
+                isPlaybackHydrated: hydrated,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'home',
+                isDaylight: false,
+                onNavigateHome: () => undefined,
+                onCloseOverlay: () => false,
+                onPlay: () => undefined,
+                onPause: () => undefined,
+                onPrev: () => undefined,
+                onNext: () => undefined,
+                onSeek: () => undefined,
+            });
+            return null;
+        };
+
+        const container = document.createElement('div');
+        root = createRoot(container);
+
+        // 1. Cold start before hydration: currentSong is null, must NOT call clearMediaState().
+        await act(async () => {
+            root?.render(React.createElement(Harness, { song: null, hydrated: false }));
+        });
+        await flushMicrotasks();
+        expect(fake.plugin.clearMediaState).not.toHaveBeenCalled();
+        expect(fake.plugin.updateMediaState).not.toHaveBeenCalled();
+
+        // 2. Hydration restores a track: syncs media state directly without ever clearing native state.
+        await act(async () => {
+            usePlaybackStore.setState({
+                currentSong: songA,
+                playQueue: [songA],
+                sessionStateHydrated: true,
+            });
+            root?.render(React.createElement(Harness, { song: songA, hydrated: true }));
+        });
+        await flushMicrotasks();
+        expect(fake.plugin.clearMediaState).not.toHaveBeenCalled();
+        expect(fake.plugin.updateMediaState).toHaveBeenCalled();
+
+        // 3. After hydration, when there is genuinely no currentSong, clearMediaState() IS called.
+        await act(async () => {
+            usePlaybackStore.setState({
+                currentSong: null,
+                playQueue: [],
+                sessionStateHydrated: true,
+            });
+            root?.render(React.createElement(Harness, { song: null, hydrated: true }));
+        });
+        await flushMicrotasks();
+        expect(fake.plugin.clearMediaState).toHaveBeenCalledTimes(1);
+    });
 });
