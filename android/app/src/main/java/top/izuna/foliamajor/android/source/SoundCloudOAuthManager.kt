@@ -511,6 +511,9 @@ class SoundCloudOAuthManager(
         }
     }
 
+    internal fun currentCredentialGenerationForTest(): Long =
+        synchronized(refreshGateLock) { credentialGeneration }
+
     /**
      * Validates an incoming OAuth redirect URL against the pending PKCE session and exchanges
      * the authorization code at `https://secure.soundcloud.com/oauth/token`.

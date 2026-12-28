@@ -18,9 +18,11 @@ import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SoundCloudWebLoginRoute
 import top.izuna.foliamajor.android.source.SourceCredentialStatus
 import top.izuna.foliamajor.android.source.SourceExternalAppRegistry
+import top.izuna.foliamajor.android.source.SourceProxyPolicy
 import top.izuna.foliamajor.android.source.SourceProxyRequest
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.util.Locale
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -96,6 +98,7 @@ internal class PluginSourceAuthCoordinator(
     private var soundCloudOAuthSessionToken: Long = 0L
     private var soundCloudOAuthLaunchedAtMs: Long = 0L
     private var oauthResumeCancelRunnable: Runnable? = null
+    internal var loginDialogShower: (SourceWebViewLoginDialog) -> Unit = { it.show() }
 
     private fun resolveSourceSecretStore(): AndroidSourceSecretStore = sourceSecretStoreOverride ?: sourceSecretStore
     private fun resolveSourceHttpProxy(): AndroidSourceHttpProxy = sourceHttpProxyOverride ?: sourceHttpProxy
@@ -274,21 +277,15 @@ internal class PluginSourceAuthCoordinator(
                 return@runOnUiThread
             }
             SourceWebViewLoginDialog.dismissActive()
-            val loginDialog = SourceWebViewLoginDialog(
+            val loginDialog = createSourceWebViewLoginDialog(
                 activity = act,
                 policy = policy,
-                secretStore = resolveSourceSecretStore(),
                 initialUrl = safeInitialUrl,
                 clearExistingCookies = safeInitialUrl == null,
-                ioExecutor = runtime.pluginIoExecutor,
             ) { authenticated, cancelled ->
-                if (!resolvedOnce.compareAndSet(false, true)) return@SourceWebViewLoginDialog
+                if (!resolvedOnce.compareAndSet(false, true)) return@createSourceWebViewLoginDialog
                 runtime.submitIoTask(call, "Failed to read source auth status") {
-                    val secretStore = resolveSourceSecretStore()
-                    if (authenticated && sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
-                        secretStore.clearOAuthMetadata(sourceId)
-                    }
-                    val status = secretStore.getStatus(sourceId)
+                    val status = resolveSourceSecretStore().getStatus(sourceId)
                     val payload = buildSourceAuthStatusPayload(status).apply {
                         put(
                             "status",
@@ -302,9 +299,89 @@ internal class PluginSourceAuthCoordinator(
                     runtime.safeResolve(call, payload, "openSourceWebLogin")
                 }
             }
-            loginDialog.show()
+            loginDialogShower(loginDialog)
         }
     }
+
+    /**
+     * 统一处理内嵌 WebView / 验证链接与手动 Cookie 保存的凭据原子提交：
+     * - SoundCloud 路径在单一 `storeLock` 事务内覆盖 Cookie 并清除旧 OAuth 元数据，随后立即作废在途刷新；
+     * - 非 SoundCloud 音源保持仅写入 Cookie，不触碰或初始化 SoundCloud OAuth 管理器。
+     */
+    internal fun commitWebLoginCredential(
+        sourceId: String,
+        rawCookie: String,
+        secretStore: AndroidSourceSecretStore = resolveSourceSecretStore(),
+        oauthManager: SoundCloudOAuthManager? = null,
+    ): SourceCredentialStatus {
+        val cleanSourceId = sourceId.trim()
+        if (!cleanSourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
+            return secretStore.saveCookie(cleanSourceId, rawCookie)
+        }
+        val targetOAuthManager = oauthManager ?: resolveSoundCloudOAuthManager()
+        return try {
+            secretStore.saveCookieWithOAuthMetadata(
+                sourceId = cleanSourceId,
+                rawCookie = rawCookie,
+                refreshToken = null,
+                expiresAtMs = null,
+            )
+        } finally {
+            targetOAuthManager.invalidateInFlightRefresh()
+        }
+    }
+
+    /**
+     * 受保护写入被取消/宿主销毁回滚时清理残留凭据，并在 SoundCloud 场景下同步作废在途刷新。
+     */
+    internal fun rollbackWebLoginCredential(
+        sourceId: String,
+        secretStore: AndroidSourceSecretStore = resolveSourceSecretStore(),
+        oauthManager: SoundCloudOAuthManager? = null,
+    ): SourceCredentialStatus {
+        val cleanSourceId = sourceId.trim()
+        return try {
+            secretStore.clearCookie(cleanSourceId)
+        } finally {
+            if (cleanSourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
+                (oauthManager ?: resolveSoundCloudOAuthManager()).invalidateInFlightRefresh()
+            }
+        }
+    }
+
+    internal fun createSourceWebViewLoginDialog(
+        activity: Activity,
+        policy: SourceProxyPolicy,
+        initialUrl: String?,
+        clearExistingCookies: Boolean,
+        secretStore: AndroidSourceSecretStore = resolveSourceSecretStore(),
+        oauthManager: SoundCloudOAuthManager? = null,
+        ioExecutor: ExecutorService = runtime.pluginIoExecutor,
+        onFinished: (authenticated: Boolean, cancelled: Boolean) -> Unit,
+    ): SourceWebViewLoginDialog = SourceWebViewLoginDialog(
+        activity = activity,
+        policy = policy,
+        secretStore = secretStore,
+        initialUrl = initialUrl,
+        clearExistingCookies = clearExistingCookies,
+        ioExecutor = ioExecutor,
+        credentialCommitter = { targetSourceId, rawCookie ->
+            commitWebLoginCredential(
+                sourceId = targetSourceId,
+                rawCookie = rawCookie,
+                secretStore = secretStore,
+                oauthManager = oauthManager,
+            )
+        },
+        credentialRollbacker = { targetSourceId ->
+            rollbackWebLoginCredential(
+                sourceId = targetSourceId,
+                secretStore = secretStore,
+                oauthManager = oauthManager,
+            )
+        },
+        onFinished = onFinished,
+    )
 
     fun performSaveSourceCookie(
         sourceId: String,
@@ -324,13 +401,13 @@ internal class PluginSourceAuthCoordinator(
                 offloadIo = false,
                 onCancelledOAuthCall = onCancelledOAuthCall,
             )
-            secretStore.clearOAuthMetadata(cleanSourceId)
         }
-        return try {
-            secretStore.saveCookie(cleanSourceId, cookie)
-        } finally {
-            targetOAuthManager?.invalidateInFlightRefresh()
-        }
+        return commitWebLoginCredential(
+            sourceId = cleanSourceId,
+            rawCookie = cookie,
+            secretStore = secretStore,
+            oauthManager = targetOAuthManager,
+        )
     }
 
     fun performClearSourceAuth(
@@ -739,32 +816,27 @@ internal class PluginSourceAuthCoordinator(
         if (act == null || act.isFinishing || act.isDestroyed) return
         val policy = resolveSourceHttpProxy().registry.get(link.sourceId) ?: return
         prepareEmbeddedWebLogin(link.sourceId)
-        act.runOnUiThread {
-            if (runtime.isDestroyed.get() || act.isFinishing || act.isDestroyed) return@runOnUiThread
+        runtime.runOnMainThread {
+            if (runtime.isDestroyed.get() || act.isFinishing || act.isDestroyed) return@runOnMainThread
             val current = SourceWebViewLoginDialog.activeDialog
             if (current != null && current.isAttachedTo(act) && current.isHostAlive() && current.sourceId == link.sourceId) {
                 current.loadVerificationUrl(link.url)
-                return@runOnUiThread
+                return@runOnMainThread
             }
             if (current != null) {
                 current.dismiss()
             }
-            val loginDialog = SourceWebViewLoginDialog(
+            val loginDialog = createSourceWebViewLoginDialog(
                 activity = act,
                 policy = policy,
-                secretStore = resolveSourceSecretStore(),
                 initialUrl = link.url,
                 clearExistingCookies = false,
-                ioExecutor = runtime.pluginIoExecutor,
             ) { authenticated, _ ->
                 if (authenticated) {
-                    if (link.sourceId.equals(SoundCloudOAuthManager.SOURCE_ID, ignoreCase = true)) {
-                        runtime.submitIoTask(null) { resolveSourceSecretStore().clearOAuthMetadata(link.sourceId) }
-                    }
                     emitSourceAuthChanged(link.sourceId, true)
                 }
             }
-            loginDialog.show()
+            loginDialogShower(loginDialog)
         }
     }
 

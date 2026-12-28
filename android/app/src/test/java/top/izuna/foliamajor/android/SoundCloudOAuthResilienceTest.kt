@@ -20,12 +20,15 @@ import top.izuna.foliamajor.android.ai.KeystoreStorageException
 import top.izuna.foliamajor.android.ai.SecretCipher
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
+import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SoundCloudOAuthConfig
 import top.izuna.foliamajor.android.source.SoundCloudOAuthExchangeResult
 import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SourceProxyRegistry
 import top.izuna.foliamajor.android.source.SourceProxyRequest
+import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.net.URI
+import java.util.concurrent.AbstractExecutorService
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
@@ -1730,6 +1733,369 @@ class SoundCloudOAuthResilienceTest {
         } finally {
             releaseRefresh.countDown()
             executor.shutdownNow()
+        }
+    }
+
+    private class FakeUiHostActivity : android.app.Activity() {
+        override fun isFinishing(): Boolean = false
+        override fun isDestroyed(): Boolean = false
+    }
+
+    private class DirectExecutorService : AbstractExecutorService() {
+        override fun shutdown() {}
+        override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
+        override fun isShutdown(): Boolean = false
+        override fun isTerminated(): Boolean = false
+        override fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean = true
+        override fun execute(command: Runnable) {
+            command.run()
+        }
+    }
+
+    @Test
+    fun embeddedWebViewLoginAtomicallyClearsOAuthMetadataAndBlocksInFlightHttp200Refresh() {
+        val nowMs = 1_750_000_000_000L
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        store.saveCookieWithOAuthMetadata(
+            sourceId = "soundcloud",
+            rawCookie = "oauth_token=account-a-expired",
+            refreshToken = "account-a-refresh",
+            expiresAtMs = nowMs - 10_000L,
+        )
+
+        val refreshEntered = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                refreshEntered.countDown()
+                assertTrue("Refresh gate was not released in time", releaseRefresh.await(5, TimeUnit.SECONDS))
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"account-a-stale-200","refresh_token":"account-a-stale-refresh","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            httpClient = client,
+            clock = { nowMs },
+        )
+        val runtime = PluginBridgeRuntime()
+        val coordinator = PluginSourceAuthCoordinator(
+            runtime = runtime,
+            sourceSecretStoreOverride = store,
+            soundCloudOAuthManagerOverride = manager,
+        )
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val genBefore = manager.currentCredentialGenerationForTest()
+            val leaderFuture = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
+                manager.refreshAndGetCookie(failedToken = null)
+            }
+            assertTrue("Leader refresh did not enter HTTP call", refreshEntered.await(5, TimeUnit.SECONDS))
+
+            val followerAttached = CountDownLatch(1)
+            manager.onRefreshFollowerAttached = { followerAttached.countDown() }
+            val followerFuture = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
+                manager.refreshAndGetCookie(failedToken = null)
+            }
+            assertTrue("Follower must attach before WebView capture", followerAttached.await(5, TimeUnit.SECONDS))
+
+            val finishedResult = AtomicReference<Pair<Boolean, Boolean>?>(null)
+            val dialog = coordinator.createSourceWebViewLoginDialog(
+                activity = FakeUiHostActivity(),
+                policy = SourceProxyRegistry().get("soundcloud")!!,
+                initialUrl = null,
+                clearExistingCookies = true,
+                secretStore = store,
+                oauthManager = manager,
+                ioExecutor = DirectExecutorService(),
+            ) { authenticated, cancelled ->
+                finishedResult.set(authenticated to cancelled)
+            }
+            dialog.mainDispatcher = { runnable -> runnable.run() }
+
+            dialog.persistCapturedCookie("oauth_token=webview-account-b-token") {}
+
+            assertEquals(true to false, finishedResult.get())
+            assertEquals("oauth_token=webview-account-b-token", store.readCookie("soundcloud"))
+            assertNull("Old OAuth metadata must be synchronously cleared on WebView commit", store.readOAuthMetadata("soundcloud"))
+            assertEquals(
+                "credentialGeneration must increment upon SoundCloud WebView credential commit",
+                genBefore + 1L,
+                manager.currentCredentialGenerationForTest(),
+            )
+
+            releaseRefresh.countDown()
+            val leaderOutcome = leaderFuture.get(5, TimeUnit.SECONDS)
+            val followerOutcome = followerFuture.get(5, TimeUnit.SECONDS)
+
+            assertFalse(leaderOutcome.refreshed)
+            assertEquals("oauth_token=webview-account-b-token", leaderOutcome.cookie)
+            assertFalse(followerOutcome.refreshed)
+            assertEquals("oauth_token=webview-account-b-token", followerOutcome.cookie)
+            assertEquals("oauth_token=webview-account-b-token", store.readCookie("soundcloud"))
+            assertNull(store.readOAuthMetadata("soundcloud"))
+        } finally {
+            releaseRefresh.countDown()
+            executor.shutdownNow()
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun embeddedWebViewLoginBlocksInFlightHttp400And401RefreshFromClearingNewCookie() {
+        for (statusCode in listOf(400, 401)) {
+            val nowMs = 1_750_000_000_000L
+            val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+            store.saveCookieWithOAuthMetadata(
+                sourceId = "soundcloud",
+                rawCookie = "oauth_token=account-a-expired-$statusCode",
+                refreshToken = "account-a-refresh-$statusCode",
+                expiresAtMs = nowMs - 10_000L,
+            )
+
+            val refreshEntered = CountDownLatch(1)
+            val releaseRefresh = CountDownLatch(1)
+            val client = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    refreshEntered.countDown()
+                    assertTrue("Refresh gate was not released in time", releaseRefresh.await(5, TimeUnit.SECONDS))
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(statusCode)
+                        .message("Auth Error")
+                        .header("Content-Type", "application/json")
+                        .body("""{"error":"invalid_grant"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                })
+                .build()
+
+            val manager = SoundCloudOAuthManager(
+                config = testConfig(),
+                secretStore = store,
+                pendingStorage = ThreadSafeMapStorage(),
+                httpClient = client,
+                clock = { nowMs },
+            )
+            val runtime = PluginBridgeRuntime()
+            val coordinator = PluginSourceAuthCoordinator(
+                runtime = runtime,
+                sourceSecretStoreOverride = store,
+                soundCloudOAuthManagerOverride = manager,
+            )
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val genBefore = manager.currentCredentialGenerationForTest()
+                val refreshFuture = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
+                    manager.refreshAndGetCookie(failedToken = null)
+                }
+                assertTrue("Refresh did not enter HTTP call for status $statusCode", refreshEntered.await(5, TimeUnit.SECONDS))
+
+                val dialog = coordinator.createSourceWebViewLoginDialog(
+                    activity = FakeUiHostActivity(),
+                    policy = SourceProxyRegistry().get("soundcloud")!!,
+                    initialUrl = null,
+                    clearExistingCookies = true,
+                    secretStore = store,
+                    oauthManager = manager,
+                    ioExecutor = DirectExecutorService(),
+                ) { _, _ -> }
+                dialog.mainDispatcher = { runnable -> runnable.run() }
+
+                val newCookie = "oauth_token=webview-new-account-$statusCode"
+                dialog.persistCapturedCookie(newCookie) {}
+
+                assertEquals(newCookie, store.readCookie("soundcloud"))
+                assertNull(store.readOAuthMetadata("soundcloud"))
+                assertEquals(genBefore + 1L, manager.currentCredentialGenerationForTest())
+
+                releaseRefresh.countDown()
+                val outcome = refreshFuture.get(5, TimeUnit.SECONDS)
+
+                assertFalse(outcome.refreshed)
+                assertEquals(
+                    "HTTP $statusCode stale refresh must return preserved new cookie",
+                    newCookie,
+                    outcome.cookie,
+                )
+                assertTrue(
+                    "HTTP $statusCode stale refresh must not clear new cookie",
+                    store.hasCookie("soundcloud"),
+                )
+                assertEquals(
+                    "HTTP $statusCode stale refresh must preserve new cookie in store",
+                    newCookie,
+                    store.readCookie("soundcloud"),
+                )
+                assertNull(store.readOAuthMetadata("soundcloud"))
+            } finally {
+                releaseRefresh.countDown()
+                executor.shutdownNow()
+                runtime.shutdownExecutors()
+            }
+        }
+    }
+
+    @Test
+    fun verificationLinkLoginEmitsSourceAuthChangedOnlyAfterAtomicOAuthCleanup() {
+        val nowMs = 1_750_000_000_000L
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        store.saveCookieWithOAuthMetadata(
+            sourceId = "soundcloud",
+            rawCookie = "oauth_token=old-account-token",
+            refreshToken = "old-account-refresh",
+            expiresAtMs = nowMs - 10_000L,
+        )
+
+        val refreshHttpCalls = AtomicInteger(0)
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                refreshHttpCalls.incrementAndGet()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"unexpected-old-refresh","refresh_token":"unexpected","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = ThreadSafeMapStorage(),
+            httpClient = client,
+            clock = { nowMs },
+        )
+        val proxy = AndroidSourceHttpProxy(
+            secretStore = store,
+            registry = SourceProxyRegistry(),
+            baseClient = client,
+            authCookieResolver = { sourceId, failedToken ->
+                if (sourceId == "soundcloud") manager.refreshAndGetCookie(failedToken) else null
+            },
+        )
+
+        val host = FakeUiHostActivity()
+        val emittedEvents = mutableListOf<Pair<String, JSObject>>()
+        val cookieAtEmit = AtomicReference<String?>(null)
+        val oauthMetaAtEmit = AtomicReference<top.izuna.foliamajor.android.source.SourceOAuthMetadata?>(
+            top.izuna.foliamajor.android.source.SourceOAuthMetadata("sentinel", 1L),
+        )
+        val refreshResolutionAtEmit = AtomicReference<top.izuna.foliamajor.android.source.AuthCookieResolution?>(null)
+
+        val runtime = PluginBridgeRuntime(
+            activityProvider = { host },
+            notifyListenersInvoker = { eventName, payload, _ ->
+                emittedEvents.add(eventName to payload)
+                cookieAtEmit.set(store.readCookie("soundcloud"))
+                oauthMetaAtEmit.set(store.readOAuthMetadata("soundcloud"))
+                // Simulate frontend receiving sourceAuthChanged and immediately invoking omni.readAccount.
+                refreshResolutionAtEmit.set(manager.refreshAndGetCookie(failedToken = null))
+            },
+        )
+        runtime.isOnMainThreadOverride = { false }
+        runtime.mainThreadPosterOverride = { runnable -> runnable.run() }
+
+        val coordinator = PluginSourceAuthCoordinator(
+            runtime = runtime,
+            sourceSecretStoreOverride = store,
+            sourceHttpProxyOverride = proxy,
+            soundCloudOAuthManagerOverride = manager,
+        )
+        val shownDialog = AtomicReference<SourceWebViewLoginDialog?>(null)
+        coordinator.loginDialogShower = { dialog ->
+            dialog.mainDispatcher = { runnable -> runnable.run() }
+            shownDialog.set(dialog)
+        }
+
+        try {
+            val genBefore = manager.currentCredentialGenerationForTest()
+            coordinator.handleIncomingVerificationLink(
+                DetectedVerificationLink(
+                    sourceId = "soundcloud",
+                    url = "https://soundcloud.com/signin?verify=1",
+                ),
+            )
+            val dialog = shownDialog.get()
+            assertNotNull("Verification link must create a login dialog", dialog)
+            assertTrue("sourceAuthChanged must not be emitted before credential commit", emittedEvents.isEmpty())
+
+            val persistDone = CountDownLatch(1)
+            val origShower = coordinator.loginDialogShower
+            assertNotNull(origShower)
+            dialog!!.persistCapturedCookie("oauth_token=verify-link-new-account") {
+                persistDone.countDown()
+            }
+            assertTrue("Persist flush did not run", persistDone.await(5, TimeUnit.SECONDS))
+
+            // Wait briefly for runtime.pluginIoExecutor to settle dialog finish + emitSourceAuthChanged.
+            val deadlineMs = System.currentTimeMillis() + 5_000L
+            while (emittedEvents.isEmpty() && System.currentTimeMillis() < deadlineMs) {
+                Thread.sleep(10L)
+            }
+
+            assertEquals("sourceAuthChanged must be emitted exactly once", 1, emittedEvents.size)
+            assertEquals("sourceAuthChanged", emittedEvents[0].first)
+            assertEquals("soundcloud", emittedEvents[0].second.getString("sourceId"))
+            assertTrue(emittedEvents[0].second.getBoolean("authenticated"))
+
+            assertEquals("oauth_token=verify-link-new-account", cookieAtEmit.get())
+            assertNull(
+                "Old OAuth metadata must already be cleared when sourceAuthChanged fires",
+                oauthMetaAtEmit.get(),
+            )
+            assertEquals(
+                "No stale refresh should be triggered after sourceAuthChanged",
+                0,
+                refreshHttpCalls.get(),
+            )
+            assertEquals("oauth_token=verify-link-new-account", refreshResolutionAtEmit.get()?.cookie)
+            assertFalse(refreshResolutionAtEmit.get()?.refreshed ?: true)
+            assertEquals(genBefore + 1L, manager.currentCredentialGenerationForTest())
+        } finally {
+            SourceWebViewLoginDialog.dismissActive()
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun nonSoundCloudWebViewCommitAndRollbackDoNotInitializeSoundCloudOAuthManager() {
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        // Runtime has no Android context, so lazy soundCloudOAuthManager initialization would throw IllegalStateException.
+        val runtime = PluginBridgeRuntime()
+        val coordinator = PluginSourceAuthCoordinator(
+            runtime = runtime,
+            sourceSecretStoreOverride = store,
+            soundCloudOAuthManagerOverride = null,
+        )
+        try {
+            val saved = coordinator.commitWebLoginCredential("bandcamp", "identity=bc_session_123")
+            assertTrue(saved.hasCookie)
+            assertEquals("identity=bc_session_123", store.readCookie("bandcamp"))
+
+            val cleared = coordinator.rollbackWebLoginCredential("bandcamp")
+            assertFalse(cleared.hasCookie)
+            assertNull(store.readCookie("bandcamp"))
+        } finally {
+            runtime.shutdownExecutors()
         }
     }
 }
