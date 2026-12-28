@@ -53,8 +53,7 @@ internal class MainActivityPendingHandoffCoordinator(
     private var pendingVerificationLink: DetectedVerificationLink? = null
     private var pendingSharedContent: SharedContentPayload? = null
     private var pendingExternalIntent: ExternalIntentPayload? = null
-    private var pendingColdStartMediaResumeRequested: Boolean = false
-    private var pendingColdStartResumeMediaId: String? = null
+    private var pendingColdStartMediaResume: ParsedIncomingIntent.ColdStartMediaResume? = null
 
     fun hasPendingOAuthCallback(): Boolean = pendingOAuthCallbackUrl != null
 
@@ -64,7 +63,7 @@ internal class MainActivityPendingHandoffCoordinator(
 
     fun hasPendingExternalIntent(): Boolean = pendingExternalIntent != null
 
-    fun hasPendingColdStartMediaResume(): Boolean = pendingColdStartMediaResumeRequested
+    fun hasPendingColdStartMediaResume(): Boolean = pendingColdStartMediaResume != null
 
     fun isLaunchedFromHistory(flags: Int): Boolean = (flags and FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
 
@@ -164,13 +163,17 @@ internal class MainActivityPendingHandoffCoordinator(
         return payload
     }
 
-    /** 供前端媒体桥接就绪后精确消费一次冷启动恢复指令（包含可选目标 mediaId）。 */
+    /** 供前端媒体桥接就绪后精确消费一次冷启动恢复指令（包含可选目标 mediaId 或语音搜索载荷）。 */
+    fun consumePendingColdStartMediaResumeRequest(): ParsedIncomingIntent.ColdStartMediaResume? {
+        val pending = pendingColdStartMediaResume
+        pendingColdStartMediaResume = null
+        return pending
+    }
+
+    /** 供前端媒体桥接就绪后精确消费一次冷启动恢复指令（兼容旧版仅读取 mediaId 的调用方）。 */
     fun consumePendingColdStartMediaResume(): Pair<Boolean, String?> {
-        if (!pendingColdStartMediaResumeRequested) return false to null
-        val mediaId = pendingColdStartResumeMediaId
-        pendingColdStartMediaResumeRequested = false
-        pendingColdStartResumeMediaId = null
-        return true to mediaId
+        val pending = consumePendingColdStartMediaResumeRequest() ?: return false to null
+        return true to pending.mediaId
     }
 
     /**
@@ -188,6 +191,7 @@ internal class MainActivityPendingHandoffCoordinator(
         onAuthorizeExternalAudioUri: (String) -> Boolean = { true },
         onDeliverExternalIntentImmediately: (ExternalIntentPayload) -> Unit,
         onDeliverColdStartMediaResumeImmediately: ((String?) -> Unit)? = null,
+        onDeliverColdStartMediaResumeRequestImmediately: ((ParsedIncomingIntent.ColdStartMediaResume) -> Unit)? = null,
         isRestoredFromSavedState: Boolean = false,
     ) {
         if (input == null) return
@@ -233,11 +237,12 @@ internal class MainActivityPendingHandoffCoordinator(
 
             is ParsedIncomingIntent.ColdStartMediaResume -> {
                 onClearConsumedIntent()
-                if (isPluginReady && onDeliverColdStartMediaResumeImmediately != null) {
+                if (isPluginReady && onDeliverColdStartMediaResumeRequestImmediately != null) {
+                    onDeliverColdStartMediaResumeRequestImmediately(parsed)
+                } else if (isPluginReady && onDeliverColdStartMediaResumeImmediately != null) {
                     onDeliverColdStartMediaResumeImmediately(parsed.mediaId)
                 } else {
-                    pendingColdStartMediaResumeRequested = true
-                    pendingColdStartResumeMediaId = parsed.mediaId
+                    pendingColdStartMediaResume = parsed
                 }
             }
 

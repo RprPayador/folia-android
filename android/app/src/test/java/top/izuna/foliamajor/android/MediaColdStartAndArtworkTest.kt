@@ -1236,4 +1236,139 @@ class MediaColdStartAndArtworkTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun genericBufferedPlayDoesNotOverrideSpecificServicePendingOrBufferedResumeAction() {
+        val previousPending = MediaPlaybackService.pendingResumeCommand
+        val previousReady = MediaPlaybackService.frontendBridgeReady
+        val plugin = FoliaAndroidPlugin()
+        try {
+            // 1. Generic buffered "play" must NOT clobber servicePending playFromSearch
+            MediaPlaybackService.frontendBridgeReady = false
+            MediaPlaybackService.pendingResumeCommand = PendingResumeCommand(
+                action = "playFromSearch",
+                mediaId = null,
+                requestedAtElapsedMs = 1_000L,
+                query = "Nujabes Feather",
+                mediaFocus = "vnd.android.cursor.item/audio",
+                searchTitle = "Feather",
+                searchArtist = "Nujabes",
+                searchAlbum = "Modal Soul",
+            )
+            plugin.handleColdStartMediaResume(null)
+            val searchConsumed = plugin.markMediaBridgeReadyAndConsumePending()
+            assertNotNull(searchConsumed)
+            assertEquals("playFromSearch", searchConsumed?.getString("action"))
+            assertEquals("Nujabes Feather", searchConsumed?.getString("query"))
+            assertEquals("vnd.android.cursor.item/audio", searchConsumed?.getString("mediaFocus"))
+            assertEquals("Feather", searchConsumed?.getString("title"))
+            assertEquals("Nujabes", searchConsumed?.getString("artist"))
+            assertEquals("Modal Soul", searchConsumed?.getString("album"))
+
+            // 2. Generic buffered "play" must NOT clobber servicePending playFromMediaId
+            plugin.resetMediaBridgeForPageReload()
+            MediaPlaybackService.pendingResumeCommand = PendingResumeCommand(
+                action = "playFromMediaId",
+                mediaId = "netease:8888",
+                requestedAtElapsedMs = 2_000L,
+            )
+            plugin.handleColdStartMediaResume("")
+            val mediaIdConsumed = plugin.markMediaBridgeReadyAndConsumePending()
+            assertNotNull(mediaIdConsumed)
+            assertEquals("playFromMediaId", mediaIdConsumed?.getString("action"))
+            assertEquals("netease:8888", mediaIdConsumed?.getString("mediaId"))
+
+            // 3. Subsequent generic "play" before bridge ready must NOT overwrite already-buffered playFromSearch
+            plugin.resetMediaBridgeForPageReload()
+            MediaPlaybackService.pendingResumeCommand = null
+            plugin.dispatchMediaAction(
+                action = "playFromSearch",
+                positionMs = null,
+                query = "Clair de Lune",
+                title = "Clair de Lune",
+                artist = "Debussy",
+            )
+            plugin.handleColdStartMediaResume(null)
+            val preserved = plugin.markMediaBridgeReadyAndConsumePending()
+            assertNotNull(preserved)
+            assertEquals("playFromSearch", preserved?.getString("action"))
+            assertEquals("Clair de Lune", preserved?.getString("query"))
+            assertEquals("Debussy", preserved?.getString("artist"))
+        } finally {
+            MediaPlaybackService.pendingResumeCommand = previousPending
+            MediaPlaybackService.frontendBridgeReady = previousReady
+            plugin.aiExecutor.shutdownNow()
+            plugin.pluginIoExecutor.shutdownNow()
+            plugin.stagedExportExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun balFallbackActivityResumeRecoversVoiceSearchWhenServiceProcessWasKilled() {
+        val previousPending = MediaPlaybackService.pendingResumeCommand
+        val previousReady = MediaPlaybackService.frontendBridgeReady
+        val plugin = FoliaAndroidPlugin()
+        try {
+            // Simulate service process death: MediaPlaybackService.consumePendingResumeCommand() returns null
+            MediaPlaybackService.pendingResumeCommand = null
+            MediaPlaybackService.frontendBridgeReady = false
+
+            val coordinator = MainActivityPendingHandoffCoordinator(MainActivityIntentState())
+            coordinator.handleIncomingIntent(
+                input = IncomingIntentInput(
+                    action = "android.intent.action.MAIN",
+                    coldStartResumeMediaId = "",
+                    coldStartResumeQuery = "  Joe Hisaishi Summer  ",
+                    hasColdStartResumeExtra = true,
+                    mediaFocus = "vnd.android.cursor.item/audio",
+                    mediaTitle = "Summer",
+                    mediaArtist = "Joe Hisaishi",
+                    mediaAlbum = "Kikujiro",
+                ),
+                isPluginReady = false,
+                isWebViewLoaded = false,
+                nextSeq = { 1L },
+                onClearConsumedIntent = {},
+                onDeliverOAuthImmediately = {},
+                onDeliverVerificationImmediately = {},
+                onDeliverExternalIntentImmediately = {},
+            )
+            assertTrue(coordinator.hasPendingColdStartMediaResume())
+            val stagedResume = coordinator.consumePendingColdStartMediaResumeRequest()
+            assertNotNull(stagedResume)
+            assertEquals("Joe Hisaishi Summer", stagedResume?.query)
+            assertEquals("Summer", stagedResume?.title)
+            assertEquals("Joe Hisaishi", stagedResume?.artist)
+            assertEquals("Kikujiro", stagedResume?.album)
+
+            val consumed = plugin.markMediaBridgeReadyAndConsumePending(activityResumeOverride = stagedResume)
+            assertNotNull(consumed)
+            assertEquals("playFromSearch", consumed?.getString("action"))
+            assertEquals("Joe Hisaishi Summer", consumed?.getString("query"))
+            assertEquals("vnd.android.cursor.item/audio", consumed?.getString("mediaFocus"))
+            assertEquals("Summer", consumed?.getString("title"))
+            assertEquals("Joe Hisaishi", consumed?.getString("artist"))
+            assertEquals("Kikujiro", consumed?.getString("album"))
+
+            // Verify ACTION_MEDIA_PLAY_FROM_SEARCH external intent still parses as ExternalIntent(KIND_VOICE_SEARCH)
+            val externalSearch = IncomingIntentParser.parse(
+                IncomingIntentInput(
+                    action = IncomingIntentParser.ACTION_MEDIA_PLAY_FROM_SEARCH,
+                    searchQuery = "Daft Punk One More Time",
+                    mediaTitle = "One More Time",
+                    mediaArtist = "Daft Punk",
+                ),
+            )
+            assertTrue(externalSearch is ParsedIncomingIntent.ExternalIntent)
+            val extPayload = (externalSearch as ParsedIncomingIntent.ExternalIntent).payload
+            assertEquals(IncomingIntentParser.KIND_VOICE_SEARCH, extPayload.kind)
+            assertEquals("Daft Punk One More Time", extPayload.query)
+        } finally {
+            MediaPlaybackService.pendingResumeCommand = previousPending
+            MediaPlaybackService.frontendBridgeReady = previousReady
+            plugin.aiExecutor.shutdownNow()
+            plugin.pluginIoExecutor.shutdownNow()
+            plugin.stagedExportExecutor.shutdownNow()
+        }
+    }
 }

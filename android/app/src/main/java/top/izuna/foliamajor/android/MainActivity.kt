@@ -248,8 +248,10 @@ class MainActivity : BridgeActivity() {
             ?: incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
         val sharedSubject = incoming.getStringExtra(Intent.EXTRA_SUBJECT)
             ?: incoming.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()
-        val hasColdStartResumeExtra = incoming.hasExtra(MediaPlaybackService.EXTRA_COLD_START_RESUME_MEDIA_ID)
+        val hasColdStartResumeExtra = incoming.hasExtra(MediaPlaybackService.EXTRA_COLD_START_RESUME_MEDIA_ID) ||
+            incoming.hasExtra(MediaPlaybackService.EXTRA_COLD_START_RESUME_QUERY)
         val coldStartResumeMediaId = incoming.getStringExtra(MediaPlaybackService.EXTRA_COLD_START_RESUME_MEDIA_ID)
+        val coldStartResumeQuery = incoming.getStringExtra(MediaPlaybackService.EXTRA_COLD_START_RESUME_QUERY)
         val searchQuery = incoming.getStringExtra(SearchManager.QUERY)
         val mediaFocus = incoming.getStringExtra(MediaStore.EXTRA_MEDIA_FOCUS)
         val mediaTitle = incoming.getStringExtra(MediaStore.EXTRA_MEDIA_TITLE)
@@ -265,6 +267,7 @@ class MainActivity : BridgeActivity() {
             extraSubject = sharedSubject,
             expectedOAuthRedirectUri = BuildConfig.SOUNDCLOUD_OAUTH_REDIRECT_URI,
             coldStartResumeMediaId = coldStartResumeMediaId,
+            coldStartResumeQuery = coldStartResumeQuery,
             hasColdStartResumeExtra = hasColdStartResumeExtra,
             searchQuery = searchQuery,
             mediaFocus = mediaFocus,
@@ -290,8 +293,8 @@ class MainActivity : BridgeActivity() {
                 localMediaProxy.isAuthorizedExternalAudioUri(uri)
             },
             onDeliverExternalIntentImmediately = ::dispatchExternalIntentToWebView,
-            onDeliverColdStartMediaResumeImmediately = { mediaId ->
-                plugin?.handleColdStartMediaResume(mediaId)
+            onDeliverColdStartMediaResumeRequestImmediately = { resume ->
+                plugin?.handleColdStartMediaResume(resume)
             },
         )
     }
@@ -400,6 +403,9 @@ class MainActivity : BridgeActivity() {
 
     internal fun consumePendingColdStartMediaResume(): Pair<Boolean, String?> =
         pendingHandoff.consumePendingColdStartMediaResume()
+
+    internal fun consumePendingColdStartMediaResumeRequest(): ParsedIncomingIntent.ColdStartMediaResume? =
+        pendingHandoff.consumePendingColdStartMediaResumeRequest()
 
     private fun dispatchExternalIntentToWebView(payload: ExternalIntentPayload) {
         val plugin = FoliaAndroidPlugin.activeInstance

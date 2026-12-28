@@ -1578,15 +1578,29 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     internal fun buildColdStartResumeIntentSpec(mediaId: String?): ColdStartResumeIntentSpec =
         MediaNotificationBuilder.buildColdStartResumeIntentSpec(mediaId)
 
+    internal fun buildColdStartResumeIntentSpec(pending: PendingResumeCommand): ColdStartResumeIntentSpec =
+        MediaNotificationBuilder.buildColdStartResumeIntentSpec(pending)
+
     internal fun buildColdStartResumeIntent(mediaId: String?): Intent =
         notificationBuilder.buildColdStartResumeIntent(mediaId)
+
+    internal fun buildColdStartResumeIntent(pending: PendingResumeCommand): Intent =
+        notificationBuilder.buildColdStartResumeIntent(pending)
 
     internal open fun createBalResumePendingIntent(mediaId: String?): PendingIntent? =
         notificationBuilder.createBalResumePendingIntent(mediaId)
 
+    internal open fun createBalResumePendingIntent(pending: PendingResumeCommand): PendingIntent? =
+        if (pending.action != "playFromSearch") {
+            createBalResumePendingIntent(pending.mediaId)
+        } else {
+            notificationBuilder.createBalResumePendingIntent(pending)
+        }
+
     internal fun buildBalFallbackPlaybackState(
         mediaId: String?,
         updateTimeMs: Long = currentElapsedRealtimeMs(),
+        query: String? = null,
     ): PlaybackStateCompat =
         MediaNotificationBuilder.buildBalFallbackPlaybackState(
             mediaId = mediaId,
@@ -1596,7 +1610,30 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 R.string.media_resume_bal_error,
                 "Open Folia to resume playback",
             ),
+            query = query,
         )
+
+    internal fun buildBalFallbackPlaybackState(
+        pending: PendingResumeCommand,
+        updateTimeMs: Long = currentElapsedRealtimeMs(),
+    ): PlaybackStateCompat {
+        val normalizedQuery = if (pending.action == "playFromSearch") {
+            VoiceSearchQueryResolver.parse(
+                rawQuery = pending.query,
+                mediaFocus = pending.mediaFocus,
+                title = pending.searchTitle,
+                artist = pending.searchArtist,
+                album = pending.searchAlbum,
+            ).query.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        return buildBalFallbackPlaybackState(
+            mediaId = pending.mediaId,
+            updateTimeMs = updateTimeMs,
+            query = normalizedQuery,
+        )
+    }
 
     internal fun buildBalResumeFallbackNotificationSpec(
         pending: PendingResumeCommand,
@@ -1633,7 +1670,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         if (!isAliveForUpdates()) return
         balResumeFallbackActive = true
         cancelColdStartResumeTimeout()
-        val resumePendingIntent = createBalResumePendingIntent(pending.mediaId)
+        val resumePendingIntent = createBalResumePendingIntent(pending)
         val fallbackNotification = buildBalResumeFallbackNotification(pending, resumePendingIntent)
         if (pendingForegroundStart && !isForeground) {
             try {
@@ -1656,12 +1693,26 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             Log.w(TAG, "Failed to post BAL resume fallback notification (${err.javaClass.simpleName})")
         }
         performSetMediaSessionActive(true)
-        performSetPlaybackState(buildBalFallbackPlaybackState(pending.mediaId))
+        performSetPlaybackState(buildBalFallbackPlaybackState(pending))
     }
 
     internal open fun performLaunchHostForResume(mediaId: String?): Boolean {
         return try {
             val launchIntent = buildColdStartResumeIntent(mediaId)
+            startActivity(launchIntent)
+            true
+        } catch (err: Exception) {
+            Log.w(TAG, "Failed to launch MainActivity for cold-start media resume", err)
+            false
+        }
+    }
+
+    internal open fun performLaunchHostForResume(pending: PendingResumeCommand): Boolean {
+        if (pending.action != "playFromSearch") {
+            return performLaunchHostForResume(pending.mediaId)
+        }
+        return try {
+            val launchIntent = buildColdStartResumeIntent(pending)
             startActivity(launchIntent)
             true
         } catch (err: Exception) {
@@ -2124,7 +2175,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     searchAlbum = requestedSearch.album,
                 )
                 pendingResumeCommand = pending
-                if (performLaunchHostForResume(null)) {
+                if (performLaunchHostForResume(pending)) {
                     removeMainCallback(deferredColdStartResumeTimeoutRunnable)
                     postDelayedOnMain(deferredColdStartResumeTimeoutRunnable, COLD_START_RESUME_TIMEOUT_MS)
                 } else {
@@ -2144,7 +2195,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     requestedAtElapsedMs = currentElapsedRealtimeMs(),
                 )
                 pendingResumeCommand = pending
-                if (performLaunchHostForResume(resumeMediaId)) {
+                if (performLaunchHostForResume(pending)) {
                     removeMainCallback(deferredColdStartResumeTimeoutRunnable)
                     postDelayedOnMain(deferredColdStartResumeTimeoutRunnable, COLD_START_RESUME_TIMEOUT_MS)
                 } else {

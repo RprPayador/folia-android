@@ -181,4 +181,127 @@ class MediaNotificationBuilderTest {
         assertNotNull(MediaNotificationBuilder.buildColdStartResumeIntentSpec(" id-2 ").mediaIdExtraValue)
         assertEquals("id-2", MediaNotificationBuilder.buildColdStartResumeIntentSpec(" id-2 ").mediaIdExtraValue)
     }
+
+    @Test
+    fun buildColdStartResumeIntentSpecPropagatesAndNormalizesVoiceSearchFields() {
+        val longQuery = "a".repeat(VoiceSearchQueryResolver.MAX_QUERY_LENGTH + 40)
+        val searchPending = PendingResumeCommand(
+            action = "playFromSearch",
+            mediaId = null,
+            requestedAtElapsedMs = 100L,
+            query = "  $longQuery  ",
+            mediaFocus = "  vnd.android.cursor.item/audio ",
+            searchTitle = " Aruarian Dance ",
+            searchArtist = " Nujabes ",
+            searchAlbum = " Samurai Champloo ",
+        )
+        val spec = MediaNotificationBuilder.buildColdStartResumeIntentSpec(searchPending)
+        assertEquals(MediaPlaybackService.EXTRA_COLD_START_RESUME_QUERY, spec.queryExtraKey)
+        assertEquals("", spec.mediaIdExtraValue)
+        assertEquals(VoiceSearchQueryResolver.MAX_QUERY_LENGTH, spec.queryExtraValue?.length)
+        assertEquals("vnd.android.cursor.item/audio", spec.mediaFocus)
+        assertEquals("Aruarian Dance", spec.searchTitle)
+        assertEquals("Nujabes", spec.searchArtist)
+        assertEquals("Samurai Champloo", spec.searchAlbum)
+
+        // Blank raw query synthesizes query from structured fields via VoiceSearchQueryResolver
+        val structuredOnly = PendingResumeCommand(
+            action = "playFromSearch",
+            mediaId = null,
+            requestedAtElapsedMs = 200L,
+            query = "   ",
+            mediaFocus = "vnd.android.cursor.item/audio",
+            searchTitle = "Clair de Lune",
+            searchArtist = "Debussy",
+        )
+        val structuredSpec = MediaNotificationBuilder.buildColdStartResumeIntentSpec(structuredOnly)
+        assertEquals("Clair de Lune Debussy", structuredSpec.queryExtraValue)
+        assertEquals("Clair de Lune", structuredSpec.searchTitle)
+        assertEquals("Debussy", structuredSpec.searchArtist)
+
+        // Non-search command preserves mediaId and omits search extras
+        val mediaIdSpec = MediaNotificationBuilder.buildColdStartResumeIntentSpec(
+            PendingResumeCommand(action = "playFromMediaId", mediaId = " netease:42 ", requestedAtElapsedMs = 300L),
+        )
+        assertEquals("netease:42", mediaIdSpec.mediaIdExtraValue)
+        assertNull(mediaIdSpec.queryExtraValue)
+        assertNull(mediaIdSpec.searchTitle)
+    }
+
+    @Test
+    fun buildBalResumeFallbackNotificationSpecPrioritizesVoiceSearchQueryOverRecentTrack() {
+        val snapshot = RecentPlaybackSnapshot(
+            recentTrack = RecentPlaybackTrack(
+                mediaId = "id-old",
+                title = "Old Stale Song",
+                artist = "Old Artist",
+                album = "Old Album",
+            ),
+            queue = emptyList(),
+            updatedAtMs = 1L,
+        )
+
+        val querySpec = MediaNotificationBuilder.buildBalResumeFallbackNotificationSpec(
+            pending = PendingResumeCommand(
+                action = "playFromSearch",
+                mediaId = null,
+                requestedAtElapsedMs = 10L,
+                query = "  Bohemian Rhapsody  ",
+                searchTitle = "Bohemian Rhapsody",
+                searchArtist = "Queen",
+            ),
+            snapshot = snapshot,
+            fallbackTitle = "Folia",
+            prompt = "Tap to resume",
+            playLabel = "Play",
+            hasResumePendingIntent = true,
+        )
+        assertEquals("Bohemian Rhapsody", querySpec.title)
+        assertTrue(querySpec.hasContentIntent)
+        assertTrue(querySpec.hasPlayAction)
+
+        // Structured-only playFromSearch (blank query, non-blank title)
+        val structuredSpec = MediaNotificationBuilder.buildBalResumeFallbackNotificationSpec(
+            pending = PendingResumeCommand(
+                action = "playFromSearch",
+                mediaId = null,
+                requestedAtElapsedMs = 20L,
+                query = null,
+                searchTitle = "Nocturne Op. 9",
+            ),
+            snapshot = snapshot,
+            fallbackTitle = "Folia",
+            prompt = "Tap to resume",
+            playLabel = "Play",
+            hasResumePendingIntent = true,
+        )
+        assertEquals("Nocturne Op. 9", structuredSpec.title)
+
+        // Blank playFromSearch falls back to recentTrack
+        val blankSearchSpec = MediaNotificationBuilder.buildBalResumeFallbackNotificationSpec(
+            pending = PendingResumeCommand(
+                action = "playFromSearch",
+                mediaId = null,
+                requestedAtElapsedMs = 30L,
+                query = "   ",
+            ),
+            snapshot = snapshot,
+            fallbackTitle = "Folia",
+            prompt = "Tap to resume",
+            playLabel = "Play",
+            hasResumePendingIntent = true,
+        )
+        assertEquals("Old Stale Song", blankSearchSpec.title)
+
+        // BAL fallback PlaybackState accepts query without error
+        val balState = MediaNotificationBuilder.buildBalFallbackPlaybackState(
+            mediaId = null,
+            positionMs = 0L,
+            updateTimeMs = 40L,
+            errorMessage = "Open Folia",
+            query = "Bohemian Rhapsody",
+        )
+        assertEquals(PlaybackStateCompat.STATE_ERROR, balState.state)
+        assertTrue((balState.actions and PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH) != 0L)
+    }
 }

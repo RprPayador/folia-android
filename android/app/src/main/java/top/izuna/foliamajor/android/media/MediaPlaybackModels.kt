@@ -113,6 +113,12 @@ internal data class ColdStartResumeIntentSpec(
     val flags: Int,
     val mediaIdExtraKey: String,
     val mediaIdExtraValue: String,
+    val queryExtraKey: String = MediaPlaybackService.EXTRA_COLD_START_RESUME_QUERY,
+    val queryExtraValue: String? = null,
+    val mediaFocus: String? = null,
+    val searchTitle: String? = null,
+    val searchArtist: String? = null,
+    val searchAlbum: String? = null,
 )
 
 internal data class BalResumeFallbackNotificationSpec(
