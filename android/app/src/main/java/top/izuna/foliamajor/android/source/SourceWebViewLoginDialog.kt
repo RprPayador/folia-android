@@ -113,6 +113,12 @@ class SourceWebViewLoginDialog(
     private val clearExistingCookies: Boolean = initialUrl.isNullOrBlank(),
     private val ioExecutor: ExecutorService = DEFAULT_IO_EXECUTOR,
     private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
+    private val credentialCommitter: (sourceId: String, rawCookie: String) -> Unit = { sourceId, rawCookie ->
+        secretStore.saveCookie(sourceId, rawCookie)
+    },
+    private val credentialRollbacker: (sourceId: String) -> Unit = { sourceId ->
+        secretStore.clearCookie(sourceId)
+    },
     private val onFinished: (authenticated: Boolean, cancelled: Boolean) -> Unit,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1508,8 +1514,8 @@ class SourceWebViewLoginDialog(
                 }
                 val writeOutcome = persistGuard.executeProtectedWrite(
                     isHostAlive = ::isHostAlive,
-                    writeAction = { secretStore.saveCookie(policy.sourceId, rawCookie) },
-                    rollbackAction = { secretStore.clearCookie(policy.sourceId) },
+                    writeAction = { credentialCommitter(policy.sourceId, rawCookie) },
+                    rollbackAction = { credentialRollbacker(policy.sourceId) },
                 )
                 if (writeOutcome != SourceWebLoginPersistGuard.WriteOutcome.WRITTEN_PENDING_SETTLE) {
                     if (!isDestroyed && !isHostAlive()) {
@@ -1536,7 +1542,7 @@ class SourceWebViewLoginDialog(
 
     private fun rollbackPersistedCookieAsync() {
         val rollback = Runnable {
-            runCatching { secretStore.clearCookie(policy.sourceId) }
+            runCatching { credentialRollbacker(policy.sourceId) }
         }
         if (!ioExecutor.isShutdown) {
             try {

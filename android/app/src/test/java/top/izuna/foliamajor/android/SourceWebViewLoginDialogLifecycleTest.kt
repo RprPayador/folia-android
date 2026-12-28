@@ -24,6 +24,8 @@ import top.izuna.foliamajor.android.source.LoginBackAction
 import top.izuna.foliamajor.android.source.LoginCookieStoreAdapter
 import top.izuna.foliamajor.android.source.RenderProcessGoneOutcome
 import top.izuna.foliamajor.android.source.RenderProcessGoneTarget
+import top.izuna.foliamajor.android.source.SoundCloudOAuthConfig
+import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SourceProxyRegistry
 import top.izuna.foliamajor.android.source.SourceWebLoginDialogPalette
 import top.izuna.foliamajor.android.source.SourceWebLoginPolicy
@@ -2243,5 +2245,146 @@ class SourceWebViewLoginDialogLifecycleTest {
             ioExecutor = DirectTestExecutor(),
         ) { _, _ -> }
         deadHostDialog.onHostConfigurationChanged(newConfig = null, isInMultiWindowMode = true)
+    }
+
+    @Test
+    fun cancellingSoundCloudLoginDialogPreservesExistingValidCredentialsAndGeneration() {
+        val nowMs = 1_750_000_000_000L
+        val policy = SourceProxyRegistry().get("soundcloud")!!
+        val store = createSecretStore()
+        store.saveCookieWithOAuthMetadata(
+            sourceId = "soundcloud",
+            rawCookie = "oauth_token=existing-valid-account",
+            refreshToken = "existing-valid-refresh",
+            expiresAtMs = nowMs + 3_600_000L,
+        )
+        val manager = SoundCloudOAuthManager(
+            config = SoundCloudOAuthConfig(
+                clientId = "test_sc_client_id",
+                clientSecret = "test_sc_client_secret",
+                redirectUri = SoundCloudOAuthConfig.DEFAULT_REDIRECT_URI,
+            ),
+            secretStore = store,
+            pendingStorage = MapStorage(),
+            clock = { nowMs },
+        )
+        val runtime = PluginBridgeRuntime()
+        val coordinator = PluginSourceAuthCoordinator(
+            runtime = runtime,
+            sourceSecretStoreOverride = store,
+            soundCloudOAuthManagerOverride = manager,
+        )
+        val host = FakeHostActivity()
+        val commitCalls = AtomicInteger(0)
+        val rollbackCalls = AtomicInteger(0)
+        val finishedCount = AtomicInteger(0)
+        var lastResult: Pair<Boolean, Boolean>? = null
+        val genBefore = manager.currentCredentialGenerationForTest()
+
+        try {
+            val dialog = SourceWebViewLoginDialog(
+                activity = host,
+                policy = policy,
+                secretStore = store,
+                ioExecutor = DirectTestExecutor(),
+                credentialCommitter = { sourceId, rawCookie ->
+                    commitCalls.incrementAndGet()
+                    coordinator.commitWebLoginCredential(sourceId, rawCookie, store, manager)
+                },
+                credentialRollbacker = { sourceId ->
+                    rollbackCalls.incrementAndGet()
+                    coordinator.rollbackWebLoginCredential(sourceId, store, manager)
+                },
+            ) { authenticated, cancelled ->
+                finishedCount.incrementAndGet()
+                lastResult = authenticated to cancelled
+            }
+            dialog.mainDispatcher = { runnable -> runnable.run() }
+
+            // User cancels dialog without capturing a new cookie.
+            dialog.dismiss()
+
+            assertEquals(1, finishedCount.get())
+            assertEquals(false to true, lastResult)
+            assertEquals("Committer must not run when user cancels before capture", 0, commitCalls.get())
+            assertEquals("Rollbacker must not run when user cancels before capture", 0, rollbackCalls.get())
+            assertEquals("oauth_token=existing-valid-account", store.readCookie("soundcloud"))
+            assertEquals("existing-valid-refresh", store.readOAuthMetadata("soundcloud")?.refreshToken)
+            assertEquals(
+                "Cancelling login must not invalidate normal refresh generation of existing account",
+                genBefore,
+                manager.currentCredentialGenerationForTest(),
+            )
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun midFlightCancelDuringProtectedWriteInvokesRollbackerAndInvalidatesSoundCloudRefresh() {
+        val nowMs = 1_750_000_000_000L
+        val policy = SourceProxyRegistry().get("soundcloud")!!
+        val store = createSecretStore()
+        val manager = SoundCloudOAuthManager(
+            config = SoundCloudOAuthConfig(
+                clientId = "test_sc_client_id",
+                clientSecret = "test_sc_client_secret",
+                redirectUri = SoundCloudOAuthConfig.DEFAULT_REDIRECT_URI,
+            ),
+            secretStore = store,
+            pendingStorage = MapStorage(),
+            clock = { nowMs },
+        )
+        val runtime = PluginBridgeRuntime()
+        val coordinator = PluginSourceAuthCoordinator(
+            runtime = runtime,
+            sourceSecretStoreOverride = store,
+            soundCloudOAuthManagerOverride = manager,
+        )
+        val host = FakeHostActivity()
+        val mainQueue = ArrayDeque<Runnable>()
+        val rollbackCalls = AtomicInteger(0)
+        val finishedCount = AtomicInteger(0)
+        var lastResult: Pair<Boolean, Boolean>? = null
+        val genBefore = manager.currentCredentialGenerationForTest()
+
+        try {
+            val dialog = SourceWebViewLoginDialog(
+                activity = host,
+                policy = policy,
+                secretStore = store,
+                ioExecutor = DirectTestExecutor(),
+                credentialCommitter = { sourceId, rawCookie ->
+                    coordinator.commitWebLoginCredential(sourceId, rawCookie, store, manager)
+                },
+                credentialRollbacker = { sourceId ->
+                    rollbackCalls.incrementAndGet()
+                    coordinator.rollbackWebLoginCredential(sourceId, store, manager)
+                },
+            ) { authenticated, cancelled ->
+                finishedCount.incrementAndGet()
+                lastResult = authenticated to cancelled
+            }
+            dialog.mainDispatcher = { runnable -> mainQueue.addLast(runnable) }
+
+            // Persist succeeds on IO thread, queueing finish(true, false) on main thread.
+            dialog.persistCapturedCookie("oauth_token=transient-cancelled-cookie") {}
+            assertEquals(1, mainQueue.size)
+            assertEquals("oauth_token=transient-cancelled-cookie", store.readCookie("soundcloud"))
+
+            // Dialog is cancelled before main thread settles authenticated -> triggers rollbacker.
+            dialog.dismiss()
+
+            assertEquals(1, finishedCount.get())
+            assertEquals(false to true, lastResult)
+            assertEquals("Rollbacker must run when cancel happens after write but before settle", 1, rollbackCalls.get())
+            assertNull("Transient cookie must be rolled back", store.readCookie("soundcloud"))
+            assertTrue(
+                "credentialGeneration must have advanced across commit and rollback",
+                manager.currentCredentialGenerationForTest() >= genBefore + 2L,
+            )
+        } finally {
+            runtime.shutdownExecutors()
+        }
     }
 }
