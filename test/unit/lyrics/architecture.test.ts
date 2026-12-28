@@ -34,7 +34,7 @@ describe('D113 lyrics architecture', () => {
             'src/components/modal/lyric-match/localSongMatch.ts',
             'src/components/modal/lyric-match/navidromeSongMatch.ts',
             'src/components/app/playback/restore/restorePlaybackSource.ts',
-            'src/components/app/playback/start/useLibraryPlaybackController.ts',
+            'src/components/app/playback/start/useLibraryLyricsController.ts',
             'src/services/localMusic/lyricMatcher.ts',
             'src/services/prefetchService.ts',
             'src/services/onlinePlayback.ts',
@@ -98,7 +98,7 @@ describe('D113 lyrics architecture', () => {
         const callers = [
             'src/services/onlinePlayback.ts',
             'src/services/prefetchService.ts',
-            'src/components/app/playback/start/useLibraryPlaybackController.ts',
+            'src/components/app/playback/start/useLibraryLyricsController.ts',
         ];
 
         for (const file of callers) {

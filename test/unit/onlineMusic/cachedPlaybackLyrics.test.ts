@@ -115,7 +115,7 @@ describe('readCachedPlaybackLyrics', () => {
     it.each([
         'src/services/onlinePlayback.ts',
         'src/services/prefetchService.ts',
-        'src/components/app/playback/start/useLibraryPlaybackController.ts',
+        'src/components/app/playback/start/useLibraryLyricsController.ts',
         'src/components/app/playback/restore/restorePlaybackSource.ts',
     ])('is how %s reads cached lyrics to play them', file => {
         const text = readFileSync(path.resolve(file), 'utf8');
