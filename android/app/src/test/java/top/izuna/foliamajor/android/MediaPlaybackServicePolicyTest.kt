@@ -57,8 +57,11 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Future
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -257,7 +260,9 @@ class MediaPlaybackServicePolicyTest {
         var onMainThread: Boolean = true
         var elapsedRealtimeMs: Long = 10_000L
         var doubleTapTimeoutMs: Long = 300L
-        val postedRunnables = mutableListOf<Runnable>()
+        val postedRunnables = CopyOnWriteArrayList<Runnable>()
+        val postedRunnableQueue = LinkedBlockingQueue<Runnable>()
+        val inlineArtworkDecodeFutures = CopyOnWriteArrayList<Future<*>>()
         val delayedTasks = mutableListOf<DelayedTask>()
         val events = mutableListOf<String>()
         val playbackStates = mutableListOf<PlaybackStateCompat>()
@@ -345,6 +350,22 @@ class MediaPlaybackServicePolicyTest {
 
         override fun recentPlaybackStore(): RecentPlaybackStore? = testRecentStore
 
+        override fun submitInlineArtworkDecodeTask(task: Runnable): Future<*>? =
+            super.submitInlineArtworkDecodeTask(task)?.also { inlineArtworkDecodeFutures.add(it) }
+
+        fun awaitPostedRunnable(timeoutMs: Long = 5_000L): Runnable? =
+            postedRunnableQueue.poll(timeoutMs, TimeUnit.MILLISECONDS)
+
+        fun awaitInlineArtworkTasks(timeoutMs: Long = 5_000L) {
+            for (future in inlineArtworkDecodeFutures.toList()) {
+                try {
+                    future.get(timeoutMs, TimeUnit.MILLISECONDS)
+                } catch (_: CancellationException) {
+                    // shutdownNow() cancelling a queued/in-flight task during stop is expected.
+                }
+            }
+        }
+
         override fun submitStateSyncTask(task: Runnable): java.util.concurrent.Future<*>? {
             task.run()
             return null
@@ -395,6 +416,7 @@ class MediaPlaybackServicePolicyTest {
 
         override fun postToMain(runnable: Runnable) {
             postedRunnables.add(runnable)
+            postedRunnableQueue.offer(runnable)
         }
 
         override fun postDelayedOnMain(runnable: Runnable, delayMs: Long) {
@@ -408,6 +430,7 @@ class MediaPlaybackServicePolicyTest {
         override fun clearMainCallbacks() {
             clearMainCallbacksCount++
             postedRunnables.clear()
+            postedRunnableQueue.clear()
             delayedTasks.clear()
             events.add("clearMainCallbacks")
         }
@@ -1824,11 +1847,9 @@ class MediaPlaybackServicePolicyTest {
                 "Expected decode on folia-media-artwork worker, was ${decodeThreadName.get()}",
                 decodeThreadName.get().orEmpty().startsWith("folia-media-artwork-"),
             )
-            val deadlineMs = System.currentTimeMillis() + 3_000L
-            while (service.postedRunnables.isEmpty() && System.currentTimeMillis() < deadlineMs) {
-                Thread.sleep(10L)
-            }
-            assertFalse("Expected main-thread artwork update runnable", service.postedRunnables.isEmpty())
+            val posted = service.awaitPostedRunnable(5_000L)
+            assertNotNull("Expected main-thread artwork update runnable", posted)
+            service.awaitInlineArtworkTasks(5_000L)
             service.postedRunnables.toList().forEach { it.run() }
             assertEquals(decodedBitmap, service.currentArtwork)
             assertTrue(service.buildMediaMetadataSpec().hasArtwork)
@@ -1881,10 +1902,8 @@ class MediaPlaybackServicePolicyTest {
             allowTrack1DecodeFinish.countDown()
             assertTrue(track2Decoded.await(5, TimeUnit.SECONDS))
 
-            val deadlineMs = System.currentTimeMillis() + 3_000L
-            while (service.postedRunnables.isEmpty() && System.currentTimeMillis() < deadlineMs) {
-                Thread.sleep(10L)
-            }
+            service.awaitInlineArtworkTasks(5_000L)
+            assertNotNull("Expected main-thread artwork update runnable", service.awaitPostedRunnable(5_000L))
             service.postedRunnables.toList().forEach { it.run() }
             assertEquals("Stale Track 1 artwork must not overwrite Track 2", bitmap2, service.currentArtwork)
 
@@ -1896,19 +1915,23 @@ class MediaPlaybackServicePolicyTest {
             val service2 = TestMediaPlaybackService().apply {
                 onDecodeBytes = {
                     track3Started.countDown()
-                    allowTrack3Finish.await(2, TimeUnit.SECONDS)
+                    allowTrack3Finish.await(5, TimeUnit.SECONDS)
                     bitmap1
                 }
             }
-            service2.applyStateUpdate(
-                MediaPlaybackStateSnapshot("Track 3", "A", "Alb", track3Url, true, 120_000L, 0L),
-            )
-            assertTrue(track3Started.await(5, TimeUnit.SECONDS))
-            service2.initiateStop(satisfyPendingForeground = true)
-            allowTrack3Finish.countDown()
-            Thread.sleep(50L)
-            service2.postedRunnables.toList().forEach { it.run() }
-            assertNull("Stopped service must never apply late inline artwork", service2.currentArtwork)
+            try {
+                service2.applyStateUpdate(
+                    MediaPlaybackStateSnapshot("Track 3", "A", "Alb", track3Url, true, 120_000L, 0L),
+                )
+                assertTrue(track3Started.await(5, TimeUnit.SECONDS))
+                service2.initiateStop(satisfyPendingForeground = true)
+                allowTrack3Finish.countDown()
+                service2.awaitInlineArtworkTasks(5_000L)
+                service2.postedRunnables.toList().forEach { it.run() }
+                assertNull("Stopped service must never apply late inline artwork", service2.currentArtwork)
+            } finally {
+                allowTrack3Finish.countDown()
+            }
         } finally {
             MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.pendingForegroundStart = previousPending

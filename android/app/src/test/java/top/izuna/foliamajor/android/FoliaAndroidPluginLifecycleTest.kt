@@ -522,6 +522,8 @@ class FoliaAndroidPluginLifecycleTest {
         }
         plugin.isOnMainThreadOverride = { false }
 
+        val destroyTriggered = CountDownLatch(1)
+
         plugin.safLocalLibraryOverride = object : SafLocalLibraryClient {
             override fun persistTreePermission(treeUri: Uri): Boolean = true
             override fun releaseTreePermission(treeUriString: String): Boolean = true
@@ -538,18 +540,17 @@ class FoliaAndroidPluginLifecycleTest {
                 onProgress: (completed: Int, total: Int, folderName: String) -> Unit,
             ): SafScanResult {
                 scanStarted.countDown()
-                val deadline = System.currentTimeMillis() + 5_000L
-                while (System.currentTimeMillis() < deadline) {
-                    if (isCancelled()) {
-                        scanCancelledObserved.countDown()
-                        throw CancellationException("Cancelled by destroy")
-                    }
+                if (!isCancelled()) {
                     try {
-                        Thread.sleep(10L)
+                        destroyTriggered.await(5, TimeUnit.SECONDS)
                     } catch (_: InterruptedException) {
                         scanCancelledObserved.countDown()
                         throw CancellationException("Interrupted by destroy")
                     }
+                }
+                if (isCancelled()) {
+                    scanCancelledObserved.countDown()
+                    throw CancellationException("Cancelled by destroy")
                 }
                 throw AssertionError("Expected scanTree to observe cancellation")
             }
@@ -587,10 +588,12 @@ class FoliaAndroidPluginLifecycleTest {
 
             // Trigger plugin destroy while scan is active: scan observes cancellation quickly
             invokeHandleOnDestroy(plugin)
+            destroyTriggered.countDown()
             assertTrue(scanCancelledObserved.await(3, TimeUnit.SECONDS))
             assertEquals(0, scanCall.resolveCount.get())
             assertEquals(0, progressAfterDestroy.get())
         } finally {
+            destroyTriggered.countDown()
             releaseExport.countDown()
             if (!plugin.isDestroyed.get()) {
                 invokeHandleOnDestroy(plugin)
@@ -824,6 +827,78 @@ class FoliaAndroidPluginLifecycleTest {
             if (!plugin.isDestroyed.get()) {
                 invokeHandleOnDestroy(plugin)
             }
+        }
+    }
+
+    @Test
+    fun modeActionListenerWiresRepeatAndShuffleBufferingLiveDispatchAndClearsOnDestroy() {
+        val previousActive = FoliaAndroidPlugin.activeInstance
+        val previousActionListener = MediaPlaybackService.actionListener
+        val previousSearchListener = MediaPlaybackService.searchActionListener
+        val previousModeListener = MediaPlaybackService.modeActionListener
+        val previousAudioListener = MediaPlaybackService.audioInterruptionListener
+        val previousPending = MediaPlaybackService.pendingResumeCommand
+        val previousReady = MediaPlaybackService.frontendBridgeReady
+
+        val plugin = FoliaAndroidPlugin().apply {
+            isOnMainThreadOverride = { true }
+            mainThreadPosterOverride = { it.run() }
+            mainThreadClearOverride = {}
+        }
+        val mediaActionListenerCall = attachListenerCall(plugin, "mediaAction")
+        try {
+            MediaPlaybackService.pendingResumeCommand = null
+            MediaPlaybackService.frontendBridgeReady = false
+            FoliaAndroidPlugin.activeInstance = plugin
+            plugin.mediaBridgeHandler.resetStateForLoad()
+            plugin.mediaBridgeHandler.registerServiceListeners()
+
+            val modeListener = MediaPlaybackService.modeActionListener
+            assertTrue("Expected modeActionListener to be registered", modeListener != null)
+
+            // 1) Unknown mode actions are ignored without buffering or dispatching.
+            modeListener!!.invoke("unknownModeAction", "one")
+            assertEquals(0, mediaActionListenerCall.resolveCount.get())
+
+            // 2) Before bridge is ready, setRepeatMode via modeActionListener is buffered with trimmed value.
+            modeListener.invoke("setRepeatMode", "  all  ")
+            assertEquals(0, mediaActionListenerCall.resolveCount.get())
+            val readyCall = CapturingPluginCall("notifyMediaBridgeReady")
+            plugin.notifyMediaBridgeReady(readyCall)
+            assertEquals(1, readyCall.resolveCount.get())
+            val pendingObj = readyCall.resolvedData.get()?.getJSObject("pendingAction")
+            assertEquals("setRepeatMode", pendingObj?.getString("action"))
+            assertEquals("all", pendingObj?.getString("repeatMode"))
+
+            // 3) Once bridge is ready, setRepeatMode and setShuffleMode dispatch directly to mediaAction listeners.
+            modeListener.invoke("setRepeatMode", "  one  ")
+            assertEquals(1, mediaActionListenerCall.resolveCount.get())
+            assertEquals("setRepeatMode", mediaActionListenerCall.resolvedData.get()?.getString("action"))
+            assertEquals("one", mediaActionListenerCall.resolvedData.get()?.getString("repeatMode"))
+
+            modeListener.invoke("setShuffleMode", "  all  ")
+            assertEquals(2, mediaActionListenerCall.resolveCount.get())
+            assertEquals("setShuffleMode", mediaActionListenerCall.resolvedData.get()?.getString("action"))
+            assertEquals("all", mediaActionListenerCall.resolvedData.get()?.getString("shuffleMode"))
+
+            // 4) Unknown action while ready is still ignored.
+            modeListener.invoke("setPlaybackSpeed", "1.5")
+            assertEquals(2, mediaActionListenerCall.resolveCount.get())
+
+            // 5) handleOnDestroy clears MediaPlaybackService.modeActionListener reference.
+            invokeHandleOnDestroy(plugin)
+            assertNull("handleOnDestroy must detach modeActionListener", MediaPlaybackService.modeActionListener)
+        } finally {
+            if (!plugin.isDestroyed.get()) {
+                invokeHandleOnDestroy(plugin)
+            }
+            FoliaAndroidPlugin.activeInstance = previousActive
+            MediaPlaybackService.actionListener = previousActionListener
+            MediaPlaybackService.searchActionListener = previousSearchListener
+            MediaPlaybackService.modeActionListener = previousModeListener
+            MediaPlaybackService.audioInterruptionListener = previousAudioListener
+            MediaPlaybackService.pendingResumeCommand = previousPending
+            MediaPlaybackService.frontendBridgeReady = previousReady
         }
     }
 }

@@ -28,6 +28,7 @@ import top.izuna.foliamajor.android.source.SourceProxyRequest
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -222,6 +223,8 @@ class SoundCloudOAuthResilienceTest {
 
         val workers = 4
         val startGate = CountDownLatch(1)
+        val followersAttached = CountDownLatch(workers - 1)
+        manager.onRefreshFollowerAttached = { followersAttached.countDown() }
         val executor = Executors.newFixedThreadPool(workers)
         try {
             val futures = (0 until workers).map {
@@ -240,8 +243,11 @@ class SoundCloudOAuthResilienceTest {
             }
             startGate.countDown()
             assertTrue(refreshStarted.await(3, TimeUnit.SECONDS))
-            // Give follower threads time to join the in-flight refresh gate.
-            Thread.sleep(60L)
+            // Wait deterministically until all follower threads join the in-flight refresh gate.
+            assertTrue(
+                "All follower threads must attach to the in-flight refresh gate",
+                followersAttached.await(5, TimeUnit.SECONDS),
+            )
             // Verify pending-session check still does not block while refresh is in flight.
             assertFalse(manager.hasActivePendingSession())
 
@@ -707,11 +713,17 @@ class SoundCloudOAuthResilienceTest {
         val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
         val pendingStorage = ThreadSafeMapStorage()
         val tokenCalls = AtomicInteger(0)
+        val tokenExchangeEntered = CountDownLatch(1)
+        val releaseTokenExchange = CountDownLatch(1)
 
         val tokenClient = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
                 tokenCalls.incrementAndGet()
-                Thread.sleep(40L)
+                tokenExchangeEntered.countDown()
+                assertTrue(
+                    "Token exchange release latch timed out",
+                    releaseTokenExchange.await(5, TimeUnit.SECONDS),
+                )
                 Response.Builder()
                     .request(chain.request())
                     .protocol(Protocol.HTTP_1_1)
@@ -741,16 +753,26 @@ class SoundCloudOAuthResilienceTest {
         val callbackUrl = "folia://auth/soundcloud/callback?code=concurrent_valid_code&state=$state"
 
         val workers = 4
-        val startGate = CountDownLatch(1)
+        val startBarrier = CyclicBarrier(workers)
+        val nonLeaderCompleted = CountDownLatch(workers - 1)
         val executor = Executors.newFixedThreadPool(workers)
         try {
             val futures = (0 until workers).map {
                 executor.submit<SoundCloudOAuthExchangeResult> {
-                    startGate.await(3, TimeUnit.SECONDS)
-                    manager.completeAuthorizationFromUrl(callbackUrl)
+                    startBarrier.await(5, TimeUnit.SECONDS)
+                    val result = manager.completeAuthorizationFromUrl(callbackUrl)
+                    if (result is SoundCloudOAuthExchangeResult.Failure) {
+                        nonLeaderCompleted.countDown()
+                    }
+                    result
                 }
             }
-            startGate.countDown()
+            assertTrue("Leader callback did not enter token exchange", tokenExchangeEntered.await(5, TimeUnit.SECONDS))
+            assertTrue(
+                "Duplicate callbacks must fail fast while leader token exchange is in flight",
+                nonLeaderCompleted.await(5, TimeUnit.SECONDS),
+            )
+            releaseTokenExchange.countDown()
             val results = futures.map { it.get(5, TimeUnit.SECONDS) }
             val successes = results.filterIsInstance<SoundCloudOAuthExchangeResult.Success>()
             val failures = results.filterIsInstance<SoundCloudOAuthExchangeResult.Failure>()
@@ -762,6 +784,7 @@ class SoundCloudOAuthResilienceTest {
             assertFalse(manager.hasActivePendingSession())
             assertEquals("oauth_token=single-consume-token-888", store.readCookie("soundcloud"))
         } finally {
+            releaseTokenExchange.countDown()
             executor.shutdownNow()
         }
     }
@@ -1411,11 +1434,15 @@ class SoundCloudOAuthResilienceTest {
             }
             assertTrue("Leader refresh did not enter HTTP call", refreshEntered.await(5, TimeUnit.SECONDS))
 
+            val followerAttached = CountDownLatch(1)
+            manager.onRefreshFollowerAttached = { followerAttached.countDown() }
             val followerFuture = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
                 manager.refreshAndGetCookie(failedToken = null)
             }
-            // Allow follower to attach to the active in-flight refresh before logout detaches it.
-            Thread.sleep(60L)
+            assertTrue(
+                "Follower must attach to the active in-flight refresh before logout",
+                followerAttached.await(5, TimeUnit.SECONDS),
+            )
 
             val clearedStatus = plugin.performClearSourceAuth(
                 sourceId = "soundcloud",
@@ -1489,10 +1516,15 @@ class SoundCloudOAuthResilienceTest {
             }
             assertTrue("Leader refresh did not enter HTTP call", refreshEntered.await(5, TimeUnit.SECONDS))
 
+            val followerAttached = CountDownLatch(1)
+            manager.onRefreshFollowerAttached = { followerAttached.countDown() }
             val followerFuture = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
                 manager.refreshAndGetCookie(failedToken = null)
             }
-            Thread.sleep(60L)
+            assertTrue(
+                "Follower must attach to the active in-flight refresh before manual save",
+                followerAttached.await(5, TimeUnit.SECONDS),
+            )
 
             val savedStatus = plugin.performSaveSourceCookie(
                 sourceId = "soundcloud",
@@ -1582,10 +1614,15 @@ class SoundCloudOAuthResilienceTest {
             }
             assertTrue("Leader refresh did not enter HTTP call", refreshEntered.await(5, TimeUnit.SECONDS))
 
+            val followerAttached = CountDownLatch(1)
+            manager.onRefreshFollowerAttached = { followerAttached.countDown() }
             val followerFuture = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
                 manager.refreshAndGetCookie(failedToken = null)
             }
-            Thread.sleep(60L)
+            assertTrue(
+                "Follower must attach to the active in-flight refresh before account switch",
+                followerAttached.await(5, TimeUnit.SECONDS),
+            )
 
             val authorizeUrl = manager.beginAuthorization()
             val state = URI(authorizeUrl).rawQuery.split('&')
@@ -1660,13 +1697,18 @@ class SoundCloudOAuthResilienceTest {
             }
             assertTrue(refreshEntered.await(5, TimeUnit.SECONDS))
 
+            val followersAttached = CountDownLatch(2)
+            manager.onRefreshFollowerAttached = { followersAttached.countDown() }
             val follower1Future = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
                 manager.refreshAndGetCookie(failedToken = null)
             }
             val follower2Future = executor.submit<top.izuna.foliamajor.android.source.AuthCookieResolution> {
                 manager.refreshAndGetCookie(failedToken = null)
             }
-            Thread.sleep(60L)
+            assertTrue(
+                "Both followers must attach to the active in-flight refresh",
+                followersAttached.await(5, TimeUnit.SECONDS),
+            )
 
             releaseRefresh.countDown()
             val outcomes = listOf(

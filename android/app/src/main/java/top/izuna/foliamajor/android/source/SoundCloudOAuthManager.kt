@@ -415,6 +415,7 @@ class SoundCloudOAuthManager(
     private var credentialGeneration: Long = 0L
     private var inFlightRefresh: InFlightRefresh? = null
     internal var warningLogger: (String) -> Unit = { msg -> Log.w(TAG, msg) }
+    internal var onRefreshFollowerAttached: (() -> Unit)? = null
 
     private class InFlightRefresh {
         val latch = CountDownLatch(1)
@@ -658,6 +659,7 @@ class SoundCloudOAuthManager(
             val existing = inFlightRefresh
             if (existing != null) {
                 followerFlight = existing
+                onRefreshFollowerAttached?.invoke()
             } else {
                 val latestCookie = secretStore.readCookie(SOURCE_ID)
                 val latestMeta = secretStore.readOAuthMetadata(SOURCE_ID)

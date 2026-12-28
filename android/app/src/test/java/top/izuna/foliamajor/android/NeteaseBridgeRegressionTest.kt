@@ -23,6 +23,7 @@ import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
@@ -888,11 +889,13 @@ class NeteaseBridgeRegressionTest {
         }
 
         // 2) Slow XEAPI path: XEAPI stalls beyond hedge delay -> EAPI hedges concurrently, wins, and cancels slow XEAPI.
-        val slowXeapiDelayMs = 1_500L
         val hedgeDelayMs = 40L
         val slowXeapiHits = AtomicInteger(0)
         val hedgeEapiHits = AtomicInteger(0)
+        val xeapiStarted = CountDownLatch(1)
+        val releaseSlowXeapi = CountDownLatch(1)
         val xeapiCancelled = CountDownLatch(1)
+        val xeapiCompletedNormally = AtomicBoolean(false)
 
         val hedgeClient = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
@@ -902,24 +905,27 @@ class NeteaseBridgeRegressionTest {
                     url.contains("/api/bsr/sk/get") -> keyResponseJson
                     url.contains("/xeapi/song/enhance/player/url/v1") -> {
                         slowXeapiHits.incrementAndGet()
-                        val deadline = System.currentTimeMillis() + slowXeapiDelayMs
-                        while (System.currentTimeMillis() < deadline) {
-                            if (chain.call().isCanceled() || Thread.currentThread().isInterrupted) {
-                                xeapiCancelled.countDown()
-                                throw IOException("Canceled")
-                            }
-                            try {
-                                Thread.sleep(10)
-                            } catch (_: InterruptedException) {
-                                xeapiCancelled.countDown()
-                                throw IOException("Interrupted")
-                            }
+                        xeapiStarted.countDown()
+                        if (chain.call().isCanceled() || Thread.currentThread().isInterrupted) {
+                            xeapiCancelled.countDown()
+                            throw IOException("Canceled")
                         }
+                        try {
+                            releaseSlowXeapi.await(5, TimeUnit.SECONDS)
+                        } catch (_: InterruptedException) {
+                            xeapiCancelled.countDown()
+                            throw IOException("Interrupted")
+                        }
+                        if (chain.call().isCanceled() || Thread.currentThread().isInterrupted) {
+                            xeapiCancelled.countDown()
+                            throw IOException("Canceled")
+                        }
+                        xeapiCompletedNormally.set(true)
                         """{"code":200,"data":[{"id":202,"url":"http://m8.music.126.net/slow-xeapi.mp3","code":200}]}"""
                     }
                     url.contains("/eapi/song/enhance/player/url/v1") -> {
                         hedgeEapiHits.incrementAndGet()
-                        Thread.sleep(15)
+                        assertTrue("Expected slow XEAPI to be in flight before EAPI hedge", xeapiStarted.await(5, TimeUnit.SECONDS))
                         """{"code":200,"data":[{"id":202,"url":"http://m8.music.126.net/hedge-eapi.mp3","code":200}]}"""
                     }
                     else -> """{"code":200}"""
@@ -940,21 +946,16 @@ class NeteaseBridgeRegressionTest {
             songUrlHedgeDelayMs = hedgeDelayMs,
         )
         try {
-            val startedMs = System.currentTimeMillis()
             val res = hedgeBridge.handleRequest("/song/url/v1", "id=202&level=exhigh&https=true&cookie=MUSIC_U%3DuserA")
-            val elapsedMs = System.currentTimeMillis() - startedMs
 
             assertEquals(200, res.statusCode)
             assertTrue("Expected EAPI hedge to win with playable HTTPS URL", res.bodyJson.contains("https://m8.music.126.net/hedge-eapi.mp3"))
             assertEquals(1, slowXeapiHits.get())
             assertEquals(1, hedgeEapiHits.get())
-            assertTrue("Slow XEAPI call must be cancelled once EAPI wins", xeapiCancelled.await(1, TimeUnit.SECONDS))
-            assertTrue(
-                "Hedged resolution (${elapsedMs}ms) must beat serial wait (${slowXeapiDelayMs}ms)",
-                elapsedMs < 600L,
-            )
-            println("[Benchmark] Staggered hedge resolution: hedged=${elapsedMs}ms vs serial>=${slowXeapiDelayMs}ms")
+            assertTrue("Slow XEAPI call must be cancelled once EAPI wins", xeapiCancelled.await(2, TimeUnit.SECONDS))
+            assertFalse("Slow XEAPI must not finish normally before EAPI hedge wins", xeapiCompletedNormally.get())
         } finally {
+            releaseSlowXeapi.countDown()
             hedgeBridge.close()
         }
     }

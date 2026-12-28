@@ -13,6 +13,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.core.graphics.toColorInt
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import top.izuna.foliamajor.android.EdgeToEdgeWindowPolicy
@@ -521,6 +522,134 @@ internal object SourceWebLoginDialogView {
         )
     }
 
+    /** 纯 Kotlin 登录弹窗胶囊按钮样式令牌（填充色、可选描边色与圆角 dp）。 */
+    internal data class SourceWebLoginDialogPillStyle(
+        val fillHex: String,
+        val strokeHex: String?,
+        val radiusDp: Int,
+    )
+
+    /** 纯 Kotlin 登录弹窗主题与语言刷新渲染状态，供视图绑定与纯 JVM 单元测试复用。 */
+    internal data class SourceWebLoginDialogThemeRenderState(
+        val rootBackgroundHex: String,
+        val toolbarBackgroundHex: String,
+        val hintBannerBackgroundHex: String,
+        val clipboardBannerBackgroundHex: String,
+        val errorBannerBackgroundHex: String,
+        val webContainerBackgroundHex: String,
+        val backBtnTextHex: String,
+        val backBtnContentDescription: String,
+        val titleText: String,
+        val titleTextHex: String,
+        val refreshBtnText: String,
+        val refreshBtnTextHex: String,
+        val refreshBtnBackground: SourceWebLoginDialogPillStyle,
+        val externalBtnText: String,
+        val externalBtnTextHex: String,
+        val externalBtnBackground: SourceWebLoginDialogPillStyle,
+        val closeBtnText: String,
+        val closeBtnTextHex: String,
+        val pasteLinkBtnText: String,
+        val pasteLinkBtnTextHex: String,
+        val pasteLinkBtnBackground: SourceWebLoginDialogPillStyle,
+        val hintText: String,
+        val hintTextHex: String,
+        val clipboardBannerTextHex: String,
+        val clipboardOpenBtnText: String,
+        val clipboardOpenBtnTextHex: String,
+        val clipboardOpenBtnBackground: SourceWebLoginDialogPillStyle,
+        val errorBannerTextHex: String,
+        val errorEmailFallbackBtnText: String,
+        val errorEmailFallbackBtnTextHex: String,
+        val errorEmailFallbackBtnBackground: SourceWebLoginDialogPillStyle,
+        val errorBrowserBtnText: String,
+        val errorBrowserBtnTextHex: String,
+        val errorBrowserBtnBackground: SourceWebLoginDialogPillStyle,
+        val errorRetryBtnText: String,
+        val errorRetryBtnTextHex: String,
+        val errorRetryBtnBackground: SourceWebLoginDialogPillStyle,
+    )
+
+    /** 计算登录弹窗在当前主题色板、语言回调与验证提示状态下的完整渲染模型。 */
+    internal fun resolveThemeAndLocaleRenderState(
+        palette: SourceWebLoginDialogPalette,
+        displayName: String,
+        guidanceHint: String,
+        isVerificationStepHint: Boolean,
+        localized: (zh: String, en: String) -> String,
+    ): SourceWebLoginDialogThemeRenderState = SourceWebLoginDialogThemeRenderState(
+        rootBackgroundHex = palette.rootBackgroundHex,
+        toolbarBackgroundHex = palette.toolbarBackgroundHex,
+        hintBannerBackgroundHex = palette.auxBarBackgroundHex,
+        clipboardBannerBackgroundHex = palette.clipBannerBackgroundHex,
+        errorBannerBackgroundHex = palette.errorBannerBackgroundHex,
+        webContainerBackgroundHex = palette.webContainerBackgroundHex,
+        backBtnTextHex = palette.secondaryTextHex,
+        backBtnContentDescription = localized("返回上一步", "Back"),
+        titleText = localized("$displayName 登录", "$displayName Login"),
+        titleTextHex = palette.primaryTextHex,
+        refreshBtnText = localized("刷新检查", "Check"),
+        refreshBtnTextHex = palette.refreshBtnTextHex,
+        refreshBtnBackground = SourceWebLoginDialogPillStyle(
+            fillHex = palette.refreshBtnFillHex,
+            strokeHex = palette.refreshBtnStrokeHex,
+            radiusDp = 10,
+        ),
+        externalBtnText = localized("浏览器", "Browser"),
+        externalBtnTextHex = palette.externalBtnTextHex,
+        externalBtnBackground = SourceWebLoginDialogPillStyle(
+            fillHex = palette.externalBtnFillHex,
+            strokeHex = palette.externalBtnStrokeHex,
+            radiusDp = 10,
+        ),
+        closeBtnText = localized("关闭", "Close"),
+        closeBtnTextHex = palette.primaryTextHex,
+        pasteLinkBtnText = localized("粘贴验证链接", "Paste Verify Link"),
+        pasteLinkBtnTextHex = palette.pasteLinkBtnTextHex,
+        pasteLinkBtnBackground = SourceWebLoginDialogPillStyle(
+            fillHex = palette.pasteLinkBtnFillHex,
+            strokeHex = palette.pasteLinkBtnStrokeHex,
+            radiusDp = 10,
+        ),
+        hintText = guidanceHint,
+        hintTextHex = if (isVerificationStepHint) palette.hintHighlightTextHex else palette.mutedTextHex,
+        clipboardBannerTextHex = palette.clipBannerTextHex,
+        clipboardOpenBtnText = localized("立即打开", "Open"),
+        clipboardOpenBtnTextHex = palette.clipOpenBtnTextHex,
+        clipboardOpenBtnBackground = SourceWebLoginDialogPillStyle(
+            fillHex = palette.clipOpenBtnFillHex,
+            strokeHex = null,
+            radiusDp = 8,
+        ),
+        errorBannerTextHex = palette.errorBannerTextHex,
+        errorEmailFallbackBtnText = localized("改用邮箱密码登录", "Use Email & Password"),
+        errorEmailFallbackBtnTextHex = palette.errorEmailBtnTextHex,
+        errorEmailFallbackBtnBackground = SourceWebLoginDialogPillStyle(
+            fillHex = palette.errorEmailBtnFillHex,
+            strokeHex = null,
+            radiusDp = 8,
+        ),
+        errorBrowserBtnText = localized("用系统浏览器打开", "Open in Browser"),
+        errorBrowserBtnTextHex = palette.errorBrowserBtnTextHex,
+        errorBrowserBtnBackground = SourceWebLoginDialogPillStyle(
+            fillHex = palette.errorBrowserBtnFillHex,
+            strokeHex = null,
+            radiusDp = 8,
+        ),
+        errorRetryBtnText = localized("重试页面", "Reload"),
+        errorRetryBtnTextHex = palette.errorRetryBtnTextHex,
+        errorRetryBtnBackground = SourceWebLoginDialogPillStyle(
+            fillHex = palette.errorRetryBtnFillHex,
+            strokeHex = palette.errorRetryBtnStrokeHex,
+            radiusDp = 8,
+        ),
+    )
+
+    private fun pillBackground(
+        activity: Activity,
+        style: SourceWebLoginDialogPillStyle,
+    ): GradientDrawable = pillBackground(activity, style.fillHex, style.strokeHex, style.radiusDp)
+
     /** 运行时配置、主题或语言变化时，按最新色板、密度与本地化文案实时刷新登录弹窗控件。 */
     fun applyThemeAndLocale(
         activity: Activity,
@@ -531,62 +660,60 @@ internal object SourceWebLoginDialogView {
         isVerificationStepHint: Boolean,
         localized: (zh: String, en: String) -> String,
     ) {
-        binding.root.setBackgroundColor(Color.parseColor(palette.rootBackgroundHex))
-        binding.toolbar.setBackgroundColor(Color.parseColor(palette.toolbarBackgroundHex))
-        binding.hintBanner.setBackgroundColor(Color.parseColor(palette.auxBarBackgroundHex))
-        binding.clipboardBanner.setBackgroundColor(Color.parseColor(palette.clipBannerBackgroundHex))
-        binding.errorBanner.setBackgroundColor(Color.parseColor(palette.errorBannerBackgroundHex))
-        binding.webContainer.setBackgroundColor(Color.parseColor(palette.webContainerBackgroundHex))
-
-        binding.backBtn.setTextColor(Color.parseColor(palette.secondaryTextHex))
-        binding.backBtn.contentDescription = localized("返回上一步", "Back")
-
-        binding.titleView.text = localized("$displayName 登录", "$displayName Login")
-        binding.titleView.setTextColor(Color.parseColor(palette.primaryTextHex))
-
-        binding.refreshBtn.text = localized("刷新检查", "Check")
-        binding.refreshBtn.setTextColor(Color.parseColor(palette.refreshBtnTextHex))
-        binding.refreshBtn.background = pillBackground(activity, palette.refreshBtnFillHex, palette.refreshBtnStrokeHex)
-
-        binding.externalBtn.text = localized("浏览器", "Browser")
-        binding.externalBtn.setTextColor(Color.parseColor(palette.externalBtnTextHex))
-        binding.externalBtn.background = pillBackground(activity, palette.externalBtnFillHex, palette.externalBtnStrokeHex)
-
-        binding.closeBtn.text = localized("关闭", "Close")
-        binding.closeBtn.setTextColor(Color.parseColor(palette.primaryTextHex))
-
-        binding.pasteLinkBtn.text = localized("粘贴验证链接", "Paste Verify Link")
-        binding.pasteLinkBtn.setTextColor(Color.parseColor(palette.pasteLinkBtnTextHex))
-        binding.pasteLinkBtn.background = pillBackground(activity, palette.pasteLinkBtnFillHex, palette.pasteLinkBtnStrokeHex)
-
-        binding.hintTextView.text = guidanceHint
-        binding.hintTextView.setTextColor(
-            Color.parseColor(
-                if (isVerificationStepHint) palette.hintHighlightTextHex else palette.mutedTextHex,
-            ),
+        val state = resolveThemeAndLocaleRenderState(
+            palette = palette,
+            displayName = displayName,
+            guidanceHint = guidanceHint,
+            isVerificationStepHint = isVerificationStepHint,
+            localized = localized,
         )
+        binding.root.setBackgroundColor(state.rootBackgroundHex.toColorInt())
+        binding.toolbar.setBackgroundColor(state.toolbarBackgroundHex.toColorInt())
+        binding.hintBanner.setBackgroundColor(state.hintBannerBackgroundHex.toColorInt())
+        binding.clipboardBanner.setBackgroundColor(state.clipboardBannerBackgroundHex.toColorInt())
+        binding.errorBanner.setBackgroundColor(state.errorBannerBackgroundHex.toColorInt())
+        binding.webContainer.setBackgroundColor(state.webContainerBackgroundHex.toColorInt())
 
-        binding.clipboardBannerText.setTextColor(Color.parseColor(palette.clipBannerTextHex))
-        binding.clipboardOpenBtn.text = localized("立即打开", "Open")
-        binding.clipboardOpenBtn.setTextColor(Color.parseColor(palette.clipOpenBtnTextHex))
-        binding.clipboardOpenBtn.background = pillBackground(activity, palette.clipOpenBtnFillHex, null, 8)
+        binding.backBtn.setTextColor(state.backBtnTextHex.toColorInt())
+        binding.backBtn.contentDescription = state.backBtnContentDescription
 
-        binding.errorBannerText.setTextColor(Color.parseColor(palette.errorBannerTextHex))
-        binding.errorEmailFallbackBtn.text = localized("改用邮箱密码登录", "Use Email & Password")
-        binding.errorEmailFallbackBtn.setTextColor(Color.parseColor(palette.errorEmailBtnTextHex))
-        binding.errorEmailFallbackBtn.background = pillBackground(activity, palette.errorEmailBtnFillHex, null, 8)
+        binding.titleView.text = state.titleText
+        binding.titleView.setTextColor(state.titleTextHex.toColorInt())
 
-        binding.errorBrowserBtn.text = localized("用系统浏览器打开", "Open in Browser")
-        binding.errorBrowserBtn.setTextColor(Color.parseColor(palette.errorBrowserBtnTextHex))
-        binding.errorBrowserBtn.background = pillBackground(activity, palette.errorBrowserBtnFillHex, null, 8)
+        binding.refreshBtn.text = state.refreshBtnText
+        binding.refreshBtn.setTextColor(state.refreshBtnTextHex.toColorInt())
+        binding.refreshBtn.background = pillBackground(activity, state.refreshBtnBackground)
 
-        binding.errorRetryBtn.text = localized("重试页面", "Reload")
-        binding.errorRetryBtn.setTextColor(Color.parseColor(palette.errorRetryBtnTextHex))
-        binding.errorRetryBtn.background = pillBackground(
-            activity,
-            palette.errorRetryBtnFillHex,
-            palette.errorRetryBtnStrokeHex,
-            8,
-        )
+        binding.externalBtn.text = state.externalBtnText
+        binding.externalBtn.setTextColor(state.externalBtnTextHex.toColorInt())
+        binding.externalBtn.background = pillBackground(activity, state.externalBtnBackground)
+
+        binding.closeBtn.text = state.closeBtnText
+        binding.closeBtn.setTextColor(state.closeBtnTextHex.toColorInt())
+
+        binding.pasteLinkBtn.text = state.pasteLinkBtnText
+        binding.pasteLinkBtn.setTextColor(state.pasteLinkBtnTextHex.toColorInt())
+        binding.pasteLinkBtn.background = pillBackground(activity, state.pasteLinkBtnBackground)
+
+        binding.hintTextView.text = state.hintText
+        binding.hintTextView.setTextColor(state.hintTextHex.toColorInt())
+
+        binding.clipboardBannerText.setTextColor(state.clipboardBannerTextHex.toColorInt())
+        binding.clipboardOpenBtn.text = state.clipboardOpenBtnText
+        binding.clipboardOpenBtn.setTextColor(state.clipboardOpenBtnTextHex.toColorInt())
+        binding.clipboardOpenBtn.background = pillBackground(activity, state.clipboardOpenBtnBackground)
+
+        binding.errorBannerText.setTextColor(state.errorBannerTextHex.toColorInt())
+        binding.errorEmailFallbackBtn.text = state.errorEmailFallbackBtnText
+        binding.errorEmailFallbackBtn.setTextColor(state.errorEmailFallbackBtnTextHex.toColorInt())
+        binding.errorEmailFallbackBtn.background = pillBackground(activity, state.errorEmailFallbackBtnBackground)
+
+        binding.errorBrowserBtn.text = state.errorBrowserBtnText
+        binding.errorBrowserBtn.setTextColor(state.errorBrowserBtnTextHex.toColorInt())
+        binding.errorBrowserBtn.background = pillBackground(activity, state.errorBrowserBtnBackground)
+
+        binding.errorRetryBtn.text = state.errorRetryBtnText
+        binding.errorRetryBtn.setTextColor(state.errorRetryBtnTextHex.toColorInt())
+        binding.errorRetryBtn.background = pillBackground(activity, state.errorRetryBtnBackground)
     }
 }
