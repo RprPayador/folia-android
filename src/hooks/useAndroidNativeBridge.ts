@@ -808,6 +808,29 @@ export const createAndroidDismissalController = (
     };
 };
 
+/**
+ * Classifies whether an Android external intent depends on restored playback session state
+ * (`currentSong` / `playQueue`) from IndexedDB hydration before it can be safely executed.
+ */
+export const requiresPlaybackHydration = (
+    payload: AndroidExternalIntentEvent | null | undefined,
+): boolean => {
+    if (!payload) return false;
+    if (payload.kind === 'voice_search') return true;
+    if (payload.kind === 'deeplink') {
+        const route = payload.route?.trim().toLowerCase() || '';
+        if (route === 'play') {
+            const query = payload.query?.trim() || payload.trackId?.trim() || '';
+            return query.length === 0;
+        }
+        if (route === 'open') {
+            const target = payload.target?.trim().toLowerCase() || '';
+            return target === 'player';
+        }
+    }
+    return false;
+};
+
 export const useAndroidNativeBridge = ({
     currentSong,
     cachedCoverUrl,
@@ -901,6 +924,10 @@ export const useAndroidNativeBridge = ({
     const handledSourceAuthSeqsRef = useRef<Set<number>>(new Set());
     const handledSharedContentSeqsRef = useRef<Set<number>>(new Set());
     const handledExternalIntentSeqsRef = useRef<Set<number>>(new Set());
+    const isPlaybackHydratedRef = useRef(isPlaybackHydrated);
+    isPlaybackHydratedRef.current = isPlaybackHydrated;
+    const pendingHydrationExternalIntentRef = useRef<AndroidExternalIntentEvent | null>(null);
+    const executeExternalIntentRef = useRef<((payload: AndroidExternalIntentEvent) => void) | null>(null);
     const lastBackgroundRef = useRef<boolean | null>(null);
     const handleMediaActionRef = useRef<((event: AndroidMediaActionEvent | null | undefined) => void) | null>(null);
     const [mediaListenerRegistered, setMediaListenerRegistered] = useState(false);
@@ -940,6 +967,37 @@ export const useAndroidNativeBridge = ({
         playerState,
         effectiveIsPlaying,
     };
+
+    // Shared explicit playback resume helper used by both native mediaAction controls and external intents.
+    // Reloads local SAF / Navidrome / unhydrated sources via onPlaySong when audioSrc has not been loaded yet.
+    const runPlayRef = useRef<() => void>(() => {
+        if (dismissalControllerRef.current?.onExplicitResume()) {
+            setDismissalRecoveryTick(tick => tick + 1);
+        }
+        const live = callbacksRef.current;
+        const playbackState = usePlaybackStore.getState();
+        const activeSong = live.currentSong ?? playbackState.currentSong;
+        const hasLoadedAudioSrc = typeof playbackState.audioSrc === 'string'
+            && playbackState.audioSrc.trim().length > 0;
+        if (activeSong && !hasLoadedAudioSrc && live.onPlaySong) {
+            if (playbackState.isLoadingToPlay) return;
+            void Promise.resolve(live.onPlaySong(activeSong)).catch((error: unknown) => {
+                logPlaybackFailure({
+                    stage: 'native-action',
+                    song: activeSong,
+                    error,
+                });
+            });
+            return;
+        }
+        void Promise.resolve(live.onPlay()).catch((error: unknown) => {
+            logPlaybackFailure({
+                stage: 'native-action',
+                song: activeSong,
+                error,
+            });
+        });
+    });
 
     // Mark document root so Android-scoped safe-area, touch-target, and Lattice CSS rules activate deterministically.
     useEffect(() => {
@@ -1018,36 +1076,9 @@ export const useAndroidNativeBridge = ({
             }
             const live = callbacksRef.current;
             console.info('[AndroidBridge] Native mediaAction:', event.action);
-            const runPlay = () => {
-                const playbackState = usePlaybackStore.getState();
-                const activeSong = live.currentSong ?? playbackState.currentSong;
-                const hasLoadedAudioSrc = typeof playbackState.audioSrc === 'string'
-                    && playbackState.audioSrc.trim().length > 0;
-                if (activeSong && !hasLoadedAudioSrc && live.onPlaySong) {
-                    if (playbackState.isLoadingToPlay) return;
-                    void Promise.resolve(live.onPlaySong(activeSong)).catch((error: unknown) => {
-                        logPlaybackFailure({
-                            stage: 'native-action',
-                            song: activeSong,
-                            error,
-                        });
-                    });
-                    return;
-                }
-                void Promise.resolve(live.onPlay()).catch((error: unknown) => {
-                    logPlaybackFailure({
-                        stage: 'native-action',
-                        song: activeSong,
-                        error,
-                    });
-                });
-            };
             switch (event.action) {
                 case 'play':
-                    if (dismissalControllerRef.current?.onExplicitResume()) {
-                        setDismissalRecoveryTick(tick => tick + 1);
-                    }
-                    runPlay();
+                    runPlayRef.current();
                     break;
                 case 'playFromMediaId': {
                     if (dismissalControllerRef.current?.onExplicitResume()) {
@@ -1055,11 +1086,11 @@ export const useAndroidNativeBridge = ({
                     }
                     const targetMediaId = typeof event.mediaId === 'string' ? event.mediaId.trim() : '';
                     if (!targetMediaId || !live.onPlaySong) {
-                        runPlay();
+                        runPlayRef.current();
                         break;
                     }
                     if (live.currentSong && resolveSongMediaId(live.currentSong) === targetMediaId) {
-                        runPlay();
+                        runPlayRef.current();
                         break;
                     }
                     void resolveSongByMediaId(targetMediaId, {
@@ -1071,7 +1102,7 @@ export const useAndroidNativeBridge = ({
                             const latest = callbacksRef.current;
                             if (matchedSong && latest.onPlaySong) {
                                 if (latest.currentSong && resolveSongMediaId(latest.currentSong) === resolveSongMediaId(matchedSong)) {
-                                    runPlay();
+                                    runPlayRef.current();
                                     return;
                                 }
                                 void Promise.resolve(latest.onPlaySong(matchedSong)).catch((error: unknown) => {
@@ -1083,7 +1114,7 @@ export const useAndroidNativeBridge = ({
                                 });
                                 return;
                             }
-                            runPlay();
+                            runPlayRef.current();
                         })
                         .catch((error: unknown) => {
                             if (disposed) return;
@@ -1092,7 +1123,7 @@ export const useAndroidNativeBridge = ({
                                 song: callbacksRef.current.currentSong,
                                 error,
                             });
-                            runPlay();
+                            runPlayRef.current();
                         });
                     break;
                 }
@@ -1116,14 +1147,14 @@ export const useAndroidNativeBridge = ({
                         .then(result => {
                             if (disposed) return;
                             if (result.kind === 'empty') {
-                                runPlay();
+                                runPlayRef.current();
                                 return;
                             }
                             if (result.kind === 'matched') {
                                 const latest = callbacksRef.current;
                                 const songTitle = result.song.name || result.query;
                                 if (latest.currentSong && resolveSongMediaId(latest.currentSong) === resolveSongMediaId(result.song)) {
-                                    runPlay();
+                                    runPlayRef.current();
                                 } else if (latest.onPlaySong) {
                                     void Promise.resolve(latest.onPlaySong(result.song)).catch((error: unknown) => {
                                         logPlaybackFailure({
@@ -1133,7 +1164,7 @@ export const useAndroidNativeBridge = ({
                                         });
                                     });
                                 } else {
-                                    runPlay();
+                                    runPlayRef.current();
                                 }
                                 setStatusMessage({
                                     type: 'info',
@@ -1163,10 +1194,7 @@ export const useAndroidNativeBridge = ({
                     if (live.playerState === PlayerState.PLAYING) {
                         live.onPause();
                     } else {
-                        if (dismissalControllerRef.current?.onExplicitResume()) {
-                            setDismissalRecoveryTick(tick => tick + 1);
-                        }
-                        runPlay();
+                        runPlayRef.current();
                     }
                     break;
                 case 'next':
@@ -1576,18 +1604,8 @@ export const useAndroidNativeBridge = ({
             searchStore.openSearchOverlay();
         };
 
-        const handleExternalIntent = (payload: AndroidExternalIntentEvent | null | undefined) => {
-            if (disposed || !payload) return;
-            if (typeof payload.seq === 'number' && Number.isFinite(payload.seq)) {
-                const seen = handledExternalIntentSeqsRef.current;
-                if (seen.has(payload.seq)) return;
-                seen.add(payload.seq);
-                if (seen.size > MAX_TRACKED_MEDIA_ACTION_SEQS) {
-                    const oldest = seen.values().next().value;
-                    if (typeof oldest === 'number') seen.delete(oldest);
-                }
-            }
-            clearPendingExternalIntent();
+        const executeExternalIntent = (payload: AndroidExternalIntentEvent) => {
+            if (disposed) return;
 
             if (payload.kind === 'share') {
                 const queryCandidate = (
@@ -1636,9 +1654,10 @@ export const useAndroidNativeBridge = ({
                         });
                         return;
                     }
-                    if (callbacksRef.current.currentSong) {
+                    const activeSong = callbacksRef.current.currentSong ?? usePlaybackStore.getState().currentSong;
+                    if (activeSong) {
                         callbacksRef.current.onNavigateToPlayer?.();
-                        void Promise.resolve(callbacksRef.current.onPlay()).catch(() => undefined);
+                        runPlayRef.current();
                         setStatusMessage({
                             type: 'info',
                             text: i18n.t('android.system.deepLinkPlayOpened'),
@@ -1654,7 +1673,8 @@ export const useAndroidNativeBridge = ({
                 if (route === 'open') {
                     const target = payload.target?.trim().toLowerCase() || '';
                     if (target === 'player') {
-                        if (callbacksRef.current.currentSong) {
+                        const activeSong = callbacksRef.current.currentSong ?? usePlaybackStore.getState().currentSong;
+                        if (activeSong) {
                             callbacksRef.current.onNavigateToPlayer?.();
                             setStatusMessage({
                                 type: 'info',
@@ -1704,6 +1724,7 @@ export const useAndroidNativeBridge = ({
             }
 
             if (payload.kind === 'voice_search') {
+                const playbackState = usePlaybackStore.getState();
                 void resolveSongByVoiceSearch(
                     {
                         query: payload.query,
@@ -1713,24 +1734,28 @@ export const useAndroidNativeBridge = ({
                         album: payload.album,
                     },
                     {
-                        currentSong: callbacksRef.current.currentSong,
-                        playQueue: usePlaybackStore.getState().playQueue,
+                        currentSong: callbacksRef.current.currentSong ?? playbackState.currentSong,
+                        playQueue: playbackState.playQueue,
                     },
                 )
                     .then(result => {
                         if (disposed) return;
                         const latest = callbacksRef.current;
+                        const activeSong = latest.currentSong ?? usePlaybackStore.getState().currentSong;
                         if (result.kind === 'empty') {
-                            if (latest.currentSong) {
-                                void Promise.resolve(latest.onPlay()).catch(() => undefined);
+                            if (activeSong) {
+                                runPlayRef.current();
                             }
                             return;
                         }
                         if (result.kind === 'matched') {
                             const songTitle = result.song.name || result.query;
-                            if (latest.currentSong && resolveSongMediaId(latest.currentSong) === resolveSongMediaId(result.song)) {
-                                void Promise.resolve(latest.onPlay()).catch(() => undefined);
+                            if (activeSong && resolveSongMediaId(activeSong) === resolveSongMediaId(result.song)) {
+                                runPlayRef.current();
                             } else if (latest.onPlaySong) {
+                                if (dismissalControllerRef.current?.onExplicitResume()) {
+                                    setDismissalRecoveryTick(tick => tick + 1);
+                                }
                                 void Promise.resolve(latest.onPlaySong(result.song)).catch((error: unknown) => {
                                     logPlaybackFailure({
                                         stage: 'native-action',
@@ -1739,7 +1764,7 @@ export const useAndroidNativeBridge = ({
                                     });
                                 });
                             } else {
-                                void Promise.resolve(latest.onPlay()).catch(() => undefined);
+                                runPlayRef.current();
                             }
                             setStatusMessage({
                                 type: 'info',
@@ -1756,7 +1781,7 @@ export const useAndroidNativeBridge = ({
                         if (disposed) return;
                         logPlaybackFailure({
                             stage: 'native-action',
-                            song: callbacksRef.current.currentSong,
+                            song: callbacksRef.current.currentSong ?? usePlaybackStore.getState().currentSong,
                             error,
                         });
                     });
@@ -1813,6 +1838,27 @@ export const useAndroidNativeBridge = ({
             });
         };
 
+        executeExternalIntentRef.current = executeExternalIntent;
+
+        const handleExternalIntent = (payload: AndroidExternalIntentEvent | null | undefined) => {
+            if (disposed || !payload) return;
+            if (typeof payload.seq === 'number' && Number.isFinite(payload.seq)) {
+                const seen = handledExternalIntentSeqsRef.current;
+                if (seen.has(payload.seq)) return;
+                seen.add(payload.seq);
+                if (seen.size > MAX_TRACKED_MEDIA_ACTION_SEQS) {
+                    const oldest = seen.values().next().value;
+                    if (typeof oldest === 'number') seen.delete(oldest);
+                }
+            }
+            clearPendingExternalIntent();
+            if (requiresPlaybackHydration(payload) && !isPlaybackHydratedRef.current) {
+                pendingHydrationExternalIntentRef.current = payload;
+                return;
+            }
+            executeExternalIntent(payload);
+        };
+
         const onBrowserExternalIntent = (event: Event) => {
             handleExternalIntent((event as CustomEvent<AndroidExternalIntentEvent | null>).detail);
         };
@@ -1852,12 +1898,24 @@ export const useAndroidNativeBridge = ({
 
         return () => {
             disposed = true;
+            executeExternalIntentRef.current = null;
+            pendingHydrationExternalIntentRef.current = null;
             window.removeEventListener(ANDROID_EXTERNAL_INTENT_EVENT, onBrowserExternalIntent);
             if (pluginHandle) {
                 void pluginHandle.remove();
             }
         };
     }, []);
+
+    // Replay any playback-dependent external intent (voice_search, folia://play, folia://open/player)
+    // once initial IndexedDB playback session hydration has settled.
+    useEffect(() => {
+        if (!isAndroidApp() || !isPlaybackHydrated) return;
+        const pending = pendingHydrationExternalIntentRef.current;
+        if (!pending) return;
+        pendingHydrationExternalIntentRef.current = null;
+        executeExternalIntentRef.current?.(pending);
+    }, [isPlaybackHydrated]);
 
     // True Android immersive mode: player stage (split or fullscreen lyrics), Lattice poster wall, and
     // Bravais library poster wall all hide the status and navigation bars consistently; the touch library
