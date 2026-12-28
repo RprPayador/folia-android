@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SongResult } from '../../../src/types';
+import type { SongResult, Theme } from '../../../src/types';
+import { SettingsKitThemeContext } from '../../../src/components/modal/settings/kit/kitTheme';
 import { SongNoteMarks, SongNotePinHost } from '../../../src/components/song-notes/SongNoteProgress';
 import { closeSongNotePin, useSongNotePinStore } from '../../../src/components/song-notes/songNotePin';
 import type { SongNoteComment } from '../../../src/components/song-notes/songNotesModel';
@@ -396,7 +397,11 @@ describe('SongNotePinHost and SongNoteMarks on Android', () => {
         expect(drawer).not.toBeNull();
         expect(drawer?.classList.contains('android-surface-tokens')).toBe(true);
         expect(drawer?.classList.contains('is-daylight')).toBe(true);
-        expect(drawer?.style.color).toBe('rgb(24, 24, 27)');
+        expect(drawer?.classList.contains('backdrop-blur-xl')).toBe(false);
+        expect(drawer?.style.color).toBe('');
+        expect(drawer?.style.boxShadow).toBe('');
+        expect(drawer?.style.getPropertyValue('--text-primary')).toBe('#18181b');
+        expect(drawer?.style.getPropertyValue('--bg-color')).toBe('#f5f5f4');
 
         const markBtn = container?.querySelector<HTMLButtonElement>('.song-note-mark');
         expect(markBtn).not.toBeNull();
@@ -420,9 +425,97 @@ describe('SongNotePinHost and SongNoteMarks on Android', () => {
         expect(preview).not.toBeNull();
         expect(preview?.classList.contains('android-surface-tokens')).toBe(true);
         expect(preview?.classList.contains('is-daylight')).toBe(true);
-        expect(preview?.style.color).toBe('rgb(24, 24, 27)');
+        expect(preview?.classList.contains('backdrop-blur-xl')).toBe(false);
+        expect(preview?.style.color).toBe('');
+        expect(preview?.style.boxShadow).toBe('');
+        expect(preview?.style.getPropertyValue('--text-primary')).toBe('#18181b');
+        expect(preview?.style.getPropertyValue('--bg-color')).toBe('#f5f5f4');
         // 390px viewport with 24px safe-left + 12px margin and 132px half-width -> min center = 168px.
         expect(preview?.style.left).toBe('168px');
+    });
+
+    it('forwards active custom theme variables from SettingsKitThemeContext to Android song-note portals without conflicting inline color overrides', async () => {
+        const warmPaperTheme: Theme = {
+            name: 'Warm Paper',
+            backgroundColor: '#f5efe6',
+            primaryColor: '#2d241b',
+            secondaryColor: '#6b5b4b',
+            accentColor: '#9a5b32',
+            fontStyle: 'sans',
+            animationIntensity: 'normal',
+        };
+        const deepForestTheme: Theme = {
+            name: 'Deep Forest',
+            backgroundColor: '#0e1a16',
+            primaryColor: '#e6f2ec',
+            secondaryColor: '#98b4a7',
+            accentColor: '#2d8a68',
+            fontStyle: 'sans',
+            animationIntensity: 'normal',
+        };
+
+        useThemeSettingsStore.setState({ isDaylight: true });
+        useSongNotePinStore.setState({ pending: { song: sampleSong, at: 75, anchor: sampleAnchor }, blurClosedAt: 0 });
+        mockedComments = [{ id: 'm1', songKey: 'netease:song-42', at: 10, text: 'Opening motif', createdAt: 1 }];
+
+        root = createRoot(container as HTMLDivElement);
+        await act(async () => {
+            root?.render(
+                React.createElement(
+                    SettingsKitThemeContext.Provider,
+                    { value: { isDaylight: true, theme: warmPaperTheme } },
+                    React.createElement(SongNotePinHost),
+                    React.createElement(SongNoteMarks, { duration: 240, onSeek: vi.fn() }),
+                ),
+            );
+        });
+
+        const drawer = document.body.querySelector<HTMLElement>('[data-song-note-pin-drawer]');
+        expect(drawer).not.toBeNull();
+        expect(drawer?.style.getPropertyValue('--bg-color')).toBe('#f5efe6');
+        expect(drawer?.style.getPropertyValue('--text-primary')).toBe('#2d241b');
+        expect(drawer?.style.getPropertyValue('--text-secondary')).toBe('#6b5b4b');
+        expect(drawer?.style.getPropertyValue('--text-accent')).toBe('#9a5b32');
+        expect(drawer?.style.color).toBe('');
+        expect(drawer?.style.boxShadow).toBe('');
+        expect(drawer?.classList.contains('backdrop-blur-xl')).toBe(false);
+
+        const markBtn = container?.querySelector<HTMLButtonElement>('.song-note-mark');
+        expect(markBtn).not.toBeNull();
+        await act(async () => {
+            markBtn?.click();
+        });
+
+        const preview = document.body.querySelector<HTMLElement>('[data-song-note-mark-preview="m1"]');
+        expect(preview).not.toBeNull();
+        expect(preview?.style.getPropertyValue('--bg-color')).toBe('#f5efe6');
+        expect(preview?.style.getPropertyValue('--text-primary')).toBe('#2d241b');
+        expect(preview?.style.getPropertyValue('--text-secondary')).toBe('#6b5b4b');
+        expect(preview?.style.getPropertyValue('--text-accent')).toBe('#9a5b32');
+        expect(preview?.style.color).toBe('');
+        expect(preview?.style.boxShadow).toBe('');
+
+        // Switch to dark custom theme and verify variables update dynamically.
+        await act(async () => {
+            useThemeSettingsStore.setState({ isDaylight: false });
+            root?.render(
+                React.createElement(
+                    SettingsKitThemeContext.Provider,
+                    { value: { isDaylight: false, theme: deepForestTheme } },
+                    React.createElement(SongNotePinHost),
+                    React.createElement(SongNoteMarks, { duration: 240, onSeek: vi.fn() }),
+                ),
+            );
+        });
+
+        const darkDrawer = document.body.querySelector<HTMLElement>('[data-song-note-pin-drawer]');
+        expect(darkDrawer?.classList.contains('is-daylight')).toBe(false);
+        expect(darkDrawer?.style.getPropertyValue('--bg-color')).toBe('#0e1a16');
+        expect(darkDrawer?.style.getPropertyValue('--text-primary')).toBe('#e6f2ec');
+        expect(darkDrawer?.style.getPropertyValue('--text-secondary')).toBe('#98b4a7');
+        expect(darkDrawer?.style.getPropertyValue('--text-accent')).toBe('#2d8a68');
+        expect(darkDrawer?.style.color).toBe('');
+        expect(darkDrawer?.style.boxShadow).toBe('');
     });
 
     it('enforces safe-area margins, 44px touch targets, touch-action, and Android no-blur semantic surfaces in CSS', () => {
@@ -441,5 +534,18 @@ describe('SongNotePinHost and SongNoteMarks on Android', () => {
         expect(androidCss).toContain('.song-note-mark-tip.is-interactive.android-surface-tokens');
         expect(androidCss).toContain('.song-note-pin-drawer.android-surface-tokens.is-daylight');
         expect(androidCss).toMatch(/\.song-note-pin-drawer\.android-surface-tokens,\s*\.song-note-mark-tip\.is-interactive\.android-surface-tokens\s*\{[^}]*backdrop-filter:\s*none;/);
+
+        const songNoteSupportsMatch = androidCss.match(
+            /@supports \(color: color-mix\(in srgb, #000, #fff\)\)\s*\{\s*\.song-note-pin-drawer\.android-surface-tokens,\s*\.song-note-mark-tip\.is-interactive\.android-surface-tokens\s*\{([\s\S]*?)\}\s*\.song-note-pin-drawer\.android-surface-tokens\.is-daylight,\s*\.song-note-mark-tip\.is-interactive\.android-surface-tokens\.is-daylight\s*\{([\s\S]*?)\}\s*\}/,
+        );
+        expect(songNoteSupportsMatch).not.toBeNull();
+        const darkNoteSupports = songNoteSupportsMatch?.[1] ?? '';
+        const daylightNoteSupports = songNoteSupportsMatch?.[2] ?? '';
+        expect(darkNoteSupports).toContain('backdrop-filter: none;');
+        expect(darkNoteSupports).toContain('color-mix(in srgb, var(--android-paper) 96%, transparent)');
+        expect(darkNoteSupports).toContain('color: var(--android-ink);');
+        expect(daylightNoteSupports).toContain('backdrop-filter: none;');
+        expect(daylightNoteSupports).toContain('color-mix(in srgb, var(--android-paper) 96%, transparent)');
+        expect(daylightNoteSupports).toContain('color: var(--android-ink);');
     });
 });

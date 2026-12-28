@@ -1,13 +1,14 @@
-import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
-import type { SongResult } from '../../types';
+import type { SongResult, Theme } from '../../types';
 import { selectDisplaySong, usePlaybackStore } from '../../stores/usePlaybackStore';
 import { getPlaybackSongKey, isStagePlaybackSong } from '../../utils/appPlaybackGuards';
 import { isAndroidRuntime } from '../../platform/runtime';
 import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
 import { useSafeAreaBottomPx } from '../android/androidVirtualLayout';
+import { useSettingsKitTheme } from '../modal/settings/kit/kitTheme';
 import { formatNoteAt, timelineMarks } from './songNotesModel';
 import { writeSongComment } from './songNoteActions';
 import { useSongNote } from './useSongNotesStore';
@@ -28,6 +29,33 @@ import './songNotes.css';
 // 模组的 progressLayers 也挂在 ProgressBar 上；刻痕是本体直接画的，不走 mod registry。
 
 const ANDROID_PIN_DRAWER_BOTTOM_GAP_PX = 12;
+
+/** 为挂到 document.body 的 Android 浮层透传当前生效主题变量；缺少主题上下文时按明暗模式隔离默认底色与墨色。 */
+const buildAndroidPortalThemeVars = (theme: Theme | undefined, isDaylight: boolean): CSSProperties => {
+    if (!theme) {
+        return {
+            '--bg-color': isDaylight ? '#f5f5f4' : '#070707',
+            '--text-primary': capsulePortalInk(isDaylight),
+        } as CSSProperties;
+    }
+    const vars: Record<string, string> = {};
+    if (theme.backgroundColor) vars['--bg-color'] = theme.backgroundColor;
+    if (theme.primaryColor) vars['--text-primary'] = theme.primaryColor;
+    if (theme.secondaryColor) vars['--text-secondary'] = theme.secondaryColor;
+    if (theme.accentColor) vars['--text-accent'] = theme.accentColor;
+    return vars as CSSProperties;
+};
+
+/** 为桌面端挂到 document.body 的浮层在存在主题上下文时透传主题变量。 */
+const buildDesktopPortalThemeVars = (theme: Theme | undefined): CSSProperties => {
+    if (!theme) return {};
+    const vars: Record<string, string> = {};
+    if (theme.backgroundColor) vars['--bg-color'] = theme.backgroundColor;
+    if (theme.primaryColor) vars['--text-primary'] = theme.primaryColor;
+    if (theme.secondaryColor) vars['--text-secondary'] = theme.secondaryColor;
+    if (theme.accentColor) vars['--text-accent'] = theme.accentColor;
+    return vars as CSSProperties;
+};
 
 const parseCssPx = (raw: string | null | undefined): number => {
     if (!raw) return 0;
@@ -122,6 +150,15 @@ export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onS
     const groupRef = useRef<HTMLDivElement>(null);
     const tipRef = useRef<HTMLDivElement>(null);
     const isDaylight = useThemeSettingsStore(state => state.isDaylight);
+    const { theme: contextTheme } = useSettingsKitTheme();
+    const androidPortalThemeVars = useMemo(
+        () => buildAndroidPortalThemeVars(contextTheme, isDaylight),
+        [contextTheme, isDaylight],
+    );
+    const desktopPortalThemeVars = useMemo(
+        () => buildDesktopPortalThemeVars(contextTheme),
+        [contextTheme],
+    );
     const tipMark = tip ? marks.find(mark => mark.id === tip.id) : undefined;
     const tipVisible = Boolean(tip && tipMark && !disabled);
 
@@ -160,7 +197,6 @@ export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onS
         setTip({ id: mark.id, rect: event.currentTarget.getBoundingClientRect() });
     };
 
-    const portalInk = capsulePortalInk(isDaylight);
     const tipLeft = tip
         ? (() => {
             const { left: safeLeft, right: safeRight } = android
@@ -205,10 +241,9 @@ export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onS
                         role="dialog"
                         aria-label={t('songNotes.timeline')}
                         data-song-note-mark-preview={tipMark.id}
-                        className={`song-note-mark-tip is-interactive android-surface-tokens${isDaylight ? ' is-daylight' : ''} ${capsuleGlassClass(isDaylight)}`}
+                        className={`song-note-mark-tip is-interactive android-surface-tokens${isDaylight ? ' is-daylight' : ''}`}
                         style={{
-                            ...capsuleGlassStyle(isDaylight),
-                            color: portalInk,
+                            ...androidPortalThemeVars,
                             left: tipLeft,
                             bottom: tipBottom,
                         }}
@@ -237,6 +272,7 @@ export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onS
                         className={`song-note-mark-tip ${capsuleGlassClass(isDaylight)}`}
                         aria-hidden="true"
                         style={{
+                            ...desktopPortalThemeVars,
                             ...capsuleGlassStyle(isDaylight),
                             left: Math.max(132, Math.min(window.innerWidth - 132, tip.rect.left + tip.rect.width / 2)),
                             bottom: window.innerHeight - tip.rect.top + 12,
@@ -259,6 +295,15 @@ export const SongNotePinHost: React.FC = () => {
     const android = isAndroidRuntime();
     const pending = useSongNotePinStore(state => state.pending);
     const isDaylight = useThemeSettingsStore(state => state.isDaylight);
+    const { theme: contextTheme } = useSettingsKitTheme();
+    const androidPortalThemeVars = useMemo(
+        () => buildAndroidPortalThemeVars(contextTheme, isDaylight),
+        [contextTheme, isDaylight],
+    );
+    const desktopPortalThemeVars = useMemo(
+        () => buildDesktopPortalThemeVars(contextTheme),
+        [contextTheme],
+    );
     const playing = usePlayingSong();
     const [text, setText] = useState('');
     const inputRef = useRef<HTMLInputElement>(null);
@@ -321,7 +366,6 @@ export const SongNotePinHost: React.FC = () => {
     const label = t('songNotes.pinNow');
 
     if (android) {
-        const portalInk = capsulePortalInk(isDaylight);
         const bottomOffset = Math.max(visualViewportBottomInset, safeBottomPx) + ANDROID_PIN_DRAWER_BOTTOM_GAP_PX;
         return createPortal(
             <>
@@ -339,14 +383,13 @@ export const SongNotePinHost: React.FC = () => {
                     }}
                 />
                 <div
-                    className={`song-note-pin-drawer android-surface-tokens${isDaylight ? ' is-daylight' : ''} ${capsuleGlassClass(isDaylight)}`}
+                    className={`song-note-pin-drawer android-surface-tokens${isDaylight ? ' is-daylight' : ''}`}
                     role="dialog"
                     aria-modal="true"
                     aria-label={label}
                     data-song-note-pin-drawer
                     style={{
-                        ...capsuleGlassStyle(isDaylight),
-                        color: portalInk,
+                        ...androidPortalThemeVars,
                         bottom: bottomOffset,
                     }}
                     onPointerDown={event => {
@@ -409,6 +452,7 @@ export const SongNotePinHost: React.FC = () => {
             role="dialog"
             aria-label={label}
             style={{
+                ...desktopPortalThemeVars,
                 ...capsuleGlassStyle(isDaylight),
                 left: Math.max(12, Math.min(window.innerWidth - 292, pending.anchor.left + pending.anchor.width / 2 - 140)),
                 bottom: Math.max(12, window.innerHeight - pending.anchor.top + 10),

@@ -11,6 +11,7 @@ import { AndroidHomeSurface } from '../../../src/components/android/AndroidHomeS
 import { AndroidPlayerOverlay, AndroidScrubber } from '../../../src/components/android/AndroidPlayerOverlay';
 import { AndroidTouchLibraryReturnButton } from '../../../src/components/android/AndroidTouchLibraryReturnButton';
 import { useAndroidUiStore } from '../../../src/components/android/androidUiStore';
+import { SettingsKitThemeContext } from '../../../src/components/modal/settings/kit/kitTheme';
 import { LocalTrackSortMenu } from '../../../src/components/shared/LocalTrackSortMenu';
 import { WALL_CHROME_IDLE_MS } from '../../../src/components/wall/useWallChromeIdle';
 import { usePlaybackStore } from '../../../src/stores/usePlaybackStore';
@@ -1104,5 +1105,77 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
         // 1A / 2A frozen selectors remain intact.
         expect(androidCss).toContain('.android-utility-dock');
         expect(androidCss).toContain('.android-load-more-rule');
+
+        // Dynamic color-mix overrides for split text shadow, switch track/thumb, daylight queue accent, and high-contrast dark queue active title.
+        expect(glassSupportsBlock).toContain('--android-split-text-shadow: 0 1px 10px color-mix(in srgb, var(--bg-color, #070707) 56%, transparent)');
+        expect(glassSupportsBlock).toContain('--android-split-text-shadow: 0 1px 10px color-mix(in srgb, var(--bg-color, #f5f5f4) 72%, transparent)');
+        // WebView 110 static fallbacks remain preserved outside @supports.
+        expect(androidCss).toContain('--android-split-text-shadow: 0 1px 10px rgba(4, 6, 14, 0.56), 0 1px 2px rgba(4, 6, 14, 0.42);');
+        expect(androidCss).toContain('--android-split-text-shadow: 0 1px 10px rgba(255, 255, 255, 0.72), 0 1px 2px rgba(255, 255, 255, 0.52);');
+        expect(androidCss).toContain('--android-switch-track-on: #0284c7;');
+        expect(androidCss).toContain('--android-switch-track-on: #0369a1;');
+        expect(androidCss).toContain('--android-queue-active-accent: #7c2d12;');
+        expect(androidCss).toMatch(/\.android-queue-row\.is-active\s+\.android-queue-row-title\s*\{\s*color:\s*var\(--android-ink\);/);
+        expect(androidCss).toMatch(/\.android-surface-tokens:not\(\.android-touch-home\)\s*\{\s*background:\s*transparent;\s*\}/);
+    });
+
+    it('forwards active custom theme CSS variables into AndroidCookieLoginDialog Portal root and falls back cleanly without external theme', async () => {
+        vi.spyOn(omni, 'getProviderLabel').mockReturnValue('Bandcamp');
+        vi.spyOn(omni, 'getLoginForm').mockReturnValue({
+            fields: [{ key: 'cookie', labelKey: 'cookie', placeholderKey: 'placeholder' }],
+        } as unknown as ReturnType<typeof omni.getLoginForm>);
+        vi.spyOn(omni, 'confirmsLoginInBrowser').mockReturnValue(true);
+
+        const account = makeAccountController();
+        const warmPaperTheme = {
+            name: 'Warm Paper',
+            backgroundColor: '#f4ead5',
+            primaryColor: '#3a291a',
+            secondaryColor: '#6f563d',
+            accentColor: '#c2591a',
+            fontStyle: 'sans' as const,
+            animationIntensity: 'normal' as const,
+        };
+
+        await act(async () => {
+            root.render(
+                React.createElement(
+                    SettingsKitThemeContext.Provider,
+                    { value: { isDaylight: true, theme: warmPaperTheme } },
+                    React.createElement(AndroidCookieLoginDialog, {
+                        isOpen: true,
+                        providerId: 'bandcamp',
+                        account,
+                        isDaylight: true,
+                        onClose: vi.fn(),
+                    }),
+                ),
+            );
+        });
+
+        const themedBackdrop = document.body.querySelector('[data-testid="android-cookie-login-dialog"]') as HTMLElement | null;
+        expect(themedBackdrop).not.toBeNull();
+        expect(themedBackdrop?.style.getPropertyValue('--bg-color')).toBe('#f4ead5');
+        expect(themedBackdrop?.style.getPropertyValue('--text-primary')).toBe('#3a291a');
+        expect(themedBackdrop?.style.getPropertyValue('--text-secondary')).toBe('#6f563d');
+        expect(themedBackdrop?.style.getPropertyValue('--text-accent')).toBe('#c2591a');
+
+        // Without external theme context, no dark hardcoded inline CSS vars leak into the daylight Portal root.
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'bandcamp',
+                    account,
+                    isDaylight: true,
+                    onClose: vi.fn(),
+                }),
+            );
+        });
+
+        const fallbackBackdrop = document.body.querySelector('[data-testid="android-cookie-login-dialog"]') as HTMLElement | null;
+        expect(fallbackBackdrop).not.toBeNull();
+        expect(fallbackBackdrop?.style.getPropertyValue('--bg-color')).toBe('');
+        expect(fallbackBackdrop?.style.getPropertyValue('--text-primary')).toBe('');
     });
 });
