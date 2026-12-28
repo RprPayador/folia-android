@@ -43,6 +43,7 @@ import java.security.ProviderException
 import java.security.UnrecoverableKeyException
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -475,7 +476,7 @@ class AndroidAiBridgeTest {
         private val failEncryptOnce: (() -> Exception)? = null,
         private val failEncryptAlways: (() -> Exception)? = null,
         private val failDecryptOnce: (() -> Exception)? = null,
-        private val generateDelayMs: Long = 0L,
+        private val onGenerateKey: (() -> Unit)? = null,
     ) : KeystoreKeyBackend {
         private val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
         private val keys = HashMap<String, SecretKey>()
@@ -497,9 +498,7 @@ class AndroidAiBridgeTest {
         }
 
         override fun generateKey(alias: String): SecretKey {
-            if (generateDelayMs > 0L) {
-                Thread.sleep(generateDelayMs)
-            }
+            onGenerateKey?.invoke()
             generateCount.incrementAndGet()
             return keyGen.generateKey().also { keys[alias] = it }
         }
@@ -591,25 +590,37 @@ class AndroidAiBridgeTest {
     @Test
     fun concurrentFirstGetOrCreateKeyGeneratesOnceAndStoreFactoriesReturnProcessSingletons() {
         val alias = "test_concurrent_alias_${System.nanoTime()}"
-        val backend = FakeKeystoreBackend(generateDelayMs = 40L)
+        val generateEntered = CountDownLatch(1)
+        val releaseGenerate = CountDownLatch(1)
+        val backend = FakeKeystoreBackend(
+            onGenerateKey = {
+                generateEntered.countDown()
+                assertTrue(
+                    "Key generation release latch timed out",
+                    releaseGenerate.await(5, TimeUnit.SECONDS),
+                )
+            },
+        )
         val cipherA = AndroidKeystoreAesGcmCipher(alias, backend)
         val cipherB = AndroidKeystoreAesGcmCipher(alias, backend)
 
         val workers = 8
-        val startGate = CountDownLatch(1)
+        val startBarrier = CyclicBarrier(workers)
         val executor = Executors.newFixedThreadPool(workers)
         try {
             val futures = (0 until workers).map { idx ->
                 executor.submit<SecretKey> {
-                    startGate.await(3, TimeUnit.SECONDS)
+                    startBarrier.await(5, TimeUnit.SECONDS)
                     if (idx % 2 == 0) cipherA.getOrCreateKey() else cipherB.getOrCreateKey()
                 }
             }
-            startGate.countDown()
+            assertTrue("Expected initial key generation to start", generateEntered.await(5, TimeUnit.SECONDS))
+            releaseGenerate.countDown()
             val keys = futures.map { it.get(5, TimeUnit.SECONDS) }
             assertEquals("Concurrent first access across instances must generate key only once", 1, backend.generateCount.get())
             assertTrue(keys.all { it === keys.first() })
         } finally {
+            releaseGenerate.countDown()
             executor.shutdownNow()
         }
 
@@ -746,16 +757,14 @@ class AndroidAiBridgeTest {
         val scopeTag = Any()
         val dispatcher = okhttp3.Dispatcher()
         val inFlight = CountDownLatch(1)
+        val cancelTriggered = CountDownLatch(1)
 
         val client = OkHttpClient.Builder()
             .dispatcher(dispatcher)
             .addInterceptor(Interceptor { chain ->
                 inFlight.countDown()
                 val call = chain.call()
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                while (!call.isCanceled() && System.nanoTime() < deadline) {
-                    Thread.sleep(10)
-                }
+                cancelTriggered.await(5, TimeUnit.SECONDS)
                 if (call.isCanceled()) {
                     throw java.io.IOException("Canceled")
                 }
@@ -794,11 +803,13 @@ class AndroidAiBridgeTest {
             }
             assertTrue(inFlight.await(5, TimeUnit.SECONDS))
             FoliaHttpClients.cancelByTag(client, scopeTag)
+            cancelTriggered.countDown()
             assertTrue(done.await(5, TimeUnit.SECONDS))
             val res = resultRef.get()!!
             assertFalse(res.ok)
             assertEquals("cancelled", res.errorCode)
         } finally {
+            cancelTriggered.countDown()
             executor.shutdownNow()
             dispatcher.executorService.shutdownNow()
         }

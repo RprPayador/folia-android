@@ -1481,4 +1481,90 @@ class FoliaAndroidPluginMethodsTest {
             plugin.handleOnDestroy()
         }
     }
+
+    @Test
+    fun updateMediaStateNormalizesRepeatAndShuffleModesAcrossValidCaseVariantsAndFallbacks() {
+        val plugin = newInlineMainPlugin()
+        val capturedSnapshots = mutableListOf<MediaPlaybackStateSnapshot>()
+        plugin.mediaStateDispatcherOverride = { capturedSnapshots.add(it) }
+
+        try {
+            val cases = listOf(
+                Triple("one", "all", "one" to "all"),
+                Triple("all", "group", "all" to "all"),
+                Triple("group", "on", "all" to "all"),
+                Triple("  ONE  ", "  True ", "one" to "all"),
+                Triple("  All ", "  NONE ", "all" to "none"),
+                Triple("off", "none", "off" to "none"),
+                Triple("", "   ", "off" to "none"),
+                Triple(null, null, "off" to "none"),
+                Triple("invalid_loop", "invalid_shuffle", "off" to "none"),
+            )
+
+            for ((rawRepeat, rawShuffle, expected) in cases) {
+                val payload = JSObject().apply {
+                    put("title", "Mode Track")
+                    if (rawRepeat != null) put("repeatMode", rawRepeat)
+                    if (rawShuffle != null) put("shuffleMode", rawShuffle)
+                }
+                val call = CapturingPluginCall("updateMediaState", payload)
+                plugin.updateMediaState(call)
+                assertEquals(1, call.resolveCount.get())
+                val snap = capturedSnapshots.last()
+                assertEquals("Unexpected repeatMode for raw='$rawRepeat'", expected.first, snap.repeatMode)
+                assertEquals("Unexpected shuffleMode for raw='$rawShuffle'", expected.second, snap.shuffleMode)
+            }
+        } finally {
+            plugin.handleOnDestroy()
+        }
+    }
+
+    @Test
+    fun notifyMediaBridgeReadyReplaysBufferedModeActionsWithTrimmedModeValues() {
+        val previousPending = MediaPlaybackService.pendingResumeCommand
+        val previousReady = MediaPlaybackService.frontendBridgeReady
+        val plugin = newInlineMainPlugin()
+        try {
+            MediaPlaybackService.pendingResumeCommand = null
+            MediaPlaybackService.frontendBridgeReady = false
+
+            // 1) Blank mode strings are trimmed to null; non-blank mode values are trimmed and buffered.
+            plugin.dispatchMediaAction("setRepeatMode", positionMs = null, repeatMode = "   ")
+            plugin.dispatchMediaAction("setRepeatMode", positionMs = null, repeatMode = "  one  ")
+            val repeatReadyCall = CapturingPluginCall("notifyMediaBridgeReady")
+            plugin.notifyMediaBridgeReady(repeatReadyCall)
+            assertEquals(1, repeatReadyCall.resolveCount.get())
+            val repeatPending = repeatReadyCall.resolvedData.get()?.getJSObject("pendingAction")
+            assertNotNull(repeatPending)
+            assertEquals("setRepeatMode", repeatPending?.getString("action"))
+            assertEquals("one", repeatPending?.getString("repeatMode"))
+            assertFalse(repeatPending?.has("shuffleMode") == true)
+
+            // 2) After page reload reset, shuffle mode action is buffered and replayed on readiness.
+            plugin.resetMediaBridgeForPageReload()
+            plugin.dispatchMediaAction("setShuffleMode", positionMs = null, shuffleMode = "  all  ")
+            val shuffleReadyCall = CapturingPluginCall("notifyMediaBridgeReady")
+            plugin.notifyMediaBridgeReady(shuffleReadyCall)
+            assertEquals(1, shuffleReadyCall.resolveCount.get())
+            val shufflePending = shuffleReadyCall.resolvedData.get()?.getJSObject("pendingAction")
+            assertNotNull(shufflePending)
+            assertEquals("setShuffleMode", shufflePending?.getString("action"))
+            assertEquals("all", shufflePending?.getString("shuffleMode"))
+            assertFalse(shufflePending?.has("repeatMode") == true)
+
+            // 3) Blank repeat/shuffle strings are omitted from pending payload.
+            plugin.resetMediaBridgeForPageReload()
+            plugin.dispatchMediaAction("setShuffleMode", positionMs = null, shuffleMode = "   ")
+            val blankModeCall = CapturingPluginCall("notifyMediaBridgeReady")
+            plugin.notifyMediaBridgeReady(blankModeCall)
+            val blankPending = blankModeCall.resolvedData.get()?.getJSObject("pendingAction")
+            assertNotNull(blankPending)
+            assertEquals("setShuffleMode", blankPending?.getString("action"))
+            assertFalse(blankPending?.has("shuffleMode") == true)
+        } finally {
+            plugin.handleOnDestroy()
+            MediaPlaybackService.pendingResumeCommand = previousPending
+            MediaPlaybackService.frontendBridgeReady = previousReady
+        }
+    }
 }
