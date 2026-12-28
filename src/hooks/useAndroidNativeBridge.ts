@@ -94,7 +94,7 @@ export interface UseAndroidNativeBridgeOptions {
     onPlaySong?: (song: SongResult) => Promise<void> | void;
     onCloseOverlay: () => boolean;
     onPlay: () => Promise<void> | void;
-    onPause: () => void;
+    onPause: (options?: { immediate?: boolean }) => void;
     onPrev: () => void;
     onNext: () => Promise<void> | void;
     onSeek: (timeSec: number) => void;
@@ -422,6 +422,279 @@ export const resolveSongByVoiceSearch = async (
     }
 
     return { kind: 'no_results', query: effectiveQuery };
+};
+
+export interface ExternalPlaySongRef {
+    sourceId: string;
+    trackId: string;
+}
+
+export type PlayDeepLinkResolution =
+    | { kind: 'bare' }
+    | { kind: 'matched'; song: SongResult; query: string }
+    | { kind: 'fallback_search'; query: string }
+    | { kind: 'not_found'; query: string; openSearch: boolean };
+
+const PLAY_DEEPLINK_SOURCE_ALIASES: Readonly<Record<string, string>> = {
+    wy: 'netease',
+    cloudmusic: 'netease',
+    netease: 'netease',
+    tx: 'qq',
+    qqmusic: 'qq',
+    qq: 'qq',
+    kg: 'kugou',
+    kugou: 'kugou',
+    sc: 'soundcloud',
+    soundcloud: 'soundcloud',
+    bc: 'bandcamp',
+    bandcamp: 'bandcamp',
+    applemusic: 'appleMusic',
+    apple_music: 'appleMusic',
+    'apple-music': 'appleMusic',
+};
+
+const SOUNDCLOUD_RESERVED_ROOTS = new Set([
+    'discover',
+    'stream',
+    'search',
+    'sets',
+    'stations',
+    'charts',
+    'you',
+    'people',
+    'tags',
+    'pages',
+    'terms-of-use',
+    'signin',
+    'login',
+    'upload',
+    'messages',
+    'notifications',
+    'settings',
+    'pro',
+    'go',
+]);
+
+const SOUNDCLOUD_RESERVED_SUBPATHS = new Set([
+    'sets',
+    'tracks',
+    'albums',
+    'reposts',
+    'likes',
+    'followers',
+    'following',
+    'popular-tracks',
+    'comments',
+]);
+
+const normalizePlayDeepLinkSourceId = (rawSourceId: string | null | undefined): string => {
+    if (typeof rawSourceId !== 'string') return '';
+    const trimmed = rawSourceId.trim();
+    if (!trimmed) return '';
+    const lowered = trimmed.toLowerCase();
+    return PLAY_DEEPLINK_SOURCE_ALIASES[lowered] ?? trimmed;
+};
+
+/**
+ * Extracts a valid external `http://` or `https://` URL from a `folia://play` payload,
+ * filtering out native-backfilled `folia://` URIs and non-HTTP schemes.
+ */
+export const extractExternalPlayUrl = (rawUrl: string | null | undefined): string => {
+    if (typeof rawUrl !== 'string') return '';
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return '';
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return '';
+        }
+        if (!parsed.hostname) {
+            return '';
+        }
+        return trimmed;
+    } catch {
+        return '';
+    }
+};
+
+/**
+ * Parses supported external music platform track URLs into a canonical `{ sourceId, trackId }`
+ * reference suitable for `resolveSongByMediaId`.
+ */
+export const parseSongRefFromExternalUrl = (rawUrl: string | null | undefined): ExternalPlaySongRef | null => {
+    const externalUrl = extractExternalPlayUrl(rawUrl);
+    if (!externalUrl) return null;
+
+    let parsed: URL;
+    try {
+        parsed = new URL(externalUrl);
+    } catch {
+        return null;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+
+    // NetEase Cloud Music: music.163.com/#/song?id=123, music.163.com/song?id=123, y.music.163.com/m/song?id=123
+    if (host === 'music.163.com' || host.endsWith('.music.163.com')) {
+        const candidates: { pathname: string; searchParams: URLSearchParams }[] = [
+            { pathname: parsed.pathname, searchParams: parsed.searchParams },
+        ];
+        if (parsed.hash.startsWith('#')) {
+            const hashBody = parsed.hash.slice(1);
+            const normalizedHash = hashBody.startsWith('/') ? hashBody : `/${hashBody}`;
+            try {
+                const hashUrl = new URL(`https://music.163.com${normalizedHash}`);
+                candidates.push({ pathname: hashUrl.pathname, searchParams: hashUrl.searchParams });
+            } catch {
+                // Ignore malformed hash route.
+            }
+        }
+        for (const candidate of candidates) {
+            const songRouteMatch = candidate.pathname.match(/(?:^|\/)song(?:\/(\d+))?(?:\/|$)/i);
+            if (!songRouteMatch) continue;
+            const id = (songRouteMatch[1] || candidate.searchParams.get('id') || '').trim();
+            if (/^\d+$/.test(id)) {
+                return { sourceId: 'netease', trackId: id };
+            }
+        }
+        return null;
+    }
+
+    // QQ Music: y.qq.com/n/ryqq/songDetail/<mid>, y.qq.com/n/yqq/song/<mid>.html, i.y.qq.com/v8/playsong.html?songmid=<mid>
+    if (host === 'y.qq.com' || host.endsWith('.y.qq.com')) {
+        const detailMatch = parsed.pathname.match(/\/songDetail\/([a-zA-Z0-9]+)/i);
+        if (detailMatch?.[1]) {
+            return { sourceId: 'qq', trackId: detailMatch[1] };
+        }
+        const htmlMatch = parsed.pathname.match(/\/song\/([a-zA-Z0-9]+)\.html/i);
+        if (htmlMatch?.[1]) {
+            return { sourceId: 'qq', trackId: htmlMatch[1] };
+        }
+        const paramMid = (parsed.searchParams.get('songmid') || parsed.searchParams.get('songid') || '').trim();
+        if (/^[a-zA-Z0-9]+$/.test(paramMid)) {
+            return { sourceId: 'qq', trackId: paramMid };
+        }
+        return null;
+    }
+
+    // KuGou: www.kugou.com/song/#hash=<hash>, m.kugou.com/share/song.html?hash=<hash>
+    if (host === 'kugou.com' || host.endsWith('.kugou.com')) {
+        const queryHash = (parsed.searchParams.get('hash') || '').trim();
+        if (/^[a-zA-Z0-9]{16,64}$/.test(queryHash)) {
+            return { sourceId: 'kugou', trackId: queryHash };
+        }
+        const hashMatch = parsed.hash.match(/(?:^|[#&?])hash=([a-zA-Z0-9]{16,64})(?:&|$)/i);
+        if (hashMatch?.[1]) {
+            return { sourceId: 'kugou', trackId: hashMatch[1] };
+        }
+        return null;
+    }
+
+    // SoundCloud: soundcloud.com/<artist>/<track-slug>
+    if (host === 'soundcloud.com' || host === 'www.soundcloud.com' || host === 'm.soundcloud.com') {
+        const segments = parsed.pathname.split('/').filter(Boolean);
+        if (segments.length === 2) {
+            const [artist, slug] = segments;
+            if (
+                !SOUNDCLOUD_RESERVED_ROOTS.has(artist.toLowerCase())
+                && !SOUNDCLOUD_RESERVED_SUBPATHS.has(slug.toLowerCase())
+            ) {
+                return { sourceId: 'soundcloud', trackId: `https://soundcloud.com/${artist}/${slug}` };
+            }
+        }
+        return null;
+    }
+
+    // Bandcamp: <artist>.bandcamp.com/track/<slug>
+    if (host.endsWith('.bandcamp.com') && host !== 'www.bandcamp.com') {
+        const trackMatch = parsed.pathname.match(/^\/track\/([^/?#]+)\/?$/i);
+        if (trackMatch?.[1]) {
+            const cleanPath = parsed.pathname.replace(/\/+$/, '');
+            return { sourceId: 'bandcamp', trackId: `${parsed.origin}${cleanPath}` };
+        }
+        return null;
+    }
+
+    return null;
+};
+
+/**
+ * Resolves a `folia://play` deep link using a 4-tier priority order:
+ * 1. Exact `sourceId` + `trackId` (or `<providerId>:<id>`) via `resolveSongByMediaId`
+ * 2. External `http(s)://` `url` mapped to `{ sourceId, trackId }` via `resolveSongByMediaId` (or fallback to search)
+ * 3. `query` (or bare `trackId`) via `omni.searchProviderSongs` (if `sourceId` given) or `resolveSongByVoiceSearch`
+ * 4. Bare `folia://play` with no parameters -> resume current track
+ */
+export const resolvePlayDeepLinkSong = async (
+    payload: AndroidExternalIntentEvent,
+    options: {
+        currentSong: SongResult | null;
+        playQueue: SongResult[];
+    },
+): Promise<PlayDeepLinkResolution> => {
+    const normalizedSourceId = normalizePlayDeepLinkSourceId(payload.sourceId);
+    const rawTrackId = payload.trackId?.trim() || '';
+    const externalUrl = extractExternalPlayUrl(payload.url);
+    const rawQuery = payload.query?.trim() || '';
+
+    const colonIndex = rawTrackId.indexOf(':');
+    const hasPrefixedTrackId = colonIndex > 0 && colonIndex < rawTrackId.length - 1;
+
+    // Priority 1: Exact sourceId + trackId, or trackId already carrying `<providerId>:<id>`.
+    if (rawTrackId && (normalizedSourceId || hasPrefixedTrackId)) {
+        const mediaId = hasPrefixedTrackId
+            ? `${normalizePlayDeepLinkSourceId(rawTrackId.slice(0, colonIndex))}:${rawTrackId.slice(colonIndex + 1).trim()}`
+            : `${normalizedSourceId}:${rawTrackId}`;
+        const matched = await resolveSongByMediaId(mediaId, options);
+        if (matched) {
+            return { kind: 'matched', song: matched, query: mediaId };
+        }
+        return { kind: 'not_found', query: mediaId, openSearch: false };
+    }
+
+    // Priority 2: External HTTP(S) track URL (native-backfilled `folia://` URIs are already filtered out).
+    if (externalUrl) {
+        const parsedRef = parseSongRefFromExternalUrl(externalUrl);
+        if (parsedRef) {
+            const mediaId = `${parsedRef.sourceId}:${parsedRef.trackId}`;
+            const matched = await resolveSongByMediaId(mediaId, options);
+            if (matched) {
+                return { kind: 'matched', song: matched, query: externalUrl };
+            }
+        }
+        return { kind: 'fallback_search', query: externalUrl };
+    }
+
+    // Priority 3: Search query playback (or bare trackId without sourceId).
+    const searchQuery = rawQuery || rawTrackId;
+    if (searchQuery) {
+        if (normalizedSourceId) {
+            try {
+                const page = await omni.searchProviderSongs(normalizedSourceId, searchQuery, { limit: 10, offset: 0 });
+                const firstValid = Array.isArray(page.items)
+                    ? page.items.find(item => Boolean(item.id || item.name))
+                    : undefined;
+                if (firstValid) {
+                    return { kind: 'matched', song: firstValid, query: searchQuery };
+                }
+            } catch (error) {
+                console.warn('[AndroidBridge] Deep link provider search failed', error);
+            }
+            return { kind: 'not_found', query: searchQuery, openSearch: true };
+        }
+
+        const voiceResult = await resolveSongByVoiceSearch({ query: searchQuery }, options);
+        if (voiceResult.kind === 'matched') {
+            return { kind: 'matched', song: voiceResult.song, query: voiceResult.query };
+        }
+        return { kind: 'not_found', query: searchQuery, openSearch: true };
+    }
+
+    // Priority 4: Bare `folia://play` (only when all parameters including sourceId are absent).
+    if (normalizedSourceId) {
+        return { kind: 'not_found', query: normalizedSourceId, openSearch: false };
+    }
+    return { kind: 'bare' };
 };
 
 const encodeBytesToBase64 = (bytes: Uint8Array): string => {
@@ -820,8 +1093,11 @@ export const requiresPlaybackHydration = (
     if (payload.kind === 'deeplink') {
         const route = payload.route?.trim().toLowerCase() || '';
         if (route === 'play') {
-            const query = payload.query?.trim() || payload.trackId?.trim() || '';
-            return query.length === 0;
+            const hasSourceId = Boolean(payload.sourceId?.trim());
+            const hasTrackId = Boolean(payload.trackId?.trim());
+            const hasExternalUrl = Boolean(extractExternalPlayUrl(payload.url));
+            const hasQuery = Boolean(payload.query?.trim());
+            return !hasSourceId && !hasTrackId && !hasExternalUrl && !hasQuery;
         }
         if (route === 'open') {
             const target = payload.target?.trim().toLowerCase() || '';
@@ -1275,7 +1551,7 @@ export const useAndroidNativeBridge = ({
             })) return;
             const live = callbacksRef.current;
             if (event.phase === 'noisy' || event.kind === 'becoming_noisy') {
-                live.onPause();
+                live.onPause({ immediate: true });
                 return;
             }
             if (event.phase === 'conflict' || event.kind === 'external_media_conflict') {
@@ -1585,6 +1861,7 @@ export const useAndroidNativeBridge = ({
 
         let disposed = false;
         let pluginHandle: AndroidPluginListenerHandle | null = null;
+        let playDeepLinkRequestSeq = 0;
 
         const clearPendingExternalIntent = () => {
             const host = window as unknown as Record<string, unknown>;
@@ -1645,29 +1922,95 @@ export const useAndroidNativeBridge = ({
                     return;
                 }
                 if (route === 'play') {
-                    const query = payload.query?.trim() || payload.trackId?.trim() || '';
-                    if (query) {
-                        openSearchWithQuery(query);
-                        setStatusMessage({
-                            type: 'info',
-                            text: i18n.t('android.system.deepLinkSearchOpened', { query }),
-                        });
+                    const requestSeq = ++playDeepLinkRequestSeq;
+                    const hasSourceId = Boolean(payload.sourceId?.trim());
+                    const hasTrackId = Boolean(payload.trackId?.trim());
+                    const hasExternalUrl = Boolean(extractExternalPlayUrl(payload.url));
+                    const hasQuery = Boolean(payload.query?.trim());
+
+                    if (!hasSourceId && !hasTrackId && !hasExternalUrl && !hasQuery) {
+                        const activeSong = callbacksRef.current.currentSong ?? usePlaybackStore.getState().currentSong;
+                        if (activeSong) {
+                            callbacksRef.current.onNavigateToPlayer?.();
+                            runPlayRef.current();
+                            setStatusMessage({
+                                type: 'info',
+                                text: i18n.t('android.system.deepLinkPlayOpened'),
+                            });
+                        } else {
+                            setStatusMessage({
+                                type: 'info',
+                                text: i18n.t('android.system.deepLinkPlayNoTrack'),
+                            });
+                        }
                         return;
                     }
-                    const activeSong = callbacksRef.current.currentSong ?? usePlaybackStore.getState().currentSong;
-                    if (activeSong) {
-                        callbacksRef.current.onNavigateToPlayer?.();
-                        runPlayRef.current();
-                        setStatusMessage({
-                            type: 'info',
-                            text: i18n.t('android.system.deepLinkPlayOpened'),
+
+                    const playbackState = usePlaybackStore.getState();
+                    void resolvePlayDeepLinkSong(payload, {
+                        currentSong: callbacksRef.current.currentSong ?? playbackState.currentSong,
+                        playQueue: playbackState.playQueue,
+                    })
+                        .then(result => {
+                            if (disposed || requestSeq !== playDeepLinkRequestSeq) return;
+                            const latest = callbacksRef.current;
+                            const activeSong = latest.currentSong ?? usePlaybackStore.getState().currentSong;
+
+                            if (result.kind === 'matched') {
+                                latest.onNavigateToPlayer?.();
+                                if (activeSong && resolveSongMediaId(activeSong) === resolveSongMediaId(result.song)) {
+                                    runPlayRef.current();
+                                } else if (latest.onPlaySong) {
+                                    if (dismissalControllerRef.current?.onExplicitResume()) {
+                                        setDismissalRecoveryTick(tick => tick + 1);
+                                    }
+                                    void Promise.resolve(latest.onPlaySong(result.song)).catch((error: unknown) => {
+                                        logPlaybackFailure({
+                                            stage: 'native-action',
+                                            song: result.song,
+                                            error,
+                                        });
+                                    });
+                                } else {
+                                    runPlayRef.current();
+                                }
+                                const songTitle = result.song.name || result.query;
+                                setStatusMessage({
+                                    type: 'info',
+                                    text: songTitle
+                                        ? i18n.t('android.system.voiceSearchPlaying', { title: songTitle })
+                                        : i18n.t('android.system.deepLinkPlayOpened'),
+                                });
+                                return;
+                            }
+
+                            if (result.kind === 'fallback_search') {
+                                openSearchWithQuery(result.query);
+                                setStatusMessage({
+                                    type: 'info',
+                                    text: i18n.t('android.system.deepLinkSearchOpened', { query: result.query }),
+                                });
+                                return;
+                            }
+
+                            if (result.kind === 'not_found') {
+                                if (result.openSearch && result.query) {
+                                    openSearchWithQuery(result.query);
+                                }
+                                setStatusMessage({
+                                    type: 'info',
+                                    text: i18n.t('android.system.voiceSearchNoResults', { query: result.query }),
+                                });
+                            }
+                        })
+                        .catch((error: unknown) => {
+                            if (disposed || requestSeq !== playDeepLinkRequestSeq) return;
+                            logPlaybackFailure({
+                                stage: 'native-action',
+                                song: callbacksRef.current.currentSong ?? usePlaybackStore.getState().currentSong,
+                                error,
+                            });
                         });
-                    } else {
-                        setStatusMessage({
-                            type: 'info',
-                            text: i18n.t('android.system.deepLinkPlayNoTrack'),
-                        });
-                    }
                     return;
                 }
                 if (route === 'open') {

@@ -166,8 +166,15 @@ class AudioInterruptionObserverTest {
 
         val dispatchedActions = mutableListOf<String>()
         val dispatchedInterruptions = mutableListOf<AudioInterruptionEvent>()
-        MediaPlaybackService.actionListener = { action, _, _ -> dispatchedActions.add(action) }
-        MediaPlaybackService.audioInterruptionListener = { event -> dispatchedInterruptions.add(event) }
+        val dispatchTimeline = mutableListOf<String>()
+        MediaPlaybackService.actionListener = { action, _, _ ->
+            dispatchedActions.add(action)
+            dispatchTimeline.add("action:$action")
+        }
+        MediaPlaybackService.audioInterruptionListener = { event ->
+            dispatchedInterruptions.add(event)
+            dispatchTimeline.add("interruption:${event.kind.name}")
+        }
 
         fun createTestService(): MediaPlaybackService = object : MediaPlaybackService() {
             override fun currentElapsedRealtimeMs(): Long = 10_000L
@@ -209,6 +216,15 @@ class AudioInterruptionObserverTest {
             dispatchedInterruptions[1].seq > dispatchedInterruptions[0].seq,
         )
         assertEquals(listOf("pause", "pause"), dispatchedActions)
+        assertEquals(
+            listOf(
+                "interruption:BECOMING_NOISY",
+                "action:pause",
+                "interruption:BECOMING_NOISY",
+                "action:pause",
+            ),
+            dispatchTimeline,
+        )
 
         val script = FoliaAndroidPlugin.buildAudioInterruptionDispatchScript(dispatchedInterruptions[0])
         assertTrue(script.contains(FoliaAndroidPlugin.AUDIO_INTERRUPTION_BROWSER_EVENT))

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import type { RefObject } from 'react';
 import { PlayerState } from '../../../../types';
 import { selectDisplayPlayerState, usePlaybackStore } from '../../../../stores/usePlaybackStore';
+import type { PausePlaybackOptions } from './usePlaybackTransportController';
 
 // src/components/app/playback/bridges/useTransportCommandRefs.ts
 //
@@ -14,7 +15,7 @@ import { selectDisplayPlayerState, usePlaybackStore } from '../../../../stores/u
 // what they are, and widening here would only move the mismatch to their call sites.
 type TransportCommandRefsParams = {
     resumePlayback: () => Promise<void>;
-    pausePlayback: () => void;
+    pausePlayback: (options?: PausePlaybackOptions) => void;
     handlePrevTrack: () => void;
     handleNextTrack: (options?: never) => Promise<void>;
 };
@@ -81,7 +82,7 @@ export type TransportButtonAction = 'previous' | 'play-pause' | 'next';
 
 type TransportButtonRefs = {
     mediaSessionPlayRef: RefObject<() => Promise<void>>;
-    mediaSessionPauseRef: RefObject<() => void>;
+    mediaSessionPauseRef: RefObject<(options?: PausePlaybackOptions) => void>;
     mediaSessionPrevRef: RefObject<() => void>;
     mediaSessionNextRef: RefObject<() => Promise<void> | void>;
     taskbarHasTrackRef: RefObject<boolean>;

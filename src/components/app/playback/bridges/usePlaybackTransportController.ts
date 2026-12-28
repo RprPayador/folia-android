@@ -35,6 +35,11 @@ const isAndroidHiddenDocument = (): boolean => (
     && document.visibilityState === 'hidden'
 );
 
+export interface PausePlaybackOptions {
+    /** Skip the foreground fade-out ramp and pause synchronously (used for BECOMING_NOISY headset unplugs). */
+    immediate?: boolean;
+}
+
 type UsePlaybackTransportControllerParams = {
     stageActiveEntryKind: string | null;
     isNowPlayingStageActive: boolean;
@@ -369,7 +374,7 @@ export function usePlaybackTransportController({
         }
     }, [activePlaybackContext, audioContextRef, audioRef, audioSrc, currentTime, duration, getSyntheticStageLyricsTime, getTargetPlaybackVolume, isNowPlayingStageActive, isTransitionAudible, recoverOnlinePlaybackSource, setPlayerState, setStatusMsg, setupAudioAnalyzer, shouldRefreshCurrentOnlineAudioSource, stageActiveEntryKind, stageLyricsClockRef, startExternalSong, syncOutputGain, syncStageLyricsClock, t]);
 
-    const pausePlayback = useCallback(() => {
+    const pausePlayback = useCallback((options?: PausePlaybackOptions) => {
         if (isNowPlayingStageActive) {
             return;
         }
@@ -453,9 +458,9 @@ export function usePlaybackTransportController({
             if (!duringBlend && readCurrentSongKey() !== songKeyAtPress) return;
             settlePause(reason);
         };
-        if (isAndroidHiddenDocument()) {
-            // Backgrounded Android WebView throttles setTimeout, so skip the timer-driven fade-out
-            // and pause immediately to keep notification controls responsive and avoid stuck gain=0.
+        if (options?.immediate || isAndroidHiddenDocument()) {
+            // Becoming-noisy output switches (e.g. headset unplug) and backgrounded Android WebViews
+            // skip the timer-driven fade-out and pause immediately to prevent speaker leakage or stuck gain=0.
             playbackFade.cancel();
         } else if (isSounding && playbackFade.fadeOutThen(settleDeferredPause)) {
             setPlayerState(PlayerState.PAUSED);

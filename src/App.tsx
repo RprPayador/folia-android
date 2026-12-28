@@ -1536,7 +1536,7 @@ export default function App() {
             return useAndroidUiStore.getState().closeTopOverlay(currentView);
         },
         onPlay: () => mediaSessionPlayRef.current(),
-        onPause: () => mediaSessionPauseRef.current(),
+        onPause: options => mediaSessionPauseRef.current(options),
         onPrev: () => mediaSessionPrevRef.current(),
         onNext: () => mediaSessionNextRef.current(),
         onSeek: timeSec => {

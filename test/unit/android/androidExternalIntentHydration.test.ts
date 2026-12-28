@@ -122,12 +122,15 @@ describe('requiresPlaybackHydration', () => {
         expect(requiresPlaybackHydration({ kind: 'voice_search', query: 'Starlight' })).toBe(true);
         expect(requiresPlaybackHydration({ kind: 'voice_search', query: '' })).toBe(true);
         expect(requiresPlaybackHydration({ kind: 'deeplink', route: 'play' })).toBe(true);
+        expect(requiresPlaybackHydration({ kind: 'deeplink', route: 'play', url: 'folia://play' })).toBe(true);
         expect(requiresPlaybackHydration({ kind: 'deeplink', route: ' PLAY ', query: '  ', trackId: '' })).toBe(true);
         expect(requiresPlaybackHydration({ kind: 'deeplink', route: 'open', target: 'player' })).toBe(true);
         expect(requiresPlaybackHydration({ kind: 'deeplink', route: 'OPEN', target: ' Player ' })).toBe(true);
 
         expect(requiresPlaybackHydration({ kind: 'deeplink', route: 'play', query: 'YOASOBI' })).toBe(false);
         expect(requiresPlaybackHydration({ kind: 'deeplink', route: 'play', trackId: '12345' })).toBe(false);
+        expect(requiresPlaybackHydration({ kind: 'deeplink', route: 'play', sourceId: 'netease', trackId: '186016' })).toBe(false);
+        expect(requiresPlaybackHydration({ kind: 'deeplink', route: 'play', url: 'https://music.163.com/#/song?id=186016' })).toBe(false);
         expect(requiresPlaybackHydration({ kind: 'deeplink', route: 'search', query: 'Chopin' })).toBe(false);
         expect(requiresPlaybackHydration({ kind: 'deeplink', route: 'open', target: 'settings' })).toBe(false);
         expect(requiresPlaybackHydration({ kind: 'deeplink', route: 'open', target: 'search' })).toBe(false);
