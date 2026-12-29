@@ -7,6 +7,7 @@ import type {
     FoliumSourceSong,
     FoliumSourceUser,
 } from '@folia/folium';
+import { asRecord, readText, type JsonRecord } from '@folia/folium-source-kit';
 import { originalQqCover } from './qqCovers';
 
 // sources/qq/core/qqNormalize.ts
@@ -23,21 +24,19 @@ const ALBUM_COVER_BASE = 'https://y.gtimg.cn/music/photo_new/T002R300x300M000';
 // 歌手头像与专辑封面是同一套 photo_new 规则，只差 T001 / T002 前缀。
 const SINGER_AVATAR_BASE = 'https://y.gtimg.cn/music/photo_new/T001R300x300M000';
 
-const pick = (raw: any, ...keys: string[]): any => {
+const pick = (raw: unknown, ...keys: string[]): unknown => {
+    const source = asRecord(raw);
+    if (!source) return undefined;
     for (const key of keys) {
-        const value = raw?.[key];
+        const value = source[key];
         if (value !== undefined && value !== null && value !== '') return value;
     }
     return undefined;
 };
 
-const text = (value: unknown): string => (
-    value === undefined || value === null ? '' : String(value).trim()
-);
+const text = (value: unknown): string => readText(value).trim();
 
-const record = (value: unknown): any => (
-    value && typeof value === 'object' && !Array.isArray(value) ? value : {}
-);
+const record = (value: unknown): JsonRecord => asRecord(value) ?? {};
 
 const jsonData = (entries: Array<[string, unknown]>): Record<string, FoliumJsonValue> => Object.fromEntries(
     entries.filter((entry): entry is [string, FoliumJsonValue] => (
@@ -214,7 +213,7 @@ export const getQqLyricSearchAlias = async (song: FoliumSourceSong): Promise<Fol
 // 认的都是后者，所以这里跟着同一个优先序，并且把占位值当成「这个字段没给」。
 const ACCOUNT_ID_PLACEHOLDER = '0';
 
-const accountId = (raw: any, ...keys: string[]): string | number | undefined => {
+const accountId = (raw: unknown, ...keys: string[]): string | number | undefined => {
     for (const key of keys) {
         const value = pick(raw, key);
         if (value === undefined || text(value) === ACCOUNT_ID_PLACEHOLDER) continue;
@@ -226,7 +225,8 @@ const accountId = (raw: any, ...keys: string[]): string | number | undefined => 
 // Reads `/login/status` (`{ data: { profile } }`), `/user/detail` (`{ profile }`) and a user this file made.
 export const normalizeQqUser = (raw: unknown): FoliumSourceUser => {
     const source = record(raw);
-    const profile = record(source.data?.profile ?? source.profile ?? source.data ?? source);
+    const data = asRecord(source.data);
+    const profile = record(data?.profile ?? source.profile ?? source.data ?? source);
     // GetLoginUserInfo keeps the account fields under `info`; its top level only carries banners and portals.
     const info = record(profile.info);
 
@@ -343,7 +343,7 @@ const COLLECTION_TYPES = ['playlist', 'album', 'artist'];
 const QQ_LIKED_DIR_ID = 201;
 
 // What a collection this file made kept: its `data` (the host hands it back so). Upstream entries carry no `data` object.
-const keptData = (item: unknown): Record<string, unknown> => record((item as { data?: unknown } | null)?.data) as Record<string, unknown>;
+const keptData = (item: unknown): JsonRecord => record(asRecord(item)?.data);
 
 // Reads a GetPlaylistByUin `v_playlist` entry or a collection this file made.
 export const normalizeQqCollection = (raw: unknown, type = 'playlist'): FoliumSourceCollection => {

@@ -1,4 +1,5 @@
 import type { FoliumSourceCollection, FoliumSourcePage, FoliumSourceSong, FoliumSourceUser } from '@folia/folium';
+import { asRecord, readString } from '@folia/folium-source-kit';
 import { isQqError, qqText } from './qqEnv';
 import { normalizeQqCollection, normalizeQqSong } from './qqNormalize';
 import { requestQq } from './qqTransport';
@@ -28,52 +29,55 @@ export const qqListKindOf = (collection?: FoliumSourceCollection): QqListKind | 
 };
 
 /** `/recommend/toplists` 里的一个榜，做成能打开的集合。id 带前缀，免得和同号的歌单撞在一起。 */
-export const qqToplistCollection = (raw: any): FoliumSourceCollection | null => {
-    const id = Number(raw?.id);
-    const title = typeof raw?.title === 'string' ? raw.title.trim() : '';
+export const qqToplistCollection = (raw: unknown): FoliumSourceCollection | null => {
+    const item = asRecord(raw);
+    const id = Number(item?.id);
+    const title = readString(item?.title);
     if (!Number.isSafeInteger(id) || id <= 0 || !title) return null;
-    const period = typeof raw?.period === 'string' && raw.period ? raw.period : undefined;
+    const period = typeof item?.period === 'string' && item.period ? item.period : undefined;
     return normalizeQqCollection({
         id: `toplist-${id}`,
         title,
-        picurl: raw?.cover,
-        songnum: raw?.total,
-        listennum: raw?.listenNum,
-        desc: raw?.intro,
+        picurl: item?.cover,
+        songnum: item?.total,
+        listennum: item?.listenNum,
+        desc: item?.intro,
         data: { list: 'toplist', listId: id, ...(period ? { period } : {}) },
     });
 };
 
 /** `/radio/list` 里的一个电台，做成能打开的集合。 */
-export const qqRadioCollection = (raw: any): FoliumSourceCollection | null => {
-    const id = Number(raw?.id);
-    const title = typeof raw?.title === 'string' ? raw.title.trim() : '';
+export const qqRadioCollection = (raw: unknown): FoliumSourceCollection | null => {
+    const item = asRecord(raw);
+    const id = Number(item?.id);
+    const title = readString(item?.title);
     if (!Number.isSafeInteger(id) || id <= 0 || !title) return null;
     return normalizeQqCollection({
         id: `radio-${id}`,
         title,
-        picurl: raw?.picurl,
-        listennum: raw?.listenNum,
+        picurl: item?.picurl,
+        listennum: item?.listenNum,
         data: { list: 'radio', listId: id },
     });
 };
 
-const songsOf = (response: any): FoliumSourceSong[] => (
-    (Array.isArray(response?.songs) ? response.songs : [])
+const songsOf = (response: unknown): FoliumSourceSong[] => {
+    const rawSongs = asRecord(response)?.songs;
+    return (Array.isArray(rawSongs) ? rawSongs : [])
         .map(normalizeQqSong)
-        .filter((song: FoliumSourceSong) => Boolean(song.lyricIds?.qq))
-);
+        .filter((song: FoliumSourceSong) => Boolean(song.lyricIds?.qq));
+};
 
 /** 一个榜（这一期，或卡片记下的那一期）的一页歌。 */
 const getToplistTracks = async (collection: FoliumSourceCollection, limit: number, offset: number): Promise<FoliumSourcePage<FoliumSourceSong>> => {
     const period = collection.data?.period;
     try {
-        const response = await requestQq<any>('recommend_toplist', {
+        const response = asRecord(await requestQq('recommend_toplist', {
             id: Number(collection.data?.listId),
             ...(typeof period === 'string' && period ? { period } : {}),
             offset,
             limit: Math.min(TOPLIST_PAGE_MAX, Math.max(1, limit)),
-        });
+        }));
         const items = songsOf(response);
         const total = Number(response?.total);
         // 后端按它给过的条数翻页：下一页从这一页给了几条算起，不从滤掉没有 mid 的歌后剩几条算。
@@ -94,7 +98,7 @@ const getToplistTracks = async (collection: FoliumSourceCollection, limit: numbe
 const getRadioTracks = async (collection: FoliumSourceCollection, offset: number): Promise<FoliumSourcePage<FoliumSourceSong>> => {
     if (offset > 0) return emptyPage(offset);
     try {
-        const items = songsOf(await requestQq<any>('radio_tracks', { id: Number(collection.data?.listId) }));
+        const items = songsOf(await requestQq('radio_tracks', { id: Number(collection.data?.listId) }));
         return { items, total: items.length, hasMore: false, nextOffset: items.length };
     } catch (error) {
         if (isEmptyAnswer(error)) return emptyPage(offset);
@@ -112,8 +116,12 @@ export const getQqListTracks = (collection: FoliumSourceCollection, limit: numbe
 // 云盘里对得上曲库的歌（`playable`）照 songmid 播；自己上传、没对上曲库的文件只有资料、放不了，不列出来。
 const playableCloudSongs = (data: unknown): FoliumSourceSong[] => (
     (Array.isArray(data) ? data : [])
-        .filter((entry: any) => entry?.playable === true && entry.song && typeof entry.song === 'object')
-        .map((entry: any) => normalizeQqSong(entry.song))
+        .flatMap((raw) => {
+            const entry = asRecord(raw);
+            if (entry?.playable !== true) return [];
+            const song = asRecord(entry.song);
+            return song ? [normalizeQqSong(song)] : [];
+        })
         .filter(song => Boolean(song.lyricIds?.qq))
 );
 
@@ -121,7 +129,7 @@ const CLOUD_COLLECTION_ID = 'cloud';
 
 /** 音乐云盘在歌单里的那一项；云盘是空的就不出。 */
 export const getQqCloudCollection = async (user?: FoliumSourceUser): Promise<FoliumSourceCollection | null> => {
-    const response = await requestQq<any>('user_cloud', { offset: 0, limit: 1 });
+    const response = asRecord(await requestQq('user_cloud', { offset: 0, limit: 1 }));
     const count = Number(response?.count);
     if (!Number.isFinite(count) || count <= 0) return null;
     const first = playableCloudSongs(response?.data)[0];
@@ -142,10 +150,10 @@ export const getQqCloudCollection = async (user?: FoliumSourceUser): Promise<Fol
 /** 云盘的一页歌。offset 是云盘里的位置：放不了的文件也占位置，所以一页可能比要的少。 */
 export const getQqCloudTracks = async (limit: number, offset: number): Promise<FoliumSourcePage<FoliumSourceSong>> => {
     const safeOffset = Math.max(0, offset);
-    const response = await requestQq<any>('user_cloud', {
+    const response = asRecord(await requestQq('user_cloud', {
         offset: safeOffset,
         limit: Math.min(CLOUD_PAGE_MAX, Math.max(1, limit)),
-    });
+    }));
     const listed = Array.isArray(response?.data) ? response.data.length : 0;
     const total = Number(response?.count);
     return {

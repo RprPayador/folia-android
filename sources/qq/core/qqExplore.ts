@@ -5,7 +5,17 @@ import type {
     FoliumSourceExploreSection,
     FoliumSourceSong,
 } from '@folia/folium';
-import { createHandedOut, cursorWords, errorMessage, stampCursor } from '@folia/folium-source-kit';
+import {
+    asRecord,
+    asRecords,
+    createHandedOut,
+    cursorWords,
+    errorMessage,
+    readText,
+    stampCursor,
+    toError,
+} from '@folia/folium-source-kit';
+import type { JsonRecord } from '@folia/folium-source-kit';
 import { isQqError, qqText } from './qqEnv';
 import { qqRadioCollection, qqToplistCollection } from './qqLists';
 import { normalizeQqCollection, normalizeQqSong, qqSongIdNumberOf } from './qqNormalize';
@@ -110,7 +120,7 @@ const newRead = (number: number, memory: ReturnType<typeof newMemory>, signedIn:
     /** 一首歌只出现在一栏相似歌曲里。 */
     onShelf: new Set<string>(),
     /** 排行榜清单（按组），一次读取只要一次。 */
-    toplists: undefined as Promise<any[][]> | undefined,
+    toplists: undefined as Promise<JsonRecord[][]> | undefined,
 });
 type Read = ReturnType<typeof newRead>;
 
@@ -118,10 +128,11 @@ const present = <T>(value: T | null | undefined): value is T => value != null;
 const keyOf = (item: FoliumSourceExploreItem): string => (item.kind === 'collection' ? `${item.collection.type}:${item.collection.id}` : `song:${item.song.id}`);
 const countOf = (sections: FoliumSourceExploreSection[]) => sections.reduce((count, section) => count + section.items.length, 0);
 const songItem = (song: FoliumSourceSong): FoliumSourceExploreItem => ({ kind: 'song', song });
-const songsIn = (answer: any): FoliumSourceSong[] => (
-    (Array.isArray(answer?.songs) ? answer.songs : []).map(normalizeQqSong).filter((song: FoliumSourceSong) => Boolean(song.lyricIds?.qq))
-);
-const listOf = (value: unknown): any[] => (Array.isArray(value) ? value : []);
+const songsIn = (answer: unknown): FoliumSourceSong[] => {
+    const songs = asRecord(answer)?.songs;
+    return (Array.isArray(songs) ? songs : []).map(normalizeQqSong).filter((song: FoliumSourceSong) => Boolean(song.lyricIds?.qq));
+};
+const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
 // 422 是「上游成功但没有数据」：这一栏这次没有东西，不是失败。
 const isEmptyAnswer = (error: unknown): boolean => (
@@ -186,12 +197,12 @@ export const createQqExplore = (): FoliumSourceExplore => {
     const readPaged = async (key: string, from: number): Promise<{ items: FoliumSourceExploreItem[]; hasMore: boolean; next: number }> => {
         if (key === RADAR) {
             // 刷歌模式按页读，`from` 是已经读过几页。
-            const answer = await orEmpty(requestQq<any>('recommend_radar', { page: from + 1 }), null);
+            const answer = asRecord(await orEmpty(requestQq('recommend_radar', { page: from + 1 }), null));
             const items = songsIn(answer).map(songItem);
             return { items, hasMore: answer?.more === true, next: from + 1 };
         }
         if (key === NEW_ALBUMS) {
-            const answer = await orEmpty(requestQq<any>('recommend_new_albums', { offset: from, limit: BATCH }), null);
+            const answer = asRecord(await orEmpty(requestQq('recommend_new_albums', { offset: from, limit: BATCH }), null));
             const albums = listOf(answer?.albums);
             const items = albums
                 .map(album => normalizeQqCollection(album, 'album'))
@@ -202,18 +213,18 @@ export const createQqExplore = (): FoliumSourceExplore => {
         }
         if (key.startsWith(CATEGORY)) {
             // 分类歌单按页码读：一页一批。
-            const answer = await orEmpty(requestQq<any>('recommend_category_playlists', {
+            const answer = asRecord(await orEmpty(requestQq('recommend_category_playlists', {
                 id: Number(key.slice(CATEGORY.length)),
                 page: Math.floor(from / BATCH) + 1,
                 limit: BATCH,
-            }), null);
+            }), null));
             const items = listOf(answer?.playlists)
                 .map(playlist => normalizeQqCollection(playlist))
                 .filter(playlist => playlist.id !== '' && playlist.name)
                 .map((collection): FoliumSourceExploreItem => ({ kind: 'collection', collection }));
             return { items, hasMore: answer?.more === true, next: from + BATCH };
         }
-        const answer = await orEmpty(requestQq<any>('recommend_toplist', { id: Number(key.slice(CHART.length)), offset: from, limit: BATCH }), null);
+        const answer = asRecord(await orEmpty(requestQq('recommend_toplist', { id: Number(key.slice(CHART.length)), offset: from, limit: BATCH }), null));
         const items = songsIn(answer).map(songItem);
         return { items, hasMore: answer?.more === true, next: from + listOf(answer?.songs).length };
     };
@@ -246,7 +257,7 @@ export const createQqExplore = (): FoliumSourceExplore => {
     const dailyOf = (read: Read): Promise<FoliumSourceSong[]> => {
         if (!read.daily) {
             read.daily = read.signedIn
-                ? orEmpty(requestQq<any>('user_daily_songs'), null).then(songsIn).catch(error => {
+                ? orEmpty(requestQq('user_daily_songs'), null).then(songsIn).catch((error: unknown) => {
                     console.warn(`[QQ] Explore page: the daily songs could not be read (${errorMessage(error)})`);
                     return [];
                 })
@@ -280,7 +291,7 @@ export const createQqExplore = (): FoliumSourceExplore => {
     /** 和 `seed` 相似、又不在别栏里的歌做成一栏；太少或读不到就不出。 */
     const similarShelf = async (read: Read, seed: Seed): Promise<FoliumSourceExploreSection | null> => {
         try {
-            const found = songsIn(await orEmpty(requestQq<any>('song_similar', { id: Number(seed.id) }), null));
+            const found = songsIn(await orEmpty(requestQq('song_similar', { id: Number(seed.id) }), null));
             const met = new Set([seed.mid]);
             const songs = found.filter(song => {
                 const id = song.id;
@@ -307,10 +318,10 @@ export const createQqExplore = (): FoliumSourceExplore => {
         }
     };
 
-    const toplistsOf = (read: Read): Promise<any[][]> => {
+    const toplistsOf = (read: Read): Promise<JsonRecord[][]> => {
         if (!read.toplists) {
-            read.toplists = orEmpty(requestQq<any>('recommend_toplists'), null)
-                .then(answer => listOf(answer?.groups).map(group => listOf(group?.toplists)));
+            read.toplists = orEmpty(requestQq('recommend_toplists'), null)
+                .then(answer => asRecords(asRecord(answer)?.groups).map(group => asRecords(group.toplists)));
             // 失败的那次下回再要。
             read.toplists.catch(() => { read.toplists = undefined; });
         }
@@ -318,7 +329,7 @@ export const createQqExplore = (): FoliumSourceExplore => {
     };
 
     const newPart = async (read: Read): Promise<FoliumSourceExploreSection[]> => (await arrivedOf('the new songs and albums', [
-        orEmpty(requestQq<any>('recommend_new_songs'), null)
+        orEmpty(requestQq('recommend_new_songs'), null)
             .then(answer => listShelf(read, NEW_SONGS_ID, qqText('explore.newSongs'), songsIn(answer).map(songItem))),
         pagedShelf(read, NEW_ALBUMS, qqText('explore.newAlbums')),
     ])).filter(present);
@@ -335,19 +346,19 @@ export const createQqExplore = (): FoliumSourceExplore => {
     /** 榜单的歌：照 QQ 的榜单顺序，这次轮到的几个榜各一栏；前几次读取轮过的排后面。 */
     const chartSongsPart = async (read: Read): Promise<FoliumSourceExploreSection[]> => {
         const charts = (await toplistsOf(read)).flat()
-            .filter(toplist => Number.isSafeInteger(Number(toplist?.id)) && Number(toplist.id) > 0);
+            .filter(toplist => Number.isSafeInteger(Number(toplist.id)) && Number(toplist.id) > 0);
         const taken = read.memory.handedOut.inTurn(CHART_TURN, charts, toplist => String(Number(toplist.id))).slice(0, CHARTS_A_READ);
         read.memory.handedOut.note(CHART_TURN, taken.map(toplist => String(Number(toplist.id))));
         return (await arrivedOf('the songs of the charts', taken.map(toplist => (
-            pagedShelf(read, `${CHART}${Number(toplist.id)}`, String(toplist.title ?? ''))
+            pagedShelf(read, `${CHART}${Number(toplist.id)}`, readText(toplist.title))
         )))).filter(present);
     };
 
     const categoriesPart = async (read: Read): Promise<FoliumSourceExploreSection[]> => {
-        const answer = await orEmpty(requestQq<any>('recommend_categories'), null);
+        const answer = asRecord(await orEmpty(requestQq('recommend_categories'), null));
         // 热门那一组（第一组）里的分类轮流出。
-        const categories: Named[] = listOf(listOf(answer?.groups)[0]?.categories)
-            .map(category => ({ id: String(category?.id ?? ''), name: typeof category?.name === 'string' ? category.name.trim() : '' }))
+        const categories: Named[] = asRecords(asRecords(answer?.groups)[0]?.categories)
+            .map(category => ({ id: readText(category.id), name: typeof category.name === 'string' ? category.name.trim() : '' }))
             .filter(category => Number(category.id) > 0 && category.name);
         const taken = read.memory.handedOut.inTurn(CATEGORIES, categories, category => category.id).slice(0, CATEGORIES_A_READ);
         read.memory.handedOut.note(CATEGORIES, taken.map(category => category.id));
@@ -358,12 +369,12 @@ export const createQqExplore = (): FoliumSourceExplore => {
 
     const radioPart = async (read: Read): Promise<FoliumSourceExploreSection[]> => {
         if (!read.signedIn) return [];
-        const answer = await orEmpty(requestQq<any>('radio_list'), null);
-        const groups: RadioGroup[] = listOf(answer?.groups).map(group => ({
-            id: String(group?.id ?? ''),
-            name: typeof group?.title === 'string' ? group.title.trim() : '',
-            radios: listOf(group?.radios)
-                .filter(radio => Number(radio?.id) !== GUESS_YOU_LIKE_RADIO)
+        const answer = asRecord(await orEmpty(requestQq('radio_list'), null));
+        const groups: RadioGroup[] = asRecords(answer?.groups).map(group => ({
+            id: readText(group.id),
+            name: typeof group.title === 'string' ? group.title.trim() : '',
+            radios: asRecords(group.radios)
+                .filter(radio => Number(radio.id) !== GUESS_YOU_LIKE_RADIO)
                 .map(qqRadioCollection)
                 .filter(present)
                 .map((collection): FoliumSourceExploreItem => ({ kind: 'collection', collection, isMix: true })),
@@ -399,22 +410,22 @@ export const createQqExplore = (): FoliumSourceExplore => {
     const feedShelvesOf = async (read: Read): Promise<FoliumSourceExploreSection[]> => {
         if (!read.signedIn) return [];
         // 旧后端没有这条路由（404／旧 Serverless 的 501，transport 报成 unsupported）是常态，不当成读失败。
-        const answer = await orEmpty(requestQq<any>('recommend_feed'), null).catch(error => {
+        const answer = asRecord(await orEmpty(requestQq('recommend_feed'), null).catch((error: unknown) => {
             if (isQqError(error, 'unsupported')) return null;
             throw error;
-        });
-        return listOf(answer?.shelves).map((shelf, index) => {
-            const items = listOf(shelf?.items).map((item): FoliumSourceExploreItem | null => {
-                if (item?.type === 'song') {
+        }));
+        return asRecords(answer?.shelves).map((shelf, index) => {
+            const items = asRecords(shelf.items).map((item): FoliumSourceExploreItem | null => {
+                if (item.type === 'song') {
                     const song = normalizeQqSong(item.song);
                     return song.lyricIds?.qq ? songItem(song) : null;
                 }
-                if (item?.type !== 'playlist') return null;
-                const playlist = item.playlist ?? {};
-                const collection = normalizeQqCollection({ tid: playlist.id, title: playlist.title, picurl: playlist.cover, desc: playlist.subtitle });
+                if (item.type !== 'playlist') return null;
+                const playlist = asRecord(item.playlist);
+                const collection = normalizeQqCollection({ tid: playlist?.id, title: playlist?.title, picurl: playlist?.cover, desc: playlist?.subtitle });
                 return collection.id !== '' && collection.name ? { kind: 'collection', collection } : null;
             }).filter(present);
-            return listShelf(read, `feed-${index}`, feedTitleOf(shelf?.titleTemplate, shelf?.titleContent), items, `qq-feed-${++feedShelvesMade}`);
+            return listShelf(read, `feed-${index}`, feedTitleOf(shelf.titleTemplate, shelf.titleContent), items, `qq-feed-${++feedShelvesMade}`);
         }).filter(present);
     };
 
@@ -432,8 +443,8 @@ export const createQqExplore = (): FoliumSourceExplore => {
             pagedShelf(read, RADAR, qqText('explore.radar')),
             dailyOf(read).then(songs => listShelf(read, DAILY_SONGS_ID, qqText('explore.dailySongs'), songs.map(songItem))),
             feedShelvesOf(read),
-            requestQq<any>('recommend_playlists', { limit: BATCH }).catch(error => (isEmptyAnswer(error) ? null : Promise.reject(error)))
-                .then(answer => listShelf(read, PLAYLISTS_ID, qqText('explore.recommendedPlaylists'), listOf(answer?.playlists)
+            requestQq('recommend_playlists', { limit: BATCH }).catch((error: unknown) => (isEmptyAnswer(error) ? null : Promise.reject(toError(error))))
+                .then(answer => listShelf(read, PLAYLISTS_ID, qqText('explore.recommendedPlaylists'), listOf(asRecord(answer)?.playlists)
                     .map(playlist => normalizeQqCollection(playlist))
                     .filter(playlist => playlist.id !== '' && playlist.name)
                     .map((collection): FoliumSourceExploreItem => ({ kind: 'collection', collection })))),

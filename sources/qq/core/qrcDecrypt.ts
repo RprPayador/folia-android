@@ -245,7 +245,7 @@ function crypt(input_data: Uint8Array, key: number[][]): Uint8Array {
  * Standard DES Key Scheduling.
  */
 function key_schedule(key: Uint8Array, mode: number): number[][] {
-  const schedule: number[][] = Array.from({ length: 16 }, () => new Array(6).fill(0));
+  const schedule: number[][] = Array.from({ length: 16 }, () => new Array<number>(6).fill(0));
   const key_rnd_shift = [1, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1];
   const key_perm_c = [56, 48, 40, 32, 24, 16, 8, 0, 57, 49, 41, 33, 25, 17, 9, 1, 58, 50, 42, 34, 26, 18, 10, 2, 59, 51, 43, 35];
   const key_perm_d = [62, 54, 46, 38, 30, 22, 14, 6, 61, 53, 45, 37, 29, 21, 13, 5, 60, 52, 44, 36, 28, 20, 12, 4, 27, 19, 11, 3];

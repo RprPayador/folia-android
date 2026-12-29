@@ -1,4 +1,5 @@
 import type { FoliumSourceCollection, FoliumSourceMutations, FoliumSourceSong } from '@folia/folium';
+import { asRecord, readPath, readText } from '@folia/folium-source-kit';
 import { qqError } from './qqEnv';
 import { normalizeQqCollection, qqSongMidOf as songMidOf } from './qqNormalize';
 import { qqListKindOf } from './qqLists';
@@ -61,8 +62,8 @@ const resolveQqSongId = async (song: string | FoliumSourceSong): Promise<number>
 };
 
 /** 没有改动时，读回的结果是不是已经是用户要的样子（加歌：都在；删歌：都不在）。 */
-const alreadyApplied = (operation: 'add' | 'del', response: any): boolean => {
-    const status = response?.verification?.status;
+const alreadyApplied = (operation: 'add' | 'del', response: unknown): boolean => {
+    const status = readPath(response, ['verification', 'status']);
     return operation === 'add' ? status === 'present' : status === 'absent';
 };
 
@@ -78,11 +79,11 @@ const updatePlaylistTracks: NonNullable<FoliumSourceMutations['updatePlaylistTra
     const songIds = [...new Set(await Promise.all(tracks.map(resolveQqSongId)))];
     for (let start = 0; start < songIds.length; start += QQ_TRACKS_PER_WRITE) {
         const songs = songIds.slice(start, start + QQ_TRACKS_PER_WRITE).map(id => ({ id, type: 0 }));
-        const response = await requestQq<any>('user_playlist_tracks', {}, { tid: String(tid), op: operation, songs });
+        const response = await requestQq('user_playlist_tracks', {}, { tid: String(tid), op: operation, songs });
         // changed:false 是上游明说这次没有改动。3.3.1 起后端会读回歌单说明这批歌现在在不在：加歌时都在、删歌时都不在，
         // 就是用户要的结果，算成功；其余（方向不对、读不出来、旧后端没有这个字段）不当成功，
         // 免得界面说「已更新」或把没删掉的歌从列表里拿掉。
-        if (response?.changed !== true && !alreadyApplied(operation, response)) {
+        if (asRecord(response)?.changed !== true && !alreadyApplied(operation, response)) {
             throw qqError('invalid-response', `QQMusicApi user_playlist_tracks reported no change (${operation})`,
                 response,
             );
@@ -93,8 +94,8 @@ const updatePlaylistTracks: NonNullable<FoliumSourceMutations['updatePlaylistTra
 const subscribePlaylist: NonNullable<FoliumSourceMutations['subscribePlaylist']> = async (playlist, subscribed) => {
     const tid = playlistTid(playlist);
     if (tid === null) throw qqError('invalid-response', 'QQ playlist has no tid');
-    const response = await requestQq<any>('user_playlist_subscribe', {}, { tid: String(tid), subscribed });
-    if (response?.subscribed !== subscribed) {
+    const response = await requestQq('user_playlist_subscribe', {}, { tid: String(tid), subscribed });
+    if (asRecord(response)?.subscribed !== subscribed) {
         throw qqError('invalid-response', 'QQMusicApi user_playlist_subscribe returned no confirmation', response);
     }
 };
@@ -105,11 +106,11 @@ const subscribePlaylist: NonNullable<FoliumSourceMutations['subscribePlaylist']>
  */
 const likeSong: NonNullable<FoliumSourceMutations['likeSong']> = async (song, liked) => {
     // 只认真的 songmid：没有 mid 的条目 id 会退成数字 id，送去只会被后端核对失败。
-    const mid = typeof song === 'object' ? String(song.data?.songMid || song.lyricIds?.qq || '').trim() : '';
+    const mid = typeof song === 'object' ? readText(song.data?.songMid || song.lyricIds?.qq).trim() : '';
     if (!mid) throw qqError('invalid-response', 'QQ song has no songmid for a like write');
     const id = await resolveQqSongId(song);
-    const response = await requestQq<any>('user_song_like', {}, { song: { id, mid, type: 0 }, liked });
-    if (response?.liked !== liked) {
+    const response = await requestQq('user_song_like', {}, { song: { id, mid, type: 0 }, liked });
+    if (asRecord(response)?.liked !== liked) {
         throw qqError('invalid-response', 'QQMusicApi user_song_like returned no confirmation', response);
     }
 };
@@ -118,8 +119,8 @@ const likeSong: NonNullable<FoliumSourceMutations['likeSong']> = async (song, li
 const subscribeAlbum: NonNullable<FoliumSourceMutations['subscribeAlbum']> = async (id, subscribed) => {
     const albumMid = String(id ?? '').trim();
     if (!albumMid) throw qqError('invalid-response', 'QQ album has no mid for a subscription write');
-    const response = await requestQq<any>('user_album_subscribe', {}, { id: albumMid, subscribed });
-    if (response?.subscribed !== subscribed) {
+    const response = await requestQq('user_album_subscribe', {}, { id: albumMid, subscribed });
+    if (asRecord(response)?.subscribed !== subscribed) {
         throw qqError('invalid-response', 'QQMusicApi user_album_subscribe returned no confirmation', response);
     }
 };
@@ -132,12 +133,16 @@ export const getQqSubscriptionStatus = async (type: 'playlist' | 'album', id: st
     if (!hasUsableQqSession()) return false;
     const key = type === 'playlist' ? positiveInteger(id) : String(id ?? '').trim();
     if (key === null || key === '') return false;
-    const response = await requestQq<any>('user_subscription_status', { type, ids: String(key) });
-    const items = Array.isArray(response?.items) ? response.items : [];
-    const status = items.find((item: any) => String(item?.id) === String(key))?.status;
+    const response = await requestQq('user_subscription_status', { type, ids: String(key) });
+    const rawItems = asRecord(response)?.items;
+    const items = Array.isArray(rawItems) ? rawItems : [];
+    const matched = items
+        .map(asRecord)
+        .find(item => item !== null && readText(item.id) === String(key));
+    const status = matched?.status;
     if (status === 'subscribed') return true;
     if (status === 'not-subscribed') return false;
-    throw qqError('invalid-response', `QQ subscription status is ${String(status ?? 'missing')}`, response);
+    throw qqError('invalid-response', `QQ subscription status is ${readText(status) || 'missing'}`, response);
 };
 
 /**
@@ -145,15 +150,16 @@ export const getQqSubscriptionStatus = async (type: 'playlist' | 'album', id: st
  * 结果不明时回 502，可能已经建好了，这里不重送。
  */
 const createPlaylist: NonNullable<FoliumSourceMutations['createPlaylist']> = async name => {
-    const response = await requestQq<any>('user_playlist_create', {}, { name });
-    if (positiveInteger(response?.tid) === null || positiveInteger(response?.dirId) === null) {
+    const response = await requestQq('user_playlist_create', {}, { name });
+    const record = asRecord(response);
+    if (positiveInteger(record?.tid) === null || positiveInteger(record?.dirId) === null) {
         throw qqError('invalid-response', 'QQMusicApi user_playlist_create returned no playlist', response);
     }
     // 和自建清单里的条目同一个形状（有 dirName 就是自建的），读账号时也就是同一张。
     return normalizeQqCollection({
-        tid: response.tid,
-        dirId: response.dirId,
-        dirName: typeof response.name === 'string' && response.name ? response.name : name,
+        tid: record?.tid,
+        dirId: record?.dirId,
+        dirName: typeof record?.name === 'string' && record.name ? record.name : name,
         songNum: 0,
     });
 };

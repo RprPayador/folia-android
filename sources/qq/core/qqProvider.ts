@@ -10,7 +10,7 @@ import type {
     FoliumSourceSong,
     FoliumSourceUser,
 } from '@folia/folium';
-import { errorFields, errorMessage } from '@folia/folium-source-kit';
+import { asRecord, errorFields, errorMessage, readText } from '@folia/folium-source-kit';
 import { isQqDesktop, isQqError, qqEnv, qqError, qqTextKey } from './qqEnv';
 import { fetchQQLyrics } from './qqLyricProvider';
 import { getQqLyricSearchAlias, normalizeQqCollection, normalizeQqSong, normalizeQqUser, qqSongMidOf } from './qqNormalize';
@@ -89,7 +89,7 @@ type QqPlaylistAnswer = { playlist?: unknown; total?: unknown; more?: unknown } 
 
 // music_play 的回答里一首歌那一条的链接；不是字符串当没给。
 const playUrlOf = (entry: unknown): string => {
-    const url = (entry as { url?: unknown } | null | undefined)?.url;
+    const url = asRecord(entry)?.url;
     return typeof url === 'string' ? url : '';
 };
 
@@ -182,13 +182,14 @@ const loadRawOwnedPlaylistTracks = async (
 ): Promise<{ tracks: unknown[]; total?: number; more: boolean } | null> => {
     if (ownedPlaylistRouteMissing) return null;
     try {
-        const response = await requestQq<any>('user_playlist_detail', {
+        const response = asRecord(await requestQq('user_playlist_detail', {
             tid: String(tid),
             dirid: dirId,
             offset,
             limit,
-        });
-        const tracks = Array.isArray(response?.songs) ? response.songs : [];
+        }));
+        const rawSongs = response?.songs;
+        const tracks: unknown[] = Array.isArray(rawSongs) ? rawSongs : [];
         const total = Number(response?.total);
         return {
             tracks,
@@ -208,10 +209,11 @@ const loadRawLikedTracks = async (
     limit: number,
     offset: number,
 ): Promise<{ tracks: unknown[]; listed: boolean; total?: number; more: boolean }> => {
-    const response = await requestQq<any>('user_liked_songs', { offset, limit });
+    const response = asRecord(await requestQq('user_liked_songs', { offset, limit }));
     // `listed`: the answer carries a list of songs. Without one, `tracks` is empty.
-    const listed = Array.isArray(response?.songs);
-    const tracks = listed ? response.songs : [];
+    const rawSongs = response?.songs;
+    const listed = Array.isArray(rawSongs);
+    const tracks: unknown[] = listed ? rawSongs : [];
     const total = Number(response?.total);
     return {
         tracks,
@@ -294,19 +296,20 @@ const getPlaylistDetail = async (id: string, collection?: FoliumSourceCollection
     try {
         if (ownedRoute) {
             if (ownedPlaylistRouteMissing) return collection;
-            const response = await requestQq<any>('user_playlist_detail', {
+            const response = asRecord(await requestQq('user_playlist_detail', {
                 tid: dataText(collection.data, 'tid') || id,
                 dirid: dirId,
                 offset: 0,
                 limit: 1,
                 playCount: 1,
-            });
+            }));
             const playCount = playCountOf(response?.play_cnt);
             return playCount === undefined ? collection : { ...collection, playCount };
         }
         if (collection.playCount !== undefined) return collection;
-        const response = await requestQq<any>('song_list_detail', { disstid: String(id) });
-        const detail = Array.isArray(response?.response?.cdlist) ? response.response.cdlist[0] : undefined;
+        const response = asRecord(await requestQq('song_list_detail', { disstid: id }));
+        const cdlist = asRecord(response?.response)?.cdlist;
+        const detail = Array.isArray(cdlist) ? asRecord(cdlist[0]) : undefined;
         const playCount = playCountOf(detail?.visitnum);
         const description = typeof detail?.desc === 'string' ? detail.desc.trim() : '';
         return {
@@ -365,13 +368,14 @@ const QQ_LIKELY_CAUSE_BY_HINT: Readonly<Record<string, 'subscription' | 'region'
 
 type QqPlayRestriction = { upstreamCode?: number; codes: string; hintKey?: string };
 
-const readPlayRestriction = (entry: any): QqPlayRestriction | null => {
-    const restriction = entry?.restriction;
-    if (!restriction || typeof restriction !== 'object') return null;
-    const codes = restriction.codes && typeof restriction.codes === 'object' ? restriction.codes : {};
+const readPlayRestriction = (entry: unknown): QqPlayRestriction | null => {
+    const restriction = asRecord(asRecord(entry)?.restriction);
+    if (!restriction) return null;
+    const codes = asRecord(restriction.codes) ?? {};
     const pairs = Object.entries(codes).filter((pair): pair is [string, number] => Number.isSafeInteger(pair[1]));
     const primary = pairs.find(([key]) => key === 'result') ?? pairs[0];
-    const hintKey = typeof restriction.hint?.key === 'string' ? restriction.hint.key : undefined;
+    const rawHintKey = asRecord(restriction.hint)?.key;
+    const hintKey = typeof rawHintKey === 'string' ? rawHintKey : undefined;
     return {
         ...(primary ? { upstreamCode: primary[1] } : {}),
         codes: pairs.map(([key, value]) => `${key}=${value}`).join(' '),
@@ -428,13 +432,12 @@ const getAudioSource = async (song: FoliumSourceSong, quality: FoliumSourceAudio
 
     for (const candidate of tiers) {
         try {
-            const response = await requestQq<any>('music_play', {
+            const response = asRecord(await requestQq('music_play', {
                 songmid,
                 ...(mediaId ? { mediaId } : {}),
                 quality: candidate.apiQuality,
-            });
-            const playUrl = response?.data?.playUrl;
-            const playUrlMap = playUrl && typeof playUrl === 'object' ? playUrl : {};
+            }));
+            const playUrlMap = asRecord(asRecord(response?.data)?.playUrl) ?? {};
             // 只认这首自己的条目：后端 3.3.7 起一定给请求的 mid（拿不到时是空链接），别的条目是别首歌。
             const entry = playUrlMap[songmid];
             const url = qqPlaybackUrl(playUrlOf(entry));
@@ -572,12 +575,13 @@ const refreshDeclaredChannels = (forceRetry = false): Promise<void> => {
     if (channelProbe) return channelProbe;
     if (!forceRetry && Date.now() < channelProbeRetryAt) return Promise.resolve();
     channelProbe = Promise.resolve()
-        .then(() => requestQq<any>('login_channels'))
+        .then(() => requestQq('login_channels'))
         .then(response => {
-            const channels = response?.data?.channels;
+            const data = asRecord(asRecord(response)?.data);
+            const channels = data?.channels;
             if (!Array.isArray(channels) || channels.length === 0) throw new Error('Invalid QQ login channels');
             declaredChannels = channels.map(String);
-            noteQqBackendDeclaration(response?.data);
+            noteQqBackendDeclaration(data);
             channelProbeRetryAt = 0;
         })
         .catch(() => {
@@ -655,11 +659,15 @@ const QQ_DEVICE_LIMIT_ERROR_KEY = 'auth.device-limit';
 // 3.3.3 起后端另给 `failureHint.key`，设备已满是 `login.device-limit`（从同样的码推出来，多认一处只为保险）。
 const QQ_DEVICE_LIMIT_HINT_KEY = 'login.device-limit';
 
-const reportsDeviceLimit = (failure: any): boolean => (
-    Number(failure?.upstreamCode) === QQ_DEVICE_LIMIT_UPSTREAM_CODE
-    || failure?.upstreamErrorKey === QQ_DEVICE_LIMIT_ERROR_KEY
-    || failure?.failureHint?.key === QQ_DEVICE_LIMIT_HINT_KEY
-);
+const reportsDeviceLimit = (failure: unknown): boolean => {
+    const record = asRecord(failure);
+    if (!record) return false;
+    return (
+        Number(record.upstreamCode) === QQ_DEVICE_LIMIT_UPSTREAM_CODE
+        || record.upstreamErrorKey === QQ_DEVICE_LIMIT_ERROR_KEY
+        || asRecord(record.failureHint)?.key === QQ_DEVICE_LIMIT_HINT_KEY
+    );
+};
 
 // 最近一次要码的时刻：只认这之后的凭据交换记录，后端环形记录里上一轮的结果不算。
 let qrKeyRequestedAt = 0;
@@ -675,9 +683,10 @@ let lastAccountHintKey: string | null = null;
 // 后端会拿 MQTT 凭据再验一次，验证也被拒（code 1000）才失败在 credential-validation，顶层只剩后一次的码；
 // 3.3.0 起被盖掉的换凭证结果放在 primaryFailure 里，网页版也认得出来。更旧的后端没有这个字段，
 // 20279 只在 main 入口的钩子记下的 qq-auth.upstream-result 里，桌面版再去诊断快照里找本轮最后一次凭据交换。
-const isQqDeviceLimit = async (response: any): Promise<boolean> => {
-    if (reportsDeviceLimit(response) || reportsDeviceLimit(response?.primaryFailure)) return true;
-    if (response?.failureStage !== 'credential-validation') return false;
+const isQqDeviceLimit = async (response: unknown): Promise<boolean> => {
+    const record = asRecord(response);
+    if (reportsDeviceLimit(record) || reportsDeviceLimit(record?.primaryFailure)) return true;
+    if (record?.failureStage !== 'credential-validation') return false;
     if (!isQqDesktop()) return false;
     try {
         // 桌面版的诊断快照：rpc `diagnostics`（main 入口的 api.diagnostics.snapshot）。
@@ -697,11 +706,14 @@ const isQqDeviceLimit = async (response: any): Promise<boolean> => {
 };
 
 // 日志里的那一行：后端的码和原话，带着失败停在哪一步、为什么（3.1.3 起的结构化字段）。
-const describeCheckAnswer = (response: any): string => {
-    const stage = typeof response?.failureStage === 'string'
-        ? ` (stage ${response.failureStage}, reason ${typeof response?.failureReason === 'string' ? response.failureReason : 'unknown'})`
+const describeCheckAnswer = (response: unknown): string => {
+    const record = asRecord(response);
+    const stage = typeof record?.failureStage === 'string'
+        ? ` (stage ${record.failureStage}, reason ${typeof record.failureReason === 'string' ? record.failureReason : 'unknown'})`
         : '';
-    return `code ${response?.code ?? 'none'}: ${typeof response?.message === 'string' && response.message ? response.message : 'no message'}${stage}`;
+    const code = typeof record?.code === 'string' || typeof record?.code === 'number' ? String(record.code) : 'none';
+    const message = typeof record?.message === 'string' && record.message ? record.message : 'no message';
+    return `code ${code}: ${message}${stage}`;
 };
 
 // The key last answered 802: after a scan the backend's 'QR login failed' can also be the credential
@@ -711,7 +723,7 @@ let scannedKey: string | null = null;
 // 后端把 QQ / 微信的原生扫码状态翻译成一套通用的码值：801 等待、802 已扫、803 确认（带 session）、800 过期或失败。
 // 803 的 session 已由 transport 在这次回答上存下（qqTransport.ts）。
 const checkLogin = async (key: string): Promise<FoliumSourceLoginState> => {
-    const response = await requestQq<any>('login_qr_check', { key });
+    const response = asRecord(await requestQq('login_qr_check', { key }));
     const code = Number(response?.code);
     if (code === 801) return { state: 'waiting' };
     if (code === 802) {
@@ -732,19 +744,20 @@ const checkLogin = async (key: string): Promise<FoliumSourceLoginState> => {
         // 后端认得出的原因（failureHint）比下面按字段猜的准：太频繁是稍后再试，账号被拒是平台拒绝。
         const hinted = qqHintFailure(response, lastQrLogin?.key === key ? lastQrLogin.channel : undefined);
         if (hinted) {
-            lastAccountHintKey = hinted.case === 'refused' ? response?.failureHint?.key ?? null : null;
+            const rawHintKey = asRecord(response?.failureHint)?.key;
+            lastAccountHintKey = hinted.case === 'refused' && typeof rawHintKey === 'string' ? rawHintKey : null;
             return { state: 'error', message: describeCheckAnswer(response), failure: hinted };
         }
         if (response?.upstreamCode !== undefined) {
             console.warn('[QQProvider] qr-check:upstream-rejected', {
-                upstreamCode: response?.upstreamCode,
-                retryAfterMs: response?.retryAfterMs,
+                upstreamCode: response.upstreamCode,
+                retryAfterMs: response.retryAfterMs,
             });
             return { state: 'error', message: describeCheckAnswer(response), failure: qqCheckFailure(response, true) };
         }
         // 用的人在手机上取消了（3.1.3 起后端用 failureReason 说）：照过期算，后端要等多久再给码一并交出。
         if (response?.failureReason === 'user-canceled') {
-            return typeof response?.retryAfterMs === 'number'
+            return typeof response.retryAfterMs === 'number'
                 ? { state: 'expired', failure: { retryAfterMs: response.retryAfterMs } }
                 : { state: 'expired' };
         }
@@ -755,14 +768,14 @@ const checkLogin = async (key: string): Promise<FoliumSourceLoginState> => {
         // left unnamed and the wait makes it a retry later. The wait is kept so the refresh waits for the
         // backend's block instead of running into it.
         if (typeof response?.retryAfterMs === 'number') {
-            if (response?.message === 'QR login failed') {
+            if (response.message === 'QR login failed') {
                 const failure = qqCheckFailure(response);
                 return { state: 'error', message: describeCheckAnswer(response), failure: scannedKey === key ? failure : { ...failure, case: 'unreachable' } };
             }
             return { state: 'expired', failure: { retryAfterMs: response.retryAfterMs } };
         }
         // 后端说了停在哪一步（3.1.3 起的结构化字段），又不是自然过期：这是一次失败，不是码过期了。
-        if (typeof response?.failureStage === 'string' && response?.failureReason !== 'qr-timeout') {
+        if (typeof response?.failureStage === 'string' && response.failureReason !== 'qr-timeout') {
             return { state: 'error', message: describeCheckAnswer(response), failure: qqCheckFailure(response) };
         }
         return { state: 'expired' };
@@ -843,8 +856,9 @@ const getUserAlbums = async (_userId: string, limit: number, offset: number): Pr
     // 分页也是后端做的，不像歌单那样一次全取回来再本地切片。
     const safeOffset = Math.max(0, offset);
     const safeLimit = Math.min(100, Math.max(1, Math.floor(limit)));
-    const response = await requestQq<any>('user_albums', { offset: safeOffset, limit: safeLimit });
-    const albums = Array.isArray(response?.albums) ? response.albums : [];
+    const response = asRecord(await requestQq('user_albums', { offset: safeOffset, limit: safeLimit }));
+    const rawAlbums = response?.albums;
+    const albums: unknown[] = Array.isArray(rawAlbums) ? rawAlbums : [];
     const items = albums.map((item: unknown) => normalizeQqCollection(item, 'album'));
     const nextOffset = safeOffset + items.length;
     const total = Number(response?.total);
@@ -860,9 +874,8 @@ const getUserAlbums = async (_userId: string, limit: number, offset: number): Pr
 
 // `/getAlbumInfo` 一次返回专辑详情与全部曲目，专辑详情与曲目两个方法共用同一份响应形状。
 const loadRawAlbum = async (id: string): Promise<{ album: Record<string, unknown> | undefined; tracks: unknown[] }> => {
-    const response = await requestQq<any>('album_info', { albummid: String(id ?? '').trim() });
-    const data = response?.response?.data;
-    const album = data && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : undefined;
+    const response = asRecord(await requestQq('album_info', { albummid: id.trim() }));
+    const album = asRecord(asRecord(response?.response)?.data) ?? undefined;
     return { album, tracks: Array.isArray(album?.list) ? album.list : [] };
 };
 
@@ -898,7 +911,7 @@ const getAlbumTracks = async (
     // 上游一次返回整张专辑且不接受分页参数，所以页窗在本地切片，与歌单曲目的处理方式一致。
     const { album, tracks } = await loadRawAlbum(id);
     // 专辑曲目条目只带 albumname 顶层字段，正规化后专辑名为空，用专辑本身的名字补齐。
-    const albumName = String(collection?.name || album?.name || '');
+    const albumName = collection?.name || readText(album?.name);
     const items = tracks
         .slice(offset, offset + Math.max(0, limit))
         .map((raw) => {
@@ -922,12 +935,12 @@ const getArtistDetail = async (id: string): Promise<FoliumSourceCollection | nul
 
     // `get_singer_detail_info` 与歌手曲目共用一条路由，顺带返回 singer_info、singer_brief 与两个总数，
     // 所以详情不另开端点，只取一首歌把响应压到最小。简介与总数是 singer_info 的兄弟字段，需要摊平后再正规化。
-    const response = await requestQq<any>('artist_songs', { singermid, limit: 1, page: 1 });
-    const data = response?.response?.singer?.data;
+    const response = asRecord(await requestQq('artist_songs', { singermid, limit: 1, page: 1 }));
+    const data = asRecord(asRecord(asRecord(response?.response)?.singer)?.data);
     // 头像上游不给，由 mid 按 photo_new 规则补齐。
     return normalizeQqCollection({
         singermid,
-        ...(data && typeof data === 'object' ? data.singer_info : undefined),
+        ...asRecord(data?.singer_info),
         singer_brief: data?.singer_brief,
         total_song: data?.total_song,
         total_album: data?.total_album,
@@ -937,13 +950,14 @@ const getArtistDetail = async (id: string): Promise<FoliumSourceCollection | nul
 const getArtistSongs = async (id: string, limit: number, offset: number): Promise<FoliumSourcePage<FoliumSourceSong>> => {
     const pageSize = Math.max(1, limit);
     // `/getSingerHotsong` 的 page 是从 1 起算的页码，上游会换算成 sin = (page - 1) * num。
-    const response = await requestQq<any>('artist_songs', {
+    const response = asRecord(await requestQq('artist_songs', {
         singermid: String(id ?? '').trim(),
         limit: pageSize,
         page: Math.floor(Math.max(0, offset) / pageSize) + 1,
-    });
-    const data = response?.response?.singer?.data;
-    const songs = Array.isArray(data?.songlist) ? data.songlist : [];
+    }));
+    const data = asRecord(asRecord(asRecord(response?.response)?.singer)?.data);
+    const rawSongs = data?.songlist;
+    const songs: unknown[] = Array.isArray(rawSongs) ? rawSongs : [];
     const items = songs.map(normalizeQqSong);
     const total = Number(data?.total_song);
     const nextOffset = offset + items.length;
@@ -959,14 +973,15 @@ const getArtistSongs = async (id: string, limit: number, offset: number): Promis
 const getArtistAlbums = async (id: string, limit: number, offset: number): Promise<FoliumSourcePage<FoliumSourceCollection>> => {
     const pageSize = Math.max(1, limit);
     // 同名参数在两个端点语意相反：`/getSingerAlbum` 把 page 直接当 begin 偏移量用，所以原样传 offset。
-    const response = await requestQq<any>('artist_albums', {
+    const response = asRecord(await requestQq('artist_albums', {
         singermid: String(id ?? '').trim(),
         limit: pageSize,
         page: Math.max(0, offset),
-    });
-    const data = response?.response?.singer?.data;
-    const albums = Array.isArray(data?.albumList) ? data.albumList : [];
-    const items = (albums as unknown[])
+    }));
+    const data = asRecord(asRecord(asRecord(response?.response)?.singer)?.data);
+    const rawAlbums = data?.albumList;
+    const albums: unknown[] = Array.isArray(rawAlbums) ? rawAlbums : [];
+    const items = albums
         .map((item: unknown) => normalizeQqCollection(item, 'album'))
         .filter((collection: FoliumSourceCollection) => collection.id !== '');
     const total = Number(data?.total);
@@ -1009,8 +1024,8 @@ const getLoginStatus = async (): Promise<FoliumSourceUser | null> => {
     }
 
     try {
-        const response = await requestQq<any>('login_status');
-        const profile = response?.data?.profile;
+        const response = asRecord(await requestQq('login_status'));
+        const profile = asRecord(response?.data)?.profile;
         if (!profile) {
             noteLoginStatusCheck('login_status: the backend does not recognize the stored session');
             console.info('[QQProvider] login-status:anonymous');
@@ -1049,7 +1064,7 @@ const logout = async (): Promise<void> => {
     lastQqAccountId = null;
     stopQqSessionRefresh();
     const told = hasQqSession()
-        ? requestQq('logout').catch((error) => {
+        ? requestQq('logout').catch((error: unknown) => {
             console.warn('[QQProvider] logout:error', error);
         })
         : undefined;
@@ -1148,8 +1163,8 @@ export const createQqSource = (): FoliumSourceDef => ({
                 qrKeyRequestedAt = Date.now();
                 lastAccountHintKey = null;
                 const channel = resolveQrLoginMethodId(methodId);
-                const response = await requestQq<any>('login_qr_key', { channel });
-                const key = String(response?.data?.unikey || '');
+                const response = await requestQq('login_qr_key', { channel });
+                const key = readText(asRecord(asRecord(response)?.data)?.unikey);
                 if (key.trim()) {
                     lastQrLogin = { key, channel };
                     return key;
@@ -1157,8 +1172,8 @@ export const createQqSource = (): FoliumSourceDef => ({
                 throw qqError('invalid-response', 'QQMusicApi login_qr_key returned no key', response);
             },
             async createQr(key) {
-                const response = await requestQq<any>('login_qr_create', { key });
-                const image = String(response?.data?.qrimg || '');
+                const response = await requestQq('login_qr_create', { key });
+                const image = readText(asRecord(asRecord(response)?.data)?.qrimg);
                 if (image.trim()) return image;
                 throw qqError('invalid-response', 'QQMusicApi login_qr_create returned no image', response);
             },
@@ -1176,7 +1191,7 @@ export const createQqSource = (): FoliumSourceDef => ({
             async cancelLogin(key) {
                 // 后端对未知 key 也回 200，所以失败只可能是网络层。调用方在关窗时 fire-and-forget，
                 // 抛出去只会让 UI 卡在一个用户无从处理的错误上，而残留会话最迟 3 分钟后自己过期。
-                await requestQq('login_qr_cancel', { key }).catch((error) => {
+                await requestQq('login_qr_cancel', { key }).catch((error: unknown) => {
                     console.warn('[QQProvider] qr-cancel:failed', error);
                 });
             },

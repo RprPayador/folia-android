@@ -1,4 +1,5 @@
 import type { FoliumSourcePreference, FoliumSourcePreferences, FoliumText } from '@folia/folium';
+import { asRecord } from '@folia/folium-source-kit';
 import { isQqError, qqError, qqTextKey } from './qqEnv';
 import { requestQq } from './qqTransport';
 
@@ -103,11 +104,12 @@ export const getQqRecommendationPreferences = async (): Promise<FoliumSourcePref
     if (!Array.isArray(answer?.profiles)) {
         throw qqError('invalid-response', 'QQMusicApi user_recommendation_preferences answered without profiles');
     }
-    const items = answer.profiles.flatMap((profile: any) => {
+    const items = answer.profiles.flatMap(rawProfile => {
+        const profile = asRecord(rawProfile);
         const key = typeof profile?.key === 'string' ? profile.key.trim() : '';
         const score = profile?.score;
         if (!key || typeof score !== 'number' || !Number.isFinite(score)) return [];
-        const name = typeof profile.name === 'string' && profile.name.trim() ? profile.name.trim() : key;
+        const name = typeof profile?.name === 'string' && profile.name.trim() ? profile.name.trim() : key;
         return [itemOf(key, name, score)];
     });
     console.info('[QQProvider] preferences:read', { items: items.length });
@@ -133,7 +135,7 @@ export const saveQqRecommendationPreferences = async (
     const profiles = Object.entries(changes).map(([key, value]) => ({ key, score: scoreOf(key, value) }));
     if (!profiles.length) return { confirmed: true };
     try {
-        const answer = await requestQq<any>('user_recommendation_preferences_update', {}, { profiles });
+        const answer = asRecord(await requestQq('user_recommendation_preferences_update', {}, { profiles }));
         const confirmed = answer?.writeAttempted === false || answer?.verified === true;
         console.info('[QQProvider] preferences:saved', { changed: profiles.length, confirmed });
         return { confirmed };

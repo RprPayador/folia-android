@@ -1,4 +1,5 @@
 import type { FoliumSourceSong } from '@folia/folium';
+import { asRecord, readPath } from '@folia/folium-source-kit';
 import { qqError } from './qqEnv';
 import { normalizeQqSong } from './qqNormalize';
 import { requestQq, requestQqMusicu, type QqMusicuAnswer, type QqMusicuRequest } from './qqTransport';
@@ -10,9 +11,9 @@ import { requestQq, requestQqMusicu, type QqMusicuAnswer, type QqMusicuRequest }
 type MediaId = string | number;
 
 export const getQqSongDetail = async (id: MediaId): Promise<FoliumSourceSong | null> => {
-    const response = await requestQq<any>('song_info', { songmid: String(id) });
-    const track = response?.response?.songinfo?.data?.track_info;
-    if (!track || typeof track !== 'object') return null;
+    const response = await requestQq('song_info', { songmid: String(id) });
+    const track = asRecord(readPath(response, ['response', 'songinfo', 'data', 'track_info']));
+    if (!track) return null;
     const song = normalizeQqSong(track);
     return song.lyricIds?.qq ? song : null;
 };

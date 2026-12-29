@@ -1,5 +1,5 @@
 import type { FoliumSourceCollection, FoliumSourceFmCatalog, FoliumSourceRecommendations, FoliumSourceSong } from '@folia/folium';
-import { personalFmModes } from '@folia/folium-source-kit';
+import { asRecord, personalFmModes } from '@folia/folium-source-kit';
 import { isQqError, qqError, qqTextKey } from './qqEnv';
 import { normalizeQqCollection, normalizeQqSong } from './qqNormalize';
 import { getQqRecommendationPreferences, saveQqRecommendationPreferences } from './qqPreferences';
@@ -16,15 +16,18 @@ const isEmptyAnswer = (error: unknown): boolean => isQqError(error) && (
     || (error.code === 'network' && error.httpStatus === 422)
 );
 
-const songsOf = (response: any): FoliumSourceSong[] => (Array.isArray(response?.songs) ? response.songs : [])
-    .map(normalizeQqSong)
-    .filter((song: FoliumSourceSong) => Boolean(song.lyricIds?.qq));
+const songsOf = (response: unknown): FoliumSourceSong[] => {
+    const songs = asRecord(response)?.songs;
+    return (Array.isArray(songs) ? songs : [])
+        .map(normalizeQqSong)
+        .filter((song: FoliumSourceSong) => Boolean(song.lyricIds?.qq));
+};
 
 /** 读一条回 `{ songs }` 的推荐路由。这几条都要登录：没有会话、或会话这次停用（不带）时不发请求，免得白收一个 401。 */
 const loadRecommendedSongs = async (operation: QqOperation): Promise<FoliumSourceSong[]> => {
     if (!hasUsableQqSession()) return [];
     try {
-        return songsOf(await requestQq<any>(operation));
+        return songsOf(await requestQq(operation));
     } catch (error) {
         if (isEmptyAnswer(error)) return [];
         throw error;
@@ -52,7 +55,7 @@ const loadPersonalFmBatch = async (): Promise<FoliumSourceSong[]> => {
     const page = personalFmPage;
     const generation = personalFmGeneration;
     try {
-        const songs = songsOf(await requestQq<any>('user_personal_fm', { page }));
+        const songs = songsOf(await requestQq('user_personal_fm', { page }));
         if (generation !== personalFmGeneration) return [];
         if (songs.length > 0 && personalFmPage === page) personalFmPage = page >= PERSONAL_FM_LAST_PAGE ? 1 : page + 1;
         return songs;
@@ -88,7 +91,7 @@ const getDailySongs = (): Promise<FoliumSourceSong[]> => loadRecommendedSongs('u
 const getHistoryDates = async (): Promise<string[]> => {
     if (!hasUsableQqSession()) return [];
     try {
-        const response = await requestQq<any>('user_daily_history_dates');
+        const response = asRecord(await requestQq('user_daily_history_dates'));
         const dates: unknown[] = Array.isArray(response?.dates) ? response.dates : [];
         return dates.filter((date): date is string => typeof date === 'string' && date !== '');
     } catch (error) {
@@ -101,7 +104,7 @@ const getHistoryDates = async (): Promise<string[]> => {
 const getHistorySongs = async (entry: { id: string } | string): Promise<FoliumSourceSong[]> => {
     if (!hasUsableQqSession()) return [];
     try {
-        return songsOf(await requestQq<any>('user_daily_history', { date: typeof entry === 'string' ? entry : entry.id }));
+        return songsOf(await requestQq('user_daily_history', { date: typeof entry === 'string' ? entry : entry.id }));
     } catch (error) {
         if (isEmptyAnswer(error)) return [];
         throw error;
@@ -109,7 +112,10 @@ const getHistorySongs = async (entry: { id: string } | string): Promise<FoliumSo
 };
 
 /** 上游已经收下这次写入（accepted）：读回失败时它带在非 2xx 的错误体里。 */
-const writeAccepted = (body: any): boolean => body?.writeAttempted === true && body?.accepted === true;
+const writeAccepted = (body: unknown): boolean => {
+    const record = asRecord(body);
+    return record?.writeAttempted === true && record.accepted === true;
+};
 
 /**
  * 不喜欢这首歌：拉进账号的歌曲黑名单。手机上私人 FM、各个电台和每日 30 首的「不喜欢」都是这一下，
@@ -123,11 +129,12 @@ const dislikeSong = async (id: string): Promise<{ removed: true }> => {
         throw qqError('invalid-response', 'QQ song has no numeric song id for a dislike');
     }
     try {
-        const response = await requestQq<any>('user_blacklist_add', {}, { songs: [songId] });
-        if (response?.verified !== true && response?.accepted !== true) {
+        const response = await requestQq('user_blacklist_add', {}, { songs: [songId] });
+        const record = asRecord(response);
+        if (record?.verified !== true && record?.accepted !== true) {
             throw qqError('invalid-response', 'QQMusicApi user_blacklist_add returned no acknowledgement', response);
         }
-        console.info('[QQProvider] dislike:accepted', { verified: response?.verified === true });
+        console.info('[QQProvider] dislike:accepted', { verified: record.verified === true });
         // QQ 没有替换曲：回 removed，日推视图据此把这一行去掉。
         return { removed: true };
     } catch (error) {
@@ -146,10 +153,10 @@ const RECOMMEND_PLAYLISTS_MAX = 60;
 const getRecommendedPlaylists = async (limit: number): Promise<FoliumSourceCollection[]> => {
     const safeLimit = Math.min(RECOMMEND_PLAYLISTS_MAX, Math.max(1, Math.floor(limit) || 1));
     try {
-        const response = await requestQq<any>('recommend_playlists', { limit: safeLimit });
+        const response = asRecord(await requestQq('recommend_playlists', { limit: safeLimit }));
         const playlists = Array.isArray(response?.playlists) ? response.playlists : [];
         return playlists
-            .map((item: unknown) => normalizeQqCollection(item))
+            .map(item => normalizeQqCollection(item))
             .filter((collection: FoliumSourceCollection) => collection.id !== '' && Boolean(collection.name))
             .slice(0, safeLimit);
     } catch (error) {
@@ -162,7 +169,7 @@ const getRecommendedPlaylists = async (limit: number): Promise<FoliumSourceColle
 /** 电台页：猜你喜欢电台的卡片排在推荐歌单前面；它读不到不影响推荐歌单。 */
 const getRecommendedCollections = async (limit: number): Promise<FoliumSourceCollection[]> => {
     const [card, playlists] = await Promise.all([
-        getQqGuessYouLikeCard().catch(error => {
+        getQqGuessYouLikeCard().catch((error: unknown) => {
             console.warn('[QQProvider] guess-you-like-card:failed', error);
             return null;
         }),

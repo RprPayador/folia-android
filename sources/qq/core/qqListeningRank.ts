@@ -1,4 +1,5 @@
 import type { FoliumSourceCollection, FoliumSourcePage, FoliumSourceSong, FoliumSourceUser } from '@folia/folium';
+import { asRecord } from '@folia/folium-source-kit';
 import { isQqError, qqError, qqText } from './qqEnv';
 import { normalizeQqSong } from './qqNormalize';
 import { requestQq } from './qqTransport';
@@ -28,9 +29,12 @@ const readQqListeningRank = async (range: ListeningRankRange): Promise<FoliumSou
     if (!Array.isArray(answer?.items)) {
         throw qqError('invalid-response', 'QQMusicApi user_listening_rank answered without items');
     }
-    return answer.items.flatMap((item: any) => (item && typeof item === 'object' && item.track
-        ? [withListenCount(normalizeQqSong(item.track), item.listenCount)]
-        : []));
+    return answer.items.flatMap(rawItem => {
+        const item = asRecord(rawItem);
+        return item?.track
+            ? [withListenCount(normalizeQqSong(item.track), item.listenCount)]
+            : [];
+    });
 };
 
 /**

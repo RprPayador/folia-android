@@ -12,7 +12,7 @@ import type {
     FoliumSourceUser,
     FoliumText,
 } from '@folia/folium';
-import { errorFields } from '@folia/folium-source-kit';
+import { asRecord, errorFields, readText } from '@folia/folium-source-kit';
 import { sizedKugouCover, kugouCovers } from './kugouCovers';
 import type { KugouErrorFactory, KugouTransport } from './kugouTransport';
 import { describeKugouLoginFailure, kugouCheckFailure } from './kugouLoginFailure';
@@ -36,9 +36,11 @@ export interface KugouSourceTexts {
 
 type KugouSongData = Record<string, FoliumJsonValue>;
 
-const valueOf = (raw: any, ...keys: string[]) => {
+const valueOf = (raw: unknown, ...keys: string[]): unknown => {
+    const record = asRecord(raw);
+    if (!record) return undefined;
     for (const key of keys) {
-        if (raw?.[key] !== undefined && raw?.[key] !== null) return raw[key];
+        if (record[key] !== undefined && record[key] !== null) return record[key];
     }
     return undefined;
 };
@@ -80,11 +82,14 @@ export const kugouPlaybackUrl = (url: string, runtime: 'electron' | 'web'): stri
     }
 };
 
-const dataOf = (raw: any): any => raw?.data ?? raw?.body?.data ?? raw?.body ?? raw;
+const dataOf = (raw: unknown): unknown => {
+    const record = asRecord(raw);
+    return record?.data ?? asRecord(record?.body)?.data ?? record?.body ?? raw;
+};
 
 // Unwrap the nested envelopes used by the different KuGou recommendation endpoints.
-const listOf = (raw: any): any[] => {
-    const queue: any[] = [dataOf(raw)];
+const listOf = (raw: unknown): unknown[] => {
+    const queue: unknown[] = [dataOf(raw)];
     const listKeys = [
         'lists', 'list', 'info', 'songs', 'song_list', 'songlist', 'songList', 'audios', 'albums', 'items', 'records',
         'special', 'specials', 'special_list', 'playlist', 'playlists',
@@ -95,11 +100,12 @@ const listOf = (raw: any): any[] => {
     while (queue.length > 0) {
         const current = queue.shift();
         if (Array.isArray(current)) return current;
-        if (!current || typeof current !== 'object' || visited.has(current)) continue;
-        visited.add(current);
+        const record = asRecord(current);
+        if (!record || visited.has(record)) continue;
+        visited.add(record);
 
         for (const key of listKeys) {
-            const value = current[key];
+            const value = record[key];
             if (Array.isArray(value)) return value;
             if (value && typeof value === 'object') queue.push(value);
         }
@@ -108,16 +114,18 @@ const listOf = (raw: any): any[] => {
     return [];
 };
 
-const coverOf = (raw: any): string | undefined => {
+const coverOf = (raw: unknown): string | undefined => {
+    const record = asRecord(raw);
     // Youth card songs carry the album art in album_info/audio_info; user_pic is only the uploader avatar.
-    const value = valueOf(raw?.album_info, 'sizable_cover', 'cover')
-        ?? valueOf(raw?.albumInfo, 'sizable_cover', 'cover')
-        ?? valueOf(raw?.audio_info?.trans_param, 'union_cover')
-        ?? valueOf(raw?.audioInfo?.transParam, 'union_cover')
-        ?? valueOf(raw?.trans_param, 'union_cover')
-        ?? valueOf(raw, 'sizable_cover', 'Image', 'image', 'img', 'pic', 'picUrl', 'cover', 'coverUrl', 'sizable_avatar');
-    if (!value) return undefined;
-    const cover = String(value).trim().replace('{size}', String(KUGOU_CANONICAL_COVER_SIZE));
+    const value = valueOf(record?.album_info, 'sizable_cover', 'cover')
+        ?? valueOf(record?.albumInfo, 'sizable_cover', 'cover')
+        ?? valueOf(asRecord(record?.audio_info)?.trans_param, 'union_cover')
+        ?? valueOf(asRecord(record?.audioInfo)?.transParam, 'union_cover')
+        ?? valueOf(record?.trans_param, 'union_cover')
+        ?? valueOf(record, 'sizable_cover', 'Image', 'image', 'img', 'pic', 'picUrl', 'cover', 'coverUrl', 'sizable_avatar');
+    const coverText = readText(value).trim();
+    if (!coverText) return undefined;
+    const cover = coverText.replace('{size}', String(KUGOU_CANONICAL_COVER_SIZE));
     if (/^\d{8,}\.(?:jpe?g|png|webp)$/i.test(cover)) {
         return `https://c1.kgimg.com/stdmusic/${KUGOU_CANONICAL_COVER_SIZE}/${cover.slice(0, 8)}/${cover}`;
     }
@@ -125,20 +133,19 @@ const coverOf = (raw: any): string | undefined => {
     return sizedKugouCover(secureCover, KUGOU_CANONICAL_COVER_SIZE);
 };
 
-const hashOf = (raw: any): string => String(
+const hashOf = (raw: unknown): string => readText(
     valueOf(raw, 'FileHash', 'fileHash', 'hash', 'Hash', 'audio_hash', 'audioHash', 'kgHash')
-    ?? valueOf(raw?.audio_info, 'hash', 'hash_128')
-    ?? '',
+    ?? valueOf(asRecord(raw)?.audio_info, 'hash', 'hash_128'),
 ).toUpperCase();
 
-const isKugouSongPayload = (raw: any): boolean => Boolean(
+const isKugouSongPayload = (raw: unknown): boolean => Boolean(
     valueOf(raw, 'FileHash', 'fileHash', 'hash', 'Hash', 'songid', 'songId', 'SongName', 'songname', 'songName', 'ori_audio_name', 'audio_name')
-    ?? valueOf(raw?.base, 'songid', 'songId', 'songname', 'songName')
+    ?? valueOf(asRecord(raw)?.base, 'songid', 'songId', 'songname', 'songName'),
 );
 
 // Finds song arrays even when KuGou wraps recommendations in several data/card envelopes.
-const songListOf = (raw: any): any[] => {
-    const queue: any[] = [dataOf(raw)];
+const songListOf = (raw: unknown): unknown[] => {
+    const queue: unknown[] = [dataOf(raw)];
     const listKeys = [
         'song_list', 'songlist', 'songList', 'songs', 'audios', 'list', 'lists', 'info', 'items',
         'records', 'song_info', 'songInfo', 'data', 'result', 'response',
@@ -154,12 +161,13 @@ const songListOf = (raw: any): any[] => {
             });
             continue;
         }
-        if (!current || typeof current !== 'object' || visited.has(current)) continue;
-        visited.add(current);
-        if (isKugouSongPayload(current)) return [current];
+        const record = asRecord(current);
+        if (!record || visited.has(record)) continue;
+        visited.add(record);
+        if (isKugouSongPayload(record)) return [record];
 
         for (const key of listKeys) {
-            const value = current[key];
+            const value = record[key];
             if (Array.isArray(value)) queue.push(value);
             else if (value && typeof value === 'object') queue.push(value);
         }
@@ -194,12 +202,12 @@ const normalizeArtists = (raw: unknown): FoliumSourceNamedRef[] => {
             const id = idText(authorId);
             return {
                 id: id || `kugou-artist-${index}`,
-                name: String(valueOf(base, 'name', 'author_name', 'singername') || ''),
+                name: readText(valueOf(base, 'name', 'author_name', 'singername')),
                 ...(id ? {} : { ref: false }),
             };
         }).filter(artist => artist.name);
     }
-    const names = String(valueOf(raw, 'SingerName', 'singername', 'author_name', 'Singer') || '')
+    const names = readText(valueOf(raw, 'SingerName', 'singername', 'author_name', 'Singer'))
         .split(/[、,&/]/).map(name => name.trim()).filter(Boolean);
     return names.map((name, index) => ({ id: `kugou-artist-${index}-${name}`, name, ref: false }));
 };
@@ -279,21 +287,20 @@ const normalizeKugouTitleAndArtists = (rawTitle: string, rawArtists: FoliumSourc
 
 /** A song as the source hands it: its id is the track hash, which other sources' lyric searches know it by too. */
 export const normalizeKugouSong = (raw: unknown): FoliumSourceSong => {
-    const item = raw as any;
-    const base = item?.base ?? {};
-    const audioInfo = item?.audio_info ?? item?.audioInfo ?? {};
+    const item = asRecord(raw);
+    const base = asRecord(item?.base);
+    const audioInfo = asRecord(item?.audio_info ?? item?.audioInfo);
     const hash = hashOf(item);
     const rawArtists = normalizeArtists(item);
-    const nestedAlbum = valueOf(item, 'album_info', 'albumInfo', 'albuminfo', 'album') ?? {};
+    const nestedAlbum = valueOf(item, 'album_info', 'albumInfo', 'albuminfo', 'album');
     const albumId = valueOf(item, 'AlbumID', 'album_id', 'albumId')
         ?? valueOf(nestedAlbum, 'album_id', 'albumId')
         ?? valueOf(base, 'album_id', 'albumId')
         ?? '';
-    const albumName = String(
+    const albumName = readText(
         valueOf(item, 'AlbumName', 'album_name', 'albumName', 'albumname')
         ?? valueOf(nestedAlbum, 'name', 'album_name', 'albumName')
-        ?? valueOf(base, 'album_name', 'albumName')
-        ?? ''
+        ?? valueOf(base, 'album_name', 'albumName'),
     );
     const durationValue = Number(
         valueOf(item, 'Duration', 'duration', 'timelen', 'timeLength', 'timelength', 'time_length')
@@ -313,7 +320,7 @@ export const normalizeKugouSong = (raw: unknown): FoliumSourceSong => {
         ['albumId', albumId],
         ['fileId', valueOf(item, 'FileID', 'fileid', 'file_id')],
     ]);
-    const rawTitle = String(valueOf(
+    const rawTitle = readText(valueOf(
         item,
         'SongName', 'songname', 'songName',
         'ori_audio_name', 'oriAudioName',
@@ -321,18 +328,17 @@ export const normalizeKugouSong = (raw: unknown): FoliumSourceSong => {
         'FileName', 'filename', 'fileName',
         'name', 'audio_name',
     ) ?? valueOf(audioInfo, 'ori_audio_name', 'oriAudioName', 'audio_name', 'audioName')
-        ?? valueOf(base, 'SongName', 'songname', 'songName', 'audio_name', 'audioName') ?? '');
+        ?? valueOf(base, 'SongName', 'songname', 'songName', 'audio_name', 'audioName'));
     const { title, artists } = normalizeKugouTitleAndArtists(rawTitle, rawArtists);
     // 歌名可能带着后缀（括号里的译名或版本）：专辑曲目的 `base.audio_name` 是「夜に駆ける (向夜晚奔去)」，
     // 后缀另在 `trans_param.songname_suffix`；搜索条目的后缀在 `Suffix`，原名在 `OriSongName`
     // （2026-11-05 实测）。去掉后缀的原名和显示的歌名不同时存下，歌词搜索在歌名搜不到时用它再搜一次。
-    const suffix = String(
+    const suffix = readText(
         valueOf(item, 'Suffix', 'suffix')
         ?? valueOf(item?.trans_param ?? item?.transParam, 'songname_suffix')
-        ?? valueOf(audioInfo?.trans_param ?? audioInfo?.transParam, 'songname_suffix')
-        ?? '',
+        ?? valueOf(audioInfo?.trans_param ?? audioInfo?.transParam, 'songname_suffix'),
     ).trim();
-    const originalName = String(
+    const originalName = readText(
         valueOf(item, 'OriSongName', 'ori_song_name', 'oriSongName')
         ?? valueOf(base, 'OriSongName', 'ori_song_name', 'oriSongName')
         ?? (suffix && title.endsWith(suffix) ? title.slice(0, -suffix.length) : ''),
@@ -381,12 +387,12 @@ const isKugouVirtualRecommendation = (collection: FoliumSourceCollection | undef
 // Builds the playlist entry the radio surface shows for a song-card recommendation.
 const createKugouRecommendationCollection = (
     card: (typeof KUGOU_RECOMMENDATION_CARDS)[number],
-    response: any,
+    response: unknown,
     songs: FoliumSourceSong[],
 ): FoliumSourceCollection => {
     const data = dataOf(response);
-    const name = String(valueOf(data, 'card_name', 'cardName', 'module_name', 'moduleName', 'title', 'name') || card.name);
-    const description = valueOf(data, 'description', 'desc', 'subtitle', 'sub_title');
+    const name = readText(valueOf(data, 'card_name', 'cardName', 'module_name', 'moduleName', 'title', 'name')) || card.name;
+    const description = readText(valueOf(data, 'description', 'desc', 'subtitle', 'sub_title'));
     const coverUrl = songs[0]?.album?.coverUrl;
 
     return {
@@ -394,7 +400,7 @@ const createKugouRecommendationCollection = (
         name,
         type: 'playlist',
         ...(coverUrl ? { coverUrl } : {}),
-        ...(description ? { description: String(description) } : {}),
+        ...(description ? { description } : {}),
         trackCount: songs.length,
         data: {
             virtualRecommendation: true,
@@ -411,19 +417,19 @@ const hasMatchingKugouHash = (metadata: unknown, song: FoliumSourceSong): boolea
     return [
         valueOf(audioInfo, 'hash', 'FileHash', 'fileHash'),
         valueOf(audioInfo, 'hash_128', 'hash128'),
-    ].some(candidate => String(candidate || '').toUpperCase() === expectedHash);
+    ].some(candidate => readText(candidate).toUpperCase() === expectedHash);
 };
 
 const getKugouCatalogLookupId = (song: FoliumSourceSong): string => dataText(song.data, 'catalogLookupId');
 
 // Maps the dedicated VIP response, including active product entries used by concept accounts.
-const normalizeKugouVipType = (raw: any): number => {
-    const data = dataOf(raw);
+const normalizeKugouVipType = (raw: unknown): number => {
+    const data = asRecord(dataOf(raw));
     const directVipType = Number(valueOf(data, 'vip_type', 'vipType', 'is_vip') || 0);
     if (directVipType > 0) return directVipType;
 
     const businessVips = Array.isArray(data?.busi_vip) ? data.busi_vip : [];
-    return businessVips.some((entry: any) => Number(valueOf(entry, 'is_vip', 'vip_type') || 0) > 0) ? 1 : 0;
+    return businessVips.some(entry => Number(valueOf(entry, 'is_vip', 'vip_type') || 0) > 0) ? 1 : 0;
 };
 
 // Formats the claim date in KuGou's China-based calendar instead of the device's local timezone.
@@ -438,7 +444,7 @@ const getKugouReceiveDay = (date = new Date()): string => {
     return `${value('year')}-${value('month')}-${value('day')}`;
 };
 
-const isSuccessfulKugouVipMutation = (raw: any): boolean => {
+const isSuccessfulKugouVipMutation = (raw: unknown): boolean => {
     const data = dataOf(raw);
     const errCode = Number(valueOf(raw, 'errcode', 'error_code') ?? valueOf(data, 'errcode', 'error_code') ?? 0);
     const rawStatus = valueOf(raw, 'status') ?? valueOf(data, 'status');
@@ -465,21 +471,20 @@ const normalizeCollection = (raw: unknown, type = 'playlist', owned = false): Fo
     const trackCount = trackCountValue === undefined ? undefined : Number(trackCountValue);
     const coverUrl = coverOf(raw);
 
+    const publisher = valueOf(raw, 'company', 'publisher');
     return {
         id: idText(id),
-        name: String(valueOf(raw, 'name', 'listname', 'specialname', 'album_name', 'author_name') || ''),
+        name: readText(valueOf(raw, 'name', 'listname', 'specialname', 'album_name', 'author_name')),
         type,
         ...(coverUrl ? { coverUrl } : {}),
-        ...(description === undefined || description === null ? {} : { description: String(description) }),
+        ...(description === undefined || description === null ? {} : { description: readText(description) }),
         ...(trackCount !== undefined && Number.isFinite(trackCount) ? { trackCount } : {}),
         ...(owned ? { isOwned: true } : {}),
         ...(type === 'artist' ? { albumCount: Number(valueOf(raw, 'album_count', 'albumCount') || 0) } : {}),
         ...(artists.length > 0 ? { artists } : {}),
-        ...(Array.isArray(aliases) && aliases.length > 0 ? { aliases: aliases.map(String).filter(Boolean) } : {}),
+        ...(Array.isArray(aliases) && aliases.length > 0 ? { aliases: aliases.map(readText).filter(Boolean) } : {}),
         ...(publishedAt !== undefined ? { publishedAt } : {}),
-        ...(typeof valueOf(raw, 'company', 'publisher') === 'string' && valueOf(raw, 'company', 'publisher')
-            ? { publisher: String(valueOf(raw, 'company', 'publisher')) }
-            : {}),
+        ...(typeof publisher === 'string' && publisher ? { publisher } : {}),
         ...(Number.isFinite(playCount) && playCount >= 0 ? { playCount } : {}),
         ...(updatedAt !== undefined ? { updatedAt } : {}),
         ...(tracksUpdatedAt !== undefined ? { tracksUpdatedAt } : {}),
@@ -501,14 +506,14 @@ const normalizeCollection = (raw: unknown, type = 'playlist', owned = false): Fo
 type KugouUserCollectionType = 'playlist' | 'album';
 
 // Distinguishes KuGou's mixed user-library response before normalizing collection ids.
-const getKugouUserCollectionType = (raw: any): KugouUserCollectionType => {
+const getKugouUserCollectionType = (raw: unknown): KugouUserCollectionType => {
     const source = Number(valueOf(raw, 'source'));
     return source === 2 || valueOf(raw, 'musiclib_id', 'musicLibId') !== undefined
         ? 'album'
         : 'playlist';
 };
 
-const isKugouOwnedPlaylist = (raw: any): boolean => {
+const isKugouOwnedPlaylist = (raw: unknown): boolean => {
     const type = valueOf(raw, 'type');
     return type === undefined || type === null || Number(type) === 0;
 };
@@ -525,12 +530,12 @@ const canAddToKugouPlaylist = (playlist: FoliumSourceCollection): boolean => {
 // Advances mixed user-library pagination with the raw response count, not the filtered item count.
 const pageOfWithRawItemCount = <T>(
     items: T[],
-    response: any,
+    response: unknown,
     limit: number,
     offset: number,
     rawItemCount: number,
 ): FoliumSourcePage<T> => {
-    const data = dataOf(response);
+    const data = asRecord(dataOf(response));
     const totalCandidate = [data?.total, data?.list_count, data?.total_count, data?.count]
         .map(value => Number(value))
         .find(value => Number.isFinite(value) && value >= 0);
@@ -589,7 +594,7 @@ const KUGOU_PREVIEW_MAX_BYTES = 200 * 1024;
  * `quality` first, then fileSize / timeLength (seconds), then bitRate (bps or kbps); with none of them, the one asked.
  */
 const actualKugouQuality = (payload: unknown, requested: FoliumSourceAudioQuality): FoliumSourceAudioQuality => {
-    const explicit = String(valueOf(payload, 'quality') ?? '').toLowerCase();
+    const explicit = readText(valueOf(payload, 'quality')).toLowerCase();
     const named: Partial<Record<string, FoliumSourceAudioQuality>> = { '128': 'standard', '320': 'high', flac: 'lossless', high: 'hires' };
     const known = named[explicit];
     if (known) return known;
@@ -603,7 +608,7 @@ const actualKugouQuality = (payload: unknown, requested: FoliumSourceAudioQualit
     }
     if (!bitrate || bitrate <= 0) return requested;
     const kbps = bitrate / 1000;
-    const ext = String(valueOf(payload, 'extName', 'extname') ?? '').toLowerCase();
+    const ext = readText(valueOf(payload, 'extName', 'extname')).toLowerCase();
     // A lossy container is never lossless, whatever its figures say.
     if (['ogg', 'mp3', 'aac', 'm4a', 'wma'].includes(ext)) return kbps <= 200 ? 'standard' : 'high';
     if (kbps <= 200) return 'standard';
@@ -646,7 +651,7 @@ const isKugouPurchasePreview = (payload: unknown): boolean => {
 // answer's extName is read only for a single URL: it says nothing about which entry of an array it describes.
 const KUGOU_ENCRYPTED_EXTENSIONS = new Set(['kgm', 'kgma', 'vpr', 'mflac', 'mgg']);
 const isKugouEncryptedAudio = (url: string, payload: unknown): boolean => {
-    const ext = String(valueOf(payload, 'extName', 'extname') ?? '').toLowerCase();
+    const ext = readText(valueOf(payload, 'extName', 'extname')).toLowerCase();
     if (KUGOU_ENCRYPTED_EXTENSIONS.has(ext)) return true;
     const path = url.split(/[?#]/)[0] ?? '';
     const dot = path.lastIndexOf('.');
@@ -662,21 +667,24 @@ const getId = (value: string | FoliumSourceCollection | FoliumSourceSong) => typ
 
 // Converts KuGou's millisecond climax payload into the shared second-based range model.
 const parseKugouChorusRanges = (response: unknown): Array<{ startTime: number; endTime: number }> => {
-    const ranges = (response as any)?.data;
+    const ranges = asRecord(response)?.data;
     if (!Array.isArray(ranges)) return [];
 
     return ranges
-        .map((range: any) => ({
-            startTime: Number(range?.start_time) / 1000,
-            endTime: Number(range?.end_time) / 1000,
-        }))
+        .map(range => {
+            const record = asRecord(range);
+            return {
+                startTime: Number(record?.start_time) / 1000,
+                endTime: Number(record?.end_time) / 1000,
+            };
+        })
         .filter(range => Number.isFinite(range.startTime) && Number.isFinite(range.endTime) && range.endTime > range.startTime);
 };
 
 // Identifies KuGou's built-in "我喜欢" playlist, which is the provider's song-like collection.
-const isKugouLikedPlaylist = (raw: any): boolean => {
+const isKugouLikedPlaylist = (raw: unknown): boolean => {
     if (getKugouUserCollectionType(raw) !== 'playlist') return false;
-    const name = String(valueOf(raw, 'name', 'listname') || '').trim();
+    const name = readText(valueOf(raw, 'name', 'listname')).trim();
     return name === '我喜欢' || name === '我喜欢的音乐' || valueOf(raw, 'listid', 'list_id') === 2;
 };
 
@@ -819,10 +827,10 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
         const albumInfo: unknown = valueOf(metadata, 'album_info', 'albumInfo') ?? {};
         const albumId = valueOf(albumInfo, 'album_id', 'albumId')
             ?? valueOf(base, 'album_id', 'albumId');
-        const albumName = String(
+        const albumName = readText(
             valueOf(albumInfo, 'album_name', 'albumName', 'name')
             ?? valueOf(base, 'album_name', 'albumName')
-            ?? song.album?.name ?? '',
+            ?? song.album?.name,
         );
         const resolvedArtists = normalizeArtists(metadata);
         const artists = resolvedArtists.length > 0 ? resolvedArtists : song.artists;
@@ -848,7 +856,7 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
         const backgroundUrl: unknown = valueOf(profile, 'background', 'backgroundUrl', 'bg_pic');
         return {
             id: idText(valueOf(profile, 'userid', 'user_id', 'id', 'uid')) || getKugouUserId(),
-            nickname: String(valueOf(profile, 'nickname', 'nick_name', 'username', 'name') || ''),
+            nickname: readText(valueOf(profile, 'nickname', 'nick_name', 'username', 'name')),
             ...(typeof avatarUrl === 'string' && avatarUrl ? { avatarUrl } : {}),
             ...(typeof backgroundUrl === 'string' && backgroundUrl ? { backgroundUrl } : {}),
             vipType: Number(valueOf(profile, 'vip_type', 'vipType', 'is_vip') || 0),
@@ -862,7 +870,7 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
                 ...(userId ? { userid: userId } : {}),
                 ...(token ? { token } : {}),
             };
-            const unionResponse: any = await requestKugou('youth_union_vip', params);
+            const unionResponse = await requestKugou('youth_union_vip', params);
             const unionData = dataOf(unionResponse);
             const errCode = Number(valueOf(unionResponse, 'errcode', 'error_code') ?? valueOf(unionData, 'errcode', 'error_code') ?? 0);
 
@@ -1041,11 +1049,11 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
     };
 
     // Loads the raw album metadata needed by KuGou's playlist-based album subscription endpoint.
-    const getKugouAlbumDetailRaw = async (id: string): Promise<unknown> => {
+    const getKugouAlbumDetailRaw = async (id: string): Promise<Record<string, unknown> | null> => {
         const response = await requestKugou('album_detail', { id });
         const data = dataOf(response);
-        const rawAlbum = listOf(response)[0] ?? data?.album ?? data;
-        return rawAlbum && typeof rawAlbum === 'object' && !Array.isArray(rawAlbum) ? rawAlbum : null;
+        const rawAlbum = listOf(response)[0] ?? asRecord(data)?.album ?? data;
+        return asRecord(rawAlbum);
     };
 
     // 登出、切号和会话失效都要清：歌单引用和行号都只对写下它们的那个账号有效。
@@ -1157,7 +1165,7 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
     };
 
     // Uses the newest song's observed cover when KuGou leaves a user playlist cover empty.
-    const getKugouPlaylistFallbackCover = async (rawPlaylist: any): Promise<string | undefined> => {
+    const getKugouPlaylistFallbackCover = async (rawPlaylist: unknown): Promise<string | undefined> => {
         const globalCollectionId = idText(valueOf(rawPlaylist, 'global_collection_id', 'globalCollectionId'));
         if (!globalCollectionId) return undefined;
 
@@ -1184,8 +1192,8 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
 
     const normalizeKugouHistoryEntries = (response: unknown) => {
         const entries = listOf(response).map((item: unknown) => ({
-            id: String(valueOf(item, 'date', 'history_name', 'id') || ''),
-            label: String(valueOf(item, 'history_name', 'date', 'name') || ''),
+            id: readText(valueOf(item, 'date', 'history_name', 'id')),
+            label: readText(valueOf(item, 'history_name', 'date', 'name')),
             data: jsonData([['date', valueOf(item, 'date')], ['historyName', valueOf(item, 'history_name')]]),
         }));
 
@@ -1218,10 +1226,10 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
             userid: userId || getKugouUserId() || undefined,
             type: KUGOU_LISTENING_RANK_TYPES[range],
         });
-        const rows = dataOf(response)?.lists;
+        const rows = asRecord(dataOf(response))?.lists;
         if (!Array.isArray(rows)) throw env.error('invalid-response', 'KuGou returned no listening ranking (data.lists)');
         return rows
-            .map((item: any) => withListenCount(normalizeKugouSong(item), item?.listen_count))
+            .map(item => withListenCount(normalizeKugouSong(item), asRecord(item)?.listen_count))
             .filter(song => song.id);
     };
 
@@ -1415,10 +1423,10 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
                             try {
                                 const response = await requestKugou(requestVariant.operation, requestVariant.params);
                                 const data = dataOf(response);
-                                const payload = Array.isArray(data) ? data[0] : data;
+                                const payload = Array.isArray(data) ? data[0] as unknown : data;
                                 const url = audioUrlOf(
                                     valueOf(payload, 'play_url', 'playUrl', 'url')
-                                    ?? valueOf(data?.[0], 'url', 'play_url'),
+                                    ?? valueOf(Array.isArray(data) ? data[0] : undefined, 'url', 'play_url'),
                                 );
                                 const purchasePreview = url !== undefined && !isCloud && isKugouPurchasePreview(payload);
                                 if (url && purchasePreview && candidateQuality !== 'standard') {
@@ -1595,7 +1603,7 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
                                 console.warn('[KugouProvider] login-status:vip-error', error);
                             }
                         }
-                        const responseKeys = Object.keys(dataOf(response) || {});
+                        const responseKeys = Object.keys(asRecord(dataOf(response)) ?? {});
                         console.info('[KugouProvider] login-status:profile', {
                             responseKeys: responseKeys.slice(0, 20),
                             responseKeyCount: responseKeys.length,
@@ -1616,12 +1624,12 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
                 async startLogin() {
                     const response = await requestKugou('login_qr_key');
                     const data = dataOf(response);
-                    return String(valueOf(data, 'qrcode', 'qrkey', 'key', 'ticket') || '');
+                    return readText(valueOf(data, 'qrcode', 'qrkey', 'key', 'ticket'));
                 },
                 async createQr(key) {
                     const response = await requestKugou('login_qr_create', { key, qrimg: true });
                     const data = dataOf(response);
-                    return String(valueOf(data, 'base64', 'qrimg', 'qrcode', 'url') || '');
+                    return readText(valueOf(data, 'base64', 'qrimg', 'qrcode', 'url'));
                 },
                 async checkLogin(key) {
                     const response = await requestKugou('login_qr_check', { key, qrcode: key });
@@ -1630,8 +1638,8 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
                     if (status === 0) return { state: 'expired' };
                     if (status === 1) return { state: 'waiting' };
                     if (status === 2 || status === 3) return { state: 'scanned' };
-                    if (status === 4 || data?.token) return { state: 'confirmed' };
-                    const message = String(valueOf(data, 'message', 'msg', 'error') || '');
+                    if (status === 4 || asRecord(data)?.token) return { state: 'confirmed' };
+                    const message = readText(valueOf(data, 'message', 'msg', 'error'));
                     return { state: 'error', message, failure: kugouCheckFailure(status, message) };
                 },
                 describeLoginFailure: describeKugouLoginFailure,
@@ -1723,8 +1731,9 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
 
                     const response = await requestKugou('playlist_detail', { ids: id });
                     const data = dataOf(response);
-                    const rawPlaylist = listOf(response)[0] ?? data?.info?.[0] ?? data;
-                    if (!rawPlaylist || typeof rawPlaylist !== 'object' || Array.isArray(rawPlaylist)) {
+                    const info = asRecord(data)?.info;
+                    const rawPlaylist = asRecord(listOf(response)[0] ?? (Array.isArray(info) ? info[0] : undefined) ?? data);
+                    if (!rawPlaylist) {
                         return existingCollection || null;
                     }
                     const normalized = normalizeCollection({
@@ -2029,7 +2038,7 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
 
                     await requestKugou('playlist_add', {
                         source: 2,
-                        name: String(valueOf(rawAlbum, 'name', 'album_name', 'AlbumName') || ''),
+                        name: readText(valueOf(rawAlbum, 'name', 'album_name', 'AlbumName')),
                         type: 1,
                         list_create_userid: creatorUserId,
                         list_create_listid: albumId,

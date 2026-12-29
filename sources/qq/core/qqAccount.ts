@@ -1,4 +1,5 @@
 import type { FoliumSourceUser } from '@folia/folium';
+import { asRecord, readText } from '@folia/folium-source-kit';
 import { requestQq } from './qqTransport';
 
 // sources/qq/core/qqAccount.ts
@@ -25,8 +26,8 @@ const readVipType = (account: string): Promise<void> => {
     if (reading) return reading;
     const settle = async (): Promise<void> => {
         try {
-            const response = await requestQq<any>('user_vip');
-            const level = String(response?.vipLevel);
+            const response = asRecord(await requestQq('user_vip'));
+            const level = readText(response?.vipLevel);
             const vipType = Object.hasOwn(QQ_VIP_TYPES, level) ? QQ_VIP_TYPES[level] : undefined;
             console.info('[QQProvider] vip-level', { level: vipType === undefined ? 'unknown' : level });
             // 读的时候记忆被清掉了（resetQqVipMemory）：这次的结果不再算数。
@@ -67,13 +68,14 @@ export const withQqVipType = async (user: FoliumSourceUser): Promise<FoliumSourc
 export const areQqSongsLiked = async (ids: string[]): Promise<Record<string, boolean>> => {
     const mids = [...new Set(ids.map(id => String(id).trim()).filter(id => id && !/^\d+$/.test(id)))];
     if (mids.length === 0) return {};
-    const response = await requestQq<any>('user_subscription_status', { type: 'song', ids: mids.join(',') });
+    const response = asRecord(await requestQq('user_subscription_status', { type: 'song', ids: mids.join(',') }));
     const answer: Record<string, boolean> = {};
-    for (const item of Array.isArray(response?.items) ? response.items : []) {
-        const id = String(item?.id ?? '');
+    for (const rawItem of Array.isArray(response?.items) ? response.items : []) {
+        const item = asRecord(rawItem);
+        const id = readText(item?.id);
         if (!mids.includes(id)) continue;
-        if (item.status === 'subscribed') answer[id] = true;
-        else if (item.status === 'not-subscribed') answer[id] = false;
+        if (item?.status === 'subscribed') answer[id] = true;
+        else if (item?.status === 'not-subscribed') answer[id] = false;
     }
     return answer;
 };
