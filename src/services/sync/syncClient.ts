@@ -31,6 +31,10 @@ export type ThemeListPage = {
     cursor: string | null;
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> => (
+    Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+);
+
 const buildUrl = (config: SyncProviderConfig, path: string) => (
     `${config.workerBaseUrl.replace(/\/+$/, '')}${path}`
 );
@@ -39,7 +43,7 @@ const requestJson = async <T,>(
     config: SyncProviderConfig,
     path: string,
     init: RequestInit = {},
-): Promise<T> => {
+): Promise<T | null> => {
     const response = await fetch(buildUrl(config, path), {
         ...init,
         headers: {
@@ -55,13 +59,13 @@ const requestJson = async <T,>(
     }
 
     if (response.status === 204) {
-        return null as T;
+        return null;
     }
 
-    return await response.json() as T;
+    return await response.json() as T | null;
 };
 
-export const testSyncConnection = async (config: SyncProviderConfig) => (
+export const testSyncConnection = async (config: SyncProviderConfig): Promise<WorkerHealthResponse | null> => (
     await requestJson<WorkerHealthResponse>(config, '/health')
 );
 
@@ -93,12 +97,12 @@ export const getRemoteThemes = async (
         return [];
     }
 
-    const response = await requestJson<{ themes?: unknown[] }>(config, '/themes/get', {
+    const response: unknown = await requestJson(config, '/themes/get', {
         method: 'POST',
         body: JSON.stringify({ fingerprints: uniqueFingerprints }),
     });
 
-    return parseSyncedThemeRecords(response.themes ?? []);
+    return isRecord(response) ? parseSyncedThemeRecords(response.themes) : [];
 };
 
 export const putRemoteThemes = async (
@@ -124,19 +128,19 @@ export const getRemoteThemesByBuckets = async (
         return [];
     }
 
-    const response = await requestJson<{ themes?: unknown[] }>(config, '/themes/bucket', {
+    const response: unknown = await requestJson(config, '/themes/bucket', {
         method: 'POST',
         body: JSON.stringify({ bucketIds: ids }),
     });
 
-    return parseSyncedThemeRecords(response.themes ?? []);
+    return isRecord(response) ? parseSyncedThemeRecords(response.themes) : [];
 };
 
 export const listRemoteThemes = async (
     config: SyncProviderConfig,
     options: { cursor?: string | null; limit?: number } = {},
 ): Promise<ThemeListPage> => {
-    const response = await requestJson<{ themes?: unknown[]; cursor?: unknown }>(config, '/themes/list', {
+    const response: unknown = await requestJson(config, '/themes/list', {
         method: 'POST',
         body: JSON.stringify({
             cursor: options.cursor ?? null,
@@ -144,8 +148,15 @@ export const listRemoteThemes = async (
         }),
     });
 
+    if (!isRecord(response)) {
+        return {
+            themes: [],
+            cursor: null,
+        };
+    }
+
     return {
-        themes: parseSyncedThemeRecords(response.themes ?? []),
+        themes: parseSyncedThemeRecords(response.themes),
         cursor: typeof response.cursor === 'string' && response.cursor ? response.cursor : null,
     };
 };
