@@ -603,6 +603,7 @@ class AndroidAutoVoiceSearchAndAvrcpSyncTest {
         val service = HarnessService()
         val intent = RecordingIntent().apply {
             action = MediaPlaybackService.ACTION_UPDATE
+            MediaPlaybackService.attachInternalCommandToken(this)
             putExtra("title", "Track One")
             putExtra("artist", "Artist One")
             putExtra("album", "Album One")

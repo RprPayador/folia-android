@@ -26,6 +26,7 @@ internal object MediaPlaybackIntentCodec {
         serializedQueueJson: String,
     ): Intent = intent.apply {
         action = MediaPlaybackService.ACTION_UPDATE
+        MediaPlaybackService.attachInternalCommandToken(this)
         putExtra(MediaPlaybackService.EXTRA_TITLE, state.title)
         putExtra(MediaPlaybackService.EXTRA_ARTIST, state.artist)
         putExtra(MediaPlaybackService.EXTRA_ALBUM, state.album)

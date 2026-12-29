@@ -537,11 +537,25 @@ internal class MediaNotificationBuilder(
                 serviceActionIntent(actionSpec.intentAction, actionSpec.requestCode)
         }
 
+    internal fun buildForegroundServiceActionIntent(
+        action: String,
+        intentFactory: (Context) -> Intent = { ctx -> Intent(ctx, MediaPlaybackService::class.java) },
+    ): Intent = intentFactory(context).apply {
+        this.action = action
+        putExtra(MediaPlaybackService.EXTRA_STARTED_FOREGROUND, true)
+        MediaPlaybackService.attachInternalCommandToken(this)
+    }
+
+    internal fun buildServiceActionIntent(
+        action: String,
+        intentFactory: (Context) -> Intent = { ctx -> Intent(ctx, MediaPlaybackService::class.java) },
+    ): Intent = intentFactory(context).apply {
+        this.action = action
+        MediaPlaybackService.attachInternalCommandToken(this)
+    }
+
     private fun foregroundServiceActionIntent(action: String, requestCode: Int): PendingIntent {
-        val intent = Intent(context, MediaPlaybackService::class.java).apply {
-            this.action = action
-            putExtra(MediaPlaybackService.EXTRA_STARTED_FOREGROUND, true)
-        }
+        val intent = buildForegroundServiceActionIntent(action)
         return if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider())) {
             PendingIntent.getForegroundService(
                 context,
@@ -560,9 +574,7 @@ internal class MediaNotificationBuilder(
     }
 
     private fun serviceActionIntent(action: String, requestCode: Int): PendingIntent {
-        val intent = Intent(context, MediaPlaybackService::class.java).apply {
-            this.action = action
-        }
+        val intent = buildServiceActionIntent(action)
         return PendingIntent.getService(
             context,
             requestCode,
