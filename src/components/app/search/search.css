@@ -7,8 +7,8 @@
 
 .search-workspace {
     --search-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-    --search-hairline: color-mix(in srgb, var(--search-ink) 9%, transparent);
-    --search-ink-soft: color-mix(in srgb, var(--search-ink) 55%, transparent);
+    --search-hairline: rgba(255, 255, 255, 0.12);
+    --search-ink-soft: rgba(255, 255, 255, 0.74);
     --search-pad-top: 20px;
     --search-pad-bottom: 16px;
     --search-header-gap: 20px;
@@ -21,8 +21,15 @@
     isolation: isolate;
 }
 
+.search-workspace.is-daylight {
+    --search-hairline: rgba(15, 23, 42, 0.12);
+    --search-ink-soft: rgba(15, 23, 42, 0.74);
+}
+
 @supports (color: color-mix(in srgb, black, white)) {
     .search-workspace {
+        --search-hairline: color-mix(in srgb, var(--search-ink) 9%, transparent);
+        --search-ink-soft: color-mix(in srgb, var(--search-ink) 74%, transparent);
         background-color: color-mix(in srgb, var(--search-paper) 94%, transparent);
     }
 
@@ -239,11 +246,23 @@
     .search-composition { opacity: 0.35; }
 }
 
-/* 手机上只留色块、大圆、细线和碎字：小形状没有页边可放，只会压在页签上。 */
+/* 手机上只留色块、大圆、细线和碎字：小形状没有页边可放，只会压在页签上。色块收缩并外移，避免斜边撞击页签文字。 */
 @media (max-width: 640px) {
     .search-figure.is-dot,
     .search-figure.is-hatch,
     .search-figure.is-dots { display: none; }
+
+    .search-figure.is-slab {
+        top: -8vh;
+        right: -12vw;
+        width: min(32vw, 148px);
+        height: min(26vh, 200px);
+        opacity: 0.32;
+    }
+
+    .search-field {
+        gap: 8px;
+    }
 }
 
 /* ---------- 搜索框、来源与种类 ---------- */
@@ -263,6 +282,36 @@
 
 .search-field:has(input:focus-visible) {
     box-shadow: 0 1px 0 0 var(--search-accent);
+}
+
+.search-clear-btn {
+    display: inline-flex;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid transparent;
+    border-radius: 9999px;
+    color: var(--search-ink-soft);
+    background: transparent;
+    transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease;
+}
+
+.search-clear-btn:hover,
+.search-clear-btn:focus-visible {
+    border-color: var(--search-accent);
+    color: var(--search-ink);
+    background: rgba(128, 128, 128, 0.12);
+}
+
+@supports (color: color-mix(in srgb, black, white)) {
+    .search-clear-btn:hover,
+    .search-clear-btn:focus-visible {
+        background: color-mix(in srgb, var(--search-ink) 10%, transparent);
+    }
 }
 
 .search-submit-btn {
@@ -294,6 +343,20 @@
 .search-field input:focus-visible {
     outline: none;
     box-shadow: none;
+}
+
+.search-field input[type="search"] {
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+.search-field input[type="search"]::-webkit-search-decoration,
+.search-field input[type="search"]::-webkit-search-cancel-button,
+.search-field input[type="search"]::-webkit-search-results-button,
+.search-field input[type="search"]::-webkit-search-results-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
 }
 
 .search-field input::placeholder { color: var(--search-ink-soft); font-weight: 600; }
@@ -403,7 +466,7 @@
 .search-kind-number {
     font: 700 11px/1 ui-monospace, monospace;
     letter-spacing: 0.08em;
-    opacity: 0.7;
+    opacity: 0.9;
 }
 
 .search-kind-label {
@@ -500,6 +563,14 @@
 
     .search-results-footer {
         padding: 8px 0;
+    }
+
+    .search-figure.is-slab {
+        top: -12vh;
+        right: -12vw;
+        width: min(24vw, 220px);
+        height: min(30vh, 130px);
+        opacity: 0.18;
     }
 }
 
@@ -783,6 +854,7 @@
 :root[data-reduce-motion~='uiMicroMotion'] .search-figure,
 :root[data-reduce-motion~='uiMicroMotion'] .search-composition-stage,
 :root[data-reduce-motion~='uiMicroMotion'] .search-field,
+:root[data-reduce-motion~='uiMicroMotion'] .search-clear-btn,
 :root[data-reduce-motion~='uiMicroMotion'] .search-submit-btn,
 :root[data-reduce-motion~='uiMicroMotion'] .search-row,
 :root[data-reduce-motion~='uiMicroMotion'] .search-row::before,

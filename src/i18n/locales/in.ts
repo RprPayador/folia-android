@@ -2139,7 +2139,8 @@ export default {
     "kindPlaylist": "Playlist",
     "resultCount": "{{n}} ditemukan",
     "trackCount": "{{n}} lagu",
-    "playCount": "{{n}} kali diputar"
+    "playCount": "{{n}} kali diputar",
+    "clear": "Hapus pencarian"
   },
   "personalFmMode": {
     "openPicker": "Ganti mode FM Pribadi",

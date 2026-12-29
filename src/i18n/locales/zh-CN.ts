@@ -2139,7 +2139,8 @@ export default {
     "kindPlaylist": "歌单",
     "resultCount": "共 {{n}} 条",
     "trackCount": "{{n}} 首",
-    "playCount": "{{n}} 次播放"
+    "playCount": "{{n}} 次播放",
+    "clear": "清空搜索"
   },
   "personalFmMode": {
     "openPicker": "切换私人 FM 模式",
