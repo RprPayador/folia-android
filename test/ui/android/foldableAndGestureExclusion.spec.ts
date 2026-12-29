@@ -260,6 +260,10 @@ test.describe('android-touch: foldable postures, gesture exclusion & touch panel
         await expect(page.locator('html')).toHaveAttribute('data-android-stage', 'split-landscape');
         await expect(page.locator('html')).toHaveAttribute('data-android-fold-aligned', 'book');
         await expect(page.getByTestId('android-split-stage-left')).toHaveAttribute('data-fold-aligned', 'book');
+        const darkBookSplitBg = await page.getByTestId('android-split-stage-left').evaluate(
+            el => getComputedStyle(el).backgroundColor,
+        );
+        expect(darkBookSplitBg).toBe('rgba(0, 0, 0, 0)');
 
         await expect.poll(async () => {
             const leftBox = await page.getByTestId('android-split-stage-left').boundingBox();
@@ -284,6 +288,17 @@ test.describe('android-touch: foldable postures, gesture exclusion & touch panel
         const tabletopControls = page.getByTestId('android-tabletop-controls');
         await tabletopHeader.waitFor({ state: 'visible', timeout: 10_000 });
         await tabletopControls.waitFor({ state: 'visible', timeout: 10_000 });
+
+        const darkTabletopSurface = await page.evaluate(() => {
+            const header = document.querySelector<HTMLElement>('[data-testid="android-tabletop-header"]');
+            const controls = document.querySelector<HTMLElement>('[data-testid="android-tabletop-controls"]');
+            return {
+                headerBg: header ? getComputedStyle(header).backgroundColor : '',
+                controlsBgImage: controls ? getComputedStyle(controls).backgroundImage : '',
+            };
+        });
+        expect(darkTabletopSurface.headerBg).toBe('rgba(0, 0, 0, 0)');
+        expect(darkTabletopSurface.controlsBgImage).toContain('linear-gradient');
 
         await expect.poll(async () => {
             const controlsBox = await tabletopControls.boundingBox();
@@ -511,6 +526,11 @@ test.describe('android-touch: foldable postures, gesture exclusion & touch panel
         await openFirstTrackInPlayer(page);
         await wakePlayerHud(page);
 
+        const portraitHeaderBg = await page.getByTestId('android-player-header').evaluate(
+            el => getComputedStyle(el).backgroundColor,
+        );
+        expect(portraitHeaderBg).toBe('rgba(0, 0, 0, 0)');
+
         const portraitScrimBg = await page.getByTestId('android-player-footer').evaluate(
             el => getComputedStyle(el).backgroundImage,
         );
@@ -536,10 +556,12 @@ test.describe('android-touch: foldable postures, gesture exclusion & touch panel
         await expect(page.getByTestId('android-keep-screen-on-btn')).toHaveAttribute('aria-pressed', 'true');
 
         const tabletopDaylightAudit = await page.evaluate(() => {
+            const header = document.querySelector<HTMLElement>('[data-testid="android-tabletop-header"]');
             const controls = document.querySelector<HTMLElement>('[data-testid="android-tabletop-controls"]');
             const keepBtn = document.querySelector<HTMLElement>('[data-testid="android-keep-screen-on-btn"]');
             const dock = controls?.querySelector<HTMLElement>('.android-utility-dock');
             return {
+                headerBg: header ? getComputedStyle(header).backgroundColor : '',
                 scrimBg: controls ? getComputedStyle(controls).backgroundImage : '',
                 keepBtnColor: keepBtn ? getComputedStyle(keepBtn).color : '',
                 dockBg: dock ? getComputedStyle(dock).backgroundColor : '',
@@ -547,6 +569,7 @@ test.describe('android-touch: foldable postures, gesture exclusion & touch panel
                 dockBackdropFilter: dock ? getComputedStyle(dock).backdropFilter : '',
             };
         });
+        expect(tabletopDaylightAudit.headerBg).toBe('rgba(0, 0, 0, 0)');
         expect(tabletopDaylightAudit.scrimBg).toContain('linear-gradient');
         // 日光态 Keep Screen On 激活项不得退回暗色浅黄 rgb(253, 230, 138)。
         expect(tabletopDaylightAudit.keepBtnColor).not.toBe('rgb(253, 230, 138)');
@@ -620,6 +643,10 @@ test.describe('android-touch: foldable postures, gesture exclusion & touch panel
             }
             await wakePlayerHud(page);
             await expect(page.getByTestId('android-split-stage-left')).toHaveAttribute('data-compact-split', 'true');
+            const daylightSplitLeftBg = await page.getByTestId('android-split-stage-left').evaluate(
+                el => getComputedStyle(el).backgroundColor,
+            );
+            expect(daylightSplitLeftBg, `${item.name} split left backgroundColor`).toBe('rgba(0, 0, 0, 0)');
 
             await expect.poll(async () => page.evaluate(() => {
                 const leftPane = document.querySelector<HTMLElement>('[data-testid="android-split-stage-left"]');

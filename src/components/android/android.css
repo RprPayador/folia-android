@@ -2203,7 +2203,7 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     }
 }
 
-:where(.android-surface-tokens:not(.android-touch-home)) {
+.android-surface-tokens:where(:not(.android-touch-home)) {
     background: transparent;
 }
 
