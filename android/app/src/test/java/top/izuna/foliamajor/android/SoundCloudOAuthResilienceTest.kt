@@ -21,6 +21,10 @@ import top.izuna.foliamajor.android.ai.SecretCipher
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.AuthCookieResolution
+import top.izuna.foliamajor.android.source.BrowserLaunchResult
+import top.izuna.foliamajor.android.source.BrowserPackageResolver
+import top.izuna.foliamajor.android.source.BrowserTarget
+import top.izuna.foliamajor.android.source.CustomTabsLauncher
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SoundCloudOAuthConfig
 import top.izuna.foliamajor.android.source.SoundCloudOAuthExchangeResult
@@ -2375,5 +2379,183 @@ class SoundCloudOAuthResilienceTest {
         } finally {
             runtime.shutdownExecutors()
         }
+    }
+
+    @Test
+    fun corruptedPendingSessionInterruptedRefreshAndMalformedRefreshJsonEmitSanitizedWarnings() {
+        val nowMs = 1_750_000_000_000L
+        val secretStore = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        val pendingStorage = ThreadSafeMapStorage()
+        val warningLogs = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+        // 1. Corrupted pending PKCE JSON emits sanitized warning and clears key.
+        pendingStorage.putString(
+            "pending_pkce_session",
+            """{"state":"secret_state_abc","codeVerifier":"secret_verifier_xyz",""",
+        )
+        val malformedClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body("not-json-access_token=secret_refresh_body".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = secretStore,
+            pendingStorage = pendingStorage,
+            httpClient = malformedClient,
+            clock = { nowMs },
+        ).apply {
+            warningLogger = { msg -> warningLogs.add(msg) }
+        }
+
+        assertFalse(manager.hasActivePendingSession())
+        assertNull("Corrupted pending session must be removed", pendingStorage.getString("pending_pkce_session"))
+        assertTrue(
+            "Expected pending session parse warning, got: $warningLogs",
+            warningLogs.any { it.contains("Pending PKCE session parse failed") && it.contains("JSONException") },
+        )
+        assertFalse(
+            "Warning log must not leak state or codeVerifier",
+            warningLogs.any { it.contains("secret_state_abc") || it.contains("secret_verifier_xyz") },
+        )
+
+        // 2. Refresh path receiving malformed JSON logs sanitized JSONException warning.
+        warningLogs.clear()
+        secretStore.saveCookie("soundcloud", "oauth_token=expired-access-token-123")
+        secretStore.saveOAuthMetadata("soundcloud", "refresh-token-123", nowMs - 5_000L)
+        val refreshOutcome = manager.refreshAndGetCookie()
+        assertFalse(refreshOutcome.refreshed)
+        assertTrue(
+            "Expected malformed token JSON warning, got: $warningLogs",
+            warningLogs.any { it.contains("Token response JSON parse failed") && it.contains("JSONException") },
+        )
+        assertFalse(
+            "Warning log must not leak raw token response body",
+            warningLogs.any { it.contains("secret_refresh_body") },
+        )
+
+        // 3. Follower thread interrupted while waiting on leader refresh logs warning and preserves interrupt flag.
+        warningLogs.clear()
+        val leaderEntered = CountDownLatch(1)
+        val releaseLeader = CountDownLatch(1)
+        val followerAttached = CountDownLatch(1)
+        val blockingClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                leaderEntered.countDown()
+                assertTrue(releaseLeader.await(5, TimeUnit.SECONDS))
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"refreshed-access-999","refresh_token":"refreshed-refresh-999","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+        val blockingManager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = secretStore,
+            pendingStorage = ThreadSafeMapStorage(),
+            httpClient = blockingClient,
+            clock = { nowMs },
+        ).apply {
+            warningLogger = { msg -> warningLogs.add(msg) }
+            onRefreshFollowerAttached = { followerAttached.countDown() }
+        }
+
+        val leaderThread = Thread { blockingManager.refreshAndGetCookie() }
+        leaderThread.start()
+        assertTrue(leaderEntered.await(5, TimeUnit.SECONDS))
+
+        val followerInterruptedFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+        val followerOutcomeRef = java.util.concurrent.atomic.AtomicReference<AuthCookieResolution?>()
+        val followerThread = Thread {
+            followerOutcomeRef.set(blockingManager.refreshAndGetCookie())
+            followerInterruptedFlag.set(Thread.currentThread().isInterrupted)
+        }
+        followerThread.start()
+        assertTrue(followerAttached.await(5, TimeUnit.SECONDS))
+        followerThread.interrupt()
+        followerThread.join(5_000L)
+        releaseLeader.countDown()
+        leaderThread.join(5_000L)
+
+        assertTrue("Follower thread interrupt flag must be restored", followerInterruptedFlag.get())
+        assertEquals(false, followerOutcomeRef.get()?.refreshed)
+        assertTrue(
+            "Expected interrupted wait warning, got: $warningLogs",
+            warningLogs.any { it.contains("Token refresh wait interrupted: InterruptedException") },
+        )
+    }
+
+    @Test
+    fun browserPackageResolverAndCustomTabsLauncherEmitSanitizedWarningsOnFailures() {
+        val warnings = mutableListOf<String>()
+
+        // 0. BrowserPackageResolver.queryInstalledBrowserPackages logs when PackageManager throws.
+        val queried = BrowserPackageResolver.queryInstalledBrowserPackagesWithResolver(
+            selfPackageName = "top.izuna.foliamajor.android",
+            queryActivities = { throw SecurityException("pm-query-denied") },
+            warningLogger = { warnings.add(it) },
+        )
+        assertTrue(queried.isEmpty())
+        assertTrue(
+            "Expected queryInstalledBrowserPackages warning, got: $warnings",
+            warnings.any { it.contains("queryInstalledBrowserPackages failed: SecurityException") },
+        )
+
+        // 1. BrowserPackageResolver.resolveLaunchCandidates logs when customTabsPackageResolver throws.
+        warnings.clear()
+        val targets = BrowserPackageResolver.resolveLaunchCandidates(
+            browserPackages = listOf("com.android.chrome", "org.mozilla.firefox"),
+            customTabsPackageResolver = { throw IllegalStateException("ipc-binder-dead") },
+            warningLogger = { warnings.add(it) },
+        )
+        assertEquals(2, targets.size)
+        assertTrue(targets.none { it.supportsCustomTabs })
+        assertTrue(
+            "Expected resolveLaunchCandidates warning, got: $warnings",
+            warnings.any { it.contains("resolveLaunchCandidates customTabs resolver failed: IllegalStateException") },
+        )
+
+        // 2. CustomTabsLauncher.openUrlWithDeps logs mode, package, and exception class without leaking URL query params.
+        warnings.clear()
+        val launchResult = CustomTabsLauncher.openUrlWithDeps(
+            rawUrl = "https://secure.soundcloud.com/authorize?client_id=cid&state=super_secret_state_777&code_challenge=abc",
+            candidatesProvider = {
+                listOf(
+                    BrowserTarget("com.android.chrome", supportsCustomTabs = true),
+                    BrowserTarget("org.mozilla.firefox", supportsCustomTabs = false),
+                )
+            },
+            launchCustomTab = { _, _ -> throw IllegalStateException("custom-tab-crash") },
+            launchBrowserActionView = { _, _ -> throw SecurityException("action-view-blocked") },
+            warningLogger = { warnings.add(it) },
+        )
+        assertFalse(launchResult.launched)
+        assertEquals(BrowserLaunchResult.ERROR_NO_BROWSER_AVAILABLE, launchResult.errorCode)
+        assertTrue(
+            "Expected custom_tabs failure warning with package name, got: $warnings",
+            warnings.any { it.contains("mode=custom_tabs") && it.contains("package=com.android.chrome") && it.contains("IllegalStateException") },
+        )
+        assertTrue(
+            "Expected browser_action_view failure warning with package name, got: $warnings",
+            warnings.any { it.contains("mode=browser_action_view") && it.contains("package=org.mozilla.firefox") && it.contains("SecurityException") },
+        )
+        assertFalse(
+            "Browser launch warnings must never leak OAuth URL query parameters",
+            warnings.any { it.contains("super_secret_state_777") || it.contains("code_challenge") },
+        )
     }
 }

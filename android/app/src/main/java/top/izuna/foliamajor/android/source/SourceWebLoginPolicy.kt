@@ -1,6 +1,7 @@
 package top.izuna.foliamajor.android.source
 
 // 音源 WebView 登录无状态策略、Cookie 清理协作者与 WebViewClient 决策函数。
+import android.util.Log
 import android.webkit.CookieManager
 import java.net.URI
 import java.net.URLDecoder
@@ -810,6 +811,9 @@ object SourceWebLoginPolicy {
         return trimmed.length >= 6
     }
 
+    private const val TAG = "FoliaSourceWebLogin"
+    private val DEFAULT_WARNING_LOGGER: (String) -> Unit = { msg -> Log.w(TAG, msg) }
+
     /**
      * Clears prior session auth cookies before a fresh login without nuking SoundCloud's anonymous
      * device/anti-bot cookies (`sc_anonymous_id`, `datadome`) that `web-auth` relies on.
@@ -817,9 +821,10 @@ object SourceWebLoginPolicy {
     fun clearAuthSessionCookies(
         policy: SourceProxyPolicy,
         cookieStore: LoginCookieStoreAdapter = AndroidLoginCookieStoreAdapter,
+        warningLogger: (String) -> Unit = DEFAULT_WARNING_LOGGER,
     ) {
         if (!policy.sourceId.equals("soundcloud", ignoreCase = true)) {
-            clearPolicyCookies(policy, cookieStore)
+            clearPolicyCookies(policy, cookieStore, warningLogger)
             return
         }
         val domains = buildList {
@@ -833,24 +838,27 @@ object SourceWebLoginPolicy {
                 }
             }
             cookieStore.flush()
-        } catch (_: Exception) {
+        } catch (err: Exception) {
             // Best-effort auth session cookie cleanup.
+            warningLogger("[SourceWebLoginPolicy] clearAuthSessionCookies failed (source=${policy.sourceId}): ${err.javaClass.simpleName}")
         }
     }
 
     fun clearPolicyCookies(
         policy: SourceProxyPolicy,
         cookieStore: LoginCookieStoreAdapter = AndroidLoginCookieStoreAdapter,
+        warningLogger: (String) -> Unit = DEFAULT_WARNING_LOGGER,
     ) {
-        clearDomainCookies(policy.loginCookieDomain, cookieStore)
+        clearDomainCookies(policy.loginCookieDomain, cookieStore, warningLogger)
         for (extra in policy.additionalCookieDomains) {
-            clearDomainCookies(extra, cookieStore)
+            clearDomainCookies(extra, cookieStore, warningLogger)
         }
     }
 
     fun clearDomainCookies(
         domainUrl: String,
         cookieStore: LoginCookieStoreAdapter = AndroidLoginCookieStoreAdapter,
+        warningLogger: (String) -> Unit = DEFAULT_WARNING_LOGGER,
     ) {
         try {
             val existing = cookieStore.getCookie(domainUrl) ?: return
@@ -861,8 +869,10 @@ object SourceWebLoginPolicy {
                 }
             }
             cookieStore.flush()
-        } catch (_: Exception) {
+        } catch (err: Exception) {
             // Best-effort cookie cleanup.
+            val host = tryParseHost(domainUrl)?.lowercase(Locale.US)?.takeIf { it.isNotBlank() } ?: "unknown-host"
+            warningLogger("[SourceWebLoginPolicy] clearDomainCookies failed (host=$host): ${err.javaClass.simpleName}")
         }
     }
 }

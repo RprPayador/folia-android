@@ -1,11 +1,13 @@
 package top.izuna.foliamajor.android
 
+import android.media.MediaMetadataRetriever
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume
 import org.junit.Rule
 import org.junit.Test
@@ -16,6 +18,7 @@ import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
 import top.izuna.foliamajor.android.local.ExtractedExternalAudioMetadata
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
@@ -1028,5 +1031,211 @@ class ExternalAudioStagingStoreTest {
             "Empty staging dir should be removed once failed staging releases its in-flight registration",
             ExternalAudioStagingStore.stagingDirFor(cacheDir).exists(),
         )
+    }
+
+    @Test
+    fun rethrowsVirtualMachineErrorAndLogsNonFatalErrorsInMetadataAndCoverExtractors() {
+        val cacheDir = tempFolder.newFolder("staging-vm-error-and-logs")
+        val warnings = mutableListOf<String>()
+
+        // 1. stageStream: non-fatal Throwable from metadataExtractor degrades and logs warning.
+        val nonFatalStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { throw IllegalStateException("decoder-error-secret-path") },
+            coverExtractor = { throw IllegalArgumentException("cover-decode-error") },
+            warningLogger = { warnings.add(it) },
+        )
+        val staged = nonFatalStore.stageStream(
+            sourceUri = "content://media/external/audio/media/701",
+            displayName = "track.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("mp3-bytes".toByteArray()) },
+        ) as ExternalAudioStageResult.Success
+        assertTrue(
+            "Expected metadataExtractor warning log, got: $warnings",
+            warnings.any { it.contains("metadataExtractor failed: IllegalStateException") },
+        )
+        assertFalse(
+            "Warning log must not leak raw exception message",
+            warnings.any { it.contains("decoder-error-secret-path") },
+        )
+
+        // 2. extractEmbeddedCover: non-fatal Throwable returns null and logs warning.
+        warnings.clear()
+        assertNull(nonFatalStore.extractEmbeddedCover(staged.entry.stagedUri))
+        assertTrue(
+            "Expected coverExtractor warning log, got: $warnings",
+            warnings.any { it.contains("coverExtractor failed: IllegalArgumentException") },
+        )
+
+        // 3. stageStream: VirtualMachineError from metadataExtractor must be rethrown.
+        val oomMetadataStore = ExternalAudioStagingStore(
+            cacheDir = tempFolder.newFolder("staging-oom-metadata"),
+            metadataExtractor = { throw OutOfMemoryError("simulated-oom-metadata") },
+            coverExtractor = { null },
+            warningLogger = { warnings.add(it) },
+        )
+        try {
+            oomMetadataStore.stageStream(
+                sourceUri = "content://media/external/audio/media/702",
+                displayName = "oom.mp3",
+                mimeType = "audio/mpeg",
+                openInputStream = { ByteArrayInputStream("mp3-bytes".toByteArray()) },
+            )
+            fail("Expected OutOfMemoryError to be rethrown from stageStream")
+        } catch (_: OutOfMemoryError) {
+            // Expected.
+        }
+
+        // 4. extractEmbeddedCover: VirtualMachineError from coverExtractor must be rethrown.
+        val oomCoverStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { throw OutOfMemoryError("simulated-oom-cover") },
+            warningLogger = { warnings.add(it) },
+        )
+        try {
+            oomCoverStore.extractEmbeddedCover(staged.entry.stagedUri)
+            fail("Expected OutOfMemoryError to be rethrown from extractEmbeddedCover")
+        } catch (_: OutOfMemoryError) {
+            // Expected.
+        }
+
+        // 5. Companion MediaMetadataRetriever helpers rethrow VirtualMachineError and log non-fatal errors.
+        val dummyFile = tempFolder.newFile("dummy-audio.mp3").apply { writeText("bytes") }
+        warnings.clear()
+        val fallbackMeta = ExternalAudioStagingStore.extractMetadataWithMediaMetadataRetriever(
+            file = dummyFile,
+            warningLogger = { warnings.add(it) },
+            retrieverFactory = {
+                object : MediaMetadataRetriever() {
+                    override fun setDataSource(path: String?) {
+                        throw RuntimeException("bad-media")
+                    }
+
+                    override fun release() {
+                        throw IllegalStateException("release-failed")
+                    }
+                }
+            },
+        )
+        assertEquals(0L, fallbackMeta.durationMs)
+        assertTrue(warnings.any { it.contains("extractMetadata failed: RuntimeException") })
+        assertTrue(warnings.any { it.contains("extractMetadata retriever.release failed: IllegalStateException") })
+
+        try {
+            ExternalAudioStagingStore.extractMetadataWithMediaMetadataRetriever(
+                file = dummyFile,
+                warningLogger = { warnings.add(it) },
+                retrieverFactory = {
+                    object : MediaMetadataRetriever() {
+                        override fun setDataSource(path: String?) {
+                            throw OutOfMemoryError("oom-in-metadata")
+                        }
+                    }
+                },
+            )
+            fail("Expected OutOfMemoryError from extractMetadataWithMediaMetadataRetriever")
+        } catch (_: OutOfMemoryError) {
+            // Expected.
+        }
+
+        warnings.clear()
+        assertNull(
+            ExternalAudioStagingStore.extractEmbeddedCoverWithMediaMetadataRetriever(
+                file = dummyFile,
+                warningLogger = { warnings.add(it) },
+                retrieverFactory = {
+                    object : MediaMetadataRetriever() {
+                        override fun setDataSource(path: String?) {
+                            throw RuntimeException("cover-read-failed")
+                        }
+
+                        override fun release() {
+                            throw IllegalStateException("cover-release-failed")
+                        }
+                    }
+                },
+            ),
+        )
+        assertTrue(warnings.any { it.contains("extractEmbeddedCover failed: RuntimeException") })
+        assertTrue(warnings.any { it.contains("extractEmbeddedCover retriever.release failed: IllegalStateException") })
+
+        try {
+            ExternalAudioStagingStore.extractEmbeddedCoverWithMediaMetadataRetriever(
+                file = dummyFile,
+                warningLogger = { warnings.add(it) },
+                retrieverFactory = {
+                    object : MediaMetadataRetriever() {
+                        override fun setDataSource(path: String?) {
+                            throw OutOfMemoryError("oom-in-cover")
+                        }
+                    }
+                },
+            )
+            fail("Expected OutOfMemoryError from extractEmbeddedCoverWithMediaMetadataRetriever")
+        } catch (_: OutOfMemoryError) {
+            // Expected.
+        }
+    }
+
+    @Test
+    fun logsSanitizedWarningsOnCorruptIndexAndContentUriFailuresAndPropagatesOpenStreamErrorDetail() {
+        val cacheDir = tempFolder.newFolder("staging-corrupt-index-and-uri")
+        val stagingDir = ExternalAudioStagingStore.stagingDirFor(cacheDir).apply { mkdirs() }
+        File(stagingDir, ExternalAudioStagingStore.INDEX_FILE_NAME).writeText("{corrupt-json")
+
+        val warnings = mutableListOf<String>()
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+            warningLogger = { warnings.add(it) },
+        )
+
+        assertTrue(store.listEntries().isEmpty())
+        assertTrue(
+            "Expected readIndexLocked warning log, got: $warnings",
+            warnings.any { it.contains("readIndexLocked failed: JSONException") },
+        )
+        assertFalse(
+            "Index warning log must not leak absolute cache path",
+            warnings.any { it.contains(cacheDir.absolutePath) },
+        )
+
+        val uriString = "content://com.android.providers.downloads.documents/document/99?token=secret_query"
+
+        // 1. SecurityException on openInputStream propagates class name in Failure.detail and logs sanitized warnings.
+        warnings.clear()
+        val secResult = store.stageContentUriWithResolvers(
+            uriString = uriString,
+            fallbackMimeType = "audio/mpeg",
+            getType = { throw IllegalArgumentException("secret-uri-token=123") },
+            queryDisplayNameAndSize = { throw IllegalStateException("secret-query-error") },
+            openStream = { throw SecurityException("/data/user/0/private/secret.mp3") },
+        )
+        assertTrue(secResult is ExternalAudioStageResult.Failure)
+        val secFailure = secResult as ExternalAudioStageResult.Failure
+        assertEquals(ExternalAudioStagingStore.REASON_UNREADABLE_AUDIO, secFailure.reason)
+        assertEquals("SecurityException", secFailure.detail)
+        assertTrue(warnings.any { it.contains("stageContentUri getType failed: IllegalArgumentException") })
+        assertTrue(warnings.any { it.contains("stageContentUri query failed: IllegalStateException") })
+        assertTrue(warnings.any { it.contains("stageContentUri openInputStream failed: SecurityException") })
+        assertFalse(warnings.any { it.contains("secret_query") || it.contains("/data/user/0/private") })
+
+        // 2. FileNotFoundException on openInputStream is distinguished in Failure.detail.
+        warnings.clear()
+        val notFoundResult = store.stageContentUriWithResolvers(
+            uriString = uriString,
+            fallbackMimeType = "audio/mpeg",
+            getType = { "audio/mpeg" },
+            queryDisplayNameAndSize = { "missing.mp3" to -1L },
+            openStream = { throw FileNotFoundException("/sdcard/private/missing.mp3") },
+        )
+        assertTrue(notFoundResult is ExternalAudioStageResult.Failure)
+        val notFoundFailure = notFoundResult as ExternalAudioStageResult.Failure
+        assertEquals(ExternalAudioStagingStore.REASON_UNREADABLE_AUDIO, notFoundFailure.reason)
+        assertEquals("FileNotFoundException", notFoundFailure.detail)
+        assertTrue(warnings.any { it.contains("stageContentUri openInputStream failed: FileNotFoundException") })
     }
 }

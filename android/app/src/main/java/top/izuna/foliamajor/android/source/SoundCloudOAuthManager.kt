@@ -69,7 +69,9 @@ data class BrowserLaunchResult(
  * itself so verified Android App Links can never hijack OAuth or external browser sign-in flows.
  */
 object BrowserPackageResolver {
+    private const val TAG = "FoliaSoundCloudOAuth"
     private const val PROBE_HTTPS_URL = "https://example.com"
+    private val DEFAULT_WARNING_LOGGER: (String) -> Unit = { msg -> Log.w(TAG, msg) }
 
     val DEFAULT_EXCLUDED_PACKAGES: Set<String> = setOf(
         "com.soundcloud.android",
@@ -82,22 +84,38 @@ object BrowserPackageResolver {
     fun queryInstalledBrowserPackages(
         context: Context,
         sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
+        warningLogger: (String) -> Unit = DEFAULT_WARNING_LOGGER,
     ): List<String> {
         val pm = context.packageManager ?: return emptyList()
         val probeIntent = Intent(Intent.ACTION_VIEW, Uri.parse(PROBE_HTTPS_URL)).apply {
             addCategory(Intent.CATEGORY_BROWSABLE)
         }
+        return queryInstalledBrowserPackagesWithResolver(
+            selfPackageName = context.packageName,
+            queryActivities = {
+                if (isAtLeastSdk(Build.VERSION_CODES.TIRAMISU, sdkIntProvider)) {
+                    pm.queryIntentActivities(
+                        probeIntent,
+                        PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()),
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.queryIntentActivities(probeIntent, PackageManager.MATCH_ALL)
+                }
+            },
+            warningLogger = warningLogger,
+        )
+    }
+
+    internal fun queryInstalledBrowserPackagesWithResolver(
+        selfPackageName: String?,
+        queryActivities: () -> List<android.content.pm.ResolveInfo>,
+        warningLogger: (String) -> Unit = DEFAULT_WARNING_LOGGER,
+    ): List<String> {
         val resolved = try {
-            if (isAtLeastSdk(Build.VERSION_CODES.TIRAMISU, sdkIntProvider)) {
-                pm.queryIntentActivities(
-                    probeIntent,
-                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()),
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                pm.queryIntentActivities(probeIntent, PackageManager.MATCH_ALL)
-            }
-        } catch (_: Exception) {
+            queryActivities()
+        } catch (err: Exception) {
+            warningLogger("[SoundCloudOAuth] queryInstalledBrowserPackages failed: ${err.javaClass.simpleName}")
             emptyList()
         }
         val rawPackages = resolved.mapNotNull { info ->
@@ -108,7 +126,7 @@ object BrowserPackageResolver {
         return filterBrowserPackages(
             rawPackages = rawPackages,
             excludedPackages = DEFAULT_EXCLUDED_PACKAGES,
-            selfPackageName = context.packageName,
+            selfPackageName = selfPackageName,
         )
     }
 
@@ -153,6 +171,7 @@ object BrowserPackageResolver {
         customTabsPackageResolver: (List<String>) -> String?,
         excludedPackages: Set<String> = DEFAULT_EXCLUDED_PACKAGES,
         selfPackageName: String? = null,
+        warningLogger: (String) -> Unit = DEFAULT_WARNING_LOGGER,
     ): List<BrowserTarget> {
         val filtered = filterBrowserPackages(
             rawPackages = browserPackages,
@@ -164,7 +183,8 @@ object BrowserPackageResolver {
         val allowedLower = filtered.associateBy { it.lowercase(Locale.US) }
         val rawCustomTabsPkg = try {
             customTabsPackageResolver(filtered)?.trim()?.takeIf { it.isNotEmpty() }
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            warningLogger("[SoundCloudOAuth] resolveLaunchCandidates customTabs resolver failed: ${err.javaClass.simpleName}")
             null
         }
         val matchedCustomTabsPkg = rawCustomTabsPkg?.let { allowedLower[it.lowercase(Locale.US)] }
@@ -190,8 +210,9 @@ object BrowserPackageResolver {
     fun resolveLaunchCandidates(
         context: Context,
         sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
+        warningLogger: (String) -> Unit = DEFAULT_WARNING_LOGGER,
     ): List<BrowserTarget> {
-        val installedBrowsers = queryInstalledBrowserPackages(context, sdkIntProvider)
+        val installedBrowsers = queryInstalledBrowserPackages(context, sdkIntProvider, warningLogger)
         return resolveLaunchCandidates(
             browserPackages = installedBrowsers,
             customTabsPackageResolver = { candidates ->
@@ -199,6 +220,7 @@ object BrowserPackageResolver {
             },
             excludedPackages = DEFAULT_EXCLUDED_PACKAGES,
             selfPackageName = context.packageName,
+            warningLogger = warningLogger,
         )
     }
 }
@@ -209,7 +231,9 @@ object BrowserPackageResolver {
  * Never emits an unpackaged bare `ACTION_VIEW` Intent that could be hijacked by verified App Links.
  */
 object CustomTabsLauncher {
+    private const val TAG = "FoliaSoundCloudOAuth"
     private const val TOOLBAR_COLOR_HEX = "#14141a"
+    private val DEFAULT_WARNING_LOGGER: (String) -> Unit = { msg -> Log.w(TAG, msg) }
 
     fun openUrl(context: Context, rawUrl: String): Boolean = openUrlDetailed(context, rawUrl).launched
 
@@ -275,6 +299,7 @@ object CustomTabsLauncher {
         candidatesProvider: () -> List<BrowserTarget>,
         launchCustomTab: (browserPackage: String, cleanUrl: String) -> Unit,
         launchBrowserActionView: (browserPackage: String, cleanUrl: String) -> Unit,
+        warningLogger: (String) -> Unit = DEFAULT_WARNING_LOGGER,
     ): BrowserLaunchResult {
         val clean = rawUrl.trim()
         if (!isValidHttpsUrl(clean)) {
@@ -306,7 +331,9 @@ object CustomTabsLauncher {
                     launchBrowserActionView(pkg, clean)
                 }
                 true
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                val modeLabel = if (target.supportsCustomTabs) "custom_tabs" else "browser_action_view"
+                warningLogger("[SoundCloudOAuth] Browser launch failed (mode=$modeLabel, package=$pkg): ${err.javaClass.simpleName}")
                 false
             }
             if (launched) {
@@ -587,7 +614,7 @@ class SoundCloudOAuthManager(
                         message = "SoundCloud token exchange failed (${response.code})",
                     )
                 }
-                parseTokenResponse(rawBody, clock())
+                parseTokenResponse(rawBody, clock(), warningLogger)
                     ?: return SoundCloudOAuthExchangeResult.Failure(
                         code = "invalid-token-response",
                         message = "SoundCloud token endpoint returned an invalid payload",
@@ -693,8 +720,9 @@ class SoundCloudOAuthManager(
         followerFlight?.let { flight ->
             return try {
                 flight.await()
-            } catch (_: InterruptedException) {
+            } catch (err: InterruptedException) {
                 Thread.currentThread().interrupt()
+                warningLogger("[SoundCloudOAuth] Token refresh wait interrupted: ${err.javaClass.simpleName}")
                 AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
             }
         }
@@ -733,7 +761,7 @@ class SoundCloudOAuthManager(
                         }
                         null
                     } else {
-                        parseTokenResponse(rawBody, clock())
+                        parseTokenResponse(rawBody, clock(), warningLogger)
                     }
                 }
             } catch (err: Exception) {
@@ -833,7 +861,8 @@ class SoundCloudOAuthManager(
                     return null
                 }
                 SoundCloudOAuthPendingSession(state, verifier, redirectUri, createdAt)
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                warningLogger("[SoundCloudOAuth] Pending PKCE session parse failed, clearing session: ${err.javaClass.simpleName}")
                 pendingStorage.remove(PENDING_SESSION_KEY)
                 null
             }
@@ -1002,7 +1031,11 @@ class SoundCloudOAuthManager(
             }
         }
 
-        private fun parseTokenResponse(rawJson: String, nowMs: Long): ParsedTokenPayload? {
+        private fun parseTokenResponse(
+            rawJson: String,
+            nowMs: Long,
+            warningLogger: ((String) -> Unit)? = null,
+        ): ParsedTokenPayload? {
             if (rawJson.isBlank()) return null
             return try {
                 val json = JSONObject(rawJson)
@@ -1012,7 +1045,8 @@ class SoundCloudOAuthManager(
                 val expiresInSec = if (json.has("expires_in")) json.optLong("expires_in", 0L) else 0L
                 val expiresAtMs = if (expiresInSec > 0L) nowMs + expiresInSec * 1000L else null
                 ParsedTokenPayload(accessToken, refreshToken, expiresAtMs)
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                warningLogger?.invoke("[SoundCloudOAuth] Token response JSON parse failed: ${err.javaClass.simpleName}")
                 null
             }
         }
