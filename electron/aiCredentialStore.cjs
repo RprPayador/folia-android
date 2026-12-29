@@ -26,18 +26,39 @@ const AI_API_KEYS_CONFIGURED_KEY = 'AI_API_KEYS_CONFIGURED';
 const OPENAI_API_KEY_ENDPOINT_KEY = 'OPENAI_API_KEY_ENDPOINT';
 const SEALED_SUFFIX = '_SEALED';
 
+/**
+ * @typedef {{
+ *   get?: (key: string) => unknown,
+ *   set?: (key: string, value: unknown) => void,
+ *   delete?: (key: string) => void,
+ * }} AiCredentialBackingStore
+ *
+ * @typedef {{
+ *   isEncryptionAvailable?: () => boolean,
+ *   getSelectedStorageBackend?: () => string,
+ *   encryptString: (plainText: string) => Buffer,
+ *   decryptString: (encrypted: Buffer) => string,
+ * }} AiCredentialSafeStorage
+ */
+
+/** @param {string} key */
 const sealedKeyOf = (key) => `${key}${SEALED_SUFFIX}`;
+/** @param {string} key */
 const isAiCredentialKey = (key) => AI_CREDENTIAL_KEYS.includes(key);
 // Names the renderer may never write through save-settings: the ciphertext, the derived status and
 // the endpoint the OpenAI-compatible key is bound to.
+/** @param {string} key */
 const isReservedAiCredentialKey = (key) => key === AI_API_KEYS_CONFIGURED_KEY
   || key === OPENAI_API_KEY_ENDPOINT_KEY
   || AI_CREDENTIAL_KEYS.some((name) => sealedKeyOf(name) === key);
+/** @param {string} provider */
 const credentialKeyForProvider = (provider) => (provider === 'openai' ? 'OPENAI_API_KEY' : 'GEMINI_API_KEY');
 
 /**
  * Where an OPENAI_API_URL value sends requests, reduced to scheme and host (the raw value if it is
  * not a URL). src/utils/openAIEndpoint.ts mirrors this for the settings form's warning.
+ * @param {unknown} rawUrl
+ * @returns {string}
  */
 const openAIEndpointOf = (rawUrl) => {
   const url = normalizeOpenAIChatCompletionsUrl(rawUrl);
@@ -52,13 +73,26 @@ const openAIEndpointOf = (rawUrl) => {
 /**
  * Wraps an electron-store instance so AI API keys are read and written through safeStorage.
  * Decryption is lazy: Linux safeStorage is only usable after `app.whenReady()`.
+ * @param {{
+ *   store?: AiCredentialBackingStore | null,
+ *   safeStorage?: AiCredentialSafeStorage | null,
+ *   platform?: string,
+ *   warn?: (...args: unknown[]) => void,
+ * }} options
  */
 function createAiCredentialStore({ store, safeStorage, platform = process.platform, warn = console.warn }) {
   if (!store || typeof store.get !== 'function' || typeof store.set !== 'function') {
     throw new TypeError('A compatible electron-store instance is required');
   }
+    const backingStore = { get: store.get.bind(store), set: store.set.bind(store), delete: store.delete?.bind(store) };
+  /** @type {Map<string, string>} */
   const cache = new Map();
+  /** @type {Set<string>} */
   const warned = new Set();
+  /**
+   * @param {string} id
+   * @param {...unknown} args
+   */
   const warnOnce = (id, ...args) => {
     if (!warned.has(id)) {
       warned.add(id);
@@ -80,33 +114,37 @@ function createAiCredentialStore({ store, safeStorage, platform = process.platfo
     }
   };
 
+  /** @param {string} name */
   const remove = (name) => {
-    if (typeof store.delete === 'function') {
-      store.delete(name);
+    if (typeof backingStore.delete === 'function') {
+      backingStore.delete(name);
     } else {
-      store.set(name, undefined);
+      backingStore.set(name, undefined);
     }
   };
 
+  /** @param {string} key */
   const readPlain = (key) => {
-    const plain = store.get(key);
+    const plain = backingStore.get(key);
     return typeof plain === 'string' ? plain : '';
   };
 
+  /** @param {string} key */
   const readSealed = (key) => {
-    const sealed = store.get(sealedKeyOf(key));
+    const sealed = backingStore.get(sealedKeyOf(key));
     return typeof sealed === 'string' ? sealed : '';
   };
 
+  /** @param {string} key */
   const readCredential = (key) => {
     if (cache.has(key)) {
-      return cache.get(key);
+      return cache.get(key) ?? '';
     }
     const plainValue = readPlain(key);
     const sealed = readSealed(key);
     if (sealed) {
       try {
-        if (!canEncrypt()) {
+        if (!canEncrypt() || !safeStorage) {
           throw new Error('Encryption unavailable');
         }
         const value = safeStorage.decryptString(Buffer.from(sealed, 'base64'));
@@ -126,22 +164,24 @@ function createAiCredentialStore({ store, safeStorage, platform = process.platfo
 
   // A saved OpenAI-compatible key counts only while OPENAI_API_URL still points at the endpoint it
   // was saved for. Checked on every read, outside the cache, because the URL can change at any time.
+  /** @param {string} key */
   const isBoundToCurrentEndpoint = (key) => {
     if (key !== 'OPENAI_API_KEY') {
       return true;
     }
-    const bound = store.get(OPENAI_API_KEY_ENDPOINT_KEY);
-    return typeof bound === 'string' && bound === openAIEndpointOf(store.get('OPENAI_API_URL'));
+    const bound = backingStore.get(OPENAI_API_KEY_ENDPOINT_KEY);
+    return typeof bound === 'string' && bound === openAIEndpointOf(backingStore.get('OPENAI_API_URL'));
   };
 
   /**
    * The only way key material leaves this module. An OpenAI-compatible key whose endpoint has
    * changed reads as missing (and is kept, so pointing the URL back restores it); the UI then asks
    * for the key again, and AI requests refuse to run instead of sending it to the new host.
+   * @param {string} key
    */
   const get = (key) => {
     if (!isAiCredentialKey(key)) {
-      return store.get(key);
+      return backingStore.get(key);
     }
     const value = readCredential(key);
     if (value && !isBoundToCurrentEndpoint(key)) {
@@ -155,13 +195,18 @@ function createAiCredentialStore({ store, safeStorage, platform = process.platfo
    * Whether a usable key is saved. A blob that cannot be decrypted right now counts as missing, so
    * the UI asks for the key again instead of offering AI features that would fail; typing a new
    * key overwrites the blob.
+   * @param {string} key
    */
   const isConfigured = (key) => Boolean(get(key));
 
-  /** Saves a key, or clears it when `rawValue` is empty. */
+  /**
+   * Saves a key, or clears it when `rawValue` is empty.
+   * @param {string} key
+   * @param {unknown} rawValue
+   */
   const set = (key, rawValue) => {
     if (!isAiCredentialKey(key)) {
-      store.set(key, rawValue);
+      backingStore.set(key, rawValue);
       return;
     }
     const value = typeof rawValue === 'string' ? rawValue.trim() : '';
@@ -176,11 +221,11 @@ function createAiCredentialStore({ store, safeStorage, platform = process.platfo
     }
     if (key === 'OPENAI_API_KEY') {
       // Whoever supplies the key itself may choose where it goes; the form saves OPENAI_API_URL first.
-      store.set(OPENAI_API_KEY_ENDPOINT_KEY, openAIEndpointOf(store.get('OPENAI_API_URL')));
+      backingStore.set(OPENAI_API_KEY_ENDPOINT_KEY, openAIEndpointOf(backingStore.get('OPENAI_API_URL')));
     }
-    if (canEncrypt()) {
+    if (canEncrypt() && safeStorage) {
       try {
-        store.set(sealedKeyOf(key), safeStorage.encryptString(value).toString('base64'));
+        backingStore.set(sealedKeyOf(key), safeStorage.encryptString(value).toString('base64'));
         remove(key);
         return;
       } catch (error) {
@@ -189,7 +234,7 @@ function createAiCredentialStore({ store, safeStorage, platform = process.platfo
     } else {
       warnOnce(`plain:${key}`, `[AiCredentials] OS credential encryption unavailable; ${key} is stored unencrypted`);
     }
-    store.set(key, value);
+    backingStore.set(key, value);
     remove(sealedKeyOf(key));
   };
 
@@ -200,8 +245,8 @@ function createAiCredentialStore({ store, safeStorage, platform = process.platfo
    */
   const migrate = () => {
     const hasOpenAIKey = Boolean(readPlain('OPENAI_API_KEY') || readSealed('OPENAI_API_KEY'));
-    if (hasOpenAIKey && typeof store.get(OPENAI_API_KEY_ENDPOINT_KEY) !== 'string') {
-      store.set(OPENAI_API_KEY_ENDPOINT_KEY, openAIEndpointOf(store.get('OPENAI_API_URL')));
+    if (hasOpenAIKey && typeof backingStore.get(OPENAI_API_KEY_ENDPOINT_KEY) !== 'string') {
+      backingStore.set(OPENAI_API_KEY_ENDPOINT_KEY, openAIEndpointOf(backingStore.get('OPENAI_API_URL')));
     }
     if (!canEncrypt()) {
       return;
@@ -214,13 +259,17 @@ function createAiCredentialStore({ store, safeStorage, platform = process.platfo
     }
   };
 
-  /** Settings snapshot for the renderer: no key material, only which keys are saved. */
+  /**
+   * Settings snapshot for the renderer: no key material, only which keys are saved.
+   * @param {Record<string, unknown>} settings
+   */
   const toPublicSettings = (settings) => {
     const result = { ...settings };
+    /** @type {Record<string, boolean>} */
     const configured = {};
     for (const key of AI_CREDENTIAL_KEYS) {
-      delete result[key];
-      delete result[sealedKeyOf(key)];
+      Reflect.deleteProperty(result, key);
+      Reflect.deleteProperty(result, sealedKeyOf(key));
       configured[key] = isConfigured(key);
     }
     result[AI_API_KEYS_CONFIGURED_KEY] = configured;
@@ -233,6 +282,9 @@ function createAiCredentialStore({ store, safeStorage, platform = process.platfo
    * The saved OpenAI-compatible key only goes to the endpoint it is bound to; otherwise an edited
    * URL (or a mod calling testAiConnection) would get the key sent to a host the user never saved
    * it for. Resolves to `{ apiKey }` or `{ error }`.
+   * @param {string} provider
+   * @param {unknown} typedKey
+   * @param {unknown} apiUrl
    */
   const resolveTestApiKey = (provider, typedKey, apiUrl) => {
     const typed = typeof typedKey === 'string' ? typedKey.trim() : '';
@@ -240,7 +292,7 @@ function createAiCredentialStore({ store, safeStorage, platform = process.platfo
       return { apiKey: typed };
     }
     const saved = get(credentialKeyForProvider(provider));
-    if (saved && provider === 'openai' && openAIEndpointOf(apiUrl) !== store.get(OPENAI_API_KEY_ENDPOINT_KEY)) {
+    if (saved && provider === 'openai' && openAIEndpointOf(apiUrl) !== backingStore.get(OPENAI_API_KEY_ENDPOINT_KEY)) {
       return { error: 'Enter the API key to test an endpoint other than the saved one.' };
     }
     return { apiKey: saved };

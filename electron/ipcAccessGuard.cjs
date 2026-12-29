@@ -9,6 +9,18 @@
 // 它能拒绝其它窗口——包括 window.open 出来的、带着同一个 preload 的那些；它**挡不住主窗口里
 // 已经注入的脚本**（那种情况下 sender 就是主窗口本身）。页面 URL / senderFrame / CSP 是另一层的事，
 // 不在这个校验的职责内。所以它是一个收窄调用面的防御性措施，不是「已确认漏洞」的封堵。
+/**
+ * @template TEvent
+ * @template {unknown[]} TArgs
+ * @template TResult
+ * @param {{
+ *   isTrusted: (event: TEvent) => boolean,
+ *   handler: (event: TEvent, ...args: TArgs) => TResult,
+ *   onUntrusted?: (event: TEvent) => TResult,
+ *   channel: string,
+ * }} options
+ * @returns {(event: TEvent, ...args: TArgs) => TResult}
+ */
 const createSenderGuardedHandler = ({ isTrusted, handler, onUntrusted, channel }) => (event, ...args) => {
   if (!isTrusted(event)) {
     if (typeof onUntrusted === 'function') {

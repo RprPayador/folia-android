@@ -167,7 +167,7 @@ jobs:
         working-directory: ./sync-server
 
       - name: Run sync-server typecheck
-        run: npm run build:node
+        run: npm run typecheck
         working-directory: ./sync-server
 
       - name: Run sync-server unit tests

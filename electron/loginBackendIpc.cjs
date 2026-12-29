@@ -11,6 +11,38 @@ const { runLoginSelfCheck } = require('./loginSelfCheck.cjs');
 // 诊断快照 = 应用与系统环境 + 凭据加密后端 + 那个后端自己的 getDiagnostics()（拉起步骤、请求与连接记录等）。
 // 报告会原样贴进 GitHub issue，界面上已告知用户其中包含哪些数据；登录凭据（cookie、token）的值不在其中。
 
+/**
+ * @typedef {{
+ *   isEncryptionAvailable?: () => boolean,
+ *   getSelectedStorageBackend?: () => string,
+ * }} SafeStorageLike
+ *
+ * @typedef {{
+ *   getVersion: () => string,
+ *   getLocale?: () => string,
+ * }} AppLike
+ *
+ * @typedef {{
+ *   getDiagnostics: () => Record<string, unknown> | null | undefined | Promise<Record<string, unknown> | null | undefined>,
+ *   getStatus?: () => unknown,
+ *   selfCheckHosts?: readonly string[],
+ * }} LoginDiagnosticsBackend
+ *
+ * @typedef {{
+ *   register: (providerId: string, backend: LoginDiagnosticsBackend) => () => void,
+ *   get: (providerId: unknown) => LoginDiagnosticsBackend | null,
+ * }} LoginDiagnosticsRegistry
+ *
+ * @typedef {{
+ *   handle: (channel: string, listener: (event: unknown, ...args: unknown[]) => unknown) => void,
+ * }} IpcMainLike
+ *
+ * @typedef {{
+ *   resolveProxy?: (url: string) => Promise<string>,
+ * }} SessionLike
+ */
+
+/** @param {SafeStorageLike | null | undefined} safeStorage */
 const describeCredentialStore = (safeStorage) => {
   try {
     return {
@@ -23,6 +55,7 @@ const describeCredentialStore = (safeStorage) => {
   }
 };
 
+/** @param {{ app: AppLike, safeStorage?: SafeStorageLike | null }} options */
 const describeApp = ({ app, safeStorage }) => {
   const credentialStore = describeCredentialStore(safeStorage);
   return {
@@ -35,7 +68,7 @@ const describeApp = ({ app, safeStorage }) => {
     osRelease: os.release(),
     osVersion: typeof os.version === 'function' ? os.version() : null,
     locale: typeof app.getLocale === 'function' ? app.getLocale() : null,
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? null,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
     uptimeSec: Math.round(process.uptime()),
     credentialStore,
   };
@@ -48,9 +81,12 @@ const describeApp = ({ app, safeStorage }) => {
  *
  * Folium 2.0：内嵌后端都已随平台搬进音源模组，由模组的 api.diagnostics.register 登记到这张表；
  * get-login-diagnostics、run-login-self-check 两个通道按它找。
+ * @param {Record<string, LoginDiagnosticsBackend | null | undefined>} [initial]
+ * @returns {LoginDiagnosticsRegistry}
  */
 function createLoginDiagnosticsRegistry(initial = {}) {
-  const backends = new Map(Object.entries(initial).filter(([, backend]) => Boolean(backend)));
+    /** @type {Map<string, LoginDiagnosticsBackend>} */
+    const backends = new Map(/** @type {Array<[string, LoginDiagnosticsBackend]>} */ (Object.entries(initial).filter(([, backend]) => Boolean(backend))));
   return {
     register(providerId, backend) {
       backends.set(providerId, backend);
@@ -67,6 +103,16 @@ function createLoginDiagnosticsRegistry(initial = {}) {
 /**
  * 注册内嵌后端的 IPC。getDefaultSession() 返回 Electron 的默认 session（app ready 之后才可用），自检用它解析系统代理。
  * isTrustedSender(event) 由宿主注入（见 electron/main.cjs）：只有第一方窗口的请求才回真实数据。
+ * @param {{
+ *   ipcMain: IpcMainLike,
+ *   app: AppLike,
+ *   safeStorage?: SafeStorageLike | null,
+ *   getDefaultSession?: (() => SessionLike | null | undefined) | null,
+ *   diagnostics?: LoginDiagnosticsRegistry | null,
+ *   networkRecorder?: { snapshot: (providerId: string) => unknown } | null,
+ *   runSelfCheck?: typeof runLoginSelfCheck,
+ *   isTrustedSender?: ((event: unknown) => boolean) | null,
+ * }} options
  */
 function registerLoginBackendIpc({
   ipcMain,
@@ -80,6 +126,7 @@ function registerLoginBackendIpc({
 }) {
     // 诊断与自检按音源 id 查登记表（createLoginDiagnosticsRegistry）。没给登记表时建一张空的，并交回去。
     const registry = diagnostics ?? createLoginDiagnosticsRegistry();
+  /** @param {unknown} providerId */
   const backendOf = (providerId) => registry.get(providerId);
 
   // 来源校验：与既有的 IPC 来源校验通道同一个边界、同一个工厂（electron/ipcAccessGuard.cjs）。比 event.sender 的
@@ -87,6 +134,12 @@ function registerLoginBackendIpc({
   // 已经注入第一方窗口的脚本，那是 CSP/preload 层的事，不在这个校验的职责内。
   // 未注入 isTrustedSender 时按不信任处理（fail closed）：读通道回 null，调用方走 unavailable 分支。
   // 诊断快照不该被任何窗口免费问走。
+  /**
+   * @template TResult
+   * @param {string} channel
+   * @param {(event: unknown, ...args: unknown[]) => TResult} handler
+   * @param {(event: unknown) => TResult} [onUntrusted]
+   */
   const guarded = (channel, handler, onUntrusted) => createSenderGuardedHandler({
     channel,
     isTrusted: (event) => typeof isTrustedSender === 'function' && isTrustedSender(event),
@@ -97,9 +150,10 @@ function registerLoginBackendIpc({
     // 诊断快照：应用与系统环境 + 那个后端自己的 getDiagnostics()（同步、异步都行，有的要问工作线程）。没有内嵌后端的
     // provider 回 null。音源模组的后端在模组里，拿不到主进程的网络记录：它没交 connections 时宿主按音源 id 补上
     // （networkRecorder.cjs 按域名认出是哪家）。
+    /** @param {unknown} providerId */
     const snapshot = async (providerId) => {
         const backend = backendOf(providerId);
-        if (!backend) return null;
+        if (!backend || typeof providerId !== 'string') return null;
         const capturedAt = Date.now();
         const own = await backend.getDiagnostics();
         const connections = networkRecorder && !(own && typeof own === 'object' && 'connections' in own)
@@ -115,15 +169,17 @@ function registerLoginBackendIpc({
     };
 
     // 自检：后端的状态、它声明的域名，宿主补系统代理（默认 session 解析）和凭据加密后端。
+    /** @param {unknown} providerId */
     const selfCheck = async (providerId) => {
         const backend = backendOf(providerId);
-        if (!backend) return null;
+        if (!backend || typeof providerId !== 'string') return null;
         const session = getDefaultSession?.();
+        const resolveProxy = session?.resolveProxy;
         const result = await runSelfCheck({
             providerId,
             backend: typeof backend.getStatus === 'function' ? backend.getStatus() : null,
             hosts: backend.selfCheckHosts,
-            resolveSystemProxy: session?.resolveProxy ? (url) => session.resolveProxy(url) : null,
+            resolveSystemProxy: resolveProxy ? (url) => resolveProxy.call(session, url) : null,
         });
         return { ...result, credentialStore: describeCredentialStore(safeStorage) };
     };

@@ -21,7 +21,7 @@
     "build": "npm run build:vercel-api && vite build",
     "build:vercel-api": "tsc -p api-ts/tsconfig.json",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit && node dev/sources/typecheck.mjs",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit && node dev/sources/typecheck.mjs",
     "codemap": "node dev/mcp/ts-code-map/codemap.mjs",
     "sources:build": "node dev/sources/build.mjs",
     "sources:pack": "node dev/sources/pack.mjs",

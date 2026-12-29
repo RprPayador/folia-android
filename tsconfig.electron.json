@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": [
+      "ES2022"
+    ],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "electron/ipcAccessGuard.cjs",
+    "electron/aiCredentialStore.cjs",
+    "electron/debug/redactCredentials.cjs",
+    "electron/loginBackendIpc.cjs",
+    "electron/netease/credentialCookies.cjs",
+    "electron/qq/credentialCookies.cjs"
+  ]
+}

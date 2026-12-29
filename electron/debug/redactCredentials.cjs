@@ -25,8 +25,11 @@ const loadCredentialCookieNames = (root = path.join(__dirname, '..')) => {
         const file = path.join(root, folder, 'credentialCookies.cjs');
         if (!fs.existsSync(file)) return [];
         try {
+            /** @type {unknown} */
             const names = require(file);
-            return Array.isArray(names) ? names.filter(name => typeof name === 'string' && /^\w+$/.test(name)) : [];
+            return Array.isArray(names)
+                ? names.filter(/** @returns {name is string} */ (name) => typeof name === 'string' && /^\w+$/.test(name))
+                : [];
         } catch {
             return [];
         }
@@ -35,6 +38,7 @@ const loadCredentialCookieNames = (root = path.join(__dirname, '..')) => {
 
 const CREDENTIAL_COOKIE_NAMES = loadCredentialCookieNames();
 
+/** @type {Array<[RegExp, string]>} */
 const RULES = [
     // 地址里的 ?cookie= / &cookie=：到下一个 & 或行尾。解码过的值里有空格和分号（"MUSIC_U=…; os=pc"），不能停在空白上。
     [/([?&]cookie=)[^&\r\n]*/gi, `$1${REDACTED}`],
@@ -43,12 +47,16 @@ const RULES = [
     // 没加引号的 Cookie / Set-Cookie 头：到行尾。加了引号的是上一条的字段，已经换过了。
     [/(^|[\s{,;])((?:set-)?cookie:(?!\s*["'])\s*)[^\r\n]*/gim, `$1$2${REDACTED}`],
     // 散落在别处的登录 Cookie：名字=值。一个名字都没找到时没有这一条（空的 (?:) 会配上每一个 =）。
-    ...(CREDENTIAL_COOKIE_NAMES.length > 0
+    ...(/** @type {Array<[RegExp, string]>} */ (CREDENTIAL_COOKIE_NAMES.length > 0
         ? [[new RegExp(`(\\b(?:${CREDENTIAL_COOKIE_NAMES.join('|')})=)[^;&\\s"',]+`, 'g'), `$1${REDACTED}`]]
-        : []),
+        : [])),
 ];
 
-/** 一行日志去掉凭据的值；不是字符串原样返回。 */
+/**
+ * 一行日志去掉凭据的值；不是字符串原样返回。
+ * @param {unknown} text
+ * @returns {unknown}
+ */
 const redactCredentials = (text) => {
     if (typeof text !== 'string' || !text) return text;
     let result = text;
