@@ -9,7 +9,6 @@ import top.izuna.foliamajor.android.media.VoiceSearchQueryResolver
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SourceWebLoginPolicy
-import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -296,12 +295,8 @@ internal object IncomingIntentParser {
             return ParsedIncomingIntent.OAuthCallback(rawUri)
         }
 
-        val parsedUri = try {
-            URI(rawUri)
-        } catch (_: Exception) {
-            null
-        }
-        val scheme = parsedUri?.scheme?.lowercase(Locale.US).orEmpty()
+        val parsedUri = AndroidUriParser.parse(rawUri)
+        val scheme = parsedUri?.scheme.orEmpty()
 
         // Priority 3: Universal folia:// Deep Link (excluding folia://auth/* which is OAuth-only).
         if (scheme == "folia") {
@@ -322,7 +317,8 @@ internal object IncomingIntentParser {
                 val trackId = (queryParams["id"] ?: queryParams["trackId"])
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
-                val pathTarget = parsedUri?.path
+                val pathTarget = parsedUri?.rawPath
+                    ?.let { AndroidLocalLibraryHelper.decodePercent(it) }
                     ?.trim('/')
                     ?.takeIf { it.isNotEmpty() }
                 val target = (queryParams["view"] ?: queryParams["target"] ?: pathTarget)
@@ -554,11 +550,7 @@ internal object IncomingIntentParser {
                 skipped += 1
                 continue
             }
-            val parsedUri = try {
-                URI(rawUri)
-            } catch (_: Exception) {
-                null
-            }
+            val parsedUri = AndroidUriParser.parse(rawUri)
             val candidateName = (if (idx == 0) input.displayName?.trim()?.takeIf { it.isNotEmpty() } else null)
                 ?: extractFileNameFromUri(parsedUri)
                 ?: "Audio ${idx + 1}"
@@ -666,7 +658,7 @@ internal object IncomingIntentParser {
         }
     }
 
-    private fun extractFileNameFromUri(uri: URI?): String? {
+    private fun extractFileNameFromUri(uri: ParsedAndroidUri?): String? {
         val rawPath = uri?.rawPath?.trim().orEmpty()
         if (rawPath.isEmpty()) return null
         val lastSegment = rawPath.substringAfterLast('/').trim()
