@@ -665,6 +665,44 @@ describe('cachePlayedTrackAssets', () => {
             expect(saveToCache).not.toHaveBeenCalled();
         });
 
+        it('skips full-track audio and remote cover downloads when offline', async () => {
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: false,
+                validated: false,
+                transport: 'none',
+                metered: false,
+                dataSaver: false,
+                reason: 'lost',
+            });
+
+            const written = await cachePlayedTrackAssets(onlineSong, 'https://cdn.example/audio.mp3');
+
+            expect(written).toEqual({ audio: false, cover: false });
+            expect(fetch).not.toHaveBeenCalled();
+            expect(saveAudioBlob).not.toHaveBeenCalled();
+            expect(saveToCache).not.toHaveBeenCalled();
+        });
+
+        it('skips remote cover download when offline even if audio is already cached', async () => {
+            hasCachedSongAudio.mockResolvedValue(true);
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: false,
+                validated: false,
+                transport: 'none',
+                metered: false,
+                dataSaver: false,
+                reason: 'lost',
+            });
+
+            const written = await cachePlayedTrackAssets(onlineSong, 'blob:cached-audio');
+
+            expect(written).toEqual({ audio: false, cover: false });
+            expect(fetch).not.toHaveBeenCalled();
+            expect(saveToCache).not.toHaveBeenCalled();
+        });
+
         it('keeps existing caching behavior on unmetered Wi-Fi', async () => {
             recordAndroidNetworkState({
                 seq: 1,

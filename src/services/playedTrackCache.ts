@@ -130,7 +130,7 @@ export const cachePlayedTrackAssets = async (
             console.log('[Cache] Fully played song kept by its provider:', song.name);
         }
     } else if (!networkPolicy.allowPlayedTrackAudioCache) {
-        // Metered and Data Saver networks skip post-playback full-track re-downloads.
+        // Offline, metered, and Data Saver networks skip post-playback full-track re-downloads.
     } else if (src && (!await hasCachedSongAudio(song, level) || isCachedSongAudioDistrusted(song))) {
         // A copy that failed to decode in this session (mediaCacheGuard.ts) is written over by this
         // download where it passes, though a copy is there.

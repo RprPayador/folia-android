@@ -213,4 +213,208 @@ describe('useSongThemeAutoGeneration network policy gating', () => {
         });
         expect(generateAITheme).toHaveBeenCalledTimes(1);
     });
+
+    it('skips automatic AI theme generation while offline without polluting attemptedSongKeysRef and auto-recovers on reconnect', async () => {
+        const generateAITheme = vi.fn<GenerateAIThemeFn>(async () => ({ status: 'generated', applied: true }));
+
+        recordAndroidNetworkState({
+            seq: 1,
+            connected: false,
+            validated: false,
+            transport: 'none',
+            metered: false,
+            dataSaver: false,
+            reason: 'lost',
+        });
+
+        await act(async () => {
+            root?.render(React.createElement(Harness, { generateAITheme }));
+        });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+        });
+        expect(generateAITheme).not.toHaveBeenCalled();
+
+        // Switch tracks while still offline -> still skipped and never marks the song attempted.
+        const secondSong = {
+            id: 4042,
+            name: 'Offline Switched Track',
+        } as SongResult;
+        await act(async () => {
+            usePlaybackStore.setState({
+                currentSong: secondSong,
+                lyrics: testLyrics,
+            });
+        });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+        });
+        expect(generateAITheme).not.toHaveBeenCalled();
+
+        // Reconnect to unmetered Wi-Fi -> automatically generates AI theme for the current track.
+        await act(async () => {
+            recordAndroidNetworkState({
+                seq: 2,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                metered: false,
+                dataSaver: false,
+                reason: 'available',
+            });
+        });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(700);
+        });
+        expect(generateAITheme).toHaveBeenCalledTimes(1);
+        expect(generateAITheme).toHaveBeenCalledWith(
+            testLyrics,
+            secondSong,
+            expect.objectContaining({ source: 'auto' }),
+        );
+    });
+
+    it('rolls back attemptedSongKeysRef when an in-flight request fails after going offline and retries on reconnect', async () => {
+        let resolveFirst: ((result: GenerateAIThemeResult) => void) | undefined;
+        const generateAITheme = vi.fn<GenerateAIThemeFn>()
+            .mockImplementationOnce(() => new Promise(resolve => {
+                resolveFirst = resolve;
+            }))
+            .mockResolvedValueOnce({ status: 'generated', applied: true });
+
+        recordAndroidNetworkState({
+            seq: 1,
+            connected: true,
+            validated: true,
+            transport: 'wifi',
+            metered: false,
+            dataSaver: false,
+            reason: 'wifi',
+        });
+
+        await act(async () => {
+            root?.render(React.createElement(Harness, { generateAITheme }));
+        });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(700);
+        });
+        expect(generateAITheme).toHaveBeenCalledTimes(1);
+
+        // Network drops while the request is in-flight, and the request resolves with status: 'failed'.
+        await act(async () => {
+            recordAndroidNetworkState({
+                seq: 2,
+                connected: false,
+                validated: false,
+                transport: 'none',
+                metered: false,
+                dataSaver: false,
+                reason: 'lost',
+            });
+            resolveFirst?.({ status: 'failed' });
+        });
+
+        // Reconnecting to unmetered Wi-Fi must retry the song automatically.
+        await act(async () => {
+            recordAndroidNetworkState({
+                seq: 3,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                metered: false,
+                dataSaver: false,
+                reason: 'available',
+            });
+        });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(700);
+        });
+        expect(generateAITheme).toHaveBeenCalledTimes(2);
+    });
+
+    it('rolls back attemptedSongKeysRef when an in-flight request rejects after going offline and does not retry online failures', async () => {
+        let rejectFirst: ((reason: Error) => void) | undefined;
+        const generateAITheme = vi.fn<GenerateAIThemeFn>()
+            .mockImplementationOnce(() => new Promise((_resolve, reject) => {
+                rejectFirst = reject;
+            }))
+            .mockResolvedValueOnce({ status: 'failed' });
+
+        recordAndroidNetworkState({
+            seq: 1,
+            connected: true,
+            validated: true,
+            transport: 'wifi',
+            metered: false,
+            dataSaver: false,
+            reason: 'wifi',
+        });
+
+        await act(async () => {
+            root?.render(React.createElement(Harness, { generateAITheme }));
+        });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(700);
+        });
+        expect(generateAITheme).toHaveBeenCalledTimes(1);
+
+        // Network drops mid-request and the promise rejects.
+        await act(async () => {
+            recordAndroidNetworkState({
+                seq: 2,
+                connected: false,
+                validated: false,
+                transport: 'none',
+                metered: false,
+                dataSaver: false,
+                reason: 'lost',
+            });
+            rejectFirst?.(new Error('network lost'));
+        });
+
+        // Reconnecting retries once; that second call fails while still online and must NOT roll back.
+        await act(async () => {
+            recordAndroidNetworkState({
+                seq: 3,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                metered: false,
+                dataSaver: false,
+                reason: 'available',
+            });
+        });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(700);
+        });
+        expect(generateAITheme).toHaveBeenCalledTimes(2);
+
+        // Toggling offline and back online after an online failure must not trigger another retry.
+        await act(async () => {
+            recordAndroidNetworkState({
+                seq: 4,
+                connected: false,
+                validated: false,
+                transport: 'none',
+                metered: false,
+                dataSaver: false,
+                reason: 'lost',
+            });
+        });
+        await act(async () => {
+            recordAndroidNetworkState({
+                seq: 5,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                metered: false,
+                dataSaver: false,
+                reason: 'available',
+            });
+        });
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(700);
+        });
+        expect(generateAITheme).toHaveBeenCalledTimes(2);
+    });
 });
