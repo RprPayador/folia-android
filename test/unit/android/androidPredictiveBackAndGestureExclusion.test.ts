@@ -65,7 +65,6 @@ const resetAllStores = () => {
         isQualityPickerOpen: false,
         isCommandPaletteOpen: false,
         isCookieDialogOpen: false,
-        isMobileStreamingMenuOpen: false,
         selectedCollection: null,
         expandedCarouselSectionId: null,
         keepScreenOn: false,
