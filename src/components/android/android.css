@@ -625,6 +625,13 @@ html[data-android-app='true'] .lattice-root.is-daylight .lattice-sections-list {
     background: rgb(245 243 239 / 96%);
 }
 
+html[data-android-app='true'] .lattice-sections-list button {
+    min-height: 44px;
+    align-items: center;
+    padding: 10px 16px;
+    touch-action: manipulation;
+}
+
 @media (max-width: 640px) {
     html[data-android-app='true'] .lattice-sections-list {
         left: calc(var(--folia-safe-left, 0px) + 16px);
@@ -1814,6 +1821,54 @@ html[data-android-app='true'] .st-window .st-playlist-picker-add {
     opacity: 1;
 }
 
+/* 歌单排序弹窗与经典网格侧边栏：Android 44px 触控热区及窄屏顶栏紧凑预算。 */
+html[data-android-app='true'] [data-order-drag-handle='song'] {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    opacity: 1;
+}
+
+html[data-android-app='true'] [data-order-drag-handle='stage'] {
+    min-height: 44px;
+}
+
+html[data-android-app='true'] [data-testid='side-panel-list'] [data-side-panel-close='true'],
+html[data-android-app='true'] [data-testid='side-panel-list'] [data-track-action='collect'],
+html[data-android-app='true'] [data-testid='side-panel-list'] [data-track-action='add-to-queue'] {
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+@media (max-width: 640px) {
+    html[data-android-app='true'] .st-window.st-sheet:has([data-playlist-order-dialog='true']) > header {
+        padding-left: 16px;
+        padding-right: 12px;
+        padding-top: 12px;
+        gap: 6px;
+    }
+
+    html[data-android-app='true'] .st-window.st-sheet:has([data-playlist-order-dialog='true']) > header h2,
+    html[data-android-app='true'] .st-window.st-sheet:has([data-playlist-order-dialog='true']) > header p {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    html[data-android-app='true'] .st-window.st-sheet:has([data-playlist-order-dialog='true']) .st-sheet-header-actions {
+        gap: 2px;
+    }
+
+    html[data-android-app='true'] .st-window.st-sheet:has([data-playlist-order-dialog='true']) .st-sheet-body {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 12px;
+    }
+}
+
 @media (pointer: coarse) {
     .st-window .st-btn,
     .st-window .st-icon-btn {
@@ -1942,6 +1997,26 @@ html[data-android-app='true'] .st-window .st-playlist-picker-add {
 
     .st-window .st-playlist-picker-add {
         opacity: 1;
+    }
+
+    [data-order-drag-handle='song'] {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        opacity: 1;
+    }
+
+    [data-order-drag-handle='stage'] {
+        min-height: 44px;
+    }
+
+    [data-testid='side-panel-list'] [data-side-panel-close='true'],
+    [data-testid='side-panel-list'] [data-track-action='collect'],
+    [data-testid='side-panel-list'] [data-track-action='add-to-queue'] {
+        min-width: 44px;
+        min-height: 44px;
+        touch-action: manipulation;
     }
 
     .st-window .st-slider {
