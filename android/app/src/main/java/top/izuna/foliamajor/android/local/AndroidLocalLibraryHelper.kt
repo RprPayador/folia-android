@@ -55,6 +55,7 @@ object AndroidLocalLibraryHelper {
     const val LOCAL_MEDIA_PROXY_PATH = "/__folia_local_media"
     const val EXTERNAL_AUDIO_TREE_URI = "folia-external-audio://session"
     const val EXTERNAL_AUDIO_STAGED_URI_PREFIX = "folia-external-audio://staged/"
+    const val EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY = "com.android.externalstorage.documents"
     const val QUERY_PARAM_TREE_URI = "treeUri"
     const val QUERY_PARAM_DOCUMENT_URI = "documentUri"
     const val QUERY_PARAM_KIND = "kind"
@@ -323,9 +324,13 @@ object AndroidLocalLibraryHelper {
         if (parsedDoc.authority != parsedTree.authority) return false
         if (parsedDoc.treeDocumentId != parsedTree.treeDocumentId) return false
 
-        // For hierarchical ExternalStorageProvider-style IDs (e.g. "primary:Music" -> "primary:Music/a.mp3"),
-        // also enforce strict prefix containment on the decoded document ID.
-        if (parsedTree.treeDocumentId.contains(':')) {
+        // For hierarchical ExternalStorageProvider IDs (e.g. "primary:Music" -> "primary:Music/a.mp3"),
+        // enforce strict prefix containment on the decoded document ID. Non-hierarchical SAF providers
+        // (e.g. DownloadsProvider "msd:123" -> "msf:456", Nextcloud/SMB) use opaque document IDs and
+        // are already confined by authority, authorized treeDocumentId, and traversal checks above.
+        if (parsedTree.authority.equals(EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY, ignoreCase = true) &&
+            parsedTree.treeDocumentId.contains(':')
+        ) {
             val treePrefix = parsedTree.treeDocumentId
             val docId = parsedDoc.documentId
             val withinPrefix = if (treePrefix.endsWith(':')) {

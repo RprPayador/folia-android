@@ -272,6 +272,7 @@ class AndroidSafLocalLibrary internal constructor(
 
     companion object {
         internal const val MAX_IGNORE_FILE_BYTES = 256 * 1024
+        internal const val MAX_SCAN_DEPTH = 32
     }
 
     private fun logWarn(operation: String, err: Exception) {
@@ -430,12 +431,14 @@ class AndroidSafLocalLibrary internal constructor(
         val covers = ArrayList<SafCoverFileEntry>()
         val unreadablePaths = ArrayList<String>()
         var ignoreRuleCount = 0
+        val visitedDocIds = HashSet<String>().apply { add(treeDocId) }
 
         fun traverse(
             parentDocId: String,
             currentPath: String,
             inheritedMatchers: List<FoliaIgnoreMatcher>,
             isRoot: Boolean,
+            depth: Int,
         ) {
             checkCancelled(isCancelled)
             val rawChildren = ArrayList<RawChildEntry>()
@@ -505,7 +508,21 @@ class AndroidSafLocalLibrary internal constructor(
                 }
 
                 if (child.isDirectory) {
-                    traverse(child.documentId, entryPath, activeMatchers, isRoot = false)
+                    if (depth >= MAX_SCAN_DEPTH) {
+                        warnLogger(
+                            TAG,
+                            "[AndroidSafLocalLibrary] scanTree skipped directory exceeding max depth ($MAX_SCAN_DEPTH)",
+                        )
+                        continue
+                    }
+                    if (!visitedDocIds.add(child.documentId)) {
+                        warnLogger(
+                            TAG,
+                            "[AndroidSafLocalLibrary] scanTree skipped cyclic or duplicate directory (depth=${depth + 1})",
+                        )
+                        continue
+                    }
+                    traverse(child.documentId, entryPath, activeMatchers, isRoot = false, depth = depth + 1)
                     continue
                 }
 
@@ -573,7 +590,7 @@ class AndroidSafLocalLibrary internal constructor(
             }
         }
 
-        traverse(treeDocId, rootFolderName, emptyList(), isRoot = true)
+        traverse(treeDocId, rootFolderName, emptyList(), isRoot = true, depth = 0)
         checkCancelled(isCancelled)
 
         val totalAudio = pendingAudios.size
