@@ -133,20 +133,26 @@ class SleepTimerControllerTest {
 
         controller.apply(SleepTimerSpec(token = "early", deadlineWallMs = 240_000L, triggerAtElapsedMs = 50_000L))
         assertEquals(1, clock.delayedTasks.size)
+        assertEquals(listOf(50_000L to "early"), alarms.scheduled)
 
-        // AlarmManager 提前 12s 唤醒，不应触发暂停，而是复排剩余 12s
+        // AlarmManager 提前 12s 唤醒，不应触发暂停，而是同时复排主线程任务与兜底闹钟
         clock.elapsedMs = 38_000L
         controller.handleTrigger("early")
         assertTrue(expired.isEmpty())
         assertEquals(1, clock.delayedTasks.size)
         assertEquals(12_000L, clock.delayedTasks[0].delayMs)
+        assertEquals(listOf(50_000L to "early", 50_000L to "early"), alarms.scheduled)
 
-        // 到达目标时间后再触发
+        // 到达目标时间后再触发并保持幂等
         clock.elapsedMs = 50_000L
         clock.wallMs = 240_000L
         clock.delayedTasks.first().runnable.run()
         assertEquals(1, expired.size)
         assertEquals("early", expired[0].token)
+        assertNull(controller.activeSpec)
+
+        controller.handleTrigger("early")
+        assertEquals(1, expired.size)
     }
 
     @Test

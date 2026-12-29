@@ -27,6 +27,7 @@ class MediaPlaybackCommandAuthTest {
         private val boolExtras = LinkedHashMap<String, Boolean>()
         private val longExtras = LinkedHashMap<String, Long>()
         private val intExtras = LinkedHashMap<String, Int>()
+        private val parcelableExtras = LinkedHashMap<String, android.os.Parcelable?>()
 
         override fun setAction(action: String?): Intent {
             recordedAction = action
@@ -74,6 +75,29 @@ class MediaPlaybackCommandAuthTest {
 
         override fun getIntExtra(name: String?, defaultValue: Int): Int =
             if (name != null && intExtras.containsKey(name)) intExtras.getValue(name) else defaultValue
+
+        override fun putExtra(name: String?, value: android.os.Parcelable?): Intent {
+            if (name != null) {
+                parcelableExtras[name] = value
+            }
+            return this
+        }
+
+        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION", "UNCHECKED_CAST")
+        override fun <T : android.os.Parcelable?> getParcelableExtra(name: String?): T? =
+            if (name != null) parcelableExtras[name] as? T else null
+
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : Any?> getParcelableExtra(name: String?, clazz: Class<T>): T? =
+            if (name != null) parcelableExtras[name] as? T else null
+    }
+
+    private class InMemoryTokenStorage : InternalCommandTokenStorage {
+        var token: String? = null
+        override fun read(): String? = token
+        override fun write(token: String) {
+            this.token = token
+        }
     }
 
     private class InMemoryRecentStorage : RecentPlaybackStorage {
@@ -112,6 +136,8 @@ class MediaPlaybackCommandAuthTest {
         var elapsedRealtimeMs: Long = 10_000L
         var startForegroundCount: Int = 0
         var stopForegroundCount: Int = 0
+        var detachForegroundCount: Int = 0
+        var startForegroundException: Exception? = null
         var notifyCount: Int = 0
         var cancelNotificationCount: Int = 0
         var stopSelfCount: Int = 0
@@ -145,12 +171,15 @@ class MediaPlaybackCommandAuthTest {
         }
         override fun performBuildNotification(): Notification = Notification()
         override fun performStartForeground(notification: Notification) {
+            startForegroundException?.let { throw it }
             startForegroundCount++
         }
         override fun performStopForeground() {
             stopForegroundCount++
         }
-        override fun performDetachForeground() = Unit
+        override fun performDetachForeground() {
+            detachForegroundCount++
+        }
         override fun performNotify(notification: Notification) {
             notifyCount++
         }
@@ -474,27 +503,27 @@ class MediaPlaybackCommandAuthTest {
             assertTrue(service.isPlaying)
             assertEquals("Legit Track", store.load()?.recentTrack?.title)
 
-            // 2. MediaNotificationBuilder foreground/service action intents attach valid tokens.
-            val builder = MediaNotificationBuilder(
-                context = ContextWrapper(null),
-                sdkIntProvider = { { Build.VERSION_CODES.O } },
-            )
-            val playIntent = builder.buildForegroundServiceActionIntent(MediaPlaybackService.ACTION_PLAY) {
-                RecordingIntent()
-            }
-            assertTrue(MediaPlaybackService.hasValidInternalCommandToken(playIntent))
-            assertTrue(playIntent.getBooleanExtra(MediaPlaybackService.EXTRA_STARTED_FOREGROUND, false))
+            // 2. MediaNotificationBuilder playback/skip intents use standard ACTION_MEDIA_BUTTON without token.
+            val builder = MediaNotificationBuilder(ContextWrapper(null), sdkIntProvider = { { Build.VERSION_CODES.O } })
+            val playIntent = builder.buildForegroundServiceActionIntent(MediaPlaybackService.ACTION_PLAY) { RecordingIntent() }
+            assertEquals(Intent.ACTION_MEDIA_BUTTON, playIntent.action)
+            assertFalse(MediaPlaybackService.hasValidInternalCommandToken(playIntent))
+            assertTrue(service.extractMediaKeyEvent(playIntent) != null)
+            assertEquals(KeyEvent.KEYCODE_MEDIA_PLAY, MediaNotificationBuilder.resolveMediaButtonKeyCode(MediaPlaybackService.ACTION_PLAY))
 
             service.isForeground = false
             service.isPlaying = false
+            service.mediaKeyPressResolver = { intent ->
+                service.extractMediaKeyEvent(intent)?.let { MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY, 0) }
+            }
             service.onStartCommand(playIntent, 0, 2)
             assertTrue(service.isForeground)
             assertTrue(service.isPlaying)
             assertEquals(listOf("play"), dispatchedActions)
 
-            val closeIntent = builder.buildServiceActionIntent(MediaPlaybackService.ACTION_CLOSE) {
-                RecordingIntent()
-            }
+            // Non-media-button service fallback intent still attaches a valid internal command token.
+            val closeIntent = builder.buildServiceActionIntent(MediaPlaybackService.ACTION_CLOSE) { RecordingIntent() }
+            assertEquals(MediaPlaybackService.ACTION_CLOSE, closeIntent.action)
             assertTrue(MediaPlaybackService.hasValidInternalCommandToken(closeIntent))
             assertFalse(closeIntent.getBooleanExtra(MediaPlaybackService.EXTRA_STARTED_FOREGROUND, false))
             service.onStartCommand(closeIntent, 0, 3)
@@ -583,5 +612,183 @@ class MediaPlaybackCommandAuthTest {
         detachedService.onDestroy()
         assertEquals(0, detachedService.stopForegroundCount)
         assertEquals(1, detachedService.cancelNotificationCount)
+    }
+
+    @Test
+    fun persistedInternalCommandTokenSurvivesSimulatedProcessRestart() {
+        val storage = InMemoryTokenStorage()
+        try {
+            MediaPlaybackService.resetInternalCommandTokenCacheForTest(storage)
+            val firstProcessIntent = MediaPlaybackService.attachInternalCommandToken(RecordingIntent())
+            val persistedToken = storage.token
+            assertNotNull(persistedToken)
+            assertEquals(persistedToken, firstProcessIntent.getStringExtra(MediaPlaybackService.EXTRA_INTERNAL_COMMAND_TOKEN))
+
+            // Simulate process death by clearing in-memory cache while preserving private storage.
+            MediaPlaybackService.resetInternalCommandTokenCacheForTest(storage)
+            assertTrue(MediaPlaybackService.hasValidInternalCommandToken(firstProcessIntent))
+
+            val tamperedIntent = RecordingIntent().apply {
+                putExtra(MediaPlaybackService.EXTRA_INTERNAL_COMMAND_TOKEN, flipFirstHexChar(requireNotNull(persistedToken)))
+            }
+            assertFalse(MediaPlaybackService.hasValidInternalCommandToken(tamperedIntent))
+        } finally {
+            MediaPlaybackService.resetInternalCommandTokenCacheForTest(null)
+        }
+    }
+
+    @Test
+    fun rejectedUnauthorizedIdleStartSatisfiesFgsContractOnApi26PlusAndHandlesExceptions() {
+        val previousActive = MediaPlaybackService.activeInstance
+        val previousPendingFg = MediaPlaybackService.pendingForegroundStart
+        val previousPendingSvc = MediaPlaybackService.pendingServiceStart
+        val previousResume = MediaPlaybackService.pendingResumeCommand
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = null
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.pendingServiceStart = false
+            MediaPlaybackService.pendingResumeCommand = null
+
+            val api26Idle = AuthHarnessService().apply { sdkIntProvider = { Build.VERSION_CODES.O } }
+            api26Idle.onStartCommand(
+                RecordingIntent().apply {
+                    action = MediaPlaybackService.ACTION_PLAY
+                    putExtra(MediaPlaybackService.EXTRA_STARTED_FOREGROUND, true)
+                },
+                0,
+                301,
+            )
+            assertEquals(1, api26Idle.startForegroundCount)
+            assertEquals(1, api26Idle.stopForegroundCount)
+            assertEquals(0, api26Idle.detachForegroundCount)
+            assertEquals(listOf(301), api26Idle.stopSelfResultStartIds)
+            assertFalse(api26Idle.isForeground)
+            assertFalse(api26Idle.isPlaying)
+
+            val api24Idle = AuthHarnessService().apply { sdkIntProvider = { Build.VERSION_CODES.N } }
+            api24Idle.onStartCommand(RecordingIntent().apply { action = MediaPlaybackService.ACTION_PLAY }, 0, 302)
+            assertEquals(0, api24Idle.startForegroundCount)
+            assertEquals(0, api24Idle.stopForegroundCount)
+            assertEquals(listOf(302), api24Idle.stopSelfResultStartIds)
+
+            val throwingIdle = AuthHarnessService().apply {
+                sdkIntProvider = { Build.VERSION_CODES.S }
+                startForegroundException = IllegalStateException("ForegroundServiceStartNotAllowedException")
+            }
+            throwingIdle.onStartCommand(RecordingIntent().apply { action = MediaPlaybackService.ACTION_UPDATE }, 0, 303)
+            assertEquals(0, throwingIdle.startForegroundCount)
+            assertEquals(listOf(303), throwingIdle.stopSelfResultStartIds)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = previousActive
+            MediaPlaybackService.pendingForegroundStart = previousPendingFg
+            MediaPlaybackService.pendingServiceStart = previousPendingSvc
+            MediaPlaybackService.pendingResumeCommand = previousResume
+        }
+    }
+
+    @Test
+    fun rejectedUnauthorizedStartOnPausedDetachedServiceSatisfiesFgsAndDetachesWithoutStopping() {
+        val previousActive = MediaPlaybackService.activeInstance
+        val previousPendingFg = MediaPlaybackService.pendingForegroundStart
+        val previousPendingSvc = MediaPlaybackService.pendingServiceStart
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = null
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.pendingServiceStart = false
+
+            val pausedDetached = AuthHarnessService().apply { sdkIntProvider = { Build.VERSION_CODES.O } }
+            val pausedUpdate = MediaPlaybackIntentCodec.populateStateUpdateIntent(
+                intent = RecordingIntent(),
+                state = sampleSnapshot(isPlaying = false),
+                queueToken = 0L,
+                serializedQueueJson = "",
+            )
+            pausedDetached.onStartCommand(pausedUpdate, 0, 1)
+            assertFalse(pausedDetached.isForeground)
+
+            pausedDetached.onStartCommand(
+                RecordingIntent().apply {
+                    action = MediaPlaybackService.ACTION_CLEAR
+                    putExtra(MediaPlaybackService.EXTRA_STARTED_FOREGROUND, true)
+                },
+                0,
+                304,
+            )
+            assertEquals(1, pausedDetached.startForegroundCount)
+            assertEquals(0, pausedDetached.stopForegroundCount)
+            assertEquals(1, pausedDetached.detachForegroundCount)
+            assertFalse(pausedDetached.isForeground)
+            assertFalse(pausedDetached.isStopping)
+            assertTrue(pausedDetached.stopSelfResultStartIds.isEmpty())
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = previousActive
+            MediaPlaybackService.pendingForegroundStart = previousPendingFg
+            MediaPlaybackService.pendingServiceStart = previousPendingSvc
+        }
+    }
+
+    @Test
+    fun coldStartNotificationPlayAndSkipViaMediaButtonSatisfyForegroundContract() {
+        val previousActive = MediaPlaybackService.activeInstance
+        val previousListener = MediaPlaybackService.actionListener
+        val previousPendingFg = MediaPlaybackService.pendingForegroundStart
+        val previousResume = MediaPlaybackService.pendingResumeCommand
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = null
+            MediaPlaybackService.actionListener = null
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.pendingResumeCommand = null
+
+            val storage = InMemoryRecentStorage()
+            val store = RecentPlaybackStore(storage)
+            store.recordState(sampleSnapshot(isPlaying = false))
+
+            val builder = MediaNotificationBuilder(
+                context = ContextWrapper(null),
+                sdkIntProvider = { { Build.VERSION_CODES.O } },
+            )
+
+            // Cold-start Play via notification ACTION_MEDIA_BUTTON queues PendingResumeCommand and satisfies FGS.
+            val playService = AuthHarnessService().apply {
+                sdkIntProvider = { Build.VERSION_CODES.O }
+                testRecentStore = store
+                mediaKeyPressResolver = { MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY) }
+            }
+            val playIntent = builder.buildForegroundServiceActionIntent(MediaPlaybackService.ACTION_PLAY) {
+                RecordingIntent()
+            }
+            playService.onStartCommand(playIntent, 0, 1)
+            assertEquals("play", MediaPlaybackService.pendingResumeCommand?.action)
+            assertEquals("netease:legit-1", MediaPlaybackService.pendingResumeCommand?.mediaId)
+            assertTrue(playService.startForegroundCount >= 1)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+
+            // Cold-start Next without frontend listener satisfies FGS contract before stopping cleanly.
+            MediaPlaybackService.pendingResumeCommand = null
+            val nextService = AuthHarnessService().apply {
+                sdkIntProvider = { Build.VERSION_CODES.O }
+                testRecentStore = store
+                mediaKeyPressResolver = { MediaKeyPress(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT) }
+            }
+            val nextIntent = builder.buildForegroundServiceActionIntent(MediaPlaybackService.ACTION_NEXT) {
+                RecordingIntent()
+            }
+            nextService.onStartCommand(nextIntent, 0, 2)
+            assertEquals(1, nextService.startForegroundCount)
+            assertEquals(1, nextService.stopForegroundCount)
+            assertEquals(1, nextService.stopSelfCount)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = previousActive
+            MediaPlaybackService.actionListener = previousListener
+            MediaPlaybackService.pendingForegroundStart = previousPendingFg
+            MediaPlaybackService.pendingResumeCommand = previousResume
+        }
     }
 }

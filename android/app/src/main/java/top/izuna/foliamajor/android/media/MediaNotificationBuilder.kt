@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import android.view.KeyEvent
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.media.app.NotificationCompat.MediaStyle
@@ -73,6 +74,14 @@ internal class MediaNotificationBuilder(
 
         internal fun resolveNotificationSmallIcon(isPlaying: Boolean): Int =
             if (isPlaying) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause
+
+        internal fun resolveMediaButtonKeyCode(intentAction: String): Int? = when (intentAction) {
+            MediaPlaybackService.ACTION_PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
+            MediaPlaybackService.ACTION_TOGGLE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            MediaPlaybackService.ACTION_NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+            MediaPlaybackService.ACTION_PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> null
+        }
 
         internal fun buildColdStartResumeIntentSpec(
             mediaId: String?,
@@ -540,18 +549,44 @@ internal class MediaNotificationBuilder(
     internal fun buildForegroundServiceActionIntent(
         action: String,
         intentFactory: (Context) -> Intent = { ctx -> Intent(ctx, MediaPlaybackService::class.java) },
-    ): Intent = intentFactory(context).apply {
-        this.action = action
-        putExtra(MediaPlaybackService.EXTRA_STARTED_FOREGROUND, true)
-        MediaPlaybackService.attachInternalCommandToken(this)
+    ): Intent {
+        val mediaKeyCode = resolveMediaButtonKeyCode(action)
+        if (mediaKeyCode != null) {
+            return intentFactory(context).apply {
+                this.action = Intent.ACTION_MEDIA_BUTTON
+                putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, mediaKeyCode))
+            }
+        }
+        return intentFactory(context).apply {
+            this.action = action
+            putExtra(MediaPlaybackService.EXTRA_STARTED_FOREGROUND, true)
+            MediaPlaybackService.attachInternalCommandToken(this, context)
+        }
     }
 
     internal fun buildServiceActionIntent(
         action: String,
         intentFactory: (Context) -> Intent = { ctx -> Intent(ctx, MediaPlaybackService::class.java) },
+    ): Intent {
+        val mediaKeyCode = resolveMediaButtonKeyCode(action)
+        if (mediaKeyCode != null) {
+            return intentFactory(context).apply {
+                this.action = Intent.ACTION_MEDIA_BUTTON
+                putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, mediaKeyCode))
+            }
+        }
+        return intentFactory(context).apply {
+            this.action = action
+            MediaPlaybackService.attachInternalCommandToken(this, context)
+        }
+    }
+
+    internal fun buildBroadcastActionIntent(
+        action: String,
+        intentFactory: (Context) -> Intent = { ctx -> Intent(ctx, MediaNotificationActionReceiver::class.java) },
     ): Intent = intentFactory(context).apply {
         this.action = action
-        MediaPlaybackService.attachInternalCommandToken(this)
+        setPackage(context.packageName)
     }
 
     private fun foregroundServiceActionIntent(action: String, requestCode: Int): PendingIntent {
@@ -584,13 +619,11 @@ internal class MediaNotificationBuilder(
     }
 
     /**
-     * Uses an explicit package-scoped broadcast PendingIntent handled by our in-service receiver
-     * so tapping notification controls is never blocked by Android 12+ BackgroundServiceStartNotAllowedException.
+     * Uses an explicit non-exported broadcast receiver PendingIntent so tapping notification controls
+     * (and dismissing notifications after process death) never requires background startService/FGS.
      */
     private fun broadcastActionIntent(action: String, requestCode: Int): PendingIntent {
-        val intent = Intent(action).apply {
-            setPackage(context.packageName)
-        }
+        val intent = buildBroadcastActionIntent(action)
         return PendingIntent.getBroadcast(
             context,
             requestCode,

@@ -1,5 +1,6 @@
 package top.izuna.foliamajor.android.media
 
+import android.content.Context
 import android.content.Intent
 import android.support.v4.media.session.PlaybackStateCompat
 import android.view.KeyEvent
@@ -24,9 +25,10 @@ internal object MediaPlaybackIntentCodec {
         state: MediaPlaybackStateSnapshot,
         queueToken: Long,
         serializedQueueJson: String,
+        context: Context? = null,
     ): Intent = intent.apply {
         action = MediaPlaybackService.ACTION_UPDATE
-        MediaPlaybackService.attachInternalCommandToken(this)
+        MediaPlaybackService.attachInternalCommandToken(this, context)
         putExtra(MediaPlaybackService.EXTRA_TITLE, state.title)
         putExtra(MediaPlaybackService.EXTRA_ARTIST, state.artist)
         putExtra(MediaPlaybackService.EXTRA_ALBUM, state.album)

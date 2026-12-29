@@ -1,7 +1,11 @@
 package top.izuna.foliamajor.android.media
 
+import android.content.ComponentName
+import android.content.ContextWrapper
+import android.content.Intent
 import android.os.Build
 import android.support.v4.media.session.PlaybackStateCompat
+import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -303,5 +307,130 @@ class MediaNotificationBuilderTest {
         )
         assertEquals(PlaybackStateCompat.STATE_ERROR, balState.state)
         assertTrue((balState.actions and PlaybackStateCompat.ACTION_PLAY_FROM_SEARCH) != 0L)
+    }
+
+    @Test
+    fun serviceChannelActionsMapToMediaButtonKeyCodesWithoutTokenAndBroadcastTargetsStaticReceiver() {
+        val fakeCtx = object : ContextWrapper(null) {
+            override fun getPackageName(): String = "top.izuna.foliamajor.android"
+        }
+        val builder = MediaNotificationBuilder(
+            context = fakeCtx,
+            sdkIntProvider = { { Build.VERSION_CODES.O } },
+        )
+
+        assertEquals(KeyEvent.KEYCODE_MEDIA_PLAY, MediaNotificationBuilder.resolveMediaButtonKeyCode(MediaPlaybackService.ACTION_PLAY))
+        assertEquals(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, MediaNotificationBuilder.resolveMediaButtonKeyCode(MediaPlaybackService.ACTION_TOGGLE))
+        assertEquals(KeyEvent.KEYCODE_MEDIA_NEXT, MediaNotificationBuilder.resolveMediaButtonKeyCode(MediaPlaybackService.ACTION_NEXT))
+        assertEquals(KeyEvent.KEYCODE_MEDIA_PREVIOUS, MediaNotificationBuilder.resolveMediaButtonKeyCode(MediaPlaybackService.ACTION_PREVIOUS))
+        assertNull(MediaNotificationBuilder.resolveMediaButtonKeyCode(MediaPlaybackService.ACTION_CLOSE))
+
+        class RecordingIntent : Intent() {
+            private var recordedAction: String? = null
+            private var recordedPackage: String? = null
+            private val stringExtras = LinkedHashMap<String, String?>()
+            private val parcelableExtras = LinkedHashMap<String, android.os.Parcelable?>()
+
+            override fun setAction(action: String?): Intent {
+                recordedAction = action
+                return this
+            }
+
+            override fun getAction(): String? = recordedAction
+
+            override fun setPackage(packageName: String?): Intent {
+                recordedPackage = packageName
+                return this
+            }
+
+            override fun getPackage(): String? = recordedPackage
+
+            override fun putExtra(name: String?, value: String?): Intent {
+                if (name != null) stringExtras[name] = value
+                return this
+            }
+
+            override fun getStringExtra(name: String?): String? =
+                if (name != null) stringExtras[name] else null
+
+            override fun putExtra(name: String?, value: android.os.Parcelable?): Intent {
+                if (name != null) parcelableExtras[name] = value
+                return this
+            }
+
+            @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION", "UNCHECKED_CAST")
+            override fun <T : android.os.Parcelable?> getParcelableExtra(name: String?): T? =
+                if (name != null) parcelableExtras[name] as? T else null
+        }
+
+        val expectedMappings = listOf(
+            MediaPlaybackService.ACTION_PLAY to KeyEvent.KEYCODE_MEDIA_PLAY,
+            MediaPlaybackService.ACTION_TOGGLE to KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            MediaPlaybackService.ACTION_NEXT to KeyEvent.KEYCODE_MEDIA_NEXT,
+            MediaPlaybackService.ACTION_PREVIOUS to KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+        )
+        for ((action, expectedKeyCode) in expectedMappings) {
+            assertEquals(expectedKeyCode, MediaNotificationBuilder.resolveMediaButtonKeyCode(action))
+
+            val fgIntent = builder.buildForegroundServiceActionIntent(action) { RecordingIntent() }
+            assertEquals(Intent.ACTION_MEDIA_BUTTON, fgIntent.action)
+            assertNull(fgIntent.getStringExtra(MediaPlaybackService.EXTRA_INTERNAL_COMMAND_TOKEN))
+            @Suppress("DEPRECATION")
+            assertNotNull(fgIntent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT))
+
+            val svcIntent = builder.buildServiceActionIntent(action) { RecordingIntent() }
+            assertEquals(Intent.ACTION_MEDIA_BUTTON, svcIntent.action)
+            assertNull(svcIntent.getStringExtra(MediaPlaybackService.EXTRA_INTERNAL_COMMAND_TOKEN))
+            @Suppress("DEPRECATION")
+            assertNotNull(svcIntent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT))
+        }
+        assertNull(MediaNotificationBuilder.resolveMediaButtonKeyCode(MediaPlaybackService.ACTION_CLOSE))
+        assertNull(MediaNotificationBuilder.resolveMediaButtonKeyCode(MediaPlaybackService.ACTION_CLEAR))
+
+        val broadcastIntent = builder.buildBroadcastActionIntent(MediaPlaybackService.ACTION_CLOSE) { RecordingIntent() }
+        assertEquals(MediaPlaybackService.ACTION_CLOSE, broadcastIntent.action)
+        assertEquals("top.izuna.foliamajor.android", broadcastIntent.`package`)
+    }
+
+    @Test
+    fun mediaNotificationActionReceiverCancelsNotificationWithoutStartingServiceWhenProcessRestarted() {
+        val previousActive = MediaPlaybackService.activeInstance
+        val previousCanceller = MediaNotificationActionReceiver.notificationCancellerOverride
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = null
+            val cancelledIds = mutableListOf<Int>()
+            MediaNotificationActionReceiver.notificationCancellerOverride = { _, id -> cancelledIds.add(id) }
+
+            val startedServices = mutableListOf<Intent>()
+            val ctx = object : ContextWrapper(null) {
+                override fun startService(service: Intent?): ComponentName? {
+                    if (service != null) startedServices.add(service)
+                    return null
+                }
+
+                override fun startForegroundService(service: Intent?): ComponentName? {
+                    if (service != null) startedServices.add(service)
+                    return null
+                }
+            }
+
+            MediaNotificationActionReceiver.handleAction(ctx, MediaPlaybackService.ACTION_CLOSE)
+            assertTrue(MediaPlaybackService.dismissedByUser)
+            assertEquals(listOf(MediaPlaybackService.NOTIFICATION_ID), cancelledIds)
+            assertTrue(startedServices.isEmpty())
+
+            MediaPlaybackService.resetCloseDismissal()
+            MediaNotificationActionReceiver.handleAction(ctx, MediaPlaybackService.ACTION_CLEAR)
+            assertEquals(
+                listOf(MediaPlaybackService.NOTIFICATION_ID, MediaPlaybackService.NOTIFICATION_ID),
+                cancelledIds,
+            )
+            assertTrue(startedServices.isEmpty())
+        } finally {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = previousActive
+            MediaNotificationActionReceiver.notificationCancellerOverride = previousCanceller
+        }
     }
 }
