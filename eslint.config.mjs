@@ -25,6 +25,15 @@ const TYPED = [
     'sources/**/*.{ts,tsx}', 'packages/folium-source-kit/**/*.ts',
     'sync-server/src/**/*.ts', 'sync-server/test/**/*.ts',
 ];
+/** 纳入渐进式类型检查的 Electron 主进程 .cjs 白名单（与根目录 tsconfig.electron.json 保持同步）。 */
+const ELECTRON_TYPED = [
+    'electron/ipcAccessGuard.cjs',
+    'electron/aiCredentialStore.cjs',
+    'electron/debug/redactCredentials.cjs',
+    'electron/loginBackendIpc.cjs',
+    'electron/netease/credentialCookies.cjs',
+    'electron/qq/credentialCookies.cjs',
+];
 /** 测试文件：类型感知的严格规则不管（见下面测试那一段）。 */
 const TESTS = ['test/**/*.{ts,tsx,mts}', 'sync-server/test/**/*.ts', '**/*.test.{ts,tsx}', '**/*.spec.{ts,tsx}'];
 /** 测试里也留着的类型感知规则：漏写 await、await 了不是 Promise 的东西、对数组用 delete / for-in，都是真 bug。 */
@@ -109,6 +118,24 @@ export default tseslint.config(
     {
         files: ['**/*.cjs'],
         languageOptions: { sourceType: 'commonjs' },
+    },
+
+    // Electron 主进程白名单（.cjs）：基于 tsconfig.electron.json 启用 strictTypeChecked 类型感知检查，
+    // 捕获悬空 Promise、误用 Promise、错误 await 等问题，同时兼容 CommonJS 的 require() 写法。
+    {
+        files: ELECTRON_TYPED,
+        extends: [js.configs.recommended, tseslint.configs.strictTypeChecked],
+        languageOptions: {
+            sourceType: 'commonjs',
+            parserOptions: { project: './tsconfig.electron.json', tsconfigRootDir: import.meta.dirname },
+            globals: { ...globals.node },
+        },
+        rules: {
+            '@typescript-eslint/no-require-imports': 'off',
+            '@typescript-eslint/no-confusing-void-expression': 'off',
+            '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true, allowBoolean: true }],
+            '@typescript-eslint/no-unused-vars': ['error', { ignoreRestSiblings: true }],
+        },
     },
 
     // 带类型信息的 TypeScript：strictTypeChecked 全套，调松两条（和 React 的写法冲突、误报多）
