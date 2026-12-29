@@ -1341,7 +1341,7 @@ export default function App() {
         deckBSrc,
         activeDeck: automix.activeDeck,
         reloadToken,
-        onActiveDeckFatalError: (element, failedSrc) => {
+        onActiveDeckFatalError: (element, failedSrc, hlsError) => {
             if (isHifiRoute()) return;
             if (!automix.isActiveDeck(element)) {
                 automix.handleTailEnded();
@@ -1353,6 +1353,7 @@ export default function App() {
                     audioElement: element,
                     failedSrc,
                     song: currentSong,
+                    hlsError,
                     recoverOnlinePlaybackSource,
                     skipAfterPlaybackFailure,
                     autoplay: (!element.paused && !element.ended) || playerState === PlayerState.PLAYING || shouldAutoPlay.current,

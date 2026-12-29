@@ -119,6 +119,13 @@ describe('network recovery policy & state machine', () => {
         expect(shouldPauseForNetworkRecovery(audioUnreachable, true)).toBe(true);
         // Mid-playback MEDIA_ERR_NETWORK pauses in place preserving breakpoint
         expect(shouldPauseForNetworkRecovery(mediaNetworkErr, false)).toBe(true);
+        // Mid-playback HLS fatal networkError (without 4xx) pauses in place preserving breakpoint
+        const hlsNetworkErr = mediaFailureOf(null, 'qq', { type: 'networkError', details: 'fragLoadError', fatal: true });
+        const hlsForbiddenErr = mediaFailureOf(null, 'qq', { type: 'networkError', details: 'manifestLoadError', fatal: true, httpStatus: 403 });
+        const hlsDecodeErr = mediaFailureOf(null, 'qq', { type: 'mediaError', details: 'bufferStalledError', fatal: true });
+        expect(shouldPauseForNetworkRecovery(hlsNetworkErr, false)).toBe(true);
+        expect(shouldPauseForNetworkRecovery(hlsForbiddenErr, true)).toBe(false);
+        expect(shouldPauseForNetworkRecovery(hlsDecodeErr, true)).toBe(false);
         // Non-unreachable failures do not use network-recovery pause
         expect(shouldPauseForNetworkRecovery(signInNeeded, true)).toBe(false);
     });

@@ -709,4 +709,86 @@ describe('usePlaybackQueueController network resume linkage', () => {
             vi.useRealTimers();
         }
     });
+
+    it('pauses in place, preserves pre-captured HLS breakpoint when audio.currentTime is reset, and auto-resumes on network transition', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+            askForSong(songA);
+            usePlaybackStore.setState({
+                currentSong: songA,
+                playQueue: [songA, songB],
+                playerState: PlayerState.PLAYING,
+            });
+
+            // Simulate Wi-Fi -> Cellular transition that aborts Android native HLS proxy stream.
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                networkHandle: '101',
+                generation: 0,
+                reason: 'initial',
+            });
+            recordAndroidNetworkState({
+                seq: 2,
+                connected: true,
+                validated: true,
+                transport: 'cellular',
+                networkHandle: '202',
+                generation: 1,
+                reason: 'capabilities',
+            });
+
+            vi.advanceTimersByTime(200);
+            // Audio element currentTime was already reset to 0 by destroyHlsDeckElement before onFatalError fired.
+            const { getController, pendingResumeTimeRef } = mountQueueController({
+                audioElement: { currentTime: 0, pause: vi.fn() },
+            });
+            const recoverOnlinePlaybackSource = vi.fn()
+                .mockResolvedValueOnce({ recovered: false as const, failure: unreachableAudio() })
+                .mockResolvedValueOnce({ recovered: true as const });
+
+            await act(async () => {
+                await handleOnlineMediaFailure({
+                    audioElement: { error: null, currentTime: 0 } as unknown as HTMLAudioElement,
+                    failedSrc: 'https://cf-hls-media.sndcdn.com/playlist/1/playlist.m3u8',
+                    song: songA,
+                    autoplay: true,
+                    hlsError: {
+                        type: 'networkError',
+                        details: 'fragLoadError',
+                        fatal: true,
+                        resumeTimeSec: 112.4,
+                    },
+                    recoverOnlinePlaybackSource,
+                    skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+                });
+            });
+
+            // Must pause in place (not skip to songB), preserve 112.4s in pendingResumeTimeRef, and expose retry action.
+            expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+            expect(usePlaybackStore.getState().currentSong?.id).toBe(songA.id);
+            expect(pendingResumeTimeRef.current).toBe(112.4);
+            expect(useStatusMessageStore.getState().message).toMatchObject({ actionLabel: 'ui.retry' });
+
+            // After buffered network resume delay, automatically retries from 112.4s.
+            await act(async () => {
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                await flushMicrotasks();
+            });
+
+            expect(recoverOnlinePlaybackSource).toHaveBeenCalledTimes(2);
+            expect(recoverOnlinePlaybackSource).toHaveBeenNthCalledWith(2, {
+                force: true,
+                autoplay: true,
+                resumeAt: 112.4,
+                bypassMediaCache: false,
+            });
+            expect(useStatusMessageStore.getState().message).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

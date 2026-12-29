@@ -10,9 +10,17 @@ export const ANDROID_SOURCE_MEDIA_PROXY_PATH = '/__folia_source_media';
 const HLS_PROXY_HOST_SUFFIXES = ['.sndcdn.com', '.soundcloud.com', '.soundcloud.cloud', '.bcbits.com', '.bandcamp.com'];
 const HLS_PROXY_EXACT_HOSTS = new Set(['soundcloud.com', 'bandcamp.com']);
 
+export interface HlsFatalErrorDetail {
+    type: string;
+    details: string;
+    fatal: boolean;
+    resumeTimeSec?: number;
+    httpStatus?: number;
+}
+
 export interface HlsPlaybackCallbacks {
     onManifestParsed?: () => void;
-    onFatalError?: (detail: { type: string; details: string; fatal: boolean }) => void;
+    onFatalError?: (detail: HlsFatalErrorDetail) => void;
 }
 
 export interface HlsAdapterInstance {
@@ -299,9 +307,20 @@ const attachMseHlsInstance = (
             }
         }
 
+        const rawCurrentTime = element.currentTime;
+        const resumeTimeSec = typeof rawCurrentTime === 'number' && Number.isFinite(rawCurrentTime) && rawCurrentTime > 0
+            ? rawCurrentTime
+            : undefined;
+        const rawHttpStatus = data.response?.code;
+        const httpStatus = typeof rawHttpStatus === 'number' && Number.isInteger(rawHttpStatus) && rawHttpStatus > 0
+            ? rawHttpStatus
+            : undefined;
+
         console.warn('[HLS] Fatal HLS playback error, tearing down instance', {
             type: data.type,
             details: data.details,
+            httpStatus,
+            resumeTimeSec,
         });
         const onFatal = binding.callbacks.onFatalError;
         destroyHlsDeckElement(element);
@@ -309,6 +328,8 @@ const attachMseHlsInstance = (
             type: String(data.type ?? 'unknown'),
             details: String(data.details ?? 'unknown'),
             fatal: true,
+            ...(resumeTimeSec !== undefined ? { resumeTimeSec } : {}),
+            ...(httpStatus !== undefined ? { httpStatus } : {}),
         });
     });
 

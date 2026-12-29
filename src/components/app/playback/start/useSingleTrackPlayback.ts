@@ -1397,6 +1397,7 @@ export function useSingleTrackPlayback({
             failedAtMs,
             originatedFromMediaNetworkError,
             transportIntent,
+            resumeTimeSec,
         } = options;
         // Whether the play that failed still plays: the same song, and not started again since.
         const isFailedPlaybackCurrent = () => (!failedSongKey || askedSongKeyRef.current === failedSongKey)
@@ -1441,8 +1442,17 @@ export function useSingleTrackPlayback({
             if (isOffline || hasWakeSource) {
                 shouldAutoPlayRef.current = false;
                 const audioEl = audioRef.current;
-                if (audioEl && Number.isFinite(audioEl.currentTime) && audioEl.currentTime > 0 && pendingResumeTimeRef.current === null) {
-                    pendingResumeTimeRef.current = audioEl.currentTime;
+                if (pendingResumeTimeRef.current === null) {
+                    const liveCurrentTime = audioEl && Number.isFinite(audioEl.currentTime) && audioEl.currentTime > 0
+                        ? audioEl.currentTime
+                        : null;
+                    const fallbackResumeTime = typeof resumeTimeSec === 'number' && Number.isFinite(resumeTimeSec) && resumeTimeSec > 0
+                        ? resumeTimeSec
+                        : null;
+                    const capturedResumeTime = liveCurrentTime ?? fallbackResumeTime;
+                    if (capturedResumeTime !== null) {
+                        pendingResumeTimeRef.current = capturedResumeTime;
+                    }
                 }
                 pauseWhatIsSounding(audioEl);
                 setPlayerState(PlayerState.PAUSED);

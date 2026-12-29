@@ -110,6 +110,104 @@ describe('a media element that cannot play an online song', () => {
     it('keeps the browser\'s own words', () => {
         expect(mediaFailureOf({ code: 4, message: 'Format error at https://cdn.example.com/a.mp3' }).facts.message).toBe('Format error at https://cdn.example.com/a.mp3');
     });
+
+    it('classifies HLS fatal networkError without 4xx as unreachable, 429 as retry-later, and 4xx/non-network as audio-unplayable', () => {
+        expect(mediaFailureOf(null, 'soundcloud', {
+            type: 'networkError',
+            details: 'fragLoadError',
+            fatal: true,
+        })).toEqual({
+            case: 'unreachable',
+            operation: 'media',
+            providerId: 'soundcloud',
+            facts: {
+                code: 'fragLoadError',
+                message: 'networkError: fragLoadError',
+            },
+        });
+
+        expect(mediaFailureOf(null, 'soundcloud', {
+            type: 'networkError',
+            details: 'fragLoadError',
+            fatal: true,
+            httpStatus: 0,
+        })).toEqual({
+            case: 'unreachable',
+            operation: 'media',
+            providerId: 'soundcloud',
+            facts: {
+                code: 'fragLoadError',
+                message: 'networkError: fragLoadError',
+            },
+        });
+
+        expect(mediaFailureOf(null, 'soundcloud', {
+            type: 'networkError',
+            details: 'fragLoadError',
+            fatal: true,
+            httpStatus: 503,
+        })).toEqual({
+            case: 'unreachable',
+            operation: 'media',
+            providerId: 'soundcloud',
+            facts: {
+                code: 'fragLoadError',
+                httpStatus: 503,
+                message: 'networkError: fragLoadError',
+            },
+        });
+
+        expect(mediaFailureOf(null, 'soundcloud', {
+            type: 'networkError',
+            details: 'manifestLoadError',
+            fatal: true,
+            httpStatus: 429,
+        })).toEqual({
+            case: 'retry-later',
+            operation: 'media',
+            providerId: 'soundcloud',
+            facts: {
+                code: 'manifestLoadError',
+                httpStatus: 429,
+                message: 'networkError: manifestLoadError',
+            },
+        });
+
+        expect(mediaFailureOf(null, 'soundcloud', {
+            type: 'networkError',
+            details: 'manifestLoadError',
+            fatal: true,
+            httpStatus: 403,
+        })).toEqual({
+            case: 'audio-unplayable',
+            operation: 'media',
+            providerId: 'soundcloud',
+            facts: {
+                code: 'manifestLoadError',
+                httpStatus: 403,
+                message: 'networkError: manifestLoadError',
+            },
+        });
+
+        expect(mediaFailureOf(null, 'soundcloud', {
+            type: 'networkError',
+            details: 'manifestLoadError',
+            fatal: true,
+            httpStatus: 404,
+        }).case).toBe('audio-unplayable');
+
+        expect(mediaFailureOf(null, 'soundcloud', {
+            type: 'mediaError',
+            details: 'bufferStalledError',
+            fatal: true,
+        }).case).toBe('audio-unplayable');
+
+        expect(mediaFailureOf(null, 'soundcloud', {
+            type: 'unsupported',
+            details: 'hls-mse-unsupported',
+            fatal: true,
+        }).case).toBe('audio-unplayable');
+    });
 });
 
 describe('the table', () => {

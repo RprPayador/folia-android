@@ -3,6 +3,7 @@ import {
     destroyHlsDeckElement,
     isHlsAudioUrl,
     syncHlsDeckElement,
+    type HlsFatalErrorDetail,
 } from '../../../../services/hlsAudioPlayback';
 import type { AutomixDeckId } from '../../../../services/automix/automixSession';
 
@@ -16,7 +17,7 @@ interface UseHlsPlaybackDecksParams {
     deckBSrc: string | undefined;
     activeDeck?: AutomixDeckId;
     reloadToken?: number;
-    onActiveDeckFatalError?: (element: HTMLAudioElement, sourceUrl: string) => void;
+    onActiveDeckFatalError?: (element: HTMLAudioElement, sourceUrl: string, detail: HlsFatalErrorDetail) => void;
 }
 
 export function useHlsPlaybackDecks({
@@ -56,8 +57,8 @@ export function useHlsPlaybackDecks({
         if (!elementChanged && !srcChanged && !forceReload) return;
         syncHlsDeckElement(deckAElement, deckASrc, {
             onManifestParsed: () => setHlsReadyRevision(rev => rev + 1),
-            onFatalError: () => {
-                if (deckASrc) fatalRef.current?.(deckAElement, deckASrc);
+            onFatalError: (detail) => {
+                if (deckASrc) fatalRef.current?.(deckAElement, deckASrc, detail);
             },
         }, { forceReload });
     }, [activeDeck, deckAElement, deckASrc, reloadToken]);
@@ -79,8 +80,8 @@ export function useHlsPlaybackDecks({
         if (!elementChanged && !srcChanged && !forceReload) return;
         syncHlsDeckElement(deckBElement, deckBSrc, {
             onManifestParsed: () => setHlsReadyRevision(rev => rev + 1),
-            onFatalError: () => {
-                if (deckBSrc) fatalRef.current?.(deckBElement, deckBSrc);
+            onFatalError: (detail) => {
+                if (deckBSrc) fatalRef.current?.(deckBElement, deckBSrc, detail);
             },
         }, { forceReload });
     }, [activeDeck, deckBElement, deckBSrc, reloadToken]);
