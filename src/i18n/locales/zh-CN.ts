@@ -5682,6 +5682,8 @@ export default {
     "unsaved": "顺序已改动，尚未保存",
     "selectAll": "全选",
     "selectedCount": "已选 {{count}} 首",
+    "moveUp": "上移",
+    "moveDown": "下移",
     "stageSelected": "放入暂存区",
     "sort": "按标题排序",
     "sortTitle": "按标题排序整个歌单？",

@@ -13,6 +13,8 @@ import {
 import { AnimatePresence, animate, useMotionValue, type AnimationPlaybackControls } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { useReducedMotionFor } from '../../../../hooks/useReducedMotionFor';
+import { useAndroidBackDismiss } from '../../../../hooks/useAndroidBackDismiss';
+import { hasBlockingAndroidBackOverlay } from '../../../shared/androidBackGuards';
 import { setLatticeCurrentSongPosterVisible } from '../../../../stores/useLatticeControlsStore';
 import { usePlayingSongLocatorStore } from '../../../../stores/usePlayingSongLocatorStore';
 import { hasBlockingWindow } from '../../../../utils/keyboardTargets';
@@ -407,6 +409,12 @@ export default function RadioWall({
         setBrowse(0);
         focusCard(0);
     }, [focusCard, setBrowse]);
+
+    useAndroidBackDismiss(browse !== 0, () => {
+        if (hasBlockingAndroidBackOverlay()) return false;
+        backToNow();
+        return true;
+    });
     // 传给每张卡（单击、回车把它带到正中），保持同一个函数，卡的 memo 才不会每次都失效。
     const rangeRef = useRef(range);
     rangeRef.current = range;

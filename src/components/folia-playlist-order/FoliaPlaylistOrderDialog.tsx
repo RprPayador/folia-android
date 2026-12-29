@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowDownAZ, Layers, Redo2, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowDownAZ, ArrowUp, Layers, Redo2, Undo2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from '../modal/settings/kit';
 import ConfirmDialog from '../shared/ConfirmDialog';
@@ -10,8 +10,10 @@ import {
     insertStagedSongs,
     moveOrderSongs,
     redoOrderDraft,
+    resolveOrderStepDestination,
     sortPlaylistByTitle,
     startOrderHistory,
+    stepOrderSongs,
     undoOrderDraft,
     type OrderDraft,
     type OrderSong,
@@ -67,6 +69,8 @@ function OrderDialogBody({ name, songs, isDaylight, onClose, onSave }: Props) {
     const allSelected = selected.size > 0 && selected.size === draft.list.length;
     const canUndo = history.past.length > 0 && !saving;
     const canRedo = history.future.length > 0 && !saving;
+    const canMoveUp = resolveOrderStepDestination(draft.list, selected, 'up') !== null;
+    const canMoveDown = resolveOrderStepDestination(draft.list, selected, 'down') !== null;
 
     // Selection only ever names songs in the list: staging, undo and redo drop the rest.
     const keepSelectionIn = (next: OrderDraft) => {
@@ -184,6 +188,12 @@ function OrderDialogBody({ name, songs, isDaylight, onClose, onSave }: Props) {
                                 ? <span>{ot('selectedCount', { count: selected.size })}</span>
                                 : <span className="text-[color:var(--st-t2)]">{ot('selectAll')}</span>}
                         </button>
+                        <SheetButton disabled={!canMoveUp} onClick={() => commit(current => stepOrderSongs(current, selected, 'up'))}>
+                            <ArrowUp size={14} />{ot('moveUp')}
+                        </SheetButton>
+                        <SheetButton disabled={!canMoveDown} onClick={() => commit(current => stepOrderSongs(current, selected, 'down'))}>
+                            <ArrowDown size={14} />{ot('moveDown')}
+                        </SheetButton>
                         <SheetButton disabled={selected.size === 0} onClick={() => commit(current => moveOrderSongs(current, selected, 'stage'))}>
                             <Layers size={14} />{ot('stageSelected')}
                         </SheetButton>

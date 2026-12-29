@@ -5684,6 +5684,8 @@ export default {
     "unsaved": "Đã đổi thứ tự, chưa lưu",
     "selectAll": "Chọn tất cả",
     "selectedCount": "Đã chọn {{count}}",
+    "moveUp": "Di chuyển lên",
+    "moveDown": "Di chuyển xuống",
     "stageSelected": "Tạm giữ",
     "sort": "Sắp xếp theo tên",
     "sortTitle": "Sắp xếp toàn bộ danh sách phát theo tên bài hát?",

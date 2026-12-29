@@ -38,6 +38,8 @@ import {
 } from '../../../stores/useLatticeControlsStore';
 import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
 import { isAndroidRuntime } from '../../../platform/runtime';
+import { useAndroidBackDismiss } from '../../../hooks/useAndroidBackDismiss';
+import { hasBlockingAndroidBackOverlay } from '../../shared/androidBackGuards';
 import { useDevicePixelRatio } from '../../../hooks/useMediaQuery';
 import { useReducedMotionFor } from '../../../hooks/useReducedMotionFor';
 import { EXPANSION_SPAN } from '../../wall/blockTemplates';
@@ -604,6 +606,13 @@ export default function PosterWall({
         if (expandedRect) panTo(expandedRect);
     }, [panTo, setActivePoster, setFocused]);
     const collapsePoster = useCallback(() => setActivePoster(null), [setActivePoster]);
+
+    useAndroidBackDismiss(activePoster !== null, () => {
+        if (hasBlockingAndroidBackOverlay()) return false;
+        setActivePoster(null);
+        setFocused(null);
+        return true;
+    });
 
     useLatticePlaybackFocus({
         currentSong,
