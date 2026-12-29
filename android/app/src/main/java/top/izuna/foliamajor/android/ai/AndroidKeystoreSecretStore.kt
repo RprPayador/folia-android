@@ -348,6 +348,14 @@ class AndroidKeystoreSecretStore(
 
         fun isValidKeyName(keyName: String): Boolean = keyName == KEY_GEMINI || keyName == KEY_OPENAI
 
+        /**
+         * Validates that a trimmed API key contains only printable ASCII characters (0x20..0x7E),
+         * rejecting newlines, control characters, zero-width characters, and non-ASCII characters
+         * that would cause OkHttp header construction to throw IllegalArgumentException.
+         */
+        fun isValidApiKeyValue(apiKey: String): Boolean =
+            apiKey.isNotEmpty() && apiKey.all { it in '\u0020'..'\u007e' }
+
         fun normalizeEndpoint(rawUrl: String?): String? {
             val trimmed = rawUrl?.trim().orEmpty()
             if (trimmed.isEmpty()) return "https://api.openai.com"
@@ -381,6 +389,11 @@ class AndroidKeystoreSecretStore(
         val prefKey = prefKeyFor(keyName)
         if (trimmed.isEmpty()) {
             return clearApiKey(keyName)
+        }
+        if (!isValidApiKeyValue(trimmed)) {
+            throw IllegalArgumentException(
+                "API key contains invalid characters. Only printable ASCII characters are allowed.",
+            )
         }
         val encrypted = cipher.encrypt(trimmed)
         storage.putString(prefKey, encrypted)

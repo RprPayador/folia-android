@@ -68,26 +68,41 @@ internal class PluginSafLibraryHandler(
                     Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
             )
         }
-        try {
-            runtime.launchActivityForResult(call, intent, "handlePickLocalDirectoryResult")
-        } catch (err: ActivityNotFoundException) {
-            runtime.resolveFailedPayload(
-                call = call,
-                operation = "pickLocalDirectory",
-                reason = "picker-unavailable",
-                message = "Android document tree picker is unavailable on this device",
-                err = err,
-                isWarning = true,
-            )
-        } catch (err: Exception) {
-            runtime.resolveFailedPayload(
-                call = call,
-                operation = "pickLocalDirectory",
-                reason = "picker-failed",
-                message = err.message ?: "Failed to open Android folder picker",
-                err = err,
-            )
-        }
+        runtime.launchActivityForResultOnMainThread(
+            call = call,
+            intent = intent,
+            callbackName = "handlePickLocalDirectoryResult",
+            onDestroyed = {
+                runtime.resolveFailedPayload(
+                    call = call,
+                    operation = "pickLocalDirectory",
+                    reason = "picker-failed",
+                    message = "Plugin destroyed before opening Android folder picker",
+                    isWarning = true,
+                    respectDestroyed = false,
+                )
+            },
+            onError = { err ->
+                if (err is ActivityNotFoundException) {
+                    runtime.resolveFailedPayload(
+                        call = call,
+                        operation = "pickLocalDirectory",
+                        reason = "picker-unavailable",
+                        message = "Android document tree picker is unavailable on this device",
+                        err = err,
+                        isWarning = true,
+                    )
+                } else {
+                    runtime.resolveFailedPayload(
+                        call = call,
+                        operation = "pickLocalDirectory",
+                        reason = "picker-failed",
+                        message = err.message ?: "Failed to open Android folder picker",
+                        err = err,
+                    )
+                }
+            },
+        )
     }
 
     fun handlePickLocalDirectoryResult(call: PluginCall?, result: ActivityResult) {

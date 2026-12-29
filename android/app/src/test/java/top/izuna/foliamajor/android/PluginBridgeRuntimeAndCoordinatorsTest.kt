@@ -1,6 +1,9 @@
 package top.izuna.foliamajor.android
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import com.getcapacitor.JSObject
@@ -8,10 +11,14 @@ import com.getcapacitor.PluginCall
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import top.izuna.foliamajor.android.ai.AiProxyRequest
+import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
 import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
 import top.izuna.foliamajor.android.ai.KeyValueStorage
@@ -395,6 +402,161 @@ class PluginBridgeRuntimeAndCoordinatorsTest {
             mediaHandler.updateMediaState(mediaCall)
             assertEquals(1, mediaCall.rejectCount.get())
             assertTrue(logs.any { it.level == "E" && it.message.contains("[updateMediaState]") && it.message.contains("IllegalStateException") })
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun submitToExecutorCatchesUncaughtRuntimeExceptionsAndSettlesPluginCall() {
+        val logs = CopyOnWriteArrayList<LogRecord>()
+        val runtime = newRuntime(logs)
+        try {
+            val netCall = CapturingPluginCall("aiHttpRequest")
+            assertTrue(
+                runtime.submitNetworkTask(netCall, "Network worker failed") {
+                    throw IllegalArgumentException("Unexpected HTTP header char")
+                },
+            )
+            assertTrue(netCall.rejectedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(1, netCall.rejectCount.get())
+            assertEquals("Network worker failed", netCall.rejectedMessage.get())
+            assertTrue(logs.any { it.level == "E" && it.message.contains("[submitNetworkTask]") && it.message.contains("IllegalArgumentException") })
+
+            val ioCall = CapturingPluginCall("getAppInfo")
+            assertTrue(
+                runtime.submitIoTask(ioCall, "IO worker failed") {
+                    throw IllegalStateException("Unexpected IO crash")
+                },
+            )
+            assertTrue(ioCall.rejectedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(1, ioCall.rejectCount.get())
+            assertEquals("IO worker failed", ioCall.rejectedMessage.get())
+            assertTrue(logs.any { it.level == "E" && it.message.contains("[submitIoTask]") && it.message.contains("IllegalStateException") })
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun aiBridgeHandlerRejectsInvalidKeyAndGuardsUnexpectedProxyExceptionWithRedaction() {
+        val logs = CopyOnWriteArrayList<LogRecord>()
+        val runtime = newRuntime(logs)
+        try {
+            val store = AndroidKeystoreSecretStore(InMemoryStorage(), newCipher())
+            val secretDraft = "sk-draft-leak-check-998877"
+            val explodingProxy = AndroidAiHttpProxy(
+                secretStore = store,
+                baseClient = okhttp3.OkHttpClient.Builder()
+                    .addInterceptor {
+                        throw RuntimeException("Internal proxy failure for $secretDraft")
+                    }
+                    .build(),
+            )
+            val handler = PluginAiBridgeHandler(
+                runtime = runtime,
+                aiSecretStoreOverride = store,
+                aiHttpProxyOverride = explodingProxy,
+            )
+
+            // 1. saveAiApiKey rejects invalid characters without leaking the secret.
+            val badKey = "sk-invalid-\u200B-中文"
+            val saveCall = CapturingPluginCall(
+                "saveAiApiKey",
+                JSObject().apply {
+                    put("keyName", "OPENAI_API_KEY")
+                    put("apiKey", badKey)
+                },
+            )
+            handler.saveAiApiKey(saveCall)
+            assertTrue(saveCall.rejectedLatch.await(5, TimeUnit.SECONDS))
+            assertFalse(saveCall.rejectedMessage.get().orEmpty().contains(badKey))
+            assertTrue(logs.none { it.message.contains(badKey) })
+
+            // 2. aiHttpRequest resolves structured redacted error even when interceptor throws RuntimeException.
+            val reqCall = CapturingPluginCall(
+                "aiHttpRequest",
+                JSObject().apply {
+                    put("method", "POST")
+                    put("url", "https://api.openai.com/v1/chat/completions")
+                    put("authSlot", "OPENAI_API_KEY")
+                    put("authScheme", "bearer")
+                    put("draftApiKey", secretDraft)
+                },
+            )
+            handler.aiHttpRequest(reqCall)
+            assertTrue(reqCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            val payload = reqCall.resolvedData.get()
+            assertNotNull(payload)
+            assertEquals(false, payload?.getBoolean("ok"))
+            assertFalse(payload?.getString("errorMessage").orEmpty().contains(secretDraft))
+            assertTrue(payload?.getString("errorMessage").orEmpty().contains("[REDACTED]"))
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun runtimeMainThreadHelpersCheckHostActivityLivenessAndSettleOnDestroy() {
+        val logs = CopyOnWriteArrayList<LogRecord>()
+        val appContext = object : ContextWrapper(null) {
+            override fun getApplicationContext(): Context = this
+        }
+        val finishingFlag = AtomicReference(false)
+        val destroyedFlag = AtomicReference(false)
+        val fakeActivity = object : Activity() {
+            override fun isFinishing(): Boolean = finishingFlag.get()
+            override fun isDestroyed(): Boolean = destroyedFlag.get()
+            override fun getApplicationContext(): Context = appContext
+        }
+
+        val posted = CopyOnWriteArrayList<Runnable>()
+        val runtime = PluginBridgeRuntime(
+            contextProvider = { fakeActivity },
+            activityProvider = { fakeActivity },
+            warnLogger = { tag, message -> logs.add(LogRecord("W", tag, message)) },
+            errorLogger = { tag, message -> logs.add(LogRecord("E", tag, message)) },
+        ).apply {
+            isOnMainThreadOverride = { false }
+            mainThreadPosterOverride = { posted.add(it) }
+            mainThreadClearOverride = {}
+        }
+
+        try {
+            // 1. Live host Activity is returned by resolveLiveActivity and resolveLaunchContext.
+            assertSame(fakeActivity, runtime.resolveLiveActivity())
+            assertSame(fakeActivity, runtime.resolveLaunchContext())
+
+            // 2. When host Activity is finishing or destroyed, resolveLaunchContext falls back to applicationContext.
+            finishingFlag.set(true)
+            assertNull(runtime.resolveLiveActivity())
+            assertSame(appContext, runtime.resolveLaunchContext())
+
+            finishingFlag.set(false)
+            destroyedFlag.set(true)
+            assertNull(runtime.resolveLiveActivity())
+            assertSame(appContext, runtime.resolveLaunchContext())
+
+            // 3. Pending runOnMainThread(onDestroyed, block) is deterministically settled once when destroyed & cleared.
+            val blockRuns = AtomicInteger(0)
+            val destroyRuns = AtomicInteger(0)
+            runtime.runOnMainThread(
+                onDestroyed = { destroyRuns.incrementAndGet() },
+                block = { blockRuns.incrementAndGet() },
+            )
+            assertEquals(1, posted.size)
+            assertEquals(0, blockRuns.get())
+            assertEquals(0, destroyRuns.get())
+
+            runtime.markDestroyed()
+            runtime.clearMainHandlerCallbacks()
+            assertEquals(0, blockRuns.get())
+            assertEquals(1, destroyRuns.get())
+
+            // Even if a stale runnable executes later, neither block nor onDestroyed runs again.
+            posted.forEach { it.run() }
+            assertEquals(0, blockRuns.get())
+            assertEquals(1, destroyRuns.get())
         } finally {
             runtime.shutdownExecutors()
         }
