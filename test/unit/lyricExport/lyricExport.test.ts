@@ -7,13 +7,16 @@ import type { LyricData } from '@/types';
 
 const cacheEntriesMock = vi.hoisted(() => vi.fn());
 const saveToCacheMock = vi.hoisted(() => vi.fn());
+const saveManyToCacheMock = vi.hoisted(() => vi.fn());
 const songDetailMock = vi.hoisted(() => vi.fn());
+const songDetailsMock = vi.hoisted(() => vi.fn());
 
 // The collector reads through the repository so read errors surface; the name index goes through
 // the forgiving db.ts wrapper. Both are served from the same fake cache.
 vi.mock('@/services/db', () => ({
     getCacheEntriesByKey: cacheEntriesMock,
     saveToCache: saveToCacheMock,
+    saveManyToCache: saveManyToCacheMock,
 }));
 
 vi.mock('@/services/repositories/cacheRepository', () => ({
@@ -21,7 +24,10 @@ vi.mock('@/services/repositories/cacheRepository', () => ({
 }));
 
 vi.mock('@/services/onlineMusic/omni', () => ({
-    omni: { getSongDetail: songDetailMock },
+    omni: {
+        getSongDetail: songDetailMock,
+        getSongDetails: songDetailsMock,
+    },
 }));
 
 const { collectOnlineLyrics, parseOnlineLyricCacheKey } = await import('@/services/lyricExport/collectOnlineLyrics');
@@ -48,7 +54,9 @@ const serveCache = (entries: Entry[]) => {
 beforeEach(() => {
     cacheEntriesMock.mockReset();
     saveToCacheMock.mockReset();
+    saveManyToCacheMock.mockReset();
     songDetailMock.mockReset();
+    songDetailsMock.mockReset();
 });
 
 describe('parseOnlineLyricCacheKey', () => {
@@ -146,12 +154,26 @@ describe('collectOnlineLyrics', () => {
 });
 
 describe('resolveExportMetadata', () => {
-    const base = (songKey: string, mediaId: string) => ({
+    const base = (songKey: string, mediaId: string, providerId = 'netease') => ({
         songKey,
         lyrics: lyrics('x'),
         source: 'online' as const,
         song: { key: songKey },
-        providerRef: { providerId: 'netease', mediaId },
+        providerRef: { providerId, mediaId },
+    });
+
+    it('skips scanning cache tables when every entry already has title and artist', async () => {
+        const complete = {
+            ...base('online:netease:1', '1'),
+            song: { key: 'online:netease:1', title: 'Known', artist: 'Artist' },
+        };
+
+        const resolved = await resolveExportMetadata([complete], { resolveOnline: true });
+
+        expect(resolved).toEqual([complete]);
+        expect(cacheEntriesMock).not.toHaveBeenCalled();
+        expect(songDetailsMock).not.toHaveBeenCalled();
+        expect(songDetailMock).not.toHaveBeenCalled();
     });
 
     it('uses cached song lists before asking the provider', async () => {
@@ -163,45 +185,150 @@ describe('resolveExportMetadata', () => {
 
         expect(resolved.song).toMatchObject({ title: 'Cached Name', artist: 'Cached Artist' });
         expect(resolved.offsetKey).toBe(7);
+        expect(songDetailsMock).not.toHaveBeenCalled();
         expect(songDetailMock).not.toHaveBeenCalled();
     });
 
     it('keeps looking while the artist is missing, and uses the lyric tags only as a last resort', async () => {
         serveCache([]);
-        songDetailMock.mockResolvedValue({ id: 'num', name: 'Real Title', artists: [{ id: 1, name: 'Real Artist' }], album: { id: 0, name: '' }, durationMs: 0 });
+        songDetailsMock.mockResolvedValue([
+            {
+                status: 'found',
+                song: { id: 'num', name: 'Real Title', artists: [{ id: 1, name: 'Real Artist' }], album: { id: 0, name: '' }, durationMs: 0 },
+            },
+        ]);
         const titleOnly = { ...base('online:netease:3', '3'), song: { key: 'online:netease:3', title: 'Real Title' } };
         const [resolved] = await resolveExportMetadata([titleOnly], { resolveOnline: true });
         expect(resolved.song).toMatchObject({ title: 'Real Title', artist: 'Real Artist' });
         expect(resolved.offsetKey).toBe('num');
+        expect(songDetailsMock).toHaveBeenCalledWith('netease', ['3'], expect.objectContaining({ run: expect.any(Function) }));
 
         const tagged = { ...base('online:netease:4', '4'), lyrics: lyrics('x', { title: 'Tag Title', artist: 'Tag Artist' }) };
         const [offline] = await resolveExportMetadata([tagged], { resolveOnline: false });
         expect(offline.song).toMatchObject({ title: 'Tag Title', artist: 'Tag Artist' });
     });
 
-    it('falls back to Omni, remembers the answer, and survives failures', async () => {
+    it('groups mixed providers for omni.getSongDetails, handles found/missing/failed, and batches cache write-back', async () => {
         serveCache([]);
-        songDetailMock.mockImplementation(async (_provider: string, id: string) => {
-            if (id === '8') return { id: 8, name: 'Remote Name', artists: [{ id: 1, name: 'Remote Artist' }], album: { id: 0, name: 'LP' }, durationMs: 1000 };
-            throw new Error('network');
+        songDetailsMock.mockImplementation(async (providerId: string, ids: string[]) => {
+            if (providerId === 'netease') {
+                return ids.map((id) => {
+                    if (id === '8') {
+                        return {
+                            status: 'found',
+                            song: { id: 8, name: 'Remote Name', artists: [{ id: 1, name: 'Remote Artist' }], album: { id: 0, name: 'LP' }, durationMs: 1000 },
+                        };
+                    }
+                    if (id === '9') {
+                        return { status: 'failed', error: new Error('network') };
+                    }
+                    return { status: 'missing' };
+                });
+            }
+            if (providerId === 'qq') {
+                return ids.map(() => ({
+                    status: 'found',
+                    song: { id: 99901, name: 'QQ Song', artists: [{ id: 2, name: 'QQ Artist' }], album: { id: 0, name: 'QQ Album' }, durationMs: 2000 },
+                }));
+            }
+            throw new Error(`Unknown provider: ${providerId}`);
         });
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-        const [found, failed] = await resolveExportMetadata(
-            [base('online:netease:8', '8'), base('online:netease:9', '9')],
+        const [found, failed, missingEntry, qqFound, unknownProvider] = await resolveExportMetadata(
+            [
+                base('online:netease:8', '8', 'netease'),
+                base('online:netease:9', '9', 'netease'),
+                { ...base('online:netease:10', '10', 'netease'), lyrics: lyrics('x', { title: 'Tag Fallback', artist: 'Tag Singer' }) },
+                base('online:qq:mid123', 'mid123', 'qq'),
+                base('online:unknown:1', '1', 'unknown'),
+            ],
             { resolveOnline: true },
         );
 
+        expect(songDetailMock).not.toHaveBeenCalled();
+        expect(songDetailsMock).toHaveBeenCalledTimes(3);
+        expect(songDetailsMock).toHaveBeenNthCalledWith(1, 'netease', ['8', '9', '10'], expect.objectContaining({ run: expect.any(Function) }));
+        expect(songDetailsMock).toHaveBeenNthCalledWith(2, 'qq', ['mid123'], expect.objectContaining({ run: expect.any(Function) }));
+        expect(songDetailsMock).toHaveBeenNthCalledWith(3, 'unknown', ['1'], expect.objectContaining({ run: expect.any(Function) }));
+
         expect(found.song).toMatchObject({ title: 'Remote Name', artist: 'Remote Artist', album: 'LP' });
-        expect(saveToCacheMock).toHaveBeenCalledWith('lyric_online:netease:8_meta', expect.objectContaining({ title: 'Remote Name', songId: 8 }));
+        expect(found.offsetKey).toBe(8);
+        expect(qqFound.song).toMatchObject({ title: 'QQ Song', artist: 'QQ Artist', album: 'QQ Album' });
+        expect(qqFound.offsetKey).toBe(99901);
+        expect(missingEntry.song).toMatchObject({ title: 'Tag Fallback', artist: 'Tag Singer' });
         expect(failed.song.title).toBeUndefined();
         expect(buildLyricFileBaseName(failed)).toBe('online_netease_9');
+        expect(unknownProvider.song.title).toBeUndefined();
+
+        expect(saveToCacheMock).not.toHaveBeenCalled();
+        expect(saveManyToCacheMock).toHaveBeenCalledTimes(1);
+        expect(saveManyToCacheMock).toHaveBeenCalledWith([
+            { key: 'lyric_online:netease:8_meta', data: expect.objectContaining({ title: 'Remote Name', songId: 8 }) },
+            { key: 'lyric_online:qq:mid123_meta', data: expect.objectContaining({ title: 'QQ Song', songId: 99901 }) },
+        ]);
         warn.mockRestore();
+    });
+
+    it('writes 50 resolved songs in one batch cache write and reports progress', async () => {
+        serveCache([]);
+        const entries = Array.from({ length: 50 }, (_, index) => base(`online:netease:${index + 1}`, String(index + 1)));
+        songDetailsMock.mockImplementation(async (_providerId: string, ids: string[], options?: { run?: <T>(work: () => Promise<T>) => Promise<T> }) => {
+            const songs = await (options?.run ? options.run(async () => ids.map(id => ({
+                id: Number(id),
+                name: `Song ${id}`,
+                artists: [{ id: 1, name: 'Artist' }],
+                album: { id: 0, name: '' },
+                durationMs: 0,
+            }))) : Promise.resolve([]));
+            return songs.map(song => ({ status: 'found' as const, song }));
+        });
+
+        const progressEvents: Array<{ done: number; total: number }> = [];
+        const resolved = await resolveExportMetadata(entries, { resolveOnline: true }, {
+            onProgress: ({ done, total }) => progressEvents.push({ done, total }),
+        });
+
+        expect(resolved).toHaveLength(50);
+        expect(songDetailsMock).toHaveBeenCalledTimes(1);
+        expect(saveToCacheMock).not.toHaveBeenCalled();
+        expect(saveManyToCacheMock).toHaveBeenCalledTimes(1);
+        expect(saveManyToCacheMock.mock.calls[0][0]).toHaveLength(50);
+        expect(progressEvents[0]).toEqual({ done: 0, total: 50 });
+        expect(progressEvents[progressEvents.length - 1]).toEqual({ done: 50, total: 50 });
+    });
+
+    it('stops subsequent providers and throws AbortError when AbortSignal is aborted or detail is skipped', async () => {
+        serveCache([]);
+        const controller = new AbortController();
+        songDetailsMock.mockImplementation(async (providerId: string, ids: string[], options?: { run?: <T>(work: () => Promise<T>) => Promise<T> }) => {
+            if (providerId === 'netease') {
+                controller.abort(new DOMException('Cancelled by user', 'AbortError'));
+                try {
+                    await options?.run?.(async () => []);
+                } catch (error) {
+                    return ids.map(() => ({ status: 'skipped' as const, error }));
+                }
+            }
+            return [];
+        });
+
+        await expect(
+            resolveExportMetadata(
+                [base('online:netease:1', '1', 'netease'), base('online:qq:2', '2', 'qq')],
+                { resolveOnline: true },
+                { signal: controller.signal },
+            ),
+        ).rejects.toMatchObject({ name: 'AbortError' });
+
+        expect(songDetailsMock).toHaveBeenCalledTimes(1);
+        expect(saveManyToCacheMock).not.toHaveBeenCalled();
     });
 
     it('stays offline when online resolution is off', async () => {
         serveCache([]);
         await resolveExportMetadata([base('online:netease:8', '8')], { resolveOnline: false });
+        expect(songDetailsMock).not.toHaveBeenCalled();
         expect(songDetailMock).not.toHaveBeenCalled();
     });
 });
