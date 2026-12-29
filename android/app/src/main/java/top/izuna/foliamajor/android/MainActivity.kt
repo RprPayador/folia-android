@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
@@ -169,12 +170,21 @@ class MainActivity : BridgeActivity() {
     internal var backCallbackEnabledSetter: ((Boolean) -> Unit)? = null
     internal var gestureExclusionRectsApplier: ((List<Rect>) -> Unit)? = null
     internal var gestureExclusionResyncDispatcher: (() -> Unit)? = null
+    internal var globalSystemUiModeProvider: (() -> Int?)? = null
 
     val isBackInterceptionEnabled: Boolean
         get() = backInterceptionController.isEnabled
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val initialThemeMode = readPersistedNativeThemeMode()
+        val initialSystemUiMode = readSystemUiMode(
+            runCatching { resources?.configuration?.uiMode }.getOrNull()
+                ?: SystemThemeStateTracker.UI_MODE_NIGHT_UNDEFINED,
+        )
+        systemThemeTracker = SystemThemeStateTracker(
+            initialMode = initialThemeMode,
+            initialUiMode = initialSystemUiMode,
+        )
         applyApplicationNightMode(initialThemeMode)
         val splashScreen = installSplashScreen()
         splashHoldController.markStarted()
@@ -191,10 +201,6 @@ class MainActivity : BridgeActivity() {
         val initialPermissionGranted = hasNotificationPermission()
         lastNotificationPermissionGranted = initialPermissionGranted
         lastNotificationsUsable = areNotificationsUsable(runtimePermissionGranted = initialPermissionGranted)
-        systemThemeTracker = SystemThemeStateTracker(
-            initialMode = initialThemeMode,
-            initialUiMode = readSystemUiMode(resources.configuration.uiMode),
-        )
         val initialLightBars = if (savedInstanceState != null) {
             intentState.lightSystemBarsRequested
         } else {
@@ -471,11 +477,22 @@ class MainActivity : BridgeActivity() {
         }
     }
 
-    private fun readSystemUiMode(fallbackUiMode: Int): Int {
-        return runCatching {
+    internal fun readResolvedSystemUiMode(fallbackUiMode: Int): ResolvedSystemUiMode {
+        val globalUiMode = runCatching {
+            globalSystemUiModeProvider?.invoke() ?: Resources.getSystem()?.configuration?.uiMode
+        }.getOrNull()
+        val appUiMode = runCatching {
             applicationContext?.resources?.configuration?.uiMode
-        }.getOrNull() ?: fallbackUiMode
+        }.getOrNull()
+        return SystemThemeStateTracker.resolvePreferredSystemUiMode(
+            globalSystemUiMode = globalUiMode,
+            applicationUiMode = appUiMode,
+            fallbackUiMode = fallbackUiMode,
+        )
     }
+
+    private fun readSystemUiMode(fallbackUiMode: Int): Int =
+        readResolvedSystemUiMode(fallbackUiMode).uiMode
 
     private fun applyApplicationNightMode(mode: NativeThemeMode) {
         runCatching {
@@ -503,17 +520,61 @@ class MainActivity : BridgeActivity() {
         }
     }
 
-    internal fun getSystemThemeSnapshot(): SystemThemeSnapshot = systemThemeTracker.snapshot()
+    internal fun syncSystemThemeWithCurrentOsUiMode(
+        fallbackUiMode: Int = runCatching { resources?.configuration?.uiMode }.getOrNull()
+            ?: SystemThemeStateTracker.UI_MODE_NIGHT_UNDEFINED,
+        applyWindowAppearance: Boolean = true,
+    ): SystemThemeSnapshot {
+        val resolved = readResolvedSystemUiMode(fallbackUiMode)
+        val isAppNightModeOverridden = !resolved.fromGlobalSystemResources &&
+            isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider) &&
+            systemThemeTracker.snapshot().mode != NativeThemeMode.SYSTEM
+        val next = systemThemeTracker.updateSystemUiMode(
+            uiMode = resolved.uiMode,
+            isAppNightModeOverridden = isAppNightModeOverridden,
+        ) ?: return systemThemeTracker.snapshot()
+        systemBarsTracker.setLightSystemBars(next.effectiveIsDaylight)
+        if (applyWindowAppearance) {
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    applySystemBarAppearanceToWindow(next.effectiveIsDaylight)
+                }
+            }
+        }
+        dispatchSystemThemeChanged(next)
+        return next
+    }
+
+    internal fun getSystemThemeSnapshot(): SystemThemeSnapshot =
+        syncSystemThemeWithCurrentOsUiMode()
 
     internal fun setNativeThemeMode(rawMode: String?): SystemThemeSnapshot {
         val mode = NativeThemeMode.fromWireValue(rawMode)
         persistNativeThemeMode(mode)
-        val changed = systemThemeTracker.setThemeMode(mode)
+        val refreshedSystemUiMode = if (mode == NativeThemeMode.SYSTEM) {
+            val resolved = readResolvedSystemUiMode(
+                runCatching { resources?.configuration?.uiMode }.getOrNull()
+                    ?: SystemThemeStateTracker.UI_MODE_NIGHT_UNDEFINED,
+            )
+            val isAppNightModeOverridden = isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider) &&
+                systemThemeTracker.snapshot().mode != NativeThemeMode.SYSTEM
+            if (resolved.fromGlobalSystemResources || !isAppNightModeOverridden) {
+                resolved.uiMode
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        val changed = systemThemeTracker.setThemeMode(
+            mode = mode,
+            refreshedSystemUiMode = refreshedSystemUiMode,
+        )
         val snapshot = changed ?: systemThemeTracker.snapshot()
         systemBarsTracker.setLightSystemBars(snapshot.effectiveIsDaylight)
         runOnUiThread {
-            applyApplicationNightMode(mode)
             applySystemBarAppearanceToWindow(snapshot.effectiveIsDaylight)
+            applyApplicationNightMode(mode)
             notifyActiveLoginDialogOfHostConfigChange(
                 newConfig = resources.configuration,
                 multiWindowMode = isInMultiWindowMode,
@@ -526,16 +587,7 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun handleUiModeConfigurationChange(uiMode: Int) {
-        val systemUiMode = readSystemUiMode(uiMode)
-        val isAppNightModeOverridden = isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider) &&
-            systemThemeTracker.snapshot().mode != NativeThemeMode.SYSTEM
-        val next = systemThemeTracker.updateSystemUiMode(
-            uiMode = systemUiMode,
-            isAppNightModeOverridden = isAppNightModeOverridden,
-        ) ?: return
-        systemBarsTracker.setLightSystemBars(next.effectiveIsDaylight)
-        applySystemBarAppearanceToWindow(next.effectiveIsDaylight)
-        dispatchSystemThemeChanged(next)
+        syncSystemThemeWithCurrentOsUiMode(fallbackUiMode = uiMode)
     }
 
     private fun dispatchSystemThemeChanged(snapshot: SystemThemeSnapshot) {
@@ -676,11 +728,19 @@ class MainActivity : BridgeActivity() {
 
     private fun resolveNativeSurfaceColorInt(light: Boolean = resolveNativeSurfaceLight()): Int {
         if (systemThemeTracker.snapshot().mode == NativeThemeMode.SYSTEM) {
-            val resourceColor = runCatching {
-                ContextCompat.getColor(this, R.color.folia_window_background)
-            }.getOrNull()
-            if (resourceColor != null && resourceColor != 0) {
-                return resourceColor
+            val activityConfigMatchesPolarity = runCatching {
+                SystemThemeStateTracker.resolveSystemIsDaylight(
+                    uiMode = resources.configuration.uiMode,
+                    defaultDaylight = light,
+                ) == light
+            }.getOrDefault(false)
+            if (activityConfigMatchesPolarity) {
+                val resourceColor = runCatching {
+                    ContextCompat.getColor(this, R.color.folia_window_background)
+                }.getOrNull()
+                if (resourceColor != null && resourceColor != 0) {
+                    return resourceColor
+                }
             }
         }
         return EdgeToEdgeWindowPolicy.resolveSurfaceBackgroundColorInt(light)
@@ -1298,6 +1358,7 @@ class MainActivity : BridgeActivity() {
 
     override fun onResume() {
         super.onResume()
+        syncSystemThemeWithCurrentOsUiMode(applyWindowAppearance = false)
         applySystemBarAppearanceToWindow()
         checkAndRepostNotificationOnResume()
         refreshNetworkPolicyOnResume()

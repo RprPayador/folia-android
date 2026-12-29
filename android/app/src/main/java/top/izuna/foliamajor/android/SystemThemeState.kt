@@ -21,6 +21,11 @@ internal enum class NativeThemeMode(val wireValue: String) {
     }
 }
 
+internal data class ResolvedSystemUiMode(
+    val uiMode: Int,
+    val fromGlobalSystemResources: Boolean,
+)
+
 internal data class SystemThemeSnapshot(
     val mode: NativeThemeMode,
     val systemIsDaylight: Boolean,
@@ -70,6 +75,35 @@ internal class SystemThemeStateTracker(
 
         const val WEB_EVENT_NAME = "folia-android-system-theme-changed"
         const val WEB_STATE_GLOBAL = "__foliaSystemTheme"
+
+        /**
+         * Resolves the preferred OS `Configuration.uiMode`, prioritizing global system resources
+         * (`Resources.getSystem()`) which are unaffected by app-level `UiModeManager.setApplicationNightMode(...)`
+         * overrides on Android 12+ (API 31+). Falls back to `applicationUiMode` and then `fallbackUiMode`
+         * only when the global night mask is `UI_MODE_NIGHT_UNDEFINED`.
+         */
+        fun resolvePreferredSystemUiMode(
+            globalSystemUiMode: Int?,
+            applicationUiMode: Int?,
+            fallbackUiMode: Int,
+        ): ResolvedSystemUiMode {
+            if (globalSystemUiMode != null && (globalSystemUiMode and UI_MODE_NIGHT_MASK) != UI_MODE_NIGHT_UNDEFINED) {
+                return ResolvedSystemUiMode(
+                    uiMode = globalSystemUiMode,
+                    fromGlobalSystemResources = true,
+                )
+            }
+            if (applicationUiMode != null && (applicationUiMode and UI_MODE_NIGHT_MASK) != UI_MODE_NIGHT_UNDEFINED) {
+                return ResolvedSystemUiMode(
+                    uiMode = applicationUiMode,
+                    fromGlobalSystemResources = false,
+                )
+            }
+            return ResolvedSystemUiMode(
+                uiMode = fallbackUiMode,
+                fromGlobalSystemResources = false,
+            )
+        }
 
         /**
          * Resolves whether the Android system `Configuration.uiMode` represents daylight (light) mode.
@@ -183,15 +217,25 @@ internal class SystemThemeStateTracker(
     }
 
     /**
-     * Updates the user-selected native theme mode (`light` / `dark` / `system`).
-     * Returns the new [SystemThemeSnapshot] if the mode or effective polarity changed, or `null` if unchanged.
+     * Updates the user-selected native theme mode (`light` / `dark` / `system`), optionally
+     * refreshing `currentSystemIsDaylight` from [refreshedSystemUiMode] in the same transition.
+     * Returns the new [SystemThemeSnapshot] if the mode or tracked system polarity changed, or `null` if unchanged.
      */
     @Synchronized
-    fun setThemeMode(mode: NativeThemeMode): SystemThemeSnapshot? {
-        if (mode == currentMode) {
+    fun setThemeMode(
+        mode: NativeThemeMode,
+        refreshedSystemUiMode: Int? = null,
+    ): SystemThemeSnapshot? {
+        val nextSystemDaylight = if (refreshedSystemUiMode != null) {
+            resolveSystemIsDaylight(refreshedSystemUiMode, defaultDaylight = currentSystemIsDaylight)
+        } else {
+            currentSystemIsDaylight
+        }
+        if (mode == currentMode && nextSystemDaylight == currentSystemIsDaylight) {
             return null
         }
         currentMode = mode
+        currentSystemIsDaylight = nextSystemDaylight
         seqCounter += 1L
         currentSnapshot = buildSnapshot(
             mode = currentMode,

@@ -191,4 +191,169 @@ class SystemThemeStateTest {
         assertTrue(backToSystem.systemIsDaylight)
         assertTrue(backToSystem.effectiveIsDaylight)
     }
+
+    @Test
+    fun returningToSystemModeRefreshesSystemPolarityAfterFlipDuringManualOverride() {
+        val tracker = SystemThemeStateTracker(
+            initialMode = NativeThemeMode.SYSTEM,
+            initialUiMode = Configuration.UI_MODE_NIGHT_NO,
+        )
+        assertTrue(tracker.snapshot().systemIsDaylight)
+        assertTrue(tracker.snapshot().effectiveIsDaylight)
+
+        // User manually forces DARK mode while OS is daylight.
+        val forcedDark = tracker.setThemeMode(NativeThemeMode.DARK)
+        assertNotNull(forcedDark)
+        assertEquals(1L, forcedDark!!.seq)
+        assertTrue(forcedDark.systemIsDaylight)
+        assertFalse(forcedDark.effectiveIsDaylight)
+
+        // App-override fallback config change is ignored so systemIsDaylight remains stale true.
+        assertNull(
+            tracker.updateSystemUiMode(
+                uiMode = Configuration.UI_MODE_NIGHT_YES,
+                isAppNightModeOverridden = true,
+            ),
+        )
+        assertTrue(tracker.snapshot().systemIsDaylight)
+
+        // Meanwhile OS flips to dark mode; switching back to SYSTEM passes refreshed global uiMode.
+        val backToSystem = tracker.setThemeMode(
+            mode = NativeThemeMode.SYSTEM,
+            refreshedSystemUiMode = Configuration.UI_MODE_NIGHT_YES,
+        )
+        assertNotNull(backToSystem)
+        assertEquals(NativeThemeMode.SYSTEM, backToSystem!!.mode)
+        assertFalse(backToSystem.systemIsDaylight)
+        assertFalse(backToSystem.effectiveIsDaylight)
+        assertEquals(EdgeToEdgeWindowPolicy.DARK_SURFACE_COLOR_HEX, backToSystem.surfaceColorHex)
+        assertEquals(2L, backToSystem.seq)
+
+        // Calling setThemeMode again with identical mode & polarity deduplicates.
+        assertNull(
+            tracker.setThemeMode(
+                mode = NativeThemeMode.SYSTEM,
+                refreshedSystemUiMode = Configuration.UI_MODE_NIGHT_YES,
+            ),
+        )
+
+        // Calling setThemeMode with same SYSTEM mode but flipped refreshedSystemUiMode updates polarity & seq.
+        val refreshedLight = tracker.setThemeMode(
+            mode = NativeThemeMode.SYSTEM,
+            refreshedSystemUiMode = Configuration.UI_MODE_NIGHT_NO,
+        )
+        assertNotNull(refreshedLight)
+        assertEquals(NativeThemeMode.SYSTEM, refreshedLight!!.mode)
+        assertTrue(refreshedLight.systemIsDaylight)
+        assertTrue(refreshedLight.effectiveIsDaylight)
+        assertEquals(EdgeToEdgeWindowPolicy.LIGHT_SURFACE_COLOR_HEX, refreshedLight.surfaceColorHex)
+        assertEquals(3L, refreshedLight.seq)
+    }
+
+    @Test
+    fun coldStartManualModeInitializedFromRealSystemPolarityRestoresAccuratelyOnReturnToSystem() {
+        // Cold start in persisted DARK mode while real OS is light (UI_MODE_NIGHT_NO).
+        val darkTracker = SystemThemeStateTracker(
+            initialMode = NativeThemeMode.DARK,
+            initialUiMode = Configuration.UI_MODE_NIGHT_NO,
+        )
+        assertEquals(NativeThemeMode.DARK, darkTracker.snapshot().mode)
+        assertTrue(darkTracker.snapshot().systemIsDaylight)
+        assertFalse(darkTracker.snapshot().effectiveIsDaylight)
+
+        // Global system resource reports OS flipped to night while still in manual DARK mode:
+        // systemIsDaylight updates while effectiveIsDaylight remains dark.
+        val updatedWhileDark = darkTracker.updateSystemUiMode(
+            uiMode = Configuration.UI_MODE_NIGHT_YES,
+            isAppNightModeOverridden = false,
+        )
+        assertNotNull(updatedWhileDark)
+        assertEquals(NativeThemeMode.DARK, updatedWhileDark!!.mode)
+        assertFalse(updatedWhileDark.systemIsDaylight)
+        assertFalse(updatedWhileDark.effectiveIsDaylight)
+        assertEquals(1L, updatedWhileDark.seq)
+
+        // Switching back to SYSTEM restores real OS night polarity.
+        val systemNight = darkTracker.setThemeMode(
+            mode = NativeThemeMode.SYSTEM,
+            refreshedSystemUiMode = Configuration.UI_MODE_NIGHT_YES,
+        )
+        assertNotNull(systemNight)
+        assertEquals(NativeThemeMode.SYSTEM, systemNight!!.mode)
+        assertFalse(systemNight.systemIsDaylight)
+        assertFalse(systemNight.effectiveIsDaylight)
+        assertEquals(2L, systemNight.seq)
+
+        // Cold start in persisted LIGHT mode while real OS is dark (UI_MODE_NIGHT_YES).
+        val lightTracker = SystemThemeStateTracker(
+            initialMode = NativeThemeMode.LIGHT,
+            initialUiMode = Configuration.UI_MODE_NIGHT_YES,
+        )
+        assertEquals(NativeThemeMode.LIGHT, lightTracker.snapshot().mode)
+        assertFalse(lightTracker.snapshot().systemIsDaylight)
+        assertTrue(lightTracker.snapshot().effectiveIsDaylight)
+
+        val systemFromLight = lightTracker.setThemeMode(
+            mode = NativeThemeMode.SYSTEM,
+            refreshedSystemUiMode = Configuration.UI_MODE_NIGHT_YES,
+        )
+        assertNotNull(systemFromLight)
+        assertEquals(NativeThemeMode.SYSTEM, systemFromLight!!.mode)
+        assertFalse(systemFromLight.systemIsDaylight)
+        assertFalse(systemFromLight.effectiveIsDaylight)
+    }
+
+    @Test
+    fun resolvesPreferredSystemUiModeWithGlobalResourcesPriorityAndUndefinedFallback() {
+        // Global system resources take precedence over polluted applicationContext uiMode.
+        val fromGlobal = SystemThemeStateTracker.resolvePreferredSystemUiMode(
+            globalSystemUiMode = Configuration.UI_MODE_NIGHT_NO or Configuration.UI_MODE_TYPE_NORMAL,
+            applicationUiMode = Configuration.UI_MODE_NIGHT_YES,
+            fallbackUiMode = Configuration.UI_MODE_NIGHT_YES,
+        )
+        assertTrue(fromGlobal.fromGlobalSystemResources)
+        assertTrue(SystemThemeStateTracker.resolveSystemIsDaylight(fromGlobal.uiMode))
+
+        // When global system resources return UI_MODE_NIGHT_UNDEFINED, fall back to applicationContext.
+        val fromAppFallback = SystemThemeStateTracker.resolvePreferredSystemUiMode(
+            globalSystemUiMode = Configuration.UI_MODE_NIGHT_UNDEFINED,
+            applicationUiMode = Configuration.UI_MODE_NIGHT_YES,
+            fallbackUiMode = Configuration.UI_MODE_NIGHT_NO,
+        )
+        assertFalse(fromAppFallback.fromGlobalSystemResources)
+        assertFalse(SystemThemeStateTracker.resolveSystemIsDaylight(fromAppFallback.uiMode))
+
+        // When both global and applicationContext are null/undefined, fall back to fallbackUiMode.
+        val fromActivityFallback = SystemThemeStateTracker.resolvePreferredSystemUiMode(
+            globalSystemUiMode = null,
+            applicationUiMode = Configuration.UI_MODE_NIGHT_UNDEFINED,
+            fallbackUiMode = Configuration.UI_MODE_NIGHT_NO,
+        )
+        assertFalse(fromActivityFallback.fromGlobalSystemResources)
+        assertTrue(SystemThemeStateTracker.resolveSystemIsDaylight(fromActivityFallback.uiMode))
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> allocateJvmStub(clazz: Class<T>): T {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafeField = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }
+        val unsafe = theUnsafeField.get(null)
+        val allocateMethod = unsafeClass.getMethod("allocateInstance", Class::class.java)
+        return allocateMethod.invoke(unsafe, clazz) as T
+    }
+
+    @Test
+    fun mainActivityReadResolvedSystemUiModePrefersInjectedGlobalProviderAndFallsBackOnUndefined() {
+        val activity = allocateJvmStub(MainActivity::class.java)
+        activity.globalSystemUiModeProvider = { Configuration.UI_MODE_NIGHT_YES }
+
+        val resolvedFromGlobal = activity.readResolvedSystemUiMode(Configuration.UI_MODE_NIGHT_NO)
+        assertTrue(resolvedFromGlobal.fromGlobalSystemResources)
+        assertEquals(Configuration.UI_MODE_NIGHT_YES, resolvedFromGlobal.uiMode)
+
+        activity.globalSystemUiModeProvider = { Configuration.UI_MODE_NIGHT_UNDEFINED }
+        val resolvedFallback = activity.readResolvedSystemUiMode(Configuration.UI_MODE_NIGHT_NO)
+        assertFalse(resolvedFallback.fromGlobalSystemResources)
+        assertEquals(Configuration.UI_MODE_NIGHT_NO, resolvedFallback.uiMode)
+    }
 }
