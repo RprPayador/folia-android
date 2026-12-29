@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pin, PinOff } from 'lucide-react';
+import { getElectronBridge } from '../../platform/runtime';
 
 // Keep-on-top toggle beside the click-through lock. With click-through on the window controls are
 // hidden and the tray is the only other way to pin the window, so it comes up with the lock and the
@@ -21,7 +22,7 @@ const ClickThroughPinButton: React.FC<ClickThroughPinButtonProps> = ({ visible, 
     useEffect(() => {
         if (!visible) return;
         let mounted = true;
-        void window.electron?.getMainWindowAlwaysOnTop().then(next => {
+        void getElectronBridge()?.getMainWindowAlwaysOnTop().then(next => {
             if (mounted) setPinned(next);
         });
         return () => {
@@ -33,7 +34,7 @@ const ClickThroughPinButton: React.FC<ClickThroughPinButtonProps> = ({ visible, 
         const next = !pinned;
         setPinned(next);
         // Wallpaper mode refuses it, so take what the main process reports back.
-        void window.electron?.setMainWindowAlwaysOnTop(next).then(actual => {
+        void getElectronBridge()?.setMainWindowAlwaysOnTop(next).then(actual => {
             setPinned(actual);
         }).catch((error: unknown) => {
             console.warn('[ClickThroughPin] toggling always-on-top failed', error);

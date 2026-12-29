@@ -9,6 +9,7 @@ import { useVisualizerSettingsStore } from '../../stores/useVisualizerSettingsSt
 import { findLatestActiveLineIndex } from '../../utils/appPlaybackHelpers';
 import { errorMessage } from '../../utils/errorText';
 import { requestUncappedAnimationFrame, cancelUncappedAnimationFrame, setGlobalVisualizerFrameRate } from '../../utils/frameRateLimiter';
+import { getElectronMethod } from '../../platform/runtime';
 import { FIXTURE_SECONDS, buildFixtureLines, fixtureBands } from './perfCheckFixture';
 import { PerfCheckCancelled, runPerfCheck, type PerfCheckProgress } from './perfCheckRunner';
 import PerfCheckResults from './PerfCheckResults';
@@ -93,11 +94,11 @@ const PerfCheckApp: React.FC = () => {
         // This window's console does not reach the runtime log (first-party windows only): the main process writes these.
         const log = (text: string) => {
             console.info(`[PerfCheck] ${text}`);
-            void window.electron?.logPerfCheck?.(text).catch(() => undefined);
+            void getElectronMethod('logPerfCheck')?.(text).catch(() => undefined);
         };
         log(`started from ${current.frameRate}/${current.scale}/${current.antialias}`);
         // The main window holds its picture and GPU analysis only while this measures: done or failed, it lets go.
-        const finish = () => { void window.electron?.finishPerfCheck?.().catch(() => undefined); };
+        const finish = () => { void getElectronMethod('finishPerfCheck')?.().catch(() => undefined); };
         runPerfCheck({ current, apply, onProgress: setProgress, signal: controller.signal })
             .then((result) => {
                 finish();

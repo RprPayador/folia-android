@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { useDesktopSettingsStore } from '../../../../stores/useDesktopSettingsStore';
+import { getElectronBridge } from '../../../../platform/runtime';
 import type { RemoteLyricMainRow, RemoteLyricSubRow } from '../../../../types/remoteControl';
 import { REMOTE_LYRIC_MAIN_ROWS, REMOTE_LYRIC_SUB_ROWS, withRemoteLyricPairs, withRemoteLyricRow } from '../../../../utils/remoteLyricLayout';
 import { Group, Reveal, Row, Segmented, Select, Toggle } from '../kit';
@@ -41,7 +42,7 @@ type PairsValue = '1' | '2';
 const useRemoteControlOpen = (): boolean => {
     const [open, setOpen] = useState(false);
     useEffect(() => {
-        const electron = window.electron;
+        const electron = getElectronBridge();
         if (!electron) return undefined;
         let alive = true;
         void electron.getPlaybackSyncBridgeStatus()
@@ -57,7 +58,7 @@ const useRemoteControlOpen = (): boolean => {
 };
 
 const setRemoteControlOpen = (open: boolean) => {
-    const electron = window.electron;
+    const electron = getElectronBridge();
     if (!electron) return;
     const request = open ? electron.openRemoteControl() : electron.closeRemoteControl();
     void request.catch((error: unknown) => console.warn(`[Settings] ${open ? 'opening' : 'closing'} the remote window failed`, error));

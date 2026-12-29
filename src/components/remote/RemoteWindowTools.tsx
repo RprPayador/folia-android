@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Palette, Pin, PinOff, Settings, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { REMOTE_NO_DRAG_STYLE, sendRemoteCommand } from './remoteWindowBridge';
+import { getElectronMethod } from '../../platform/runtime';
 
 // src/components/remote/RemoteWindowTools.tsx
 // The remote window's own tools, top right: settings (the main window's settings, opened on the remote
@@ -33,7 +34,7 @@ const RemoteWindowTools: React.FC<RemoteWindowToolsProps> = ({ backgroundMode, a
 
     useEffect(() => {
         let mounted = true;
-        void window.electron?.getRemoteControlAlwaysOnTop?.().then(nextAlwaysOnTop => {
+        void getElectronMethod('getRemoteControlAlwaysOnTop')?.().then(nextAlwaysOnTop => {
             if (mounted) {
                 setAlwaysOnTop(Boolean(nextAlwaysOnTop));
             }
@@ -46,7 +47,7 @@ const RemoteWindowTools: React.FC<RemoteWindowToolsProps> = ({ backgroundMode, a
     const handleToggleAlwaysOnTop = () => {
         const nextAlwaysOnTop = !alwaysOnTop;
         setAlwaysOnTop(nextAlwaysOnTop);
-        void window.electron?.setRemoteControlAlwaysOnTop?.(nextAlwaysOnTop).then(actualAlwaysOnTop => {
+        void getElectronMethod('setRemoteControlAlwaysOnTop')?.(nextAlwaysOnTop).then(actualAlwaysOnTop => {
             setAlwaysOnTop(Boolean(actualAlwaysOnTop));
         }).catch(() => {
             setAlwaysOnTop(!nextAlwaysOnTop);
@@ -87,7 +88,7 @@ const RemoteWindowTools: React.FC<RemoteWindowToolsProps> = ({ backgroundMode, a
                 type="button"
                 aria-label={t('remote.close')}
                 className="remote-tool"
-                onClick={() => void window.electron?.closeRemoteControl?.()}
+                onClick={() => void getElectronMethod('closeRemoteControl')?.()}
             >
                 <X size={13} />
             </button>

@@ -5,6 +5,7 @@ import {
     subscribeToConsoleLog,
     type ConsoleLogEntry,
 } from '../../utils/consoleLogBuffer';
+import { getElectronBridge } from '../../platform/runtime';
 
 // src/services/debug/debugModule.ts
 // The renderer's half of the developer debug module: the switches, and the pipe that sends console
@@ -46,7 +47,7 @@ const UNAVAILABLE: DebugModuleSnapshot = {
     memoryFile: null,
 };
 
-const bridge = () => (typeof window === 'undefined' ? undefined : window.electron);
+const bridge = getElectronBridge;
 
 let snapshot: DebugModuleSnapshot = UNAVAILABLE;
 const listeners = new Set<() => void>();

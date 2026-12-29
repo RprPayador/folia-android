@@ -1,5 +1,6 @@
 import { option, type SettingsGroupDef } from '../../kit';
 import { useHifiSettingsStore } from '../../../../../stores/useHifiSettingsStore';
+import { getElectronBridge } from '../../../../../platform/runtime';
 
 // src/components/modal/settings/pages/hifi/options.ts
 // The groups and options of the playback engine settings on the 播放控制 page (desktop app only:
@@ -9,7 +10,7 @@ import { useHifiSettingsStore } from '../../../../../stores/useHifiSettingsStore
 // the same way.
 
 /** The desktop build's OS, from the preload; null on the web. */
-export const HIFI_PLATFORM: string | null = typeof window !== 'undefined' ? window.electron?.platform ?? null : null;
+export const HIFI_PLATFORM: string | null = getElectronBridge()?.platform ?? null;
 
 /** mpv is the chosen engine: the page draws the mpv rows and the output group only then. */
 const usesMpv = () => useHifiSettingsStore.getState().enabled;

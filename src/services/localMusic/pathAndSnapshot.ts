@@ -3,6 +3,7 @@ import i18n from '../../i18n/config';
 import { resolveExplicitFileTimedLyricFormat, type ExplicitFileTimedLyricFormat } from '../../utils/lyrics/formatDetection';
 import { createFoliaIgnoreMatcher, isIgnoredByFoliaMatchers, type FoliaIgnoreMatcher } from '../../utils/foliaIgnore';
 import { getLocalLyricFilePriority, isSameLocalLyricFormatOrder, normalizeLocalLyricFormatOrder, type LocalLyricFileFormat } from '../../utils/lyrics/localLyricFormatOrder';
+import { hasElectronMethod } from '../../platform/runtime';
 
 // Local library constants, errors, events, path/filename parsing, snapshot tree traversal, and incremental diff planning.
 
@@ -204,7 +205,7 @@ export function extractMetadataFromFilename(fileName: string): { title?: string;
 }
 
 function canImportElectronFallbackAudio(): boolean {
-    return typeof window !== 'undefined' && typeof window.electron?.requestTranscodeFallback === 'function';
+    return hasElectronMethod('requestTranscodeFallback');
 }
 
 export function isAudioFile(file: File): boolean {

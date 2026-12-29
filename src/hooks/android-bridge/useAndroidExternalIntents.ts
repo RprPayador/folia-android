@@ -8,7 +8,7 @@ import {
     type AndroidExternalIntentEvent,
     type AndroidPluginListenerHandle,
     type AndroidSharedContentEvent,
-} from '../../utils/android/nativePlugin';
+} from '../../platform/runtime';
 import i18n from '../../i18n/config';
 import { usePlaybackStore } from '../../stores/usePlaybackStore';
 import { useSearchNavigationStore } from '../../stores/useSearchNavigationStore';

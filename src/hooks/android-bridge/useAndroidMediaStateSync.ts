@@ -9,7 +9,7 @@ import type {
     AndroidMediaRepeatMode,
     AndroidMediaShuffleMode,
     AndroidMediaStatePayload,
-} from '../../utils/android/nativePlugin';
+} from '../../platform/runtime';
 import type { AndroidBridgeRuntime, AndroidBridgeSharedRefs } from './bridgeContext';
 import {
     buildAndroidMediaQueuePayload,

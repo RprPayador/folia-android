@@ -1,4 +1,5 @@
 import type { ScreenQuad } from '../definition';
+import { getElectronBridge } from '../../../platform/runtime';
 
 // src/components/scenes/engine/surfaceSample.ts
 // ctx.surfaces.sample: what a surface shows now (the user's lyric style and background, as seen), as a
@@ -10,7 +11,7 @@ interface SceneScreenApi {
 }
 
 const sceneScreenApi = (): SceneScreenApi | null =>
-    (globalThis as { electron?: { sceneScreen?: SceneScreenApi } }).electron?.sceneScreen ?? null;
+    (getElectronBridge() as { sceneScreen?: SceneScreenApi } | null)?.sceneScreen ?? null;
 
 /** The share of the quad's box left out at each side, so the room round the surface is not in the picture. */
 const INSET = 0.08;

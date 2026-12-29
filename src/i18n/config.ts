@@ -8,6 +8,7 @@ import vi from './locales/vi.ts';
 import { resolveMissingTranslation } from './missingTranslation';
 import { isPerfCheckSurface } from '../utils/appSurface';
 import { readStoredString, removeStoredKey, setStoredString } from '../stores/storagePrimitives';
+import { getElectronMethod } from '../platform/runtime';
 
 /*
  * Chinese fallback for keys the active locale does not contain.
@@ -159,7 +160,7 @@ const pushLocaleToMainProcess = (value: string | null | undefined) => {
     return;
   }
 
-  void window.electron?.setAppLocale?.(normalizeSupportedLanguage(value));
+  void getElectronMethod('setAppLocale')?.(normalizeSupportedLanguage(value));
 };
 
 i18n.on('languageChanged', lng => {
@@ -178,7 +179,7 @@ export const applyAppLanguagePreference = async (
   const nextLanguage = preference === 'system' ? detectSystemLanguage() : preference;
   await i18n.changeLanguage(nextLanguage);
   if (typeof window !== 'undefined') {
-    await window.electron?.setAppLocale?.(nextLanguage);
+    await getElectronMethod('setAppLocale')?.(nextLanguage);
   }
   return nextLanguage;
 };

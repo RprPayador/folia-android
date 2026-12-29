@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { VideoExportFfmpegChooseResult, VideoExportFfmpegStatus } from '../types/videoExport';
+import { getElectronMethod } from '../platform/runtime';
 
 // src/hooks/useVideoExportFfmpegStatus.ts
 // The ffmpeg the transparent video export uses, as the main process found it (electron/alphaExport/),
@@ -12,7 +13,7 @@ export const useVideoExportFfmpegStatus = () => {
     const [busy, setBusy] = useState(false);
 
     const load = useCallback(async (refresh: boolean) => {
-        const read = window.electron?.getVideoExportFfmpegStatus;
+        const read = getElectronMethod('getVideoExportFfmpegStatus');
         if (!read) return;
         setBusy(true);
         try {
@@ -37,7 +38,7 @@ export const useVideoExportFfmpegStatus = () => {
 
     /** Opens the file dialog; resolves to the dialog's result, or null outside the desktop app. */
     const choose = useCallback(async (): Promise<VideoExportFfmpegChooseResult | null> => {
-        const pick = window.electron?.chooseVideoExportFfmpeg;
+        const pick = getElectronMethod('chooseVideoExportFfmpeg');
         if (!pick) return null;
         setBusy(true);
         try {
@@ -53,7 +54,7 @@ export const useVideoExportFfmpegStatus = () => {
     }, []);
 
     const clearChoice = useCallback(async () => {
-        const clear = window.electron?.clearVideoExportFfmpeg;
+        const clear = getElectronMethod('clearVideoExportFfmpeg');
         if (!clear) return;
         setBusy(true);
         try {

@@ -25,6 +25,7 @@ import { NATIVE_BLUR_SUPPORTED } from '../utils/nativeBlurSupport';
 import { PLAYER_BOTTOM_BAR_BASE_OFFSET_PX } from '../utils/playerBottomBarLayout';
 import { getStoredBoolean, setStoredBoolean, getStoredString, readStoredString, setStoredString } from './storagePrimitives';
 import { setStatusMessage } from './useStatusMessageStore';
+import { getElectronMethod } from '../platform/runtime';
 
 const AUTO_HIDE_PLAYER_CHROME_KEY = 'auto_hide_player_chrome';
 const PLAYER_BOTTOM_BAR_OFFSET_STORAGE_KEY = 'player_bottom_bar_offset';
@@ -178,9 +179,7 @@ export const usePlayerChromeSettingsStore = create<PlayerChromeSettingsState>((s
         if (enable && !NATIVE_BLUR_SUPPORTED) return;
         setStoredBoolean('enable_player_page_native_blur', enable);
         set({ enablePlayerPageNativeBlur: enable });
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('enable_player_page_native_blur', enable);
-        }
+        void getElectronMethod('saveSettings')?.('enable_player_page_native_blur', enable);
     },
     handleToggleAutoHidePlayerChrome: (enabled: boolean) => {
         setStoredBoolean(AUTO_HIDE_PLAYER_CHROME_KEY, enabled);
@@ -308,9 +307,7 @@ export const usePlayerChromeSettingsStore = create<PlayerChromeSettingsState>((s
         set({ useNativeMacTrafficLights: enable });
         // The titlebar style is a window-creation option: the switch lands in the main process
         // store and the new value is read the next time the main window is built.
-        if (window.electron?.saveSettings) {
-            void window.electron.saveSettings('USE_NATIVE_MAC_TRAFFIC_LIGHTS', enable);
-        }
+        void getElectronMethod('saveSettings')?.('USE_NATIVE_MAC_TRAFFIC_LIGHTS', enable);
         setStatusMessage({
             type: 'info',
             text: i18n.t('notifications.restartToApplyWindowChrome'),

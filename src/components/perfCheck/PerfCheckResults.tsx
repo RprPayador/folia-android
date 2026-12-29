@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, Gauge, X } from 'lucide-react';
 import { rateStep, type PerfCheckRating } from './perfCheckPlan';
 import { settingLabels, settingsLine } from './perfCheckText';
+import { getElectronMethod } from '../../platform/runtime';
 import type { PerfCheckFrames, PerfCheckReport, PerfCheckSettings, PerfCheckStepResult } from './perfCheckTypes';
 
 // src/components/perfCheck/PerfCheckResults.tsx
@@ -77,7 +78,7 @@ const PerfCheckResults: React.FC<PerfCheckResultsProps> = ({ report, current, on
     };
     const apply = async (index: number) => {
         setApplyFailed(false);
-        const done = await window.electron?.applyPerfCheckChoice?.(report.steps[index].settings).catch(() => false);
+        const done = await getElectronMethod('applyPerfCheckChoice')?.(report.steps[index].settings).catch(() => false);
         if (done) setApplied(index);
         else setApplyFailed(true);
     };

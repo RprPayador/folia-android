@@ -9,6 +9,7 @@ import { useAutomixSettingsStore } from '../../stores/useAutomixSettingsStore';
 import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { useVisualizerSettingsStore } from '../../stores/useVisualizerSettingsStore';
+import { getElectronMethod, hasElectronMethod } from '../../platform/runtime';
 import { openPerfCheck } from './openPerfCheck';
 import type { PerfCheckSettings } from './perfCheckTypes';
 
@@ -36,10 +37,10 @@ const PerfCheckOffer: React.FC = () => {
     const [offering, setOffering] = useState(false);
     const isDaylight = useThemeSettingsStore(state => state.isDaylight);
 
-    useEffect(() => window.electron?.onPerfCheckApply?.(applyChoice), []);
+    useEffect(() => getElectronMethod('onPerfCheckApply')?.(applyChoice), []);
 
     useEffect(() => {
-        const unsubscribe = window.electron?.onPerfCheckState?.(({ running }) => {
+        const unsubscribe = getElectronMethod('onPerfCheckState')?.(({ running }) => {
             console.info(`[PerfCheck] ${running ? 'holding' : 'releasing'} this window's lyric animation and GPU analysis for the check`);
             setLyricHoldReason('perfCheck', running);
             holdGpuAnalysis(running);
@@ -52,7 +53,7 @@ const PerfCheckOffer: React.FC = () => {
     }, []);
 
     useEffect(() => {
-        if (!window.electron?.openPerfCheck || getStoredBoolean(PERF_CHECK_OFFERED_KEY, false)) return undefined;
+        if (!hasElectronMethod('openPerfCheck') || getStoredBoolean(PERF_CHECK_OFFERED_KEY, false)) return undefined;
         const offer = () => {
             if (getStoredBoolean(PERF_CHECK_OFFERED_KEY, false)) return;
             setStoredBoolean(PERF_CHECK_OFFERED_KEY, true);

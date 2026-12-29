@@ -11,6 +11,7 @@ import type {
 } from '@/types/playbackRecovery';
 import { useAudioSettingsStore } from '@/stores/useAudioSettingsStore';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
+import { stubElectronBridge } from '../helpers/electronBridge';
 
 // test/unit/hooks/useTranscodeFallback.test.ts
 // Verifies pre-guards, tail/warm/active routing, concurrent request deduplication,
@@ -111,7 +112,7 @@ const flushMicrotasks = async () => {
 describe('useTranscodeFallback', () => {
     let container: HTMLDivElement;
     let root: Root;
-    let originalElectron: PropertyDescriptor | undefined;
+    let restoreElectronBridge: (() => void) | null = null;
     let handleFallback: ((element: HTMLAudioElement) => boolean) | null;
     let currentTime: MotionValue<number>;
     let pendingResumeTimeRef: { current: number | null };
@@ -149,12 +150,7 @@ describe('useTranscodeFallback', () => {
 
     beforeEach(() => {
         (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-        originalElectron = Object.getOwnPropertyDescriptor(window, 'electron');
-        Object.defineProperty(window, 'electron', {
-            value: { requestTranscodeFallback: vi.fn() },
-            configurable: true,
-            writable: true,
-        });
+        restoreElectronBridge = stubElectronBridge({ requestTranscodeFallback: vi.fn() });
 
         useAudioSettingsStore.setState({ enableTranscodeFallback: true });
         usePlaybackStore.setState({ playerState: PlayerState.PLAYING });
@@ -188,15 +184,8 @@ describe('useTranscodeFallback', () => {
             root.unmount();
         });
         container.remove();
-        if (originalElectron) {
-            Object.defineProperty(window, 'electron', originalElectron);
-        } else {
-            Object.defineProperty(window, 'electron', {
-                value: undefined,
-                configurable: true,
-                writable: true,
-            });
-        }
+        restoreElectronBridge?.();
+        restoreElectronBridge = null;
         useAudioSettingsStore.setState({ enableTranscodeFallback: true });
         usePlaybackStore.setState({ playerState: PlayerState.IDLE });
         vi.restoreAllMocks();
@@ -217,13 +206,9 @@ describe('useTranscodeFallback', () => {
         });
 
         // 2. Missing window.electron.requestTranscodeFallback.
-        Object.defineProperty(window, 'electron', { value: {}, configurable: true, writable: true });
+        stubElectronBridge({});
         expect(handleFallback?.(makeAudioElement({ src: 'file:///a.flac', errorCode: 3 }))).toBe(false);
-        Object.defineProperty(window, 'electron', {
-            value: { requestTranscodeFallback: vi.fn() },
-            configurable: true,
-            writable: true,
-        });
+        stubElectronBridge({ requestTranscodeFallback: vi.fn() });
 
         // 3. Ineligible media error (MEDIA_ERR_NETWORK = 2, MEDIA_ERR_ABORTED = 1).
         expect(handleFallback?.(makeAudioElement({ src: 'file:///a.flac', errorCode: 2 }))).toBe(false);

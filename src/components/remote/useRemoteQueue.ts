@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RemoteQueueExpansion } from '../../types/remoteControl';
+import { getElectronMethod } from '../../platform/runtime';
 
 // src/components/remote/useRemoteQueue.ts
 // Whether the remote window shows the play queue, and where. The queue key opens and closes it;
@@ -111,7 +112,7 @@ export const useRemoteQueue = ({ queueLength, pointerInside, isDisplayOnly, isSh
 
     // A page that loads (a reload in development) starts closed: the window must not stay grown.
     useEffect(() => {
-        void window.electron?.setRemoteControlQueueExpansion?.(null)?.catch(error => (
+        void getElectronMethod('setRemoteControlQueueExpansion')?.(null)?.catch(error => (
             console.warn('[RemoteQueue] Failed to reset the window height', error)
         ));
     }, []);
@@ -125,7 +126,7 @@ export const useRemoteQueue = ({ queueLength, pointerInside, isDisplayOnly, isSh
 
     // Grow, follow the queue's length, or shrink back. A newer request cancels a step still waiting.
     useEffect(() => {
-        const resize = window.electron?.setRemoteControlQueueExpansion;
+        const resize = getElectronMethod('setRemoteControlQueueExpansion');
         let cancelled = false;
 
         // Fades the page out, runs `move`, and fades it back in once it has painted at the new height.

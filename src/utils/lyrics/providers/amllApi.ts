@@ -1,4 +1,5 @@
 import type { AmllDbPlatform } from '../../../types';
+import { getElectronBridge } from '../../../platform/runtime';
 
 // src/utils/lyrics/providers/amllApi.ts
 // AMLL TTML DB 官方 API 客户端：https://amll.dev/reference/http-api/overview
@@ -81,7 +82,7 @@ async function requestAmllApi(url: string, signal?: AbortSignal): Promise<{ stat
         throw signal.reason ?? new DOMException('Aborted', 'AbortError');
     }
 
-    const electronBridge = typeof window === 'undefined' ? undefined : window.electron;
+    const electronBridge = getElectronBridge();
     if (electronBridge?.fetchLyricProxy) {
         const userAgent = getAmllApiUserAgent();
         const response = await electronBridge.fetchLyricProxy(url, {

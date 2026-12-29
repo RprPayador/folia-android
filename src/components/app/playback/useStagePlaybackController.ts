@@ -18,6 +18,7 @@ import {
     shouldApplyNowPlayingProgressCorrection,
 } from '../../../utils/nowPlayingClock';
 import { buildNowPlayingLyricSource } from '../../../utils/lyrics/nowPlayingSource';
+import { getElectronBridgeWithMethods, getElectronMethod } from '../../../platform/runtime';
 import {
     LyricData,
     NowPlayingConnectionStatus,
@@ -1109,7 +1110,8 @@ export function useStagePlaybackController({
     }, []);
 
     useEffect(() => {
-        if (!window.electron?.getStageStatus) {
+        const electron = getElectronBridgeWithMethods('getStageStatus');
+        if (!electron) {
             return;
         }
 
@@ -1121,12 +1123,12 @@ export function useStagePlaybackController({
             }
         };
 
-        window.electron.getStageStatus().then(syncStageStatus).catch((error) => {
+        electron.getStageStatus().then(syncStageStatus).catch((error) => {
             console.warn('[Stage] Failed to load stage status', error);
         });
 
-        const unsubscribeUpdated = window.electron.onStageSessionUpdated?.(syncStageStatus);
-        const unsubscribeCleared = window.electron.onStageSessionCleared?.(syncStageStatus);
+        const unsubscribeUpdated = electron.onStageSessionUpdated?.(syncStageStatus);
+        const unsubscribeCleared = electron.onStageSessionCleared?.(syncStageStatus);
 
         return () => {
             disposed = true;
@@ -1244,11 +1246,12 @@ export function useStagePlaybackController({
     // of the lyrics session on screen moves; the session is not loaded again. Kept for a session not
     // loaded yet too: it starts from the newest clock (latestStageLyricsClock).
     useEffect(() => {
-        if (!window.electron?.onStageLyricsClockUpdated) {
+        const onStageLyricsClockUpdated = getElectronMethod('onStageLyricsClockUpdated');
+        if (!onStageLyricsClockUpdated) {
             return;
         }
 
-        return window.electron.onStageLyricsClockUpdated((update) => {
+        return onStageLyricsClockUpdated((update) => {
             stageLyricsClockUpdateRef.current = update;
             // The session held here takes the clock and length too: a reload (back on the Stage, a
             // rebuilt window's handoff) starts from them, not from the clock of the push.

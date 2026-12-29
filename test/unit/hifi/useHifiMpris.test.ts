@@ -2,6 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearElectronBridge, stubElectronBridge } from '../helpers/electronBridge';
 
 // test/unit/hifi/useHifiMpris.test.ts
 // Linux 上 HiFi 的系统媒体控制交给主进程的 MPRIS（#835）：只在 Linux、HiFi 路线上有曲目时推状态，跳转时带 seeked，
@@ -93,7 +94,7 @@ beforeEach(() => {
     commandListener = null;
     statusListener = null;
     useHifiMprisStatusStore.setState({ registered: null });
-    (window as unknown as { electron?: unknown }).electron = {
+    stubElectronBridge({
         platform: 'linux',
         hifi: {
             setMprisState,
@@ -107,7 +108,7 @@ beforeEach(() => {
                 return () => { statusListener = null; };
             },
         },
-    };
+    });
     usePlaybackStore.setState({ playbackRoute: 'web' });
     useHifiTrackStore.setState({ current: null });
     hifiMediaShim.reset();
@@ -117,7 +118,7 @@ afterEach(() => {
     if (root) act(() => root!.unmount());
     root = null;
     hifiMediaShim.reset();
-    delete (window as unknown as { electron?: unknown }).electron;
+    clearElectronBridge();
     vi.restoreAllMocks();
 });
 
@@ -130,9 +131,9 @@ describe('helpers', () => {
 
     it('says main gives the media controls only on Linux with the preload methods', () => {
         expect(hasMainProcessMediaControls()).toBe(true);
-        (window as unknown as { electron: { platform: string } }).electron.platform = 'win32';
+        stubElectronBridge({ platform: 'win32', hifi: { setMprisState, setMprisArtwork, onMprisCommand: () => () => {} } });
         expect(hasMainProcessMediaControls()).toBe(false);
-        (window as unknown as { electron: unknown }).electron = { platform: 'linux', hifi: {} };
+        stubElectronBridge({ platform: 'linux', hifi: {} });
         expect(hasMainProcessMediaControls()).toBe(false);
     });
 
@@ -259,7 +260,7 @@ describe('useHifiMpris', () => {
     });
 
     it('does nothing off Linux', () => {
-        (window as unknown as { electron: { platform: string } }).electron.platform = 'darwin';
+        stubElectronBridge({ platform: 'darwin', hifi: { setMprisState, setMprisArtwork, onMprisCommand: () => () => {} } });
         render(options());
         showHifiTrack('t1');
         expect(setMprisState).not.toHaveBeenCalled();

@@ -5,15 +5,14 @@ import {
   isValidLocalCoverAssetId,
 } from './localCoverBinaryStore';
 import { getSizedCoverUrl } from '../utils/coverUrl';
+import { hasElectronMethod } from '../platform/runtime';
 
 // src/services/localCoverAssetUrl.ts
 // Resolves content-addressed local covers to stable Electron or same-origin Android/Web resource URLs.
 
 const WEB_COVER_PATH_PREFIX = '/__folia_cover/';
 
-const hasElectronCoverProtocol = (): boolean => (
-  typeof window !== 'undefined' && typeof window.electron?.hasLocalCoverAsset === 'function'
-);
+const hasElectronCoverProtocol = (): boolean => hasElectronMethod('hasLocalCoverAsset');
 
 export const getLocalCoverAssetUrl = (assetId: string | undefined, size?: number): string | null => {
   if (!isValidLocalCoverAssetId(assetId)) return null;
