@@ -496,6 +496,230 @@ interface ScanAndPersistResult {
     mismatch?: boolean;
 }
 
+interface PreparedReusedTrack {
+    kind: 'reused';
+    existingSong: LocalSong;
+    treeUri: string;
+    documentUri: string;
+    hasEmbeddedCover: boolean;
+    fileSize: number;
+    fileLastModified: number;
+    fileSignature: string;
+    hasFolderCover: boolean;
+    isFolderCoverUnchanged: boolean;
+    fetchedFolderCoverAssetId?: string;
+    hasSidecarLyric: boolean;
+    isLyricUnchanged: boolean;
+    sidecarLyricContent?: string;
+    sidecarLyricFormat?: ExplicitFileTimedLyricFormat;
+    hasSidecarTranslation: boolean;
+    isTranslationUnchanged: boolean;
+    sidecarTranslationContent?: string;
+}
+
+interface PreparedUpdatedTrack {
+    kind: 'updated';
+    existingSong?: LocalSong;
+    track: {
+        documentUri: string;
+        fileName: string;
+        folderName: string;
+        relativePath: string;
+        size: number;
+        lastModified: number;
+        mimeType?: string;
+        durationMs?: number;
+        bitrate?: number;
+        trackNumber?: number;
+        discNumber?: number;
+        hasEmbeddedCover: boolean;
+    };
+    treeUri: string;
+    fileSignature: string;
+    importedMetadata: ReturnType<typeof buildImportedMetadataSnapshot>;
+    embeddedMetadataVersion: number;
+    nextCoverAssetId?: string;
+    nextCoverSource: LocalSong['localCoverSource'];
+    sidecarLyricContent?: string;
+    sidecarLyricFormat?: ExplicitFileTimedLyricFormat;
+    sidecarTranslationContent?: string;
+}
+
+type PreparedAndroidTrack = PreparedReusedTrack | PreparedUpdatedTrack;
+
+const hasReusedTrackDiskChanges = (baseSong: LocalSong, nextSong: LocalSong): boolean => (
+    baseSong.androidTreeUri !== nextSong.androidTreeUri
+    || baseSong.androidDocumentUri !== nextSong.androidDocumentUri
+    || baseSong.androidHasEmbeddedCover !== nextSong.androidHasEmbeddedCover
+    || baseSong.fileSize !== nextSong.fileSize
+    || baseSong.fileLastModified !== nextSong.fileLastModified
+    || baseSong.fileSignature !== nextSong.fileSignature
+    || baseSong.localCoverAssetId !== nextSong.localCoverAssetId
+    || baseSong.localCoverSource !== nextSong.localCoverSource
+    || Boolean(baseSong.hasLocalLyrics) !== Boolean(nextSong.hasLocalLyrics)
+    || baseSong.localLyricsContent !== nextSong.localLyricsContent
+    || baseSong.localLyricsFormat !== nextSong.localLyricsFormat
+    || baseSong.localLyricsOrigin !== nextSong.localLyricsOrigin
+    || Boolean(baseSong.hasLocalTranslationLyrics) !== Boolean(nextSong.hasLocalTranslationLyrics)
+    || baseSong.localTranslationLyricsContent !== nextSong.localTranslationLyricsContent
+    || baseSong.localTranslationLyricsOrigin !== nextSong.localTranslationLyricsOrigin
+);
+
+const mergeReusedTrackWithLatest = (
+    prepared: PreparedReusedTrack,
+    baseSong: LocalSong,
+): LocalSong => {
+    let nextCoverAssetId: string | undefined;
+    let nextCoverSource: LocalSong['localCoverSource'];
+    if (prepared.hasFolderCover) {
+        if (prepared.isFolderCoverUnchanged && baseSong.localCoverSource === 'folder' && baseSong.localCoverAssetId) {
+            nextCoverAssetId = baseSong.localCoverAssetId;
+            nextCoverSource = 'folder';
+        } else if (prepared.fetchedFolderCoverAssetId) {
+            nextCoverAssetId = prepared.fetchedFolderCoverAssetId;
+            nextCoverSource = 'folder';
+        } else if (
+            prepared.isFolderCoverUnchanged
+            && prepared.existingSong.localCoverSource === 'folder'
+            && prepared.existingSong.localCoverAssetId
+        ) {
+            nextCoverAssetId = prepared.existingSong.localCoverAssetId;
+            nextCoverSource = 'folder';
+        } else {
+            nextCoverAssetId = baseSong.localCoverSource === 'embedded' ? baseSong.localCoverAssetId : undefined;
+            nextCoverSource = baseSong.localCoverSource === 'embedded' ? 'embedded' : undefined;
+        }
+    } else {
+        nextCoverAssetId = baseSong.localCoverSource === 'embedded' ? baseSong.localCoverAssetId : undefined;
+        nextCoverSource = baseSong.localCoverSource === 'embedded' ? 'embedded' : undefined;
+    }
+
+    const keepUploadedLyrics = baseSong.localLyricsOrigin === 'upload';
+    const nextLocalLyrics = keepUploadedLyrics
+        ? baseSong.localLyricsContent
+        : (prepared.hasSidecarLyric
+            ? (prepared.isLyricUnchanged
+                ? (baseSong.localLyricsContent ?? prepared.sidecarLyricContent)
+                : prepared.sidecarLyricContent)
+            : undefined);
+    const nextLocalLyricsFormat = keepUploadedLyrics
+        ? baseSong.localLyricsFormat
+        : (nextLocalLyrics
+            ? (prepared.sidecarLyricFormat ?? (prepared.isLyricUnchanged ? baseSong.localLyricsFormat : undefined))
+            : undefined);
+    const nextHasLocalLyrics = keepUploadedLyrics
+        ? (baseSong.hasLocalLyrics ?? Boolean(nextLocalLyrics))
+        : Boolean(nextLocalLyrics);
+    const nextLocalLyricsOrigin: LocalSong['localLyricsOrigin'] = keepUploadedLyrics
+        ? baseSong.localLyricsOrigin
+        : (nextLocalLyrics ? 'sidecar' : undefined);
+
+    const keepUploadedTranslation = baseSong.localTranslationLyricsOrigin === 'upload';
+    const nextTranslationLyrics = keepUploadedTranslation
+        ? baseSong.localTranslationLyricsContent
+        : (prepared.hasSidecarTranslation
+            ? (prepared.isTranslationUnchanged
+                ? (baseSong.localTranslationLyricsContent ?? prepared.sidecarTranslationContent)
+                : prepared.sidecarTranslationContent)
+            : undefined);
+    const nextHasLocalTranslationLyrics = keepUploadedTranslation
+        ? (baseSong.hasLocalTranslationLyrics ?? Boolean(nextTranslationLyrics))
+        : Boolean(nextTranslationLyrics);
+    const nextLocalTranslationLyricsOrigin: LocalSong['localTranslationLyricsOrigin'] = keepUploadedTranslation
+        ? baseSong.localTranslationLyricsOrigin
+        : (nextTranslationLyrics ? 'sidecar' : undefined);
+
+    return {
+        ...baseSong,
+        androidTreeUri: prepared.treeUri,
+        androidDocumentUri: prepared.documentUri,
+        androidHasEmbeddedCover: baseSong.androidHasEmbeddedCover ?? prepared.hasEmbeddedCover,
+        fileSize: prepared.fileSize,
+        fileLastModified: prepared.fileLastModified,
+        fileSignature: prepared.fileSignature,
+        localCoverAssetId: nextCoverAssetId,
+        localCoverSource: nextCoverSource,
+        hasLocalLyrics: nextHasLocalLyrics,
+        localLyricsContent: nextLocalLyrics,
+        localLyricsFormat: nextLocalLyrics ? nextLocalLyricsFormat : undefined,
+        localLyricsOrigin: nextLocalLyricsOrigin,
+        hasLocalTranslationLyrics: nextHasLocalTranslationLyrics,
+        localTranslationLyricsContent: nextTranslationLyrics,
+        localTranslationLyricsOrigin: nextLocalTranslationLyricsOrigin,
+    };
+};
+
+const mergeUpdatedTrackWithLatest = (
+    prepared: PreparedUpdatedTrack,
+    latestSong: LocalSong | undefined,
+): LocalSong => {
+    const keepUploadedLyrics = latestSong?.localLyricsOrigin === 'upload';
+    const keepUploadedTranslation = latestSong?.localTranslationLyricsOrigin === 'upload';
+    const localLyricsContent = keepUploadedLyrics
+        ? latestSong.localLyricsContent
+        : prepared.sidecarLyricContent;
+    const localLyricsFormat = keepUploadedLyrics
+        ? latestSong.localLyricsFormat
+        : (localLyricsContent ? prepared.sidecarLyricFormat : undefined);
+    const localTranslationLyricsContent = keepUploadedTranslation
+        ? latestSong.localTranslationLyricsContent
+        : prepared.sidecarTranslationContent;
+    const titleOrigin = latestSong?.titleOrigin || 'import';
+
+    return {
+        ...latestSong,
+        id: latestSong?.id || generateAndroidSongId(),
+        fileName: prepared.track.fileName,
+        filePath: prepared.track.relativePath,
+        androidTreeUri: prepared.treeUri,
+        androidDocumentUri: prepared.track.documentUri,
+        androidHasEmbeddedCover: prepared.track.hasEmbeddedCover,
+        duration: prepared.track.durationMs || latestSong?.duration || 0,
+        fileSize: prepared.track.size,
+        fileLastModified: prepared.track.lastModified,
+        fileSignature: prepared.fileSignature,
+        mimeType: prepared.track.mimeType || 'audio/*',
+        bitrate: prepared.track.bitrate || latestSong?.bitrate || 0,
+        addedAt: latestSong?.addedAt || Date.now(),
+        title: titleOrigin === 'import' ? prepared.importedMetadata.title : latestSong?.title || prepared.importedMetadata.title,
+        titleOrigin,
+        importedMetadata: prepared.importedMetadata,
+        onlineMetadata: latestSong?.onlineMetadata,
+        trackNumber: prepared.track.trackNumber,
+        discNumber: prepared.track.discNumber,
+        embeddedMetadataVersion: prepared.embeddedMetadataVersion,
+        localCoverAssetId: prepared.nextCoverAssetId,
+        localCoverSource: prepared.nextCoverSource,
+        localCoverNeedsAssetMigration: undefined,
+        hasManualLyricSelection: latestSong?.hasManualLyricSelection ?? false,
+        folderName: prepared.track.folderName,
+        hasLocalLyrics: keepUploadedLyrics
+            ? (latestSong.hasLocalLyrics ?? Boolean(localLyricsContent))
+            : Boolean(localLyricsContent),
+        localLyricsContent,
+        localLyricsFormat: localLyricsContent ? localLyricsFormat : undefined,
+        localLyricsOrigin: keepUploadedLyrics
+            ? latestSong.localLyricsOrigin
+            : (localLyricsContent ? 'sidecar' : undefined),
+        hasLocalTranslationLyrics: keepUploadedTranslation
+            ? (latestSong.hasLocalTranslationLyrics ?? Boolean(localTranslationLyricsContent))
+            : Boolean(localTranslationLyricsContent),
+        localTranslationLyricsContent,
+        localTranslationLyricsOrigin: keepUploadedTranslation
+            ? latestSong.localTranslationLyricsOrigin
+            : (localTranslationLyricsContent ? 'sidecar' : undefined),
+        matchedLyrics: latestSong?.matchedLyrics,
+        matchedIsPureMusic: latestSong?.matchedIsPureMusic,
+        markedPureMusic: latestSong?.markedPureMusic,
+        matchedLyricsSongId: latestSong?.matchedLyricsSongId,
+        matchedLyricsSource: latestSong?.matchedLyricsSource,
+        matchedLyricsProviderPlatform: latestSong?.matchedLyricsProviderPlatform,
+        noAutoMatch: latestSong?.noAutoMatch,
+        lyricsSource: latestSong?.lyricsSource,
+        useOnlineCover: latestSong?.useOnlineCover,
+    };
+};
+
 const executeScanAndPersistAndroidRoot = async (
     treeUri: string,
     rootFolderName: string,
@@ -637,8 +861,7 @@ const executeScanAndPersistAndroidRoot = async (
         return pending;
     };
 
-    const staleEmbeddedCoverAssetIds: string[] = [];
-    const resolvedTracks = await Promise.all(scanResult.audioTracks.map(async (track): Promise<LocalSong | null> => {
+    const preparedTracks = await Promise.all(scanResult.audioTracks.map(async (track): Promise<PreparedAndroidTrack | null> => {
         const existingSong = existingSongsByPath.get(track.relativePath);
         if (existingSong && keptUnreadableSongIds.has(existingSong.id)) return null;
 
@@ -656,73 +879,58 @@ const executeScanAndPersistAndroidRoot = async (
         const keepUploadedTranslation = existingSong?.localTranslationLyricsOrigin === 'upload';
 
         if (track.reused && existingSong) {
-            let nextCoverAssetId: string | undefined;
-            let nextCoverSource: LocalSong['localCoverSource'];
-            if (folderCoverEntry) {
-                if (isFolderCoverUnchanged && existingSong.localCoverSource === 'folder' && existingSong.localCoverAssetId) {
-                    nextCoverAssetId = existingSong.localCoverAssetId;
-                    nextCoverSource = 'folder';
-                } else {
-                    const folderCover = await resolveFolderCover(track.folderName);
-                    nextCoverAssetId = folderCover?.assetId
-                        ?? (existingSong.localCoverSource === 'embedded' ? existingSong.localCoverAssetId : undefined);
-                    nextCoverSource = folderCover
-                        ? 'folder'
-                        : (existingSong.localCoverSource === 'embedded' ? 'embedded' : undefined);
-                }
-            } else {
-                nextCoverAssetId = existingSong.localCoverSource === 'embedded' ? existingSong.localCoverAssetId : undefined;
-                nextCoverSource = existingSong.localCoverSource === 'embedded' ? 'embedded' : undefined;
+            let fetchedFolderCoverAssetId: string | undefined;
+            if (
+                folderCoverEntry
+                && !(isFolderCoverUnchanged && existingSong.localCoverSource === 'folder' && existingSong.localCoverAssetId)
+            ) {
+                const folderCover = await resolveFolderCover(track.folderName);
+                fetchedFolderCoverAssetId = folderCover?.assetId;
             }
 
-            let nextLocalLyrics: string | undefined;
-            let nextLocalLyricsFormat: ExplicitFileTimedLyricFormat | undefined;
-            if (keepUploadedLyrics) {
-                nextLocalLyrics = existingSong.localLyricsContent;
-                nextLocalLyricsFormat = existingSong.localLyricsFormat;
-            } else if (sidecarLyric) {
-                const isLyricUnchanged = Boolean(
+            let isLyricUnchanged = false;
+            let sidecarLyricContent: string | undefined;
+            if (!keepUploadedLyrics && sidecarLyric) {
+                isLyricUnchanged = Boolean(
                     existingSong.localLyricsContent
                     && previousSignatures.lyricSignatures.get(basePath) === sidecarLyric.signature,
                 );
-                nextLocalLyrics = isLyricUnchanged
+                sidecarLyricContent = isLyricUnchanged
                     ? existingSong.localLyricsContent
                     : await resolveSidecarLyric(sidecarLyric.record);
-                nextLocalLyricsFormat = nextLocalLyrics
-                    ? (sidecarLyric.format ?? (isLyricUnchanged ? existingSong.localLyricsFormat : undefined))
-                    : undefined;
             }
 
-            let nextTranslationLyrics: string | undefined;
-            if (keepUploadedTranslation) {
-                nextTranslationLyrics = existingSong.localTranslationLyricsContent;
-            } else if (sidecarTranslation) {
-                const isTranslationUnchanged = Boolean(
+            let isTranslationUnchanged = false;
+            let sidecarTranslationContent: string | undefined;
+            if (!keepUploadedTranslation && sidecarTranslation) {
+                isTranslationUnchanged = Boolean(
                     existingSong.localTranslationLyricsContent
                     && previousSignatures.translationSignatures.get(basePath) === sidecarTranslation.signature,
                 );
-                nextTranslationLyrics = isTranslationUnchanged
+                sidecarTranslationContent = isTranslationUnchanged
                     ? existingSong.localTranslationLyricsContent
                     : await resolveSidecarLyric(sidecarTranslation.record);
             }
 
             return {
-                ...existingSong,
-                androidTreeUri: treeUri,
-                androidDocumentUri: track.documentUri,
-                androidHasEmbeddedCover: existingSong.androidHasEmbeddedCover ?? track.hasEmbeddedCover,
+                kind: 'reused',
+                existingSong,
+                treeUri,
+                documentUri: track.documentUri,
+                hasEmbeddedCover: track.hasEmbeddedCover,
                 fileSize: track.size,
                 fileLastModified: track.lastModified,
                 fileSignature: signature,
-                localCoverAssetId: nextCoverAssetId,
-                localCoverSource: nextCoverSource,
-                hasLocalLyrics: Boolean(nextLocalLyrics),
-                localLyricsContent: nextLocalLyrics,
-                localLyricsFormat: nextLocalLyrics ? nextLocalLyricsFormat : undefined,
-                localLyricsOrigin: nextLocalLyrics ? (keepUploadedLyrics ? 'upload' : 'sidecar') : undefined,
-                hasLocalTranslationLyrics: Boolean(nextTranslationLyrics),
-                localTranslationLyricsContent: nextTranslationLyrics,
-                localTranslationLyricsOrigin: nextTranslationLyrics ? (keepUploadedTranslation ? 'upload' : 'sidecar') : undefined,
+                hasFolderCover: Boolean(folderCoverEntry),
+                isFolderCoverUnchanged,
+                fetchedFolderCoverAssetId,
+                hasSidecarLyric: Boolean(sidecarLyric),
+                isLyricUnchanged,
+                sidecarLyricContent,
+                sidecarLyricFormat: sidecarLyric?.format,
+                hasSidecarTranslation: Boolean(sidecarTranslation),
+                isTranslationUnchanged,
+                sidecarTranslationContent,
             };
         }
 
@@ -743,77 +951,30 @@ const executeScanAndPersistAndroidRoot = async (
             fallbackArtist: filenameFallback.artist,
             embeddedAlbum: track.album,
         });
-        const localLyricsContent = keepUploadedLyrics
-            ? existingSong.localLyricsContent
+        const sidecarLyricContent = keepUploadedLyrics
+            ? undefined
             : (sidecarLyric ? await resolveSidecarLyric(sidecarLyric.record) : undefined);
-        const localLyricsFormat = keepUploadedLyrics
-            ? existingSong.localLyricsFormat
-            : (localLyricsContent ? sidecarLyric?.format : undefined);
-        const localTranslationLyricsContent = keepUploadedTranslation
-            ? existingSong.localTranslationLyricsContent
+        const sidecarTranslationContent = keepUploadedTranslation
+            ? undefined
             : (sidecarTranslation ? await resolveSidecarLyric(sidecarTranslation.record) : undefined);
-        const titleOrigin = existingSong?.titleOrigin || 'import';
         const nextCoverAssetId = resolvedFolderCoverAssetId;
         const nextCoverSource: LocalSong['localCoverSource'] = resolvedFolderCoverAssetId ? 'folder' : undefined;
-        if (existingSong) {
-            embeddedCoverMissingCache.delete(existingSong.id);
-            if (
-                existingSong.localCoverSource === 'embedded'
-                && existingSong.localCoverAssetId
-                && existingSong.localCoverAssetId !== nextCoverAssetId
-            ) {
-                staleEmbeddedCoverAssetIds.push(existingSong.localCoverAssetId);
-            }
-        }
 
         return {
-            ...existingSong,
-            id: existingSong?.id || generateAndroidSongId(),
-            fileName: track.fileName,
-            filePath: track.relativePath,
-            androidTreeUri: treeUri,
-            androidDocumentUri: track.documentUri,
-            androidHasEmbeddedCover: track.hasEmbeddedCover,
-            duration: track.durationMs || existingSong?.duration || 0,
-            fileSize: track.size,
-            fileLastModified: track.lastModified,
+            kind: 'updated',
+            existingSong,
+            track,
+            treeUri,
             fileSignature: signature,
-            mimeType: track.mimeType || 'audio/*',
-            bitrate: track.bitrate || existingSong?.bitrate || 0,
-            addedAt: existingSong?.addedAt || Date.now(),
-            title: titleOrigin === 'import' ? importedMetadata.title : existingSong?.title || importedMetadata.title,
-            titleOrigin,
             importedMetadata,
-            onlineMetadata: existingSong?.onlineMetadata,
-            trackNumber: track.trackNumber,
-            discNumber: track.discNumber,
             embeddedMetadataVersion: hooks.embeddedMetadataVersion,
-            localCoverAssetId: nextCoverAssetId,
-            localCoverSource: nextCoverSource,
-            localCoverNeedsAssetMigration: undefined,
-            hasManualLyricSelection: existingSong?.hasManualLyricSelection ?? false,
-            folderName: track.folderName,
-            hasLocalLyrics: Boolean(localLyricsContent),
-            localLyricsContent,
-            localLyricsFormat: localLyricsContent ? localLyricsFormat : undefined,
-            localLyricsOrigin: localLyricsContent ? (keepUploadedLyrics ? 'upload' : 'sidecar') : undefined,
-            hasLocalTranslationLyrics: Boolean(localTranslationLyricsContent),
-            localTranslationLyricsContent,
-            localTranslationLyricsOrigin: localTranslationLyricsContent ? (keepUploadedTranslation ? 'upload' : 'sidecar') : undefined,
-            matchedLyrics: existingSong?.matchedLyrics,
-            matchedIsPureMusic: existingSong?.matchedIsPureMusic,
-            markedPureMusic: existingSong?.markedPureMusic,
-            matchedLyricsSongId: existingSong?.matchedLyricsSongId,
-            matchedLyricsSource: existingSong?.matchedLyricsSource,
-            matchedLyricsProviderPlatform: existingSong?.matchedLyricsProviderPlatform,
-            noAutoMatch: existingSong?.noAutoMatch,
-            lyricsSource: existingSong?.lyricsSource,
-            useOnlineCover: existingSong?.useOnlineCover,
+            nextCoverAssetId,
+            nextCoverSource,
+            sidecarLyricContent,
+            sidecarLyricFormat: sidecarLyric?.format,
+            sidecarTranslationContent,
         };
     }));
-
-    const songsToPersist = resolvedTracks.filter((song): song is LocalSong => song !== null);
-    const finalSongs: LocalSong[] = [...keptUnreadableSongs, ...songsToPersist];
 
     if (removedSongs.length > 0) {
         const removedIds = removedSongs.map(song => song.id);
@@ -843,11 +1004,55 @@ const executeScanAndPersistAndroidRoot = async (
         };
         return { roots: nextRoots, changed: true, result: undefined };
     });
+
+    // Re-read the latest DB records right before persistence so concurrent user edits
+    // made during the native scan or proxy fetches are merged instead of overwritten.
+    const latestSongs = await getLocalSongs();
+    const latestSongsById = new Map(latestSongs.map(song => [song.id, song]));
+    const staleEmbeddedCoverAssetIds = new Set<string>();
+    const songsToPersist: LocalSong[] = [];
+    const finalSongs: LocalSong[] = keptUnreadableSongs.map(song => latestSongsById.get(song.id) ?? song);
+
+    for (const prepared of preparedTracks) {
+        if (!prepared) continue;
+        if (prepared.kind === 'reused') {
+            const latestSong = latestSongsById.get(prepared.existingSong.id) ?? prepared.existingSong;
+            const mergedSong = mergeReusedTrackWithLatest(prepared, latestSong);
+            if (hasReusedTrackDiskChanges(latestSong, mergedSong)) {
+                songsToPersist.push(mergedSong);
+                finalSongs.push(mergedSong);
+            } else {
+                finalSongs.push(latestSong);
+            }
+            continue;
+        }
+
+        const latestSong = prepared.existingSong
+            ? (latestSongsById.get(prepared.existingSong.id) ?? prepared.existingSong)
+            : undefined;
+        if (prepared.existingSong) {
+            embeddedCoverMissingCache.delete(prepared.existingSong.id);
+        }
+        for (const previous of [prepared.existingSong, latestSong]) {
+            if (
+                previous
+                && previous.localCoverSource === 'embedded'
+                && previous.localCoverAssetId
+                && previous.localCoverAssetId !== prepared.nextCoverAssetId
+            ) {
+                staleEmbeddedCoverAssetIds.add(previous.localCoverAssetId);
+            }
+        }
+        const mergedSong = mergeUpdatedTrackWithLatest(prepared, latestSong);
+        songsToPersist.push(mergedSong);
+        finalSongs.push(mergedSong);
+    }
+
     for (let i = 0; i < songsToPersist.length; i += SAVE_SONGS_BATCH_SIZE) {
         await saveLocalSongs(songsToPersist.slice(i, i + SAVE_SONGS_BATCH_SIZE));
     }
-    if (staleEmbeddedCoverAssetIds.length > 0) {
-        await deleteUnreferencedLocalCoverAssets(staleEmbeddedCoverAssetIds);
+    if (staleEmbeddedCoverAssetIds.size > 0) {
+        await deleteUnreferencedLocalCoverAssets(Array.from(staleEmbeddedCoverAssetIds));
     }
     await saveLocalLibrarySnapshot(snapshot);
 

@@ -1,6 +1,7 @@
 import type { SongResult } from '../../../types';
 import { distrustCachedSongAudio } from '../../../services/playbackRecovery/mediaCacheGuard';
 import { captureTransportIntentMark } from '../../../services/playbackFade';
+import type { HlsFatalErrorDetail } from '../../../services/hlsAudioPlayback';
 import { logOnlineFailure, mediaFailureOf, type OnlineFailure } from '../../../services/onlineMusic/failure/onlineFailureCase';
 import { getOnlineProviderIdForSong, getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
 import { logPlaybackFailure } from '../../../utils/playbackFailure';
@@ -22,6 +23,7 @@ export interface OnlineMediaFailureInput {
     // An online song (not a local, Navidrome or stage one).
     song: SongResult;
     autoplay: boolean;
+    hlsError?: HlsFatalErrorDetail;
     recoverOnlinePlaybackSource: (options: OnlineRecoveryOptions) => Promise<OnlineRecovery>;
     skipAfterPlaybackFailure: (shown?: OnlineFailure, options?: PlaybackFailureSkipOptions) => void;
 }
@@ -31,19 +33,30 @@ export const handleOnlineMediaFailure = async ({
     failedSrc,
     song,
     autoplay,
+    hlsError,
     recoverOnlinePlaybackSource,
     skipAfterPlaybackFailure,
 }: OnlineMediaFailureInput): Promise<void> => {
     // All read before the first wait: by then the element may have a new source, and another song may play.
     const mediaError = audioElement.error;
     if (mediaError?.code === MEDIA_ERR_ABORTED) return;
-    const resumeAt = audioElement.currentTime;
+    const preCapturedResumeAt = typeof hlsError?.resumeTimeSec === 'number'
+        && Number.isFinite(hlsError.resumeTimeSec)
+        && hlsError.resumeTimeSec > 0
+        ? hlsError.resumeTimeSec
+        : undefined;
+    const elementCurrentTime = typeof audioElement.currentTime === 'number'
+        && Number.isFinite(audioElement.currentTime)
+        && audioElement.currentTime > 0
+        ? audioElement.currentTime
+        : 0;
+    const resumeAt = preCapturedResumeAt ?? elementCurrentTime;
     const failedSongKey = getPlaybackSongKey(song);
     // The same song played again keeps its key but is another start: this failure is not about it.
     const failedStart = startOfAskedSong();
     const failedAtMs = Date.now();
     const transportIntent = captureTransportIntentMark();
-    const mediaFailure = mediaFailureOf(mediaError, getOnlineProviderIdForSong(song) ?? undefined);
+    const mediaFailure = mediaFailureOf(mediaError, getOnlineProviderIdForSong(song) ?? undefined, hlsError);
     const originatedFromMediaNetworkError = mediaFailure.case === 'unreachable';
     logOnlineFailure(mediaFailure);
     logPlaybackFailure({
@@ -75,6 +88,7 @@ export const handleOnlineMediaFailure = async ({
                         failedAtMs: retriedAtMs,
                         originatedFromMediaNetworkError,
                         transportIntent: retriedTransportIntent,
+                        ...(preCapturedResumeAt !== undefined ? { resumeTimeSec: preCapturedResumeAt } : {}),
                     });
                 }
             });
@@ -91,5 +105,6 @@ export const handleOnlineMediaFailure = async ({
         failedAtMs,
         originatedFromMediaNetworkError,
         transportIntent,
+        ...(preCapturedResumeAt !== undefined ? { resumeTimeSec: preCapturedResumeAt } : {}),
     });
 };

@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { applyImportedConfig, buildCurrentConfig, type ConfigThemeControls } from '@/components/modal/settings/pages/storage/visualConfigTransfer';
+import { applyImportedConfig, buildCurrentConfig, planConfigImport, type ConfigThemeControls } from '@/components/modal/settings/pages/storage/visualConfigTransfer';
+import { importFoliumParams, snapshotFoliumParams } from '@/mods/params/paramStore';
 import { useStageSettingsStore } from '@/stores/useStageSettingsStore';
 import { useLatticeSettingsStore } from '@/stores/useLatticeSettingsStore';
 import { useThemeSettingsStore } from '@/stores/useThemeSettingsStore';
 import { useVisualizerSettingsStore } from '@/stores/useVisualizerSettingsStore';
 import type { DualTheme } from '@/types';
-import type { AppearanceConfig } from '@/utils/appearanceCodec';
+import { compressConfig, type AppearanceConfig } from '@/utils/appearanceCodec';
 import { ACTIVATE_CUSTOM_THEME_KEY, THEME_DARK_KEY } from '@/utils/appearanceImportPlan';
 
 // test/unit/settings/visualConfigTransfer.test.ts
@@ -143,5 +144,49 @@ describe('buildCurrentConfig', () => {
         const bare = buildCurrentConfig(theme, 'none');
         expect(bare.theme).toBeNull();
         expect([bare.songThemeAutoSwitchEnabled, bare.songThemeAutoGenerateEnabled]).toEqual([true, true]);
+    });
+});
+
+describe('foliumParams config transfer round-trip', () => {
+    it('exports, diffs against snapshotFoliumParams, applies when selected, and skips when deselected', () => {
+        const originalParams = snapshotFoliumParams();
+        onTestFinished(() => importFoliumParams(originalParams));
+
+        const theme = controls();
+        importFoliumParams({ 'visualizer:nebula': { speed: 2, glow: true } });
+
+        const exported = buildCurrentConfig(theme, 'none');
+        expect(exported.foliumParams).toEqual({ 'visualizer:nebula': { speed: 2, glow: true } });
+        const encoded = compressConfig(exported as AppearanceConfig);
+
+        // Switch local params to a different state and plan import.
+        importFoliumParams({
+            'visualizer:nebula': { speed: 1 },
+            'visualizer:legacy': { opacity: 0.5 },
+        });
+        const { config, plan } = planConfigImport(encoded, theme);
+        const foliumChange = plan.changes.find(c => c.key === 'foliumParams');
+        expect(foliumChange).toBeDefined();
+        expect(foliumChange?.group).toBe('visualizer');
+        expect(foliumChange?.children).toEqual(expect.arrayContaining([
+            { group: 'visualizer', key: 'visualizer:nebula.speed', from: 1, to: 2 },
+            { group: 'visualizer', key: 'visualizer:nebula.glow', from: undefined, to: true },
+            { group: 'visualizer', key: 'visualizer:legacy.opacity', from: 0.5, to: undefined },
+        ]));
+
+        // Skipping foliumParams keeps existing params untouched.
+        applyImportedConfig(config, [], theme);
+        expect(snapshotFoliumParams()).toEqual({
+            'visualizer:nebula': { speed: 1 },
+            'visualizer:legacy': { opacity: 0.5 },
+        });
+
+        // Selecting foliumParams replaces stored params and converges on re-import.
+        applyImportedConfig(config, ['foliumParams'], theme);
+        expect(snapshotFoliumParams()).toEqual({ 'visualizer:nebula': { speed: 2, glow: true } });
+
+        const secondPlan = planConfigImport(encoded, theme).plan;
+        expect(secondPlan.changes.some(c => c.key === 'foliumParams')).toBe(false);
+        expect(secondPlan.unchanged.some(c => c.key === 'foliumParams')).toBe(true);
     });
 });

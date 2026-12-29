@@ -18,8 +18,12 @@ import { useVisualizerAssetStore } from '../stores/useVisualizerAssetStore';
 import { useTypographySettingsStore } from '../stores/useTypographySettingsStore';
 import { resolveStoredCustomLyricsFont } from '../stores/useTypographySettingsStore';
 import { usePlayerChromeSettingsStore } from '../stores/usePlayerChromeSettingsStore';
-import { readSystemThemeIsDaylight } from '../stores/useThemeSettingsStore';
-import { useThemeSettingsStore } from '../stores/useThemeSettingsStore';
+import {
+    applyAndroidSystemThemeSnapshot,
+    readSystemThemeIsDaylight,
+    resetAndroidSystemThemeSeq,
+    useThemeSettingsStore,
+} from '../stores/useThemeSettingsStore';
 import { useDesktopSettingsStore } from '../stores/useDesktopSettingsStore';
 import {
     ANDROID_SYSTEM_THEME_CHANGED_EVENT,
@@ -91,7 +95,14 @@ export function useAppPreferences() {
             }
         };
 
-        if (typeof window.matchMedia === 'function') {
+        const isAndroid = isAndroidRuntime();
+        const androidPlugin = isAndroid ? getAndroidNativePlugin() : null;
+        const hasAndroidNativeThemeBridge = Boolean(
+            androidPlugin
+            && (typeof androidPlugin.getSystemTheme === 'function' || typeof androidPlugin.setNativeTheme === 'function'),
+        );
+
+        if (!hasAndroidNativeThemeBridge && typeof window.matchMedia === 'function') {
             const mediaQuery = window.matchMedia('(prefers-color-scheme: light)');
             const handleSystemThemeChange = (event: MediaQueryListEvent) => {
                 syncWithSystemTheme(event.matches);
@@ -111,11 +122,19 @@ export function useAppPreferences() {
             }
         }
 
-        if (isAndroidRuntime()) {
+        if (isAndroid) {
+            let lastAppliedNativeSeq: number | null = null;
             const handleNativeThemeEvent = (state: AndroidSystemThemeState | null | undefined) => {
-                if (state && typeof state.systemIsDaylight === 'boolean') {
-                    syncWithSystemTheme(state.systemIsDaylight);
+                if (disposed || !state || typeof state.systemIsDaylight !== 'boolean') {
+                    return;
                 }
+                if (typeof state.seq === 'number' && Number.isFinite(state.seq)) {
+                    if (lastAppliedNativeSeq !== null && state.seq < lastAppliedNativeSeq) {
+                        return;
+                    }
+                    lastAppliedNativeSeq = state.seq;
+                }
+                applyAndroidSystemThemeSnapshot(state);
             };
             const onBrowserSystemThemeChanged = (event: Event) => {
                 handleNativeThemeEvent((event as CustomEvent<AndroidSystemThemeState | null>).detail);
@@ -123,15 +142,14 @@ export function useAppPreferences() {
             window.addEventListener(ANDROID_SYSTEM_THEME_CHANGED_EVENT, onBrowserSystemThemeChanged);
             cleanups.push(() => window.removeEventListener(ANDROID_SYSTEM_THEME_CHANGED_EVENT, onBrowserSystemThemeChanged));
 
-            const plugin = getAndroidNativePlugin();
-            if (plugin) {
-                if (typeof plugin.getSystemTheme === 'function') {
-                    void plugin.getSystemTheme()
+            if (androidPlugin) {
+                if (typeof androidPlugin.getSystemTheme === 'function') {
+                    void androidPlugin.getSystemTheme()
                         .then(handleNativeThemeEvent)
                         .catch(() => undefined);
                 }
                 let pluginHandle: AndroidPluginListenerHandle | null = null;
-                void Promise.resolve(plugin.addListener('systemThemeChanged', handleNativeThemeEvent))
+                void Promise.resolve(androidPlugin.addListener('systemThemeChanged', handleNativeThemeEvent))
                     .then(handle => {
                         if (disposed) {
                             void handle.remove();
@@ -150,6 +168,7 @@ export function useAppPreferences() {
 
         return () => {
             disposed = true;
+            resetAndroidSystemThemeSeq();
             for (const cleanup of cleanups) {
                 cleanup();
             }

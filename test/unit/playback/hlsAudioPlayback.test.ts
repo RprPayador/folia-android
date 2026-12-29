@@ -30,6 +30,7 @@ interface FakeAudioElement {
     attrs: Map<string, string>;
     src: string;
     currentSrc: string;
+    currentTime: number;
     readyState: number;
     duration: number;
     pause: ReturnType<typeof vi.fn>;
@@ -45,6 +46,7 @@ const createFakeAudioElement = (nativeHls = false): FakeAudioElement => {
         attrs,
         src: '',
         currentSrc: '',
+        currentTime: 0,
         readyState: 2,
         duration: 180,
         pause: vi.fn(),
@@ -62,6 +64,7 @@ const createFakeAudioElement = (nativeHls = false): FakeAudioElement => {
             if (name === 'src') {
                 el.src = '';
                 el.currentSrc = '';
+                el.currentTime = 0;
             }
         },
     };
@@ -412,6 +415,125 @@ describe('hlsAudioPlayback adapter', () => {
                 root.render(React.createElement(Probe, { activeDeck: 'A', reloadToken: 1 }));
             });
             expect(syncSpy).not.toHaveBeenCalled();
+        } finally {
+            act(() => root.unmount());
+            syncSpy.mockRestore();
+            destroySpy.mockRestore();
+        }
+    });
+
+    it('captures currentTime and httpStatus before destroyHlsDeckElement resets the audio element on fatal error', () => {
+        const audio = createFakeAudioElement();
+        const { HlsClass, instances } = createMockHlsClass(true);
+        const onFatalError = vi.fn();
+        const hlsUrl = 'https://cf-hls-media.sndcdn.com/playlist/101/playlist.m3u8';
+
+        syncHlsDeckElement(
+            audio as unknown as HTMLAudioElement,
+            hlsUrl,
+            { onFatalError },
+            { HlsClass, preferProxy: true, allowProxyFallback: false },
+        );
+
+        audio.currentTime = 87.25;
+        instances[0].emit(HlsClass.Events.ERROR, {
+            type: HlsClass.ErrorTypes.NETWORK_ERROR,
+            details: 'fragLoadError',
+            fatal: true,
+            response: { code: 503, text: 'Service Unavailable' },
+        });
+
+        // destroyHlsDeckElement cleared src and reset currentTime to 0, but callback got pre-teardown breakpoint and HTTP status.
+        expect(audio.currentTime).toBe(0);
+        expect(audio.getAttribute('src')).toBeNull();
+        expect(onFatalError).toHaveBeenCalledWith({
+            type: 'networkError',
+            details: 'fragLoadError',
+            fatal: true,
+            resumeTimeSec: 87.25,
+            httpStatus: 503,
+        });
+    });
+
+    it('omits non-positive/non-finite currentTime and zero/invalid httpStatus from fatal error detail', () => {
+        const audio = createFakeAudioElement();
+        const { HlsClass, instances } = createMockHlsClass(true);
+        const onFatalError = vi.fn();
+
+        syncHlsDeckElement(
+            audio as unknown as HTMLAudioElement,
+            'https://cf-hls-media.sndcdn.com/playlist/102/playlist.m3u8',
+            { onFatalError },
+            { HlsClass, preferProxy: true, allowProxyFallback: false },
+        );
+
+        audio.currentTime = Number.NaN;
+        instances[0].emit(HlsClass.Events.ERROR, {
+            type: HlsClass.ErrorTypes.NETWORK_ERROR,
+            details: 'fragLoadError',
+            fatal: true,
+            response: { code: 0, text: '' },
+        });
+
+        expect(onFatalError).toHaveBeenCalledWith({
+            type: 'networkError',
+            details: 'fragLoadError',
+            fatal: true,
+        });
+    });
+
+    it('forwards structured HlsFatalErrorDetail from both decks to onActiveDeckFatalError in useHlsPlaybackDecks', async () => {
+        (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+        const deckA = createFakeAudioElement() as unknown as HTMLAudioElement;
+        const deckB = createFakeAudioElement() as unknown as HTMLAudioElement;
+        const capturedCallbacks = new Map<HTMLAudioElement, hlsService.HlsPlaybackCallbacks>();
+        const syncSpy = vi.spyOn(hlsService, 'syncHlsDeckElement').mockImplementation((el, _url, callbacks) => {
+            if (el && callbacks) capturedCallbacks.set(el, callbacks);
+            return { active: true, mode: 'hls-mse', proxied: true };
+        });
+        const destroySpy = vi.spyOn(hlsService, 'destroyHlsDeckElement').mockImplementation(() => undefined);
+        const onActiveDeckFatalError = vi.fn();
+
+        const urlA = 'https://cf-hls-media.sndcdn.com/playlist/a/playlist.m3u8';
+        const urlB = 'https://cf-hls-media.sndcdn.com/playlist/b/playlist.m3u8';
+
+        function Probe() {
+            useHlsPlaybackDecks({
+                deckAElement: deckA,
+                deckBElement: deckB,
+                deckASrc: urlA,
+                deckBSrc: urlB,
+                activeDeck: 'A',
+                onActiveDeckFatalError,
+            });
+            return null;
+        }
+
+        const root: Root = createRoot(document.createElement('div'));
+        try {
+            await act(async () => {
+                root.render(React.createElement(Probe));
+            });
+
+            const detailA: hlsService.HlsFatalErrorDetail = {
+                type: 'networkError',
+                details: 'fragLoadError',
+                fatal: true,
+                resumeTimeSec: 63.5,
+            };
+            const detailB: hlsService.HlsFatalErrorDetail = {
+                type: 'networkError',
+                details: 'manifestLoadError',
+                fatal: true,
+                resumeTimeSec: 12.2,
+                httpStatus: 502,
+            };
+
+            capturedCallbacks.get(deckA)?.onFatalError?.(detailA);
+            capturedCallbacks.get(deckB)?.onFatalError?.(detailB);
+
+            expect(onActiveDeckFatalError).toHaveBeenNthCalledWith(1, deckA, urlA, detailA);
+            expect(onActiveDeckFatalError).toHaveBeenNthCalledWith(2, deckB, urlB, detailB);
         } finally {
             act(() => root.unmount());
             syncSpy.mockRestore();

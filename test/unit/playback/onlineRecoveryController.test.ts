@@ -4,11 +4,30 @@ const loadAudioSourceMock = vi.hoisted(() => vi.fn());
 const setAudioSrcMock = vi.hoisted(() => vi.fn());
 const setPlayQueueMock = vi.hoisted(() => vi.fn());
 const playbackState = vi.hoisted(() => ({ playQueue: [] as unknown[] }));
+const getLocalSongMock = vi.hoisted(() => vi.fn());
+const loadLocalSongAudioMock = vi.hoisted(() => vi.fn());
+const getNavidromeConfigMock = vi.hoisted(() => vi.fn());
+const loadNavidromeSongAudioMock = vi.hoisted(() => vi.fn());
 
 vi.mock('@/services/onlinePlayback', () => ({
     loadOnlineSongAudioSource: loadAudioSourceMock,
     applyOnlineAudioSourceMetadata: (song: unknown, replayGain?: unknown) => (replayGain ? { ...(song as object), replayGain } : song),
 }));
+vi.mock('@/services/db', () => ({
+    getLocalSong: getLocalSongMock,
+}));
+vi.mock('@/services/navidromeService', () => ({
+    getNavidromeConfig: getNavidromeConfigMock,
+    navidromeApi: { getStreamUrl: vi.fn(), getSong: vi.fn() },
+}));
+vi.mock('@/components/app/playback/source/songAudioSource', async importOriginal => {
+    const actual = await importOriginal<Record<string, unknown>>();
+    return {
+        ...actual,
+        loadLocalSongAudio: loadLocalSongAudioMock,
+        loadNavidromeSongAudio: loadNavidromeSongAudioMock,
+    };
+});
 vi.mock('@/stores/usePlaybackStore', () => ({
     usePlaybackStore: { getState: () => playbackState },
     setAudioSrc: setAudioSrcMock,
@@ -22,6 +41,7 @@ import {
     getOnlineRecoveryKey,
     type OnlineRecovery,
 } from '@/components/app/playback/restore/createOnlineRecoveryController';
+import { createNonOnlineRecoveryController } from '@/components/app/playback/restore/createNonOnlineRecoveryController';
 import { onlineFailureOf } from '@/services/onlineMusic/failure/onlineFailureCase';
 import { askForSong } from '@/components/app/playback/currentSong';
 import type { SongResult } from '@/types';
@@ -506,5 +526,177 @@ describe('online playback recovery results', () => {
         const guarded = await controller.recoverOnlinePlaybackSource({ failedSrc: streamUrl('two'), autoplay: true });
         expect(guarded).toEqual({ recovered: false });
         expect(loadAudioSourceMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('preserves an existing positive pendingResumeTimeRef when resumeAt is undefined or 0, and updates on positive resumeAt', async () => {
+        const firstUrl = streamUrl('one');
+        const { controller, pendingResumeTimeRef } = createController(firstUrl);
+        loadAudioSourceMock.mockResolvedValue({ kind: 'ok', audioSrc: streamUrl('two') });
+
+        pendingResumeTimeRef.current = 42;
+        await expect(controller.recoverOnlinePlaybackSource({
+            failedSrc: firstUrl,
+            resumeAt: undefined,
+            autoplay: true,
+            force: true,
+        })).resolves.toEqual({ recovered: true });
+        expect(pendingResumeTimeRef.current).toBe(42);
+
+        await expect(controller.recoverOnlinePlaybackSource({
+            failedSrc: streamUrl('two'),
+            resumeAt: 0,
+            autoplay: true,
+            force: true,
+        })).resolves.toEqual({ recovered: true });
+        expect(pendingResumeTimeRef.current).toBe(42);
+
+        await expect(controller.recoverOnlinePlaybackSource({
+            failedSrc: streamUrl('two'),
+            resumeAt: 85,
+            autoplay: true,
+            force: true,
+        })).resolves.toEqual({ recovered: true });
+        expect(pendingResumeTimeRef.current).toBe(85);
+    });
+});
+
+describe('non-online playback source recovery', () => {
+    const localSong = {
+        id: 'local-1',
+        name: 'Local Song',
+        artists: [],
+        album: { id: 'local-album', name: 'Local Album' },
+        durationMs: 180_000,
+        isLocal: true as const,
+        localRef: { songId: 'local-1' },
+        sourceRef: { kind: 'local' as const, mediaId: 'local-1' },
+    } as unknown as SongResult;
+
+    const navidromeSong = {
+        id: 'navi-1',
+        name: 'Navidrome Song',
+        artists: [],
+        album: { id: 'navi-album', name: 'Navidrome Album' },
+        durationMs: 200_000,
+        isNavidrome: true as const,
+        navidromeData: {
+            isNavidrome: true as const,
+            navidromeData: { id: 'navi-1' },
+        },
+        sourceRef: { kind: 'navidrome' as const, mediaId: 'navi-1' },
+    } as unknown as SongResult;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        getLocalSongMock.mockReset();
+        loadLocalSongAudioMock.mockReset();
+        getNavidromeConfigMock.mockReset();
+        loadNavidromeSongAudioMock.mockReset();
+    });
+
+    it('reloads local song blob URL, revokes old blob URL, and preserves positive pendingResumeTimeRef', async () => {
+        const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+        const audioRef = ref<HTMLAudioElement | null>({ currentTime: 0, currentSrc: '' } as HTMLAudioElement);
+        const blobUrlRef = ref<string | null>('blob:folia/old-local');
+        const shouldAutoPlayRef = ref(false);
+        const pendingResumeTimeRef = ref<number | null>(54);
+        const fetchedAtRef = ref<number | null>(12345);
+
+        askForSong(localSong);
+        getLocalSongMock.mockResolvedValueOnce({ id: 'local-1', title: 'Local Song' });
+        loadLocalSongAudioMock.mockResolvedValueOnce({ blobUrl: 'blob:folia/new-local', localSong: { id: 'local-1' } });
+
+        const { recoverNonOnlinePlaybackSource } = createNonOnlineRecoveryController({
+            audioRef,
+            blobUrlRef,
+            shouldAutoPlayRef,
+            pendingResumeTimeRef,
+            currentOnlineAudioUrlFetchedAtRef: fetchedAtRef,
+        });
+
+        await expect(recoverNonOnlinePlaybackSource({
+            song: localSong,
+            resumeAt: undefined,
+            autoplay: true,
+        })).resolves.toEqual({ recovered: true });
+
+        expect(revoke).toHaveBeenCalledWith('blob:folia/old-local');
+        expect(blobUrlRef.current).toBe('blob:folia/new-local');
+        expect(pendingResumeTimeRef.current).toBe(54);
+        expect(shouldAutoPlayRef.current).toBe(true);
+        expect(fetchedAtRef.current).toBeNull();
+        expect(setAudioSrcMock).toHaveBeenCalledWith('blob:folia/new-local');
+        revoke.mockRestore();
+    });
+
+    it('revokes newly created local blob URL and reports stale when song switches mid-load', async () => {
+        const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+        const audioRef = ref<HTMLAudioElement | null>({ currentTime: 0, currentSrc: '' } as HTMLAudioElement);
+        const blobUrlRef = ref<string | null>('blob:folia/active-other');
+        const shouldAutoPlayRef = ref(false);
+        const pendingResumeTimeRef = ref<number | null>(null);
+        const fetchedAtRef = ref<number | null>(null);
+
+        askForSong(localSong);
+        getLocalSongMock.mockResolvedValueOnce({ id: 'local-1', title: 'Local Song' });
+        let finishAudio!: (val: { blobUrl: string; localSong: { id: string } }) => void;
+        loadLocalSongAudioMock.mockImplementationOnce(() => new Promise(resolve => { finishAudio = resolve; }));
+
+        const { recoverNonOnlinePlaybackSource } = createNonOnlineRecoveryController({
+            audioRef,
+            blobUrlRef,
+            shouldAutoPlayRef,
+            pendingResumeTimeRef,
+            currentOnlineAudioUrlFetchedAtRef: fetchedAtRef,
+        });
+
+        const recovery = recoverNonOnlinePlaybackSource({ song: localSong, autoplay: true });
+        await Promise.resolve();
+        askForSong(otherSong);
+        finishAudio({ blobUrl: 'blob:folia/stale-local', localSong: { id: 'local-1' } });
+
+        await expect(recovery).resolves.toEqual({ recovered: false, stale: true });
+        expect(revoke).toHaveBeenCalledWith('blob:folia/stale-local');
+        expect(revoke).not.toHaveBeenCalledWith('blob:folia/active-other');
+        expect(blobUrlRef.current).toBe('blob:folia/active-other');
+        expect(setAudioSrcMock).not.toHaveBeenCalled();
+        revoke.mockRestore();
+    });
+
+    it('reloads Navidrome stream URL and reports unconfigured error when Navidrome config is missing', async () => {
+        const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+        const audioRef = ref<HTMLAudioElement | null>({ currentTime: 0, currentSrc: '' } as HTMLAudioElement);
+        const blobUrlRef = ref<string | null>('blob:folia/prev');
+        const shouldAutoPlayRef = ref(false);
+        const pendingResumeTimeRef = ref<number | null>(33);
+        const fetchedAtRef = ref<number | null>(999);
+
+        askForSong(navidromeSong);
+        const { recoverNonOnlinePlaybackSource } = createNonOnlineRecoveryController({
+            audioRef,
+            blobUrlRef,
+            shouldAutoPlayRef,
+            pendingResumeTimeRef,
+            currentOnlineAudioUrlFetchedAtRef: fetchedAtRef,
+        });
+
+        getNavidromeConfigMock.mockReturnValueOnce(null);
+        await expect(recoverNonOnlinePlaybackSource({ song: navidromeSong, autoplay: true })).resolves.toEqual({
+            recovered: false,
+            reason: 'navidrome-unconfigured',
+            messageKey: 'foliaPlaylist.navidromeUnconfigured',
+        });
+
+        getNavidromeConfigMock.mockReturnValueOnce({ url: 'https://navidrome.example', username: 'u', password: 'p' });
+        loadNavidromeSongAudioMock.mockReturnValueOnce({ streamUrl: 'https://navidrome.example/rest/stream?id=navi-1' });
+        await expect(recoverNonOnlinePlaybackSource({ song: navidromeSong, autoplay: true })).resolves.toEqual({
+            recovered: true,
+        });
+
+        expect(revoke).toHaveBeenCalledWith('blob:folia/prev');
+        expect(blobUrlRef.current).toBeNull();
+        expect(pendingResumeTimeRef.current).toBe(33);
+        expect(setAudioSrcMock).toHaveBeenCalledWith('https://navidrome.example/rest/stream?id=navi-1');
+        revoke.mockRestore();
     });
 });

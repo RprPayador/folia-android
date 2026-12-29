@@ -20,19 +20,26 @@ import {
     getAndroidNativePlugin,
     isAndroidRuntime,
     type AndroidNativeThemeMode,
+    type AndroidSystemThemeState,
 } from '../platform/runtime';
 
-const syncNativeThemePreference = (mode: AndroidNativeThemeMode): void => {
-    if (typeof window === 'undefined') return;
+let lastAppliedAndroidThemeSeq: number | null = null;
+let followSystemSyncGeneration = 0;
+
+const syncNativeThemePreference = (
+    mode: AndroidNativeThemeMode,
+): Promise<AndroidSystemThemeState | null> => {
+    if (typeof window === 'undefined') return Promise.resolve(null);
     if (window.electron?.setNativeTheme) {
         void window.electron.setNativeTheme(mode);
     }
     if (isAndroidRuntime()) {
         const plugin = getAndroidNativePlugin();
         if (plugin && typeof plugin.setNativeTheme === 'function') {
-            void plugin.setNativeTheme({ mode }).catch(() => undefined);
+            return plugin.setNativeTheme({ mode }).catch(() => null);
         }
     }
+    return Promise.resolve(null);
 };
 
 export const FOLLOW_SYSTEM_THEME_STORAGE_KEY = 'follow_system_theme';
@@ -122,31 +129,77 @@ export const useThemeSettingsStore = create<ThemeSettingsState>((set, get) => ({
 
         setStoredBoolean('default_theme_daylight', enabled);
         set({ isDaylight: enabled });
-        syncNativeThemePreference('system');
+        void syncNativeThemePreference('system');
     },
     setFollowSystemTheme: (enabled) => {
+        followSystemSyncGeneration += 1;
+        const syncGen = followSystemSyncGeneration;
+        lastAppliedAndroidThemeSeq = null;
         setStoredBoolean(FOLLOW_SYSTEM_THEME_STORAGE_KEY, enabled);
         set({ followSystemTheme: enabled });
 
-        syncNativeThemePreference(enabled ? 'system' : (get().isDaylight ? 'light' : 'dark'));
+        const targetMode: AndroidNativeThemeMode = enabled ? 'system' : (get().isDaylight ? 'light' : 'dark');
+        const hasAndroidNativeThemeSetter = isAndroidRuntime()
+            && typeof getAndroidNativePlugin()?.setNativeTheme === 'function';
+        const nativeSyncPromise = syncNativeThemePreference(targetMode);
 
         if (enabled) {
-            const systemThemeIsDaylight = readSystemThemeIsDaylight();
-            if (systemThemeIsDaylight !== null) {
-                get().setDaylightPreferenceFromSystem(systemThemeIsDaylight);
+            if (hasAndroidNativeThemeSetter) {
+                void nativeSyncPromise.then(snapshot => {
+                    if (syncGen !== followSystemSyncGeneration || !get().followSystemTheme) {
+                        return;
+                    }
+                    applyAndroidSystemThemeSnapshot(snapshot);
+                });
+            } else {
+                const systemThemeIsDaylight = readSystemThemeIsDaylight();
+                if (systemThemeIsDaylight !== null) {
+                    get().setDaylightPreferenceFromSystem(systemThemeIsDaylight);
+                }
             }
         }
     },
     setDaylightPreference: (enabled) => {
+        followSystemSyncGeneration += 1;
+        lastAppliedAndroidThemeSeq = null;
         const wasFollowingSystem = get().followSystemTheme;
         if (wasFollowingSystem) {
             setStoredBoolean(FOLLOW_SYSTEM_THEME_STORAGE_KEY, false);
         }
         setStoredBoolean('default_theme_daylight', enabled);
         set({ isDaylight: enabled, ...(wasFollowingSystem ? { followSystemTheme: false } : {}) });
-        syncNativeThemePreference(enabled ? 'light' : 'dark');
+        void syncNativeThemePreference(enabled ? 'light' : 'dark');
     },
 }));
+
+/** Resets the monotonic Android native theme sequence watermark when listeners tear down. */
+export const resetAndroidSystemThemeSeq = (): void => {
+    lastAppliedAndroidThemeSeq = null;
+};
+
+/**
+ * Applies a native Android system theme snapshot while auto-follow is enabled,
+ * dropping stale out-of-order snapshots whose finite `seq` is older than the latest applied one.
+ */
+export const applyAndroidSystemThemeSnapshot = (
+    state: AndroidSystemThemeState | null | undefined,
+): boolean => {
+    if (!state || typeof state.systemIsDaylight !== 'boolean') {
+        return false;
+    }
+    if (!useThemeSettingsStore.getState().followSystemTheme) {
+        return false;
+    }
+    if (typeof state.seq === 'number' && Number.isFinite(state.seq)) {
+        if (lastAppliedAndroidThemeSeq !== null && state.seq < lastAppliedAndroidThemeSeq) {
+            return false;
+        }
+        lastAppliedAndroidThemeSeq = state.seq;
+    }
+    setStoredBoolean('default_theme_daylight', state.systemIsDaylight);
+    useThemeSettingsStore.setState({ isDaylight: state.systemIsDaylight });
+    return true;
+};
 
 /**
  * The ThemeSettings half of the former settings snapshot, for the surfaces that
@@ -171,7 +224,7 @@ export const selectThemeSettingsSnapshot = (state: ThemeSettingsState) => ({
 // Not from the performance check's window, which may not set it (the main window has, already).
 if (typeof window !== 'undefined' && !isPerfCheckSurface) {
     const initialTheme = useThemeSettingsStore.getState();
-    syncNativeThemePreference(
+    void syncNativeThemePreference(
         initialTheme.followSystemTheme ? 'system' : (initialTheme.isDaylight ? 'light' : 'dark'),
     );
 }

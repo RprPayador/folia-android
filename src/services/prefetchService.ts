@@ -673,7 +673,11 @@ export const prefetchNearbySongs = async (
             const nextSongKey = getPrefetchSongKey(nextSong);
             analyseForAutomix(nextSong, prefetchCache.get(nextSongKey)?.audioUrl ?? libraryAudioUrl(nextSong));
         }
-        console.log('[Prefetch] Skipping remote prefetch under Android Data Saver');
+        console.log(
+            policy.mode === 'offline'
+                ? '[Prefetch] Skipping remote prefetch while offline'
+                : '[Prefetch] Skipping remote prefetch under Android Data Saver',
+        );
         unsubscribeNetworkState();
         return;
     }

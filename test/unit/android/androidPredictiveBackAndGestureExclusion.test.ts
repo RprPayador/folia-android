@@ -14,10 +14,14 @@ import {
     useAndroidGestureExclusion,
 } from '@/hooks/useAndroidGestureExclusion';
 import { useAndroidUiStore } from '@/components/android/androidUiStore';
+import { useLocalFolderAccessStore } from '@/components/local-folder-access/localFolderAccessCheck';
 import { useLoginWindowStore } from '@/components/login/loginWindowStore';
+import { useAddToPlaylistStore } from '@/stores/useAddToPlaylistStore';
 import { useCollectionNavigationStore } from '@/stores/useCollectionNavigationStore';
 import { useDesktopSettingsStore } from '@/stores/useDesktopSettingsStore';
+import { usePlaybackEntryViewStore } from '@/stores/usePlaybackEntryViewStore';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
+import { usePonderStore } from '@/stores/usePonderStore';
 import { useSearchNavigationStore } from '@/stores/useSearchNavigationStore';
 import { useSettingsModalStore } from '@/stores/useSettingsModalStore';
 import { PlayerState } from '@/types';
@@ -72,7 +76,12 @@ const resetAllStores = () => {
     useLoginWindowStore.setState({ isOpen: false });
     useSettingsModalStore.setState(prev => ({
         settingsModalState: { ...prev.settingsModalState, isOpen: false },
+        isUserGuideModalOpen: false,
     }));
+    useAddToPlaylistStore.setState({ isOpen: false, songs: null, origin: null });
+    usePonderStore.setState({ session: null, isNavigationOpen: false });
+    usePlaybackEntryViewStore.setState({ isPlaybackEntryViewPromptOpen: false, promptPages: [] });
+    useLocalFolderAccessStore.setState({ isOpen: false });
     useSearchNavigationStore.setState({ isSearchOpen: false });
     useCollectionNavigationStore.getState().clear();
     usePlaybackStore.setState({

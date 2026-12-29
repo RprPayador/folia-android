@@ -368,6 +368,96 @@ describe('androidNetworkState', () => {
         expect(getAndroidNetworkPolicy().allowAutoAiTheme).toBe(true);
     });
 
+    it('maps native offline and browser offline states to offline policy with precedence over Data Saver', () => {
+        const expectedOfflinePolicy = {
+            mode: 'offline',
+            prefetchNextCount: 0,
+            prefetchPrevCount: 0,
+            allowRemotePrefetch: false,
+            allowRemoteAutomixAnalysis: false,
+            allowPlayedTrackAudioCache: false,
+            allowPlayedTrackCoverCache: false,
+            allowAutoAiTheme: false,
+        };
+
+        // Browser offline event before any native snapshot maps to explicit offline policy.
+        const unsub = subscribeAndroidNetworkState(() => { });
+        try {
+            window.dispatchEvent(new Event('offline'));
+            expect(getAndroidNetworkPolicyMode()).toBe('offline');
+            expect(getAndroidNetworkPolicy()).toEqual(expectedOfflinePolicy);
+
+            window.dispatchEvent(new Event('online'));
+            expect(getAndroidNetworkPolicyMode()).toBe('unmetered');
+        } finally {
+            unsub();
+        }
+
+        resetAndroidNetworkStateForTests();
+
+        // Native offline transition with metered=false and dataSaver=false maps to offline (not unmetered).
+        recordAndroidNetworkState({
+            seq: 1,
+            connected: false,
+            validated: false,
+            transport: 'none',
+            metered: false,
+            dataSaver: false,
+            reason: 'lost',
+        });
+        expect(getAndroidNetworkPolicyMode()).toBe('offline');
+        expect(getAndroidNetworkPolicy()).toEqual(expectedOfflinePolicy);
+
+        // Native offline with Data Saver enabled still prioritizes offline over data-saver.
+        recordAndroidNetworkState({
+            seq: 2,
+            connected: false,
+            validated: false,
+            transport: 'none',
+            metered: false,
+            dataSaver: true,
+            reason: 'lost-data-saver',
+        });
+        expect(getAndroidNetworkPolicyMode()).toBe('offline');
+        expect(getAndroidNetworkPolicy()).toEqual(expectedOfflinePolicy);
+
+        // Reconnecting to Wi-Fi while Data Saver remains on switches cleanly back to data-saver.
+        recordAndroidNetworkState({
+            seq: 3,
+            connected: true,
+            validated: true,
+            transport: 'wifi',
+            metered: false,
+            dataSaver: true,
+            reason: 'wifi-data-saver',
+        });
+        expect(getAndroidNetworkPolicyMode()).toBe('data-saver');
+
+        // Reconnecting to metered cellular with Data Saver off restores metered policy.
+        recordAndroidNetworkState({
+            seq: 4,
+            connected: true,
+            validated: true,
+            transport: 'cellular',
+            metered: true,
+            dataSaver: false,
+            reason: 'cellular',
+        });
+        expect(getAndroidNetworkPolicyMode()).toBe('metered');
+
+        // Reconnecting to unmetered Wi-Fi restores full unmetered policy.
+        recordAndroidNetworkState({
+            seq: 5,
+            connected: true,
+            validated: true,
+            transport: 'wifi',
+            metered: false,
+            dataSaver: false,
+            reason: 'wifi',
+        });
+        expect(getAndroidNetworkPolicyMode()).toBe('unmetered');
+    });
+
     it('emits recovery on Captive Portal validation pass, same-transport handle switch, and generation advance', () => {
         const recoveries: AndroidNetworkStateEvent[] = [];
         const unsub = subscribeNetworkRecovery(state => recoveries.push(state));

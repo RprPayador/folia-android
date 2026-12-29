@@ -14,7 +14,7 @@ import {
 import { omni } from '../../../src/services/onlineMusic/omni';
 import { resetAndroidAudioInterruptionStateForTests } from '../../../src/services/androidAudioInterruption';
 import { useAppPreferences } from '../../../src/hooks/useAppPreferences';
-import { useThemeSettingsStore } from '../../../src/stores/useThemeSettingsStore';
+import { resetAndroidSystemThemeSeq, useThemeSettingsStore } from '../../../src/stores/useThemeSettingsStore';
 import { usePlaybackStore } from '../../../src/stores/usePlaybackStore';
 import { useSearchNavigationStore } from '../../../src/stores/useSearchNavigationStore';
 import { useSettingsModalStore } from '../../../src/stores/useSettingsModalStore';
@@ -100,6 +100,7 @@ beforeEach(() => {
     useSettingsModalStore.getState().closeSettings();
     usePlaybackStore.setState({ currentSong: null, playQueue: [], audioSrc: 'blob:loaded', isLoadingToPlay: false });
     resetAndroidAudioInterruptionStateForTests();
+    resetAndroidSystemThemeSeq();
     (window as unknown as Record<string, unknown>)[ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL] = null;
 });
 
@@ -116,6 +117,7 @@ afterEach(() => {
     fake = null;
     resetAndroidDocumentRootStyles();
     resetAndroidAudioInterruptionStateForTests();
+    resetAndroidSystemThemeSeq();
     (window as unknown as Record<string, unknown>)[ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL] = null;
     vi.restoreAllMocks();
 });
@@ -213,6 +215,127 @@ describe('Android DayNight theme bi-directional bridge', () => {
             });
         });
         expect(useThemeSettingsStore.getState().isDaylight).toBe(false);
+    });
+
+    it('uses setNativeTheme returned snapshot on setFollowSystemTheme(true) without being overwritten by stale matchMedia', async () => {
+        const originalMatchMedia = window.matchMedia;
+        Object.defineProperty(window, 'matchMedia', {
+            configurable: true,
+            writable: true,
+            value: vi.fn().mockImplementation(() => ({
+                matches: true,
+                media: '(prefers-color-scheme: light)',
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn(),
+                addListener: vi.fn(),
+                removeListener: vi.fn(),
+            })),
+        });
+
+        try {
+            fake = createFakeFoliaAndroidPlugin({
+                setNativeTheme: vi.fn(async ({ mode }) => ({
+                    mode,
+                    systemIsDaylight: false,
+                    effectiveIsDaylight: mode === 'light' ? true : false,
+                    surfaceColorHex: mode === 'light' ? '#fafaf9' : '#09090b',
+                    seq: 10,
+                })),
+            });
+            fake.install();
+
+            useThemeSettingsStore.setState({
+                followSystemTheme: false,
+                isDaylight: true,
+            });
+
+            await act(async () => {
+                useThemeSettingsStore.getState().setFollowSystemTheme(true);
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+
+            expect(fake.plugin.setNativeTheme).toHaveBeenLastCalledWith({ mode: 'system' });
+            expect(useThemeSettingsStore.getState().followSystemTheme).toBe(true);
+            expect(useThemeSettingsStore.getState().isDaylight).toBe(false);
+        } finally {
+            Object.defineProperty(window, 'matchMedia', {
+                configurable: true,
+                writable: true,
+                value: originalMatchMedia,
+            });
+        }
+    });
+
+    it('ignores out-of-order native snapshots with older seq across getSystemTheme and theme events', async () => {
+        let resolveInitialGetSystemTheme!: (value: AndroidSystemThemeState) => void;
+        const getSystemThemePromise = new Promise<AndroidSystemThemeState>(resolve => {
+            resolveInitialGetSystemTheme = resolve;
+        });
+
+        fake = createFakeFoliaAndroidPlugin({
+            getSystemTheme: vi.fn(() => getSystemThemePromise),
+        });
+        fake.install();
+
+        useThemeSettingsStore.setState({
+            followSystemTheme: true,
+            isDaylight: true,
+        });
+
+        await act(async () => {
+            root?.render(React.createElement(PreferencesHarness));
+            await Promise.resolve();
+        });
+
+        // Newer event (seq 5, dark) arrives before the earlier getSystemTheme() resolves.
+        act(() => {
+            fake?.emitPluginEvent('systemThemeChanged', {
+                mode: 'system',
+                systemIsDaylight: false,
+                effectiveIsDaylight: false,
+                surfaceColorHex: '#09090b',
+                seq: 5,
+            });
+        });
+        expect(useThemeSettingsStore.getState().isDaylight).toBe(false);
+
+        // Stale getSystemTheme() response (seq 3, light) must be ignored.
+        await act(async () => {
+            resolveInitialGetSystemTheme({
+                mode: 'system',
+                systemIsDaylight: true,
+                effectiveIsDaylight: true,
+                surfaceColorHex: '#fafaf9',
+                seq: 3,
+            });
+            await Promise.resolve();
+        });
+        expect(useThemeSettingsStore.getState().isDaylight).toBe(false);
+
+        // Stale browser event (seq 4, light) must also be ignored.
+        act(() => {
+            fake?.emitBrowserEvent<AndroidSystemThemeState>(ANDROID_SYSTEM_THEME_CHANGED_EVENT, {
+                mode: 'system',
+                systemIsDaylight: true,
+                effectiveIsDaylight: true,
+                surfaceColorHex: '#fafaf9',
+                seq: 4,
+            });
+        });
+        expect(useThemeSettingsStore.getState().isDaylight).toBe(false);
+
+        // Newer event (seq 6, light) is applied normally.
+        act(() => {
+            fake?.emitBrowserEvent<AndroidSystemThemeState>(ANDROID_SYSTEM_THEME_CHANGED_EVENT, {
+                mode: 'system',
+                systemIsDaylight: true,
+                effectiveIsDaylight: true,
+                surfaceColorHex: '#fafaf9',
+                seq: 6,
+            });
+        });
+        expect(useThemeSettingsStore.getState().isDaylight).toBe(true);
     });
 });
 

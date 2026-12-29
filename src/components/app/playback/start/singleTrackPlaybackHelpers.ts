@@ -101,6 +101,7 @@ export type PlaybackFailureSkipOptions = {
     failedAtMs?: number;
     originatedFromMediaNetworkError?: boolean;
     transportIntent?: TransportIntentMark;
+    resumeTimeSec?: number;
 };
 
 // Keeps unavailable provider entries in the queue so they can be retried after configuration changes.

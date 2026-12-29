@@ -447,4 +447,93 @@ describe('Android metered and Data Saver prefetch policy', () => {
         expect(getPrefetchedData(next2, 'high')).toBeNull();
         expect(getPrefetchedData(prevSong, 'high')).toBeNull();
     });
+
+    it('skips remote prefetch while offline and preserves offline ensureTrackProfile for local and cached tracks', async () => {
+        recordAndroidNetworkState({
+            seq: 1,
+            connected: false,
+            validated: false,
+            transport: 'none',
+            metered: false,
+            dataSaver: false,
+            reason: 'lost',
+        });
+
+        await prefetchNearbySongs(currentSong, queue, 'high');
+        await new Promise(resolve => setTimeout(resolve, 25));
+
+        expect(mocks.getAudioSource).not.toHaveBeenCalled();
+        expect(mocks.getLyrics).not.toHaveBeenCalled();
+        expect(mocks.ensureTrackProfile).not.toHaveBeenCalled();
+        expect(console.log).toHaveBeenCalledWith('[Prefetch] Skipping remote prefetch while offline');
+        expect(getPrefetchWindowKey(currentSong, queue)).toBe(getSongResourceCacheKey('audio', currentSong));
+
+        // Local and cached tracks still run offline automix analysis while remote prefetch remains skipped.
+        const localCurrent = localTrack('local-offline', 'LocalOffline');
+        updatePrefetchedAudioUrl(next1, 'CACHED_IN_DB', 'high');
+
+        await prefetchNearbySongs(localCurrent, [localCurrent, next1, next2], 'high');
+        await new Promise(resolve => setTimeout(resolve, 25));
+
+        expect(mocks.getAudioSource).not.toHaveBeenCalled();
+        expect(mocks.ensureTrackProfile).toHaveBeenCalledTimes(2);
+        expect(mocks.ensureTrackProfile).toHaveBeenNthCalledWith(1, expect.objectContaining({
+            song: localCurrent,
+            audioUrl: null,
+        }));
+        expect(mocks.ensureTrackProfile).toHaveBeenNthCalledWith(2, expect.objectContaining({
+            song: next1,
+            audioUrl: null,
+        }));
+    });
+
+    it('aborts an in-flight prefetch queue immediately when network goes offline', async () => {
+        recordAndroidNetworkState({
+            seq: 1,
+            connected: true,
+            validated: true,
+            transport: 'wifi',
+            metered: false,
+            dataSaver: false,
+            reason: 'wifi',
+        });
+
+        let releaseFirstFetch: (() => void) | undefined;
+        const firstFetchBlocked = new Promise<void>(resolve => {
+            releaseFirstFetch = resolve;
+        });
+
+        mocks.getAudioSource.mockImplementationOnce(async (target: SongResult) => {
+            await firstFetchBlocked;
+            return {
+                url: `https://audio.test/${target.id}.mp3`,
+                fetchedAt: 0,
+                quality: 'high',
+            };
+        });
+
+        await prefetchNearbySongs(currentSong, queue, 'high');
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(mocks.getAudioSource).toHaveBeenCalledTimes(1);
+        expect(mocks.getAudioSource).toHaveBeenCalledWith(next1, 'high');
+
+        // Transition offline while next1 is in flight: must abort immediately and never prefetch next2/prevSong.
+        recordAndroidNetworkState({
+            seq: 2,
+            connected: false,
+            validated: false,
+            transport: 'none',
+            metered: false,
+            dataSaver: false,
+            reason: 'lost',
+        });
+
+        releaseFirstFetch?.();
+        await new Promise(resolve => setTimeout(resolve, 25));
+
+        expect(mocks.getAudioSource).toHaveBeenCalledTimes(1);
+        expect(getPrefetchedData(next1, 'high')?.audioUrl ?? null).toBeNull();
+        expect(getPrefetchedData(next2, 'high')).toBeNull();
+        expect(getPrefetchedData(prevSong, 'high')).toBeNull();
+    });
 });

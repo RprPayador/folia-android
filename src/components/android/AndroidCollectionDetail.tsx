@@ -378,6 +378,7 @@ const AndroidCollectionDetailInner: React.FC<AndroidCollectionDetailProps> = ({
 
     const loadInitial = useCallback(async () => {
         const gen = ++requestGenRef.current;
+        setIsLoadingMore(false);
         if (isFoliaPlaylist || isLocalCollection) {
             setRemoteIsLoading(false);
             setRemoteHasError(false);

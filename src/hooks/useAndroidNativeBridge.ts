@@ -12,7 +12,10 @@ import {
     type AndroidMediaShuffleMode,
 } from '../platform/runtime';
 import { useAndroidUiStore } from '../components/android/androidUiStore';
+import { useLocalFolderAccessStore } from '../components/local-folder-access/localFolderAccessCheck';
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
+import { getOpenDialogCount, subscribeOpenDialogCount } from '../components/shared/useDialogA11y';
+import { useAddToPlaylistStore } from '../stores/useAddToPlaylistStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import {
     isPendingNetworkRecoveryActive,
@@ -20,7 +23,9 @@ import {
 } from '../services/androidNetworkState';
 import { useCollectionNavigationStore } from '../stores/useCollectionNavigationStore';
 import { useDisplaySleepStore } from '../stores/useDisplaySleepStore';
+import { usePlaybackEntryViewStore } from '../stores/usePlaybackEntryViewStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
+import { usePonderStore } from '../stores/usePonderStore';
 import { useSearchNavigationStore } from '../stores/useSearchNavigationStore';
 import { useSettingsModalStore } from '../stores/useSettingsModalStore';
 import { shownLoopMode } from '../utils/loopMode';
@@ -129,6 +134,11 @@ export const useAndroidNativeBridge = ({
     const preventDisplaySleepDuringPlayback = useDisplaySleepStore(state => state.preventDisplaySleepDuringPlayback);
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
+    const isUserGuideModalOpen = useSettingsModalStore(state => state.isUserGuideModalOpen);
+    const isAddToPlaylistOpen = useAddToPlaylistStore(state => state.isOpen);
+    const isPonderOpen = usePonderStore(state => state.session !== null || state.isNavigationOpen);
+    const isPlaybackEntryViewPromptOpen = usePlaybackEntryViewStore(state => state.isPlaybackEntryViewPromptOpen);
+    const isLocalFolderAccessOpen = useLocalFolderAccessStore(state => state.isOpen);
     const isSearchOpen = useSearchNavigationStore(state => state.isSearchOpen);
     const hasCollectionStack = useCollectionNavigationStore(state => Boolean(state.snapshot?.stack.length));
     const backHandlerCount = useSyncExternalStore(
@@ -140,6 +150,11 @@ export const useAndroidNativeBridge = ({
         subscribePendingNetworkRecovery,
         isPendingNetworkRecoveryActive,
         () => false,
+    );
+    const openDialogCount = useSyncExternalStore(
+        subscribeOpenDialogCount,
+        getOpenDialogCount,
+        () => 0,
     );
     // Split buffering (`isLoadingToPlay` while not yet PLAYING) from active playback so native
     // PlaybackStateCompat reports STATE_BUFFERING at 0.0x speed while still keeping foreground/lock protection.
@@ -173,7 +188,9 @@ export const useAndroidNativeBridge = ({
     const isBuffering = isLoadingToPlay && !isPlaying;
     const effectiveIsPlaying = isPlaying || isBuffering;
     const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCommandPaletteOpen
-        || isCookieDialogOpen || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen || isSearchOpen;
+        || isCookieDialogOpen || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen || isSearchOpen
+        || isAddToPlaylistOpen || isUserGuideModalOpen || isPonderOpen || isPlaybackEntryViewPromptOpen
+        || isLocalFolderAccessOpen || openDialogCount > 0;
     const hasHomeSubView = currentView === 'home' && (
         selectedCollection !== null
         || expandedCarouselSectionId !== null

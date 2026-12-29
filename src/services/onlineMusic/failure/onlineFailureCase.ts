@@ -145,13 +145,50 @@ export const onlineFailureOf = (
     return withoutEmpty({ case: caseIdOf(facts), operation: at.operation, providerId: at.providerId, facts });
 };
 
+export interface HlsFatalErrorInfo {
+    type?: string;
+    details?: string;
+    fatal?: boolean;
+    httpStatus?: number;
+}
+
 /**
  * 媒体元素放不了一首在线歌、重新要地址也没有用时的失败。MediaError 2 是读音频时断了网；3（解码失败）、
- * 4（格式不支持）和没有码的，是这首歌的音频放不了。码记在 `code`；浏览器自己的那句话记在 `message`，
+ * 4（格式不支持）和没有码的，是这首歌的音频放不了。HLS 场景下媒体元素 `error` 常为空，由 `hlsError`
+ * 透传致命错误类型与 HTTP 状态码：无 4xx 的 `networkError` 归为 `unreachable`，429 归为 `retry-later`，
+ * 其余 4xx 与非网络错误保持 `audio-unplayable`。码记在 `code`；浏览器或 HLS 的原始说明记在 `message`，
  * 只进日志，界面引的是码和它的名字。
  */
-export const mediaFailureOf = (media: { code?: number; message?: string } | null, providerId?: OnlineProviderId): OnlineFailure => {
+export const mediaFailureOf = (
+    media: { code?: number; message?: string } | null,
+    providerId?: OnlineProviderId,
+    hlsError?: HlsFatalErrorInfo | null,
+): OnlineFailure => {
     const code = Number.isInteger(media?.code) ? String(media?.code) : undefined;
+    if (code === undefined && hlsError) {
+        const httpStatus = typeof hlsError.httpStatus === 'number' && Number.isInteger(hlsError.httpStatus) && hlsError.httpStatus > 0
+            ? hlsError.httpStatus
+            : undefined;
+        const isHttp4xx = httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500;
+        const failureCase: OnlineFailureCaseId = httpStatus === 429
+            ? 'retry-later'
+            : hlsError.type === 'networkError' && !isHttp4xx
+                ? 'unreachable'
+                : 'audio-unplayable';
+        const hlsCode = hlsError.details || hlsError.type || undefined;
+        const hlsMessage = media?.message
+            || (hlsError.type && hlsError.details ? `${hlsError.type}: ${hlsError.details}` : hlsError.details || hlsError.type || undefined);
+        return withoutEmpty({
+            case: failureCase,
+            operation: 'media' as const,
+            providerId,
+            facts: withoutEmpty<OnlineFailureFacts>({
+                code: hlsCode,
+                httpStatus,
+                message: hlsMessage,
+            }),
+        });
+    }
     return withoutEmpty({
         case: code === '2' ? 'unreachable' as const : 'audio-unplayable' as const,
         operation: 'media' as const,
