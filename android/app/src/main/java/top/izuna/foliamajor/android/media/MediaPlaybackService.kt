@@ -1178,6 +1178,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         cancelTransitionGraceExpiry()
         resetBufferingLockTimer()
         transitionGraceUntilMs = 0L
+        dualDeckQuotaUntilElapsedMs = 0L
         audioInterruptionObserver?.markPauseDrainGrace()
         isPlaying = false
         isBuffering = false
@@ -1277,7 +1278,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         if (!isPlaybackActive) {
             return reported
         }
-        val dynamicQuota = if (nowElapsedMs < dualDeckQuotaUntilElapsedMs || nowElapsedMs < transitionGraceUntilMs) {
+        val dynamicQuota = if (nowElapsedMs < dualDeckQuotaUntilElapsedMs) {
             AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA
         } else {
             AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA
@@ -2452,7 +2453,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 cancelPendingNetworkRecoveryGrace()
                 resetBufferingLockTimer()
                 transitionGraceUntilMs = nowMs + VOICE_SEARCH_TRANSITION_GRACE_MS
-                dualDeckQuotaUntilElapsedMs = nowMs + DUAL_DECK_TRANSITION_QUOTA_GRACE_MS
+                if (isPlaybackActive && currentActiveMediaStreamCount >= AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA) {
+                    dualDeckQuotaUntilElapsedMs = nowMs + DUAL_DECK_TRANSITION_QUOTA_GRACE_MS
+                }
                 audioInterruptionObserver?.markStartSyncGrace()
                 scheduleTransitionGraceExpiry(VOICE_SEARCH_TRANSITION_GRACE_MS)
                 holdLocksForTransition(VOICE_SEARCH_TRANSITION_GRACE_MS)
@@ -2508,6 +2511,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 cancelTransitionGraceExpiry()
                 resetBufferingLockTimer()
                 transitionGraceUntilMs = 0L
+                dualDeckQuotaUntilElapsedMs = 0L
                 audioInterruptionObserver?.markPauseDrainGrace()
                 isPlaying = false
                 isBuffering = false
@@ -2528,7 +2532,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 cancelPendingNetworkRecoveryGrace()
                 resetBufferingLockTimer()
                 transitionGraceUntilMs = nowMs + TRANSITION_ONGOING_GRACE_MS
-                dualDeckQuotaUntilElapsedMs = nowMs + DUAL_DECK_TRANSITION_QUOTA_GRACE_MS
+                if (isPlaybackActive && currentActiveMediaStreamCount >= AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA) {
+                    dualDeckQuotaUntilElapsedMs = nowMs + DUAL_DECK_TRANSITION_QUOTA_GRACE_MS
+                }
                 audioInterruptionObserver?.markStartSyncGrace()
                 scheduleTransitionGraceExpiry(TRANSITION_ONGOING_GRACE_MS)
                 holdLocksForTransition()
@@ -2611,6 +2617,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 cancelTransitionGraceExpiry()
                 resetBufferingLockTimer()
                 transitionGraceUntilMs = 0L
+                dualDeckQuotaUntilElapsedMs = 0L
                 isPlaying = false
                 isBuffering = false
                 positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
@@ -2684,14 +2691,22 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         } else if (!wasActive && nextActive) {
             audioInterruptionObserver?.markStartSyncGrace()
         }
+        val wasDualDeck = wasActive &&
+            currentActiveMediaStreamCount >= AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA
         if (nextActive) {
-            currentActiveMediaStreamCount = state.activeMediaStreamCount.coerceIn(
+            val nextStreamCount = state.activeMediaStreamCount.coerceIn(
                 AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA,
                 AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA,
             )
-            if (trackChanged) {
+            currentActiveMediaStreamCount = nextStreamCount
+            if (
+                nextStreamCount >= AudioInterruptionPolicy.DUAL_DECK_APP_MEDIA_STREAM_QUOTA ||
+                (trackChanged && wasDualDeck)
+            ) {
                 dualDeckQuotaUntilElapsedMs = nowMs + DUAL_DECK_TRANSITION_QUOTA_GRACE_MS
             }
+        } else {
+            dualDeckQuotaUntilElapsedMs = 0L
         }
         isPlaying = state.isPlaying
         isBuffering = nextBuffering
@@ -3152,6 +3167,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         cancelTransitionGraceExpiry()
         resetBufferingLockTimer()
         transitionGraceUntilMs = 0L
+        dualDeckQuotaUntilElapsedMs = 0L
         audioInterruptionObserver?.markPauseDrainGrace()
         isPlaying = false
         isBuffering = false

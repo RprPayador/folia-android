@@ -276,7 +276,7 @@ open class AudioInterruptionObserver(
 ) {
     companion object {
         const val LEGACY_AUDIO_MODE_POLL_INTERVAL_MS = 1_000L
-        const val CONFLICT_CONFIRM_DEBOUNCE_MS = 600L
+        const val CONFLICT_CONFIRM_DEBOUNCE_MS = 200L
         const val PAUSE_DRAIN_CONFLICT_GRACE_MS = 2_000L
         const val START_SYNC_CONFLICT_GRACE_MS = 2_500L
     }
@@ -294,6 +294,7 @@ open class AudioInterruptionObserver(
     @Volatile
     private var lastObservedUsages: List<Int> = emptyList()
     private var conflictConfirmScheduled: Boolean = false
+    private var pauseGraceRecheckScheduled: Boolean = false
 
     private val legacyModePollRunnable: Runnable = object : Runnable {
         override fun run() {
@@ -307,6 +308,19 @@ open class AudioInterruptionObserver(
     private val conflictConfirmRunnable: Runnable = Runnable {
         conflictConfirmScheduled = false
         evaluateMediaConflict(lastObservedUsages, fromConfirmTimer = true)
+    }
+
+    private val pauseGraceRecheckRunnable: Runnable = Runnable {
+        pauseGraceRecheckScheduled = false
+        if (isAppPlaybackActive()) return@Runnable
+        val remainingGraceMs = conflictGraceUntilMs - clock()
+        if (remainingGraceMs > 0L) {
+            schedulePauseGraceRecheck(remainingGraceMs)
+            return@Runnable
+        }
+        val currentUsages = readCurrentPlaybackUsages()
+        lastObservedUsages = currentUsages
+        evaluateMediaConflict(currentUsages, fromConfirmTimer = true)
     }
 
     internal open fun hasAudioManager(): Boolean = audioManager != null
@@ -357,12 +371,31 @@ open class AudioInterruptionObserver(
         removeMainCallback(conflictConfirmRunnable)
     }
 
+    private fun schedulePauseGraceRecheck(delayMs: Long) {
+        cancelPauseGraceRecheck()
+        if (postDelayedOnMain(pauseGraceRecheckRunnable, delayMs.coerceAtLeast(0L))) {
+            pauseGraceRecheckScheduled = true
+        }
+    }
+
+    private fun cancelPauseGraceRecheck() {
+        pauseGraceRecheckScheduled = false
+        removeMainCallback(pauseGraceRecheckRunnable)
+    }
+
     open fun markPauseDrainGrace(durationMs: Long = PAUSE_DRAIN_CONFLICT_GRACE_MS) {
-        val until = clock() + durationMs.coerceAtLeast(0L)
+        val nowMs = clock()
+        val until = nowMs + durationMs.coerceAtLeast(0L)
         if (until > conflictGraceUntilMs) {
             conflictGraceUntilMs = until
         }
-        cancelPendingConflictConfirm()
+        val activeMediaCount = lastObservedUsages.count { AudioInterruptionPolicy.isMediaUsage(it) }
+        val allowedStreams = expectedAppMediaStreamCount().coerceAtLeast(AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA)
+        val hasHighConfidencePendingConflict = conflictConfirmScheduled && activeMediaCount > allowedStreams
+        if (!hasHighConfidencePendingConflict) {
+            cancelPendingConflictConfirm()
+        }
+        schedulePauseGraceRecheck((conflictGraceUntilMs - nowMs).coerceAtLeast(0L))
     }
 
     fun markStartSyncGrace(durationMs: Long = START_SYNC_CONFLICT_GRACE_MS) {
@@ -370,11 +403,13 @@ open class AudioInterruptionObserver(
         if (until > conflictGraceUntilMs) {
             conflictGraceUntilMs = until
         }
+        cancelPauseGraceRecheck()
         cancelPendingConflictConfirm()
     }
 
     open fun onAppPlaybackStateChanged(isActive: Boolean) {
         if (isActive) {
+            cancelPauseGraceRecheck()
             cancelPendingConflictConfirm()
             tracker.resetExternalMediaConflict()
         }
@@ -461,6 +496,7 @@ open class AudioInterruptionObserver(
     fun stop() {
         if (!started.compareAndSet(true, false)) return
         stopLegacyModePolling()
+        cancelPauseGraceRecheck()
         cancelPendingConflictConfirm()
         if (!hasAudioManager()) return
 
@@ -470,6 +506,25 @@ open class AudioInterruptionObserver(
         if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
             unregisterPlaybackCallbackApi26()
         }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun readActivePlaybackUsagesApi26(): List<Int>? {
+        val am = audioManager ?: return null
+        return try {
+            am.activePlaybackConfigurations.map { cfg ->
+                cfg.audioAttributes?.usage ?: AudioAttributes.USAGE_UNKNOWN
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal open fun readCurrentPlaybackUsages(): List<Int> {
+        if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
+            readActivePlaybackUsagesApi26()?.let { return it }
+        }
+        return lastObservedUsages
     }
 
     internal open fun readCurrentAudioMode(): Int {
