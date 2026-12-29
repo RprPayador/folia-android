@@ -78,6 +78,7 @@ export {
 export {
     resolveAndroidBackInterceptionEnabled,
     resolveAndroidShouldImmerse,
+    resolveNextAndroidManualImmersiveOverride,
     shouldUseDarkAndroidBarIcons,
 } from './android-bridge/useAndroidSystemBarsAndBack';
 
@@ -131,6 +132,7 @@ export const useAndroidNativeBridge = ({
     const selectedCollection = useAndroidUiStore(state => state.selectedCollection);
     const expandedCarouselSectionId = useAndroidUiStore(state => state.expandedCarouselSectionId);
     const keepScreenOn = useAndroidUiStore(state => state.keepScreenOn);
+    const manualImmersiveOverride = useAndroidUiStore(state => state.manualImmersiveOverride);
     const preventDisplaySleepDuringPlayback = useDisplaySleepStore(state => state.preventDisplaySleepDuringPlayback);
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
@@ -338,6 +340,7 @@ export const useAndroidNativeBridge = ({
         backHandlerCount,
         keepScreenOn,
         preventDisplaySleepDuringPlayback,
+        manualImmersiveOverride,
     });
 
     useAndroidMediaStateSync({

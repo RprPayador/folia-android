@@ -2290,7 +2290,7 @@ describe('Bandcamp pagination stop conditions, feed/playback error grading, and 
         }
     });
 
-    it('throws network on Fastly challenge or truncated JSON during getLoginStatus and submitLoginForm without calling clearAuth', async () => {
+    it('throws network on Fastly challenge or truncated JSON during getLoginStatus without calling clearAuth, while rolling back unverified cookies in submitLoginForm', async () => {
         const fastlyHtml = '<!DOCTYPE html><html><head><script src="/_fs-ch-999/script.js"></script></head><body>client-challenge</body></html>';
         let response: BandcampProxyResponse = { ok: false, status: 403, statusText: 'Forbidden', bodyText: fastlyHtml };
         const clearAuth = vi.fn(async () => ({ hasCookie: false, updatedAt: null }));
@@ -2308,19 +2308,138 @@ describe('Bandcamp pagination stop conditions, feed/playback error grading, and 
             const def = createSource(createTestEnv(transport));
             const auth = def.capabilities['auth@1']!;
 
-            // HTTP 403 Fastly challenge -> network, not null / not auth-required.
+            // HTTP 403 Fastly challenge during getLoginStatus -> network, never clears existing cookie.
             await expectFoliumSourceError(() => auth.getLoginStatus(), 'network', 403);
-            await expectFoliumSourceError(() => auth.submitLoginForm!({ cookie: 'identity=valid' }), 'network', 403);
+            expect(clearAuth).not.toHaveBeenCalled();
 
-            // HTTP 200 truncated JSON -> network.
+            // HTTP 403 Fastly challenge during submitLoginForm -> rolls back unverified cookie and rethrows network error.
+            await expectFoliumSourceError(() => auth.submitLoginForm!({ cookie: 'identity=valid' }), 'network', 403);
+            expect(clearAuth).toHaveBeenCalledTimes(1);
+
+            // HTTP 200 truncated JSON during getLoginStatus -> network, does not clear existing cookie.
             response = { ok: true, status: 200, statusText: 'OK', bodyText: '{"collection_summary":{' };
             await expectFoliumSourceError(() => auth.getLoginStatus(), 'network', 200);
-            expect(clearAuth).not.toHaveBeenCalled();
+            expect(clearAuth).toHaveBeenCalledTimes(1);
 
             // Valid JSON with error: true -> null (explicitly logged out).
             response = { ok: true, status: 200, statusText: 'OK', bodyText: JSON.stringify({ error: true }) };
             expect(await auth.getLoginStatus()).toBeNull();
         } finally {
+            disposeSource();
+            resetBandcampRuntimeCache();
+        }
+    });
+
+    it('rolls back unverified Bandcamp cookie in submitLoginForm on Fastly challenge, HTTP 500, timeout, and invalid JSON while preserving valid login', async () => {
+        const fastlyHtml = '<!DOCTYPE html><html><head><script src="/_fs-ch-777/script.js"></script></head><body>challenge</body></html>';
+        const scenarios: Array<{
+            name: string;
+            runRequest: () => Promise<BandcampProxyResponse>;
+            expectedCode: 'network';
+            expectedStatus?: number;
+        }> = [
+            {
+                name: 'Fastly challenge',
+                runRequest: async () => ({ ok: false, status: 403, statusText: 'Forbidden', bodyText: fastlyHtml }),
+                expectedCode: 'network',
+                expectedStatus: 403,
+            },
+            {
+                name: 'HTTP 500',
+                runRequest: async () => ({ ok: false, status: 500, statusText: 'Internal Server Error', bodyText: 'boom' }),
+                expectedCode: 'network',
+                expectedStatus: 500,
+            },
+            {
+                name: 'network timeout',
+                runRequest: async () => ({ ok: false, status: 0, statusText: '', bodyText: '', errorCode: 'timeout', errorMessage: 'Timed out' }),
+                expectedCode: 'network',
+            },
+            {
+                name: 'invalid JSON',
+                runRequest: async () => ({ ok: true, status: 200, statusText: 'OK', bodyText: '{broken' }),
+                expectedCode: 'network',
+                expectedStatus: 200,
+            },
+        ];
+
+        for (const scenario of scenarios) {
+            let hasCookie = false;
+            const clearAuth = vi.fn(async () => {
+                hasCookie = false;
+                return { hasCookie: false, updatedAt: null };
+            });
+            const transport: BandcampTransport = {
+                request: vi.fn(scenario.runRequest),
+                getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? Date.now() : null })),
+                saveCookie: vi.fn(async () => {
+                    hasCookie = true;
+                    return { hasCookie: true, updatedAt: Date.now() };
+                }),
+                clearAuth,
+                openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+            };
+            try {
+                resetBandcampRuntimeCache();
+                const def = createSource(createTestEnv(transport));
+                await expectFoliumSourceError(
+                    () => def.capabilities['auth@1']!.submitLoginForm!({ cookie: `identity=test-${scenario.name}` }),
+                    scenario.expectedCode,
+                    scenario.expectedStatus,
+                );
+                expect(clearAuth, `clearAuth must run for ${scenario.name}`).toHaveBeenCalledTimes(1);
+                expect(hasCookie).toBe(false);
+            } finally {
+                disposeSource();
+                resetBandcampRuntimeCache();
+            }
+        }
+
+        // Preserve original error even if clearAuth throws during rollback, and keep normal valid login working.
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            let hasCookie = false;
+            let succeed = false;
+            const failingClearAuth = vi.fn(async () => {
+                throw new Error('keystore clear error');
+            });
+            const transport: BandcampTransport = {
+                request: vi.fn(async () => (
+                    succeed
+                        ? {
+                            ok: true,
+                            status: 200,
+                            statusText: 'OK',
+                            bodyText: JSON.stringify({
+                                fan_id: 4242,
+                                collection_summary: { fan_id: 4242, username: 'foliafan', name: 'Folia Fan' },
+                            }),
+                        }
+                        : { ok: false, status: 500, statusText: 'Internal Server Error', bodyText: 'err' }
+                )),
+                getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? Date.now() : null })),
+                saveCookie: vi.fn(async () => {
+                    hasCookie = true;
+                    return { hasCookie: true, updatedAt: Date.now() };
+                }),
+                clearAuth: failingClearAuth,
+                openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+            };
+            resetBandcampRuntimeCache();
+            const def = createSource(createTestEnv(transport));
+            await expectFoliumSourceError(
+                () => def.capabilities['auth@1']!.submitLoginForm!({ cookie: 'identity=rollback-err' }),
+                'network',
+                500,
+            );
+            expect(failingClearAuth).toHaveBeenCalledTimes(1);
+            expect(warnSpy).toHaveBeenCalled();
+
+            succeed = true;
+            const user = await def.capabilities['auth@1']!.submitLoginForm!({ cookie: 'identity=healthy' });
+            expect(user).toEqual({ id: '4242', nickname: 'Folia Fan' });
+        } finally {
+            warnSpy.mockRestore();
             disposeSource();
             resetBandcampRuntimeCache();
         }

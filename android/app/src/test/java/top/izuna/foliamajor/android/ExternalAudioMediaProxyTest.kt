@@ -18,9 +18,18 @@ import top.izuna.foliamajor.android.local.LocalMediaFileMeta
 import top.izuna.foliamajor.android.local.OpenedLocalMediaStream
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
 import java.net.URLEncoder
+import java.nio.ByteBuffer
+import java.nio.MappedByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.nio.channels.ReadableByteChannel
+import java.nio.channels.WritableByteChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
 
 class ExternalAudioMediaProxyTest {
 
@@ -254,5 +263,105 @@ class ExternalAudioMediaProxyTest {
         } finally {
             FoliaAndroidPlugin.clearActiveExternalAudioIds()
         }
+    }
+
+    @Test
+    fun closesFileInputStreamWhenStagedExternalAudioSeekFails() {
+        val cacheDir = tempFolder.newFolder("proxy-seek-failure-close")
+        val stagingStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = { ExtractedExternalAudioMetadata(durationMs = 10_000L, title = "Seek Fail") },
+            coverExtractor = { null },
+        )
+        val staged = stagingStore.stageStream(
+            sourceUri = "content://com.android.providers.media.documents/document/audio%3A777",
+            displayName = "seekfail.flac",
+            mimeType = "audio/flac",
+            openInputStream = { ByteArrayInputStream("0123456789ABCDEF".toByteArray(StandardCharsets.UTF_8)) },
+        ) as ExternalAudioStageResult.Success
+
+        class FailingPositionFileChannel : FileChannel() {
+            override fun position(newPosition: Long): FileChannel {
+                throw IOException("simulated seek failure at $newPosition")
+            }
+
+            override fun position(): Long = 0L
+            override fun read(dst: ByteBuffer?): Int = -1
+            override fun read(dsts: Array<out ByteBuffer>?, offset: Int, length: Int): Long = -1L
+            override fun read(dst: ByteBuffer?, position: Long): Int = -1
+            override fun write(src: ByteBuffer?): Int = 0
+            override fun write(srcs: Array<out ByteBuffer>?, offset: Int, length: Int): Long = 0L
+            override fun write(src: ByteBuffer?, position: Long): Int = 0
+            override fun size(): Long = 16L
+            override fun truncate(size: Long): FileChannel = this
+            override fun force(metaData: Boolean) {}
+            override fun transferTo(position: Long, count: Long, target: WritableByteChannel?): Long = 0L
+            override fun transferFrom(src: ReadableByteChannel?, position: Long, count: Long): Long = 0L
+            override fun map(mode: MapMode?, position: Long, size: Long): MappedByteBuffer {
+                throw UnsupportedOperationException()
+            }
+
+            override fun lock(position: Long, size: Long, shared: Boolean): FileLock {
+                throw UnsupportedOperationException()
+            }
+
+            override fun tryLock(position: Long, size: Long, shared: Boolean): FileLock? = null
+            override fun implCloseChannel() {}
+        }
+
+        // Case 1: position(startOffset) throws IOException -> FileInputStream must be closed and proxy returns 404
+        val closedFirst = AtomicBoolean(false)
+        val warnings = mutableListOf<Pair<String, String>>()
+        val proxy = AndroidLocalMediaProxy(
+            dataSource = FakeDataSource(),
+            externalAudioStagingStore = stagingStore,
+        ).apply {
+            warnLogger = { tag, message -> warnings.add(tag to message) }
+            stagedFileStreamOpener = { file ->
+                object : FileInputStream(file) {
+                    override fun getChannel(): FileChannel = FailingPositionFileChannel()
+                    override fun close() {
+                        closedFirst.set(true)
+                        super.close()
+                    }
+                }
+            }
+        }
+
+        val rangeRes = proxy.handleRequest(
+            "GET",
+            buildExternalProxyQuery(staged.entry.stagedUri),
+            mapOf("Range" to "bytes=4-9"),
+        )
+        assertEquals(404, rangeRes.statusCode)
+        assertTrue("Expected FileInputStream to be closed on seek failure", closedFirst.get())
+        assertTrue(
+            warnings.any { (tag, msg) ->
+                tag == "FoliaLocalMediaProxy" &&
+                    msg.contains("openResolvedStream") &&
+                    msg.contains("startOffset=4") &&
+                    msg.contains("IOException")
+            },
+        )
+
+        // Case 2: close() itself also throws during cleanup -> still safely falls back to 404 without throwing
+        val closedSecond = AtomicBoolean(false)
+        proxy.stagedFileStreamOpener = { file ->
+            object : FileInputStream(file) {
+                override fun getChannel(): FileChannel = FailingPositionFileChannel()
+                override fun close() {
+                    closedSecond.set(true)
+                    super.close()
+                    throw IOException("simulated close failure")
+                }
+            }
+        }
+        val secondRes = proxy.handleRequest(
+            "GET",
+            buildExternalProxyQuery(staged.entry.stagedUri),
+            mapOf("Range" to "bytes=2-5"),
+        )
+        assertEquals(404, secondRes.statusCode)
+        assertTrue("Expected close() to be invoked even when it throws", closedSecond.get())
     }
 }

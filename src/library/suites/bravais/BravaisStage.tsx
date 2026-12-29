@@ -12,8 +12,8 @@ import type { LibrarySuiteStageProps } from '../../core/suite/suite.contract';
 import { BRAVAIS_METRICS, BRAVAIS_SEAM_ACRYLIC_BLUR, resolveBravaisOverscan } from './bravaisConstants';
 import { isAndroidRuntime, registerAndroidBackHandler } from '../../../platform/runtime';
 import { cancelAndroidWebViewMemoryTrim, scheduleAndroidWebViewMemoryTrim } from '../../../utils/android/memoryTrim';
-import { useLoginWindowStore } from '../../../components/login/loginWindowStore';
-import { useSettingsModalStore } from '../../../stores/useSettingsModalStore';
+import { hasBlockingAndroidBackOverlay } from '../../../components/shared/androidBackGuards';
+import { resolveEscapeStep, type BravaisEscapeStep } from './bravaisKeyboardModel';
 import { trimWallPosterArtworkCache } from '../../../components/wall/useWallPosterArtwork';
 import { WALL_REFLOW_CONTROLS_REVEAL } from '../../../components/wall/wallReflowMotion';
 import { resolveSlotItem, type BravaisDisplay } from './bravaisDisplay';
@@ -115,8 +115,46 @@ const posterPaletteSourcesFor = (target: BravaisLayer | null): readonly string[]
 const NO_SOURCES: readonly string[] = [];
 
 /**
- * Android 系统返回键优先收起 Bravais 内部浮层（列表面板 / 内联表单），避免穿透到集合出栈；
- * 设置弹窗与登录窗打开时放行返回 false，确保不抢占更高层弹窗。
+ * Bravais 舞台在 Android 返回键上需要优先收起的内部状态，严格对齐桌面 Esc 阶梯
+ * （bravaisKeyboardModel.ts：form -> focus-card -> panel -> view -> query）。
+ */
+export type BravaisAndroidInternalBackStep = 'form' | 'focus-card' | 'panel' | 'view' | 'query';
+
+export const isBravaisAndroidInternalBackStep = (
+    step: BravaisAndroidInternalBackStep | BravaisBackStep | BravaisEscapeStep | null,
+): step is BravaisAndroidInternalBackStep => (
+    step === 'form'
+    || step === 'focus-card'
+    || step === 'panel'
+    || step === 'view'
+    || step === 'query'
+);
+
+export const resolveBravaisAndroidBackStep = ({
+    layer,
+    openPanel,
+    hasFocusCard,
+}: {
+    layer: BravaisLayer | null;
+    openPanel: string | null;
+    hasFocusCard: boolean;
+}): BravaisAndroidInternalBackStep | null => {
+    if (!layer) return null;
+    const step = resolveEscapeStep({
+        hasForm: Boolean(layer.entries?.hasForm),
+        hasFocusCard,
+        hasKeyboardFocus: false,
+        hasPanel: openPanel !== null && openPanel === layer.key,
+        hasViewMode: Boolean(layer.entries?.hasViewMode),
+        hasQuery: Boolean(layer.entries?.hasQuery),
+        canGoBack: false,
+    });
+    return isBravaisAndroidInternalBackStep(step) ? step : null;
+};
+
+/**
+ * Android 系统返回键优先按桌面 Esc 阶梯收起 Bravais 内部态（form -> focus-card -> panel -> view -> query），
+ * 避免穿透到集合出栈或退出曲库；设置弹窗、登录窗、命令面板等高层阻塞浮层打开时放行返回 false。
  */
 export const useBravaisStageAndroidBack = ({
     active,
@@ -125,24 +163,24 @@ export const useBravaisStageAndroidBack = ({
     runBack,
 }: {
     active: boolean;
-    backStep: BravaisBackStep | null;
-    resolveCurrentStep: () => BravaisBackStep | null;
+    backStep: BravaisAndroidInternalBackStep | BravaisBackStep | null;
+    resolveCurrentStep: () => BravaisAndroidInternalBackStep | BravaisBackStep | null;
     runBack: () => void;
 }): void => {
     const runBackRef = useRef(runBack);
     runBackRef.current = runBack;
     const resolveCurrentStepRef = useRef(resolveCurrentStep);
     resolveCurrentStepRef.current = resolveCurrentStep;
-    const hasInternalBackStep = active && (backStep === 'panel' || backStep === 'form');
+    const hasInternalBackStep = active && isBravaisAndroidInternalBackStep(backStep);
 
     useEffect(() => {
         if (!isAndroidRuntime() || !hasInternalBackStep) return undefined;
         return registerAndroidBackHandler(() => {
-            if (useSettingsModalStore.getState().settingsModalState.isOpen || useLoginWindowStore.getState().isOpen) {
+            if (hasBlockingAndroidBackOverlay()) {
                 return false;
             }
             const step = resolveCurrentStepRef.current();
-            if (step !== 'panel' && step !== 'form') return false;
+            if (!isBravaisAndroidInternalBackStep(step)) return false;
             runBackRef.current();
             return true;
         });
@@ -618,15 +656,33 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
     const backStep = resolveBackStep(display?.layer ?? layer, panelFor, hasCurrentSong);
     const back = useMemo(() => (backStep ? { step: backStep, run: runBack } : null), [backStep, runBack]);
 
+    const androidBackStep = resolveBravaisAndroidBackStep({
+        layer: display?.layer ?? layer,
+        openPanel: panelFor,
+        hasFocusCard: focus.expandedSlotKey !== null,
+    });
+    const resolveCurrentAndroidBackStep = useCallback((): BravaisAndroidInternalBackStep | null => (
+        resolveBravaisAndroidBackStep({
+            layer: displayRef.current?.layer ?? null,
+            openPanel: useBravaisUiStore.getState().panelFor,
+            hasFocusCard: focus.expandedRef.current !== null,
+        })
+    ), [displayRef, focus.expandedRef]);
+    const runAndroidInternalBack = useCallback(() => {
+        const current = displayRef.current?.layer ?? null;
+        const step = resolveCurrentAndroidBackStep();
+        if (step === 'form') current?.entries?.cancelForm?.();
+        else if (step === 'focus-card') focus.collapse();
+        else if (step === 'panel') closeBravaisPanel();
+        else if (step === 'view') current?.entries?.exitViewMode?.();
+        else if (step === 'query') current?.entries?.clearQuery?.();
+    }, [displayRef, focus.collapse, resolveCurrentAndroidBackStep]);
+
     useBravaisStageAndroidBack({
         active,
-        backStep,
-        resolveCurrentStep: () => resolveBackStep(
-            displayRef.current?.layer ?? null,
-            useBravaisUiStore.getState().panelFor,
-            selectBravaisHasCurrentSong(usePlaybackStore.getState()),
-        ),
-        runBack,
+        backStep: androidBackStep,
+        resolveCurrentStep: resolveCurrentAndroidBackStep,
+        runBack: runAndroidInternalBack,
     });
 
     // 空墙说明（层描述的 wall.hint）：跟着显示着的那一层走（换页签时随整墙出场 / 入场换），层里有条目就不画，交接时藏起；

@@ -134,7 +134,10 @@ import { useProviderNotices } from './components/app/useProviderNotices';
 import { useLocalLibraryAutoScan } from './hooks/useLocalLibraryAutoScan';
 import type { WindowPlaybackHandoffRestoreStatus } from './components/app/playback/restore/useElectronWindowPlaybackHandoff';
 import { useMediaSessionBridge } from './hooks/useMediaSessionBridge';
-import { useAndroidNativeBridge } from './hooks/useAndroidNativeBridge';
+import {
+    resolveNextAndroidManualImmersiveOverride,
+    useAndroidNativeBridge,
+} from './hooks/useAndroidNativeBridge';
 import {
     getElectronBridge,
     isAndroidRuntime as detectAndroidRuntime,
@@ -1770,6 +1773,16 @@ export default function App() {
             return electron.toggleFullscreenWindow();
         }
 
+        if (detectAndroidRuntime()) {
+            const uiState = useAndroidUiStore.getState();
+            uiState.setManualImmersiveOverride(resolveNextAndroidManualImmersiveOverride({
+                currentView,
+                useClassicGrid: uiState.useClassicGrid,
+                manualImmersiveOverride: uiState.manualImmersiveOverride,
+            }));
+            return true;
+        }
+
         if (typeof document === 'undefined') {
             return false;
         }
@@ -1786,7 +1799,7 @@ export default function App() {
             console.warn('[CommandPalette] Failed to toggle browser fullscreen:', error);
             return false;
         }
-    }, []);
+    }, [currentView]);
     const toggleRemoteControlWindow = useCallback(async () => {
         const electron = getElectronBridge();
         if (!electron?.toggleRemoteControl) {

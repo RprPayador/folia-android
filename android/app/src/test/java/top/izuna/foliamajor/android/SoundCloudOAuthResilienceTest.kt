@@ -20,6 +20,7 @@ import top.izuna.foliamajor.android.ai.KeystoreStorageException
 import top.izuna.foliamajor.android.ai.SecretCipher
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
+import top.izuna.foliamajor.android.source.AuthCookieResolution
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SoundCloudOAuthConfig
 import top.izuna.foliamajor.android.source.SoundCloudOAuthExchangeResult
@@ -2094,6 +2095,283 @@ class SoundCloudOAuthResilienceTest {
             val cleared = coordinator.rollbackWebLoginCredential("bandcamp")
             assertFalse(cleared.hasCookie)
             assertNull(store.readCookie("bandcamp"))
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun refreshTokenHttp400And401InvokeOnAuthClearedOnceAfterReleasingLock() {
+        for (statusCode in listOf(400, 401)) {
+            val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+            val nowMs = 1_750_000_000_000L
+            store.saveCookie("soundcloud", "oauth_token=expired-access-$statusCode")
+            store.saveOAuthMetadata("soundcloud", "revoked-refresh-$statusCode", nowMs - 60_000L)
+
+            val clearedCount = AtomicInteger(0)
+            val lockFreeInCallback = AtomicBoolean(false)
+            lateinit var manager: SoundCloudOAuthManager
+
+            val client = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(statusCode)
+                        .message(if (statusCode == 400) "Bad Request" else "Unauthorized")
+                        .header("Content-Type", "application/json")
+                        .body("""{"error":"invalid_grant"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                })
+                .build()
+
+            manager = SoundCloudOAuthManager(
+                config = testConfig(),
+                secretStore = store,
+                pendingStorage = ThreadSafeMapStorage(),
+                httpClient = client,
+                clock = { nowMs },
+                onAuthCleared = {
+                    clearedCount.incrementAndGet()
+                    // Re-acquiring refreshGateLock on another thread must succeed immediately, proving the lock is released.
+                    val worker = Executors.newSingleThreadExecutor()
+                    try {
+                        val gen = worker.submit<Long> { manager.currentCredentialGenerationForTest() }.get(2, TimeUnit.SECONDS)
+                        lockFreeInCallback.set(gen >= 0L)
+                    } finally {
+                        worker.shutdownNow()
+                    }
+                },
+            )
+
+            val resolution = manager.refreshAndGetCookie(failedToken = null)
+            assertFalse(resolution.refreshed)
+            assertNull(resolution.cookie)
+            assertFalse(store.hasCookie("soundcloud"))
+            assertEquals("onAuthCleared must fire exactly once for HTTP $statusCode", 1, clearedCount.get())
+            assertTrue("refreshGateLock must be released before onAuthCleared runs", lockFreeInCallback.get())
+        }
+    }
+
+    @Test
+    fun refreshToken5xxNetworkErrorReloginAndConcurrentFollowersRespectOnAuthClearedContract() {
+        // 1) HTTP 500 does not clear or broadcast.
+        run {
+            val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+            val nowMs = 1_750_000_000_000L
+            store.saveCookie("soundcloud", "oauth_token=keep-500")
+            store.saveOAuthMetadata("soundcloud", "refresh-500", nowMs - 60_000L)
+            val clearedCount = AtomicInteger(0)
+            val client = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(500)
+                        .message("Internal Server Error")
+                        .body("error".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                })
+                .build()
+            val manager = SoundCloudOAuthManager(
+                config = testConfig(),
+                secretStore = store,
+                pendingStorage = ThreadSafeMapStorage(),
+                httpClient = client,
+                clock = { nowMs },
+                onAuthCleared = { clearedCount.incrementAndGet() },
+            )
+            manager.refreshAndGetCookie(failedToken = null)
+            assertEquals(0, clearedCount.get())
+            assertTrue(store.hasCookie("soundcloud"))
+        }
+
+        // 2) Concurrent relogin replacing token suppresses onAuthCleared even on HTTP 400.
+        run {
+            val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+            val nowMs = 1_750_000_000_000L
+            store.saveCookie("soundcloud", "oauth_token=old-token")
+            store.saveOAuthMetadata("soundcloud", "old-refresh", nowMs - 60_000L)
+            val clearedCount = AtomicInteger(0)
+            val client = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    store.saveCookie("soundcloud", "oauth_token=new-token")
+                    store.saveOAuthMetadata("soundcloud", "new-refresh", nowMs + 3_600_000L)
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(400)
+                        .message("Bad Request")
+                        .body("""{"error":"invalid_grant"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                })
+                .build()
+            val manager = SoundCloudOAuthManager(
+                config = testConfig(),
+                secretStore = store,
+                pendingStorage = ThreadSafeMapStorage(),
+                httpClient = client,
+                clock = { nowMs },
+                onAuthCleared = { clearedCount.incrementAndGet() },
+            )
+            manager.refreshAndGetCookie(failedToken = null)
+            assertEquals(0, clearedCount.get())
+            assertEquals("oauth_token=new-token", store.readCookie("soundcloud"))
+        }
+
+        // 3) Concurrent single-flight leader + followers returning 401 invoke onAuthCleared exactly once.
+        run {
+            val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+            val nowMs = 1_750_000_000_000L
+            store.saveCookie("soundcloud", "oauth_token=stale-concurrent")
+            store.saveOAuthMetadata("soundcloud", "revoked-concurrent", nowMs - 60_000L)
+            val clearedCount = AtomicInteger(0)
+            val refreshStarted = CountDownLatch(1)
+            val releaseRefresh = CountDownLatch(1)
+            val followersAttached = CountDownLatch(2)
+            val client = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    refreshStarted.countDown()
+                    releaseRefresh.await(5, TimeUnit.SECONDS)
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(401)
+                        .message("Unauthorized")
+                        .body("""{"error":"invalid_grant"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                })
+                .build()
+            val manager = SoundCloudOAuthManager(
+                config = testConfig(),
+                secretStore = store,
+                pendingStorage = ThreadSafeMapStorage(),
+                httpClient = client,
+                clock = { nowMs },
+                onAuthCleared = { clearedCount.incrementAndGet() },
+            ).apply {
+                onRefreshFollowerAttached = { followersAttached.countDown() }
+            }
+            val executor = Executors.newFixedThreadPool(3)
+            try {
+                val futures = (0 until 3).map {
+                    executor.submit<AuthCookieResolution> { manager.refreshAndGetCookie(failedToken = null) }
+                }
+                assertTrue(refreshStarted.await(3, TimeUnit.SECONDS))
+                assertTrue(followersAttached.await(3, TimeUnit.SECONDS))
+                releaseRefresh.countDown()
+                futures.forEach { assertNull(it.get(3, TimeUnit.SECONDS).cookie) }
+                assertEquals("Coalesced refresh failure must fire onAuthCleared once", 1, clearedCount.get())
+            } finally {
+                releaseRefresh.countDown()
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun onHostResumedCancelTimeoutClearsPendingSessionAndPreventsLateCallbackSignIn() {
+        val nowMs = AtomicLong(1_750_000_000_000L)
+        val store = AndroidSourceSecretStore(ThreadSafeMapStorage(), newAesCipher())
+        val pendingStorage = ThreadSafeMapStorage()
+        val tokenCalls = AtomicInteger(0)
+        val tokenClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                tokenCalls.incrementAndGet()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body(
+                        """{"access_token":"unexpected-late-token","refresh_token":"late-refresh","expires_in":3600}"""
+                            .toResponseBody("application/json".toMediaType()),
+                    )
+                    .build()
+            })
+            .build()
+        val manager = SoundCloudOAuthManager(
+            config = testConfig(),
+            secretStore = store,
+            pendingStorage = pendingStorage,
+            httpClient = tokenClient,
+            clock = { nowMs.get() },
+        )
+
+        val emittedEvents = java.util.concurrent.CopyOnWriteArrayList<Pair<String, JSObject>>()
+        val scheduledDelayed = mutableListOf<Pair<Runnable, Long>>()
+        val runtime = PluginBridgeRuntime(
+            notifyListenersInvoker = { eventName, payload, _ -> emittedEvents.add(eventName to payload) },
+        ).apply {
+            isOnMainThreadOverride = { true }
+            mainThreadPosterOverride = { it.run() }
+            mainThreadDelayedPosterOverride = { runnable, delay -> scheduledDelayed.add(runnable to delay) }
+            mainThreadRemoveCallbackOverride = { runnable -> scheduledDelayed.removeAll { it.first === runnable } }
+        }
+        val coordinator = PluginSourceAuthCoordinator(
+            runtime = runtime,
+            sourceSecretStoreOverride = store,
+            soundCloudOAuthManagerOverride = manager,
+        )
+
+        try {
+            // 1) Abandon OAuth flow: 650ms cancel timeout immediately clears PKCE session before resolving cancelled.
+            val authorizeUrl1 = manager.beginAuthorization()
+            val state1 = SoundCloudOAuthManager.parseCallbackUrl(authorizeUrl1).state!!
+            assertTrue(manager.hasActivePendingSession())
+
+            val call1 = OAuthCapturingPluginCall("cb-abandoned-pkce")
+            coordinator.setPendingSoundCloudOAuthCallForTest(call1, launchedAtMs = System.currentTimeMillis() - 400L)
+            coordinator.onHostResumed()
+            assertEquals(1, scheduledDelayed.size)
+            assertEquals(650L, scheduledDelayed[0].second)
+
+            scheduledDelayed.removeAt(0).first.run()
+            assertFalse("PKCE session must be cleared immediately when cancel timeout fires", manager.hasActivePendingSession())
+            assertTrue(call1.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals("cancelled", call1.resolvedData.get()?.getString("status"))
+
+            // 2) Late deep link with old state must NOT exchange token, persist cookie, or emit sourceAuthChanged.
+            coordinator.handleIncomingSoundCloudOAuthCallback("folia://auth/soundcloud/callback?code=late_code&state=$state1")
+            // Drain network executor via a sentinel task.
+            val drained = CountDownLatch(1)
+            runtime.submitNetworkTask(null) { drained.countDown() }
+            assertTrue(drained.await(5, TimeUnit.SECONDS))
+            assertEquals(0, tokenCalls.get())
+            assertFalse(store.hasCookie("soundcloud"))
+            assertTrue("Late callback after cancel must not emit sourceAuthChanged", emittedEvents.isEmpty())
+
+            // 3) Starting a new OAuth flow before an old cancel runnable runs must NOT clear the new PKCE session.
+            val call2 = OAuthCapturingPluginCall("cb-superseded-by-new")
+            coordinator.setPendingSoundCloudOAuthCallForTest(call2, launchedAtMs = nowMs.get() - 400L)
+            coordinator.onHostResumed()
+            assertEquals(1, scheduledDelayed.size)
+            val staleCancelRunnable = scheduledDelayed.removeAt(0).first
+
+            val authorizeUrl2 = manager.beginAuthorization()
+            val state2 = SoundCloudOAuthManager.parseCallbackUrl(authorizeUrl2).state!!
+            val call3 = OAuthCapturingPluginCall("cb-new-session")
+            coordinator.setPendingSoundCloudOAuthCallForTest(call3, launchedAtMs = nowMs.get())
+            // Even if stale runnable ran out-of-order, call3 stays active and its PKCE session survives.
+            staleCancelRunnable.run()
+            assertTrue("Stale cancel runnable must not clear new session's PKCE state", manager.hasActivePendingSession())
+            assertTrue("Stale cancel runnable must not cancel new OAuth call", coordinator.hasPendingSoundCloudOAuthCall())
+            assertEquals(0, call3.resolveCount.get())
+
+            // 4) A normal callback arriving within 650ms cancels the timer and completes authentication.
+            val authorizeUrl3 = manager.beginAuthorization()
+            val state3 = SoundCloudOAuthManager.parseCallbackUrl(authorizeUrl3).state!!
+            val call4 = OAuthCapturingPluginCall("cb-within-650ms")
+            coordinator.setPendingSoundCloudOAuthCallForTest(call4, launchedAtMs = nowMs.get() - 400L)
+            coordinator.onHostResumed()
+            assertEquals(1, scheduledDelayed.size)
+            coordinator.handleIncomingSoundCloudOAuthCallback("folia://auth/soundcloud/callback?code=timely_code&state=$state3")
+            assertTrue("Callback within 650ms must cancel timeout and authenticate", call4.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals("authenticated", call4.resolvedData.get()?.getString("status"))
+            assertEquals(1, tokenCalls.get())
+            assertTrue(store.hasCookie("soundcloud"))
+            assertTrue(state2.isNotEmpty())
         } finally {
             runtime.shutdownExecutors()
         }

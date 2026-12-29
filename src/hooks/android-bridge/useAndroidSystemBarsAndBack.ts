@@ -30,22 +30,60 @@ export const shouldUseDarkAndroidBarIcons = ({
  * Determines whether Android should hide system status and navigation bars.
  * Unified across Player (split & fullscreen), Lattice poster wall, and Bravais library poster wall;
  * restores system bars on Touch Home Library or whenever an overlay/dialog/sheet is open on top.
+ * When `manualImmersiveOverride` is explicitly set (via the fullscreen command), it overrides the
+ * view default while still yielding to `isOverlayOpen || isSearchOpen`.
  */
 export const resolveAndroidShouldImmerse = ({
     currentView,
     useClassicGrid,
     isOverlayOpen,
     isSearchOpen = false,
+    manualImmersiveOverride = null,
 }: {
     currentView: 'home' | 'player' | 'lattice';
     useClassicGrid: boolean;
     isOverlayOpen: boolean;
     isSearchOpen?: boolean;
+    manualImmersiveOverride?: boolean | null;
 }): boolean => {
     if (isOverlayOpen || isSearchOpen) return false;
+    if (typeof manualImmersiveOverride === 'boolean') {
+        return manualImmersiveOverride;
+    }
     return currentView === 'player'
         || currentView === 'lattice'
         || useClassicGrid;
+};
+
+/**
+ * Computes the next manual immersive override when toggling fullscreen on Android.
+ * Evaluates against the underlying view state (ignoring transient overlays such as the command palette)
+ * and clears the override back to `null` once it matches the view's default immersive policy.
+ */
+export const resolveNextAndroidManualImmersiveOverride = ({
+    currentView,
+    useClassicGrid,
+    manualImmersiveOverride = null,
+}: {
+    currentView: 'home' | 'player' | 'lattice';
+    useClassicGrid: boolean;
+    manualImmersiveOverride?: boolean | null;
+}): boolean | null => {
+    const defaultShouldImmerse = resolveAndroidShouldImmerse({
+        currentView,
+        useClassicGrid,
+        isOverlayOpen: false,
+        isSearchOpen: false,
+    });
+    const currentEffectiveImmerse = resolveAndroidShouldImmerse({
+        currentView,
+        useClassicGrid,
+        isOverlayOpen: false,
+        isSearchOpen: false,
+        manualImmersiveOverride,
+    });
+    const nextImmersive = !currentEffectiveImmerse;
+    return nextImmersive === defaultShouldImmerse ? null : nextImmersive;
 };
 
 /**
@@ -79,6 +117,7 @@ export interface UseAndroidSystemBarsAndBackParams {
     backHandlerCount: number;
     keepScreenOn: boolean;
     preventDisplaySleepDuringPlayback: boolean;
+    manualImmersiveOverride?: boolean | null;
 }
 
 export const useAndroidSystemBarsAndBack = ({
@@ -95,6 +134,7 @@ export const useAndroidSystemBarsAndBack = ({
     backHandlerCount,
     keepScreenOn,
     preventDisplaySleepDuringPlayback,
+    manualImmersiveOverride = null,
 }: UseAndroidSystemBarsAndBackParams): void => {
     const shouldInterceptBack = resolveAndroidBackInterceptionEnabled({
         currentView,
@@ -102,7 +142,13 @@ export const useAndroidSystemBarsAndBack = ({
         backHandlerCount,
         hasHomeSubView,
     });
-    const shouldImmerse = resolveAndroidShouldImmerse({ currentView, useClassicGrid, isOverlayOpen, isSearchOpen });
+    const shouldImmerse = resolveAndroidShouldImmerse({
+        currentView,
+        useClassicGrid,
+        isOverlayOpen,
+        isSearchOpen,
+        manualImmersiveOverride,
+    });
     const lastBackInterceptionRef = useRef<boolean | null>(null);
     // The last state asked of the native shell, not the last state it reported: a report can be stale
     // (an event from before a request that is still in flight), and trusting one would drop the next

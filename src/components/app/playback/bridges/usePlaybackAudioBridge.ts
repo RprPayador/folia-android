@@ -82,7 +82,7 @@ const BALANCE_POLL_MS = 500;
 /** Window after an Android background auto-advance during which one unexpected non-user pause is recovered. */
 const ANDROID_BG_PAUSE_GUARD_MS = 3500;
 /** Short debounce before retrying an unexpected background pause so native interruption/conflict events can arrive. */
-const ANDROID_BG_PAUSE_RETRY_DEBOUNCE_MS = 220;
+const ANDROID_BG_PAUSE_RETRY_DEBOUNCE_MS = 480;
 
 // Bridges audio element setup, autoplay, replay gain, and media caching.
 export function usePlaybackAudioBridge({

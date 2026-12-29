@@ -561,4 +561,41 @@ class PluginBridgeRuntimeAndCoordinatorsTest {
             runtime.shutdownExecutors()
         }
     }
+
+    @Test
+    fun sourceAuthCoordinatorBroadcastsSignedOutEventWithMonotonicSeqOnSoundCloudAuthCleared() {
+        val logs = CopyOnWriteArrayList<LogRecord>()
+        val emitted = CopyOnWriteArrayList<Triple<String, JSObject, Boolean>>()
+        val runtime = newRuntime(
+            logs = logs,
+            notifyListenersInvoker = { eventName, payload, retain ->
+                emitted.add(Triple(eventName, payload, retain))
+            },
+        )
+        try {
+            val coordinator = PluginSourceAuthCoordinator(
+                runtime = runtime,
+                sourceSecretStoreOverride = AndroidSourceSecretStore(InMemoryStorage(), newCipher()),
+            )
+            coordinator.handleSoundCloudAuthCleared()
+            coordinator.handleSoundCloudAuthCleared()
+
+            assertEquals(2, emitted.size)
+            assertEquals("sourceAuthChanged", emitted[0].first)
+            assertEquals("soundcloud", emitted[0].second.getString("sourceId"))
+            assertFalse(emitted[0].second.getBoolean("authenticated"))
+            assertTrue(emitted[0].third)
+
+            val seq1 = emitted[0].second.getLong("seq")
+            val seq2 = emitted[1].second.getLong("seq")
+            assertTrue("Expected strictly increasing seq, got $seq1 -> $seq2", seq2 > seq1)
+
+            // Destroyed runtime must not emit further events.
+            runtime.isDestroyed.set(true)
+            coordinator.handleSoundCloudAuthCleared()
+            assertEquals(2, emitted.size)
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
 }

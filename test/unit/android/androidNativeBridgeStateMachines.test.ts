@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { motionValue } from 'framer-motion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+    resolveAndroidShouldImmerse,
+    resolveNextAndroidManualImmersiveOverride,
     useAndroidNativeBridge,
     type UseAndroidNativeBridgeOptions,
 } from '@/hooks/useAndroidNativeBridge';
@@ -69,6 +71,7 @@ const resetAllStores = () => {
         isCookieDialogOpen: false,
         isMobileStreamingMenuOpen: false,
         keepScreenOn: false,
+        manualImmersiveOverride: null,
     });
     useDesktopSettingsStore.setState({
         preventDisplaySleepDuringPlayback: false,
@@ -419,6 +422,127 @@ describe('useAndroidNativeBridge state machines', () => {
             expect(rootEl.getAttribute('data-android-immersive')).toBe('true');
             expect(setPropertySpy).toHaveBeenCalledTimes(3);
             expect(setAttributeSpy).toHaveBeenCalledTimes(1);
+        });
+
+        it('synchronizes manual fullscreen override with native setImmersiveMode across overlays and view switches', async () => {
+            fakeNative = createFakeFoliaAndroidPlugin();
+            fakeNative.install();
+
+            // Pure decision contract: manual override flips default view policy while yielding to overlays/search.
+            expect(resolveAndroidShouldImmerse({
+                currentView: 'home',
+                useClassicGrid: false,
+                isOverlayOpen: false,
+                manualImmersiveOverride: true,
+            })).toBe(true);
+            expect(resolveAndroidShouldImmerse({
+                currentView: 'home',
+                useClassicGrid: false,
+                isOverlayOpen: true,
+                manualImmersiveOverride: true,
+            })).toBe(false);
+            expect(resolveAndroidShouldImmerse({
+                currentView: 'home',
+                useClassicGrid: false,
+                isOverlayOpen: false,
+                isSearchOpen: true,
+                manualImmersiveOverride: true,
+            })).toBe(false);
+            expect(resolveAndroidShouldImmerse({
+                currentView: 'player',
+                useClassicGrid: false,
+                isOverlayOpen: false,
+                manualImmersiveOverride: false,
+            })).toBe(false);
+
+            // Start on home (default immersive=false).
+            const harness = mountBridge({ currentView: 'home' });
+            await harness.render();
+            expect(fakeNative.plugin.setImmersiveMode).not.toHaveBeenCalled();
+
+            // Simulate user opening command palette and triggering Fullscreen on home.
+            act(() => {
+                useAndroidUiStore.setState({ isCommandPaletteOpen: true });
+            });
+            await harness.render();
+
+            const nextHomeOverride = resolveNextAndroidManualImmersiveOverride({
+                currentView: 'home',
+                useClassicGrid: false,
+                manualImmersiveOverride: useAndroidUiStore.getState().manualImmersiveOverride,
+            });
+            expect(nextHomeOverride).toBe(true);
+
+            act(() => {
+                useAndroidUiStore.getState().setManualImmersiveOverride(nextHomeOverride);
+            });
+            await harness.render();
+            // While command palette overlay is still open, immersive mode must remain off.
+            expect(fakeNative.plugin.setImmersiveMode).not.toHaveBeenCalled();
+
+            // Closing command palette applies manual immersive=true via plugin.setImmersiveMode.
+            act(() => {
+                useAndroidUiStore.setState({ isCommandPaletteOpen: false });
+            });
+            await harness.render();
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenCalledTimes(1);
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: true });
+            expect(document.documentElement.getAttribute('data-android-immersive')).toBe('true');
+
+            // Opening settings modal forces system bars back even with manualImmersiveOverride=true.
+            act(() => {
+                useSettingsModalStore.setState(prev => ({
+                    settingsModalState: { ...prev.settingsModalState, isOpen: true },
+                }));
+            });
+            await harness.render();
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenCalledTimes(2);
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: false });
+            expect(document.documentElement.getAttribute('data-android-immersive')).toBe('false');
+
+            // Closing settings modal restores manual immersive=true.
+            act(() => {
+                useSettingsModalStore.setState(prev => ({
+                    settingsModalState: { ...prev.settingsModalState, isOpen: false },
+                }));
+            });
+            await harness.render();
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenCalledTimes(3);
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: true });
+            expect(document.documentElement.getAttribute('data-android-immersive')).toBe('true');
+
+            // Toggling fullscreen again on home clears the override back to null and exits immersive mode.
+            const clearedHomeOverride = resolveNextAndroidManualImmersiveOverride({
+                currentView: 'home',
+                useClassicGrid: false,
+                manualImmersiveOverride: useAndroidUiStore.getState().manualImmersiveOverride,
+            });
+            expect(clearedHomeOverride).toBeNull();
+            act(() => {
+                useAndroidUiStore.getState().setManualImmersiveOverride(clearedHomeOverride);
+            });
+            await harness.render();
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenCalledTimes(4);
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: false });
+
+            // Navigating to player automatically enters immersive mode (since override was cleared).
+            await harness.render({ currentView: 'player' });
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenCalledTimes(5);
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: true });
+
+            // Toggling fullscreen on player exits immersive mode via manualImmersiveOverride=false.
+            const playerExitOverride = resolveNextAndroidManualImmersiveOverride({
+                currentView: 'player',
+                useClassicGrid: false,
+                manualImmersiveOverride: useAndroidUiStore.getState().manualImmersiveOverride,
+            });
+            expect(playerExitOverride).toBe(false);
+            act(() => {
+                useAndroidUiStore.getState().setManualImmersiveOverride(playerExitOverride);
+            });
+            await harness.render();
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenCalledTimes(6);
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: false });
         });
     });
 
@@ -827,22 +951,38 @@ describe('useAndroidNativeBridge state machines', () => {
                 const harness = mountBridge();
                 await harness.render();
 
-                // 1. Ignore authenticated=false or missing sourceId.
+                // 1. Ignore missing sourceId; authenticated=false triggers sync account re-verification.
                 await act(async () => {
-                    fakeNative!.emitBrowserEvent(ANDROID_SOURCE_AUTH_CHANGED_EVENT, {
-                        sourceId: 'soundcloud',
-                        authenticated: false,
-                        seq: 1,
-                    });
                     fakeNative!.emitBrowserEvent(ANDROID_SOURCE_AUTH_CHANGED_EVENT, {
                         sourceId: '',
                         authenticated: true,
-                        seq: 2,
+                        seq: 901,
                     });
                     await flushMicrotasks();
                 });
                 expect(readAccountSpy).not.toHaveBeenCalled();
                 expect(refreshedEvents).toHaveLength(0);
+
+                readAccountSpy.mockResolvedValueOnce('ran out');
+                await act(async () => {
+                    fakeNative!.emitBrowserEvent(ANDROID_SOURCE_AUTH_CHANGED_EVENT, {
+                        sourceId: 'soundcloud',
+                        authenticated: false,
+                        seq: 902,
+                    });
+                    await flushMicrotasks();
+                });
+                expect(readAccountSpy).toHaveBeenCalledTimes(1);
+                expect(readAccountSpy).toHaveBeenCalledWith('soundcloud', 'sync');
+                expect(refreshedEvents).toEqual([{
+                    sourceId: 'soundcloud',
+                    authenticated: false,
+                    reason: 'expired',
+                    readOutcome: 'ran out',
+                    seq: 902,
+                }]);
+                readAccountSpy.mockClear();
+                refreshedEvents.length = 0;
 
                 // 2. Exceed MAX_TRACKED_MEDIA_ACTION_SEQS (64): seq 1 is evicted after 65 unique seqs (1..65).
                 await act(async () => {

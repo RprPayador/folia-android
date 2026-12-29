@@ -229,6 +229,74 @@ describe('useAndroidNativeBridge sourceAuthChanged resilience', () => {
             }
         },
     );
+
+    it('processes authenticated: false native sign-out events via sync readAccount and dispatches expired refresh event', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const readAccountSpy = vi.spyOn(omni, 'readAccount').mockResolvedValue('ran out');
+        const refreshedEvents: AndroidSourceAuthChangedEvent[] = [];
+        const onRefreshed = (event: Event) => {
+            refreshedEvents.push((event as CustomEvent<AndroidSourceAuthChangedEvent>).detail);
+        };
+        window.addEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onRefreshed);
+
+        try {
+            (window as unknown as { Capacitor?: unknown }).Capacitor = {
+                isNativePlatform: () => true,
+                getPlatform: () => 'android',
+                Plugins: {
+                    FoliaAndroid: {
+                        updateMediaState: vi.fn().mockResolvedValue(undefined),
+                        clearMediaState: vi.fn().mockResolvedValue(undefined),
+                        moveTaskToBack: vi.fn().mockResolvedValue(undefined),
+                        getSafeAreaInsets: vi.fn().mockResolvedValue({
+                            top: 0, right: 0, bottom: 0, left: 0,
+                            immersive: false, statusBarVisible: true, navigationBarVisible: true,
+                        }),
+                        setKeepScreenOn: vi.fn().mockResolvedValue(undefined),
+                        setSystemBarAppearance: vi.fn().mockResolvedValue(undefined),
+                        setImmersiveMode: vi.fn().mockResolvedValue({
+                            top: 0, right: 0, bottom: 0, left: 0,
+                            immersive: true, statusBarVisible: false, navigationBarVisible: false,
+                        }),
+                        getImmersiveMode: vi.fn().mockResolvedValue({
+                            immersive: false, statusBarVisible: true, navigationBarVisible: true,
+                        }),
+                        addListener: vi.fn(() => Promise.resolve({ remove: vi.fn() })),
+                    },
+                },
+            };
+
+            await act(async () => {
+                root.render(React.createElement(BridgeHarness));
+                await Promise.resolve();
+            });
+
+            await act(async () => {
+                window.dispatchEvent(new CustomEvent(ANDROID_SOURCE_AUTH_CHANGED_EVENT, {
+                    detail: { sourceId: 'soundcloud', authenticated: false, seq: 99 },
+                }));
+                // Duplicate seq must be ignored.
+                window.dispatchEvent(new CustomEvent(ANDROID_SOURCE_AUTH_CHANGED_EVENT, {
+                    detail: { sourceId: 'soundcloud', authenticated: false, seq: 99 },
+                }));
+                await Promise.resolve();
+            });
+
+            expect(readAccountSpy).toHaveBeenCalledTimes(1);
+            expect(readAccountSpy).toHaveBeenCalledWith('soundcloud', 'sync');
+            expect(warnSpy).not.toHaveBeenCalled();
+            expect(refreshedEvents).toEqual([{
+                sourceId: 'soundcloud',
+                authenticated: false,
+                reason: 'expired',
+                readOutcome: 'ran out',
+                seq: 99,
+            }]);
+        } finally {
+            window.removeEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onRefreshed);
+            warnSpy.mockRestore();
+        }
+    });
 });
 
 describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser recovery', () => {
@@ -811,5 +879,37 @@ describe('AndroidCookieLoginDialog SoundCloud OAuth hierarchy and no-browser rec
         expect(errorBanner?.textContent).toBe(
             i18n.t('android.streaming.webLoginFailed', { provider: 'SoundCloud' }),
         );
+    });
+
+    it('does not render web login error banner when ANDROID_SOURCE_AUTH_REFRESHED_EVENT reports background expiry', async () => {
+        const onClose = vi.fn();
+
+        await act(async () => {
+            root.render(
+                React.createElement(AndroidCookieLoginDialog, {
+                    isOpen: true,
+                    providerId: 'soundcloud',
+                    account: fakeAccount,
+                    isDaylight: false,
+                    onClose,
+                    onTriggerWebLogin: vi.fn(),
+                }),
+            );
+        });
+
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, {
+                detail: {
+                    sourceId: 'soundcloud',
+                    authenticated: false,
+                    reason: 'expired',
+                    readOutcome: 'ran out',
+                    seq: 121,
+                },
+            }));
+        });
+
+        expect(onClose).not.toHaveBeenCalled();
+        expect(document.body.querySelector('[data-testid="android-dialog-oauth-error"]')).toBeNull();
     });
 });

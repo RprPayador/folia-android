@@ -45,7 +45,7 @@ import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/
 import {
     ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
     isCapacitorNativeAndroid,
-    type AndroidSourceAuthChangedEvent,
+    type AndroidSourceAuthRefreshedEvent,
 } from '../../platform/runtime';
 import { resolveAndroidFoldLayout, resolveAndroidGridColumns } from '../../utils/android/viewport';
 import { AndroidCollectionDetail } from './AndroidCollectionDetail';
@@ -333,7 +333,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     // Refresh feeds & show confirmation toast after the root Android bridge refreshes account state.
     useEffect(() => {
         const onNativeSourceAuthRefreshed = (event: Event) => {
-            const detail = (event as CustomEvent<AndroidSourceAuthChangedEvent>).detail;
+            const detail = (event as CustomEvent<AndroidSourceAuthRefreshedEvent>).detail;
             if (!detail?.sourceId) return;
             if (detail.authenticated && detail.verified !== false) {
                 setBrowserRecoveryState(null);
@@ -347,6 +347,17 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                 });
                 return;
             }
+            if (detail.reason === 'expired') {
+                refreshStreamingFeeds();
+                if (detail.readOutcome === 'ran out') {
+                    setStatusMessage({
+                        type: 'error',
+                        text: t('login.signInRanOut'),
+                        providerId: detail.sourceId,
+                    });
+                }
+                return;
+            }
             if (detail.verified === false) {
                 const errorText = t('android.streaming.webLoginFailed', {
                     provider: omni.getProviderLabel(detail.sourceId),
@@ -356,12 +367,12 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                     type: 'error',
                     text: errorText,
                 });
-                setCookieDialogOpen(true, detail.sourceId);
+                useAndroidUiStore.getState().setCookieDialogOpen(true, detail.sourceId);
             }
         };
         window.addEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
         return () => window.removeEventListener(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, onNativeSourceAuthRefreshed);
-    }, [refreshStreamingFeeds, setCookieDialogOpen, t]);
+    }, [refreshStreamingFeeds, t]);
 
     const handleTriggerWebLogin = useCallback(async (
         targetProviderId: OnlineProviderId,

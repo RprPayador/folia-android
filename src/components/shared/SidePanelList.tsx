@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { useSidePanelBottomPx } from '../../hooks/usePlayerBottomBarBottomPx';
+import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
 import { IconButton } from './IconButton';
 import { InteractiveSurface } from './InteractiveSurface';
 
@@ -48,6 +49,8 @@ export function SidePanelList<T>({
     const listContainerRef = useRef<HTMLDivElement>(null);
     const virtualListRef = useRef<any>(null);
     const bottomBarBottomPx = useSidePanelBottomPx();
+
+    useAndroidBackDismiss(isOpen, onClose);
 
     const rowProps = React.useMemo(() => ({ items, renderItem }), [items, renderItem]);
 
@@ -108,8 +111,11 @@ export function SidePanelList<T>({
                     exit={{ opacity: 0, x: 60, scale: 0.95 }}
                     transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
                     data-testid="side-panel-list"
-                    className="absolute right-6 top-24 w-80 max-w-[calc(100vw-3rem)] rounded-3xl z-[80] flex flex-col p-6 shadow-2xl border backdrop-blur-2xl pointer-events-auto theme-glass-panel"
+                    className="absolute w-80 rounded-3xl z-[80] flex flex-col p-6 shadow-2xl border backdrop-blur-2xl pointer-events-auto theme-glass-panel"
                     style={{
+                        top: 'calc(var(--folia-safe-top, 0px) + 96px)',
+                        right: 'calc(var(--folia-safe-right, 0px) + 24px)',
+                        maxWidth: 'calc(100vw - 3rem - var(--folia-safe-left, 0px) - var(--folia-safe-right, 0px))',
                         bottom: bottomBarBottomPx,
                         boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.2)',
                         color: 'var(--text-primary)'
@@ -236,7 +242,7 @@ export const TrackListItem = React.memo<{
                             e.stopPropagation();
                             onCollect();
                         }}
-                        className="relative z-10 p-2 ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-all shrink-0"
+                        className="relative z-10 p-2 ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100 transition-all shrink-0"
                         title={t('scratchpad.collect')}
                         aria-label={t('scratchpad.collect')}
                         data-track-action="collect"
@@ -252,7 +258,7 @@ export const TrackListItem = React.memo<{
                             e.stopPropagation();
                             onAddToQueue();
                         }}
-                        className="relative z-10 p-2 ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-all shrink-0"
+                        className="relative z-10 p-2 ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100 transition-all shrink-0"
                         title={t('navidrome.addToQueue')}
                         aria-label={t('navidrome.addToQueue')}
                         style={{ color: 'var(--text-secondary)' }}

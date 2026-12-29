@@ -20,7 +20,7 @@ import type { Theme } from '../../types';
 import type { OnlineProviderId } from '../../types/onlineMusic';
 import {
     ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
-    type AndroidSourceAuthChangedEvent,
+    type AndroidSourceAuthRefreshedEvent,
     type AndroidSourceWebLoginResult,
 } from '../../platform/runtime';
 import { omni } from '../../services/onlineMusic/omni';
@@ -164,7 +164,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     useEffect(() => {
         if (!isOpen) return;
         const onNativeSourceAuthRefreshed = (event: Event) => {
-            const detail = (event as CustomEvent<AndroidSourceAuthChangedEvent>).detail;
+            const detail = (event as CustomEvent<AndroidSourceAuthRefreshedEvent>).detail;
             if (!detail || detail.sourceId !== providerId) return;
             if (detail.authenticated && detail.verified !== false) {
                 setBrowserRecovery(null);
@@ -173,6 +173,9 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                 onClearBrowserRecovery?.();
                 onClearLoginError?.();
                 onClose();
+                return;
+            }
+            if (detail.reason === 'expired') {
                 return;
             }
             if (detail.verified === false) {

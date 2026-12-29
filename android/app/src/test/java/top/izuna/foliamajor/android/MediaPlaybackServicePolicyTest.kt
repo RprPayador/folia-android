@@ -4715,4 +4715,112 @@ class MediaPlaybackServicePolicyTest {
             MediaPlaybackService.resetCloseDismissal()
         }
     }
+
+    @Test
+    fun expectedAppMediaStreamCountGatesDualDeckQuotaAndDecouplesTransitionGraceWithoutNativeFocus() {
+        val previousActionListener = MediaPlaybackService.actionListener
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.actionListener = { _, _, _ -> }
+
+            assertFalse(MediaPlaybackService.MANAGES_NATIVE_AUDIO_FOCUS)
+            val fieldNames = MediaPlaybackService::class.java.declaredFields.map { it.name }.toSet()
+            assertFalse(fieldNames.contains("audioFocusRequest"))
+            assertFalse(fieldNames.contains("audioFocusListener"))
+
+            val service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 10_000L
+            }
+
+            // 1. Single-track playback and single-track auto-advance keep quota at 1.
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Single A",
+                    artist = "Artist",
+                    album = "Album",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 180_000L,
+                    positionMs = 1_000L,
+                    mediaId = "single-a",
+                    activeMediaStreamCount = 1,
+                ),
+            )
+            assertEquals(1, service.expectedAppMediaStreamCount())
+
+            service.elapsedRealtimeMs = 11_000L
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Single B",
+                    artist = "Artist",
+                    album = "Album",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 180_000L,
+                    positionMs = 0L,
+                    mediaId = "single-b",
+                    activeMediaStreamCount = 1,
+                ),
+            )
+            assertEquals(
+                "Single-track switch must not blindly inflate quota to 2",
+                1,
+                service.expectedAppMediaStreamCount(),
+            )
+
+            // 2. Notification ongoing transition grace (next) must NOT inflate single-track stream quota.
+            service.elapsedRealtimeMs = 12_000L
+            service.handleControlAction("next")
+            assertEquals(
+                "transitionGraceUntilMs must remain decoupled from expectedAppMediaStreamCount",
+                1,
+                service.expectedAppMediaStreamCount(),
+            )
+
+            // 3. Automix dual-deck blend (activeMediaStreamCount = 2) raises quota to 2 and carries
+            // a 3s grace across the handoff back to 1 stream.
+            service.elapsedRealtimeMs = 15_000L
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Blend A",
+                    artist = "Artist",
+                    album = "Album",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 180_000L,
+                    positionMs = 170_000L,
+                    mediaId = "blend-a",
+                    activeMediaStreamCount = 2,
+                ),
+            )
+            assertEquals(2, service.expectedAppMediaStreamCount())
+
+            service.elapsedRealtimeMs = 16_000L
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Blend B",
+                    artist = "Artist",
+                    album = "Album",
+                    coverUrl = "",
+                    isPlaying = true,
+                    durationMs = 180_000L,
+                    positionMs = 0L,
+                    mediaId = "blend-b",
+                    activeMediaStreamCount = 1,
+                ),
+            )
+            assertEquals(
+                "Transitioning from active dual-deck playback should keep quota at 2 during 3s drain window",
+                2,
+                service.expectedAppMediaStreamCount(),
+            )
+
+            // After 3s dual-deck grace expires, quota returns to 1.
+            service.elapsedRealtimeMs = 16_000L + MediaPlaybackService.DUAL_DECK_TRANSITION_QUOTA_GRACE_MS
+            assertEquals(1, service.expectedAppMediaStreamCount())
+        } finally {
+            MediaPlaybackService.actionListener = previousActionListener
+            MediaPlaybackService.resetCloseDismissal()
+        }
+    }
 }

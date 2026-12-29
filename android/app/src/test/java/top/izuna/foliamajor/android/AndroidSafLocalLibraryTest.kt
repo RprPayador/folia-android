@@ -667,4 +667,98 @@ class AndroidSafLocalLibraryTest {
             // Expected
         }
     }
+
+    @Test
+    fun scanTreeSkipsSelfAndMutualDirectoryCyclesWithoutStackOverflow() {
+        val backend = FakeSafDocumentBackend()
+        val warnings = mutableListOf<Pair<String, String>>()
+        backend.rootDisplayNames["primary:Music"] = "Music"
+        backend.childrenByParentId["primary:Music"] = listOf(
+            SafRawChildDocument("doc_root_track", "00.mp3", "audio/mpeg", 100L, 10L),
+            SafRawChildDocument("primary:Music", "LoopBackToRoot", dirMime, 0L, 0L),
+            SafRawChildDocument("dir_a", "AlbumA", dirMime, 0L, 0L),
+        )
+        backend.childrenByParentId["dir_a"] = listOf(
+            SafRawChildDocument("doc_a_track", "01.flac", "audio/flac", 200L, 20L),
+            SafRawChildDocument("dir_a", "SelfLoop", dirMime, 0L, 0L),
+            SafRawChildDocument("dir_b", "AlbumB", dirMime, 0L, 0L),
+        )
+        backend.childrenByParentId["dir_b"] = listOf(
+            SafRawChildDocument("doc_b_track", "02.mp3", "audio/mpeg", 300L, 30L),
+            SafRawChildDocument("dir_a", "MutualLoopToA", dirMime, 0L, 0L),
+        )
+
+        val library = AndroidSafLocalLibrary(backend) { tag, message ->
+            warnings.add(tag to message)
+        }
+        val result = library.scanTree(treeUriString)
+
+        assertTrue(result.unreadablePaths.isEmpty())
+        assertEquals(
+            listOf("Music/00.mp3", "Music/AlbumA/01.flac", "Music/AlbumA/AlbumB/02.mp3"),
+            result.audioTracks.map { it.relativePath },
+        )
+        val cycleWarnings = warnings.filter { (_, msg) -> msg.contains("cyclic or duplicate directory") }
+        assertEquals(3, cycleWarnings.size)
+        assertTrue(cycleWarnings.all { (tag, _) -> tag == "FoliaSafLocalLibrary" })
+        // Warnings must remain sanitized and never leak raw document IDs or folder names.
+        assertTrue(
+            cycleWarnings.none { (_, msg) ->
+                msg.contains("dir_a") || msg.contains("LoopBackToRoot") || msg.contains("SelfLoop") || msg.contains("MutualLoopToA")
+            },
+        )
+    }
+
+    @Test
+    fun scanTreeTruncatesDirectoriesExceedingMaxScanDepth() {
+        val backend = FakeSafDocumentBackend()
+        val warnings = mutableListOf<Pair<String, String>>()
+        backend.rootDisplayNames["primary:Music"] = "Music"
+
+        val maxDepth = AndroidSafLocalLibrary.MAX_SCAN_DEPTH
+        val totalLevels = maxDepth + 4
+        var parentId = "primary:Music"
+        for (level in 1..totalLevels) {
+            val dirId = "dir_level_$level"
+            val children = mutableListOf(
+                SafRawChildDocument(dirId, "Level$level", dirMime, 0L, 0L),
+            )
+            if (level == 1) {
+                children.add(SafRawChildDocument("doc_root", "root.mp3", "audio/mpeg", 100L, 1L))
+            }
+            backend.childrenByParentId[parentId] = children
+            parentId = dirId
+        }
+        // Attach audio files at depth 1, maxDepth, maxDepth + 1, and leaf level
+        backend.childrenByParentId["dir_level_1"] = backend.childrenByParentId["dir_level_1"].orEmpty() +
+            SafRawChildDocument("doc_depth_1", "d1.mp3", "audio/mpeg", 100L, 1L)
+        backend.childrenByParentId["dir_level_$maxDepth"] = backend.childrenByParentId["dir_level_$maxDepth"].orEmpty() +
+            SafRawChildDocument("doc_depth_max", "dmax.mp3", "audio/mpeg", 100L, 1L)
+        backend.childrenByParentId["dir_level_${maxDepth + 1}"] = backend.childrenByParentId["dir_level_${maxDepth + 1}"].orEmpty() +
+            SafRawChildDocument("doc_depth_over", "dover.mp3", "audio/mpeg", 100L, 1L)
+        backend.childrenByParentId["dir_level_$totalLevels"] = listOf(
+            SafRawChildDocument("doc_depth_leaf", "dleaf.mp3", "audio/mpeg", 100L, 1L),
+        )
+
+        val library = AndroidSafLocalLibrary(backend) { tag, message ->
+            warnings.add(tag to message)
+        }
+        val result = library.scanTree(treeUriString)
+
+        assertTrue(result.unreadablePaths.isEmpty())
+        val trackNames = result.audioTracks.map { it.fileName }
+        assertTrue("Expected root track", "root.mp3" in trackNames)
+        assertTrue("Expected depth 1 track", "d1.mp3" in trackNames)
+        assertTrue("Expected max-depth track", "dmax.mp3" in trackNames)
+        assertFalse("Expected over-depth track to be skipped", "dover.mp3" in trackNames)
+        assertFalse("Expected leaf track beyond max depth to be skipped", "dleaf.mp3" in trackNames)
+        assertTrue(
+            "Expected sanitized max-depth warning",
+            warnings.any { (tag, msg) ->
+                tag == "FoliaSafLocalLibrary" &&
+                    msg.contains("exceeding max depth") &&
+                    !msg.contains("Level${maxDepth + 1}")
+            },
+        )
+    }
 }

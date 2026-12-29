@@ -389,8 +389,10 @@ describe('usePlaybackAudioBridge Android passthrough & background poll gating', 
             // Must not synchronously steal audio focus back before debounce elapses.
             expect(audioElement.play).toHaveBeenCalledTimes(1);
 
-            // Native passive conflict event arrives 100ms later (inside the 220ms debounce window).
-            vi.advanceTimersByTime(100);
+            // Native passive conflict event arrives 280ms later (after native 200ms confirm + bridge dispatch,
+            // still well inside the 480ms frontend retry debounce window).
+            vi.advanceTimersByTime(280);
+            expect(audioElement.play).toHaveBeenCalledTimes(1);
             recordAndroidAudioInterruption({
                 seq: 1,
                 serviceGeneration: 1,
@@ -400,12 +402,12 @@ describe('usePlaybackAudioBridge Android passthrough & background poll gating', 
             });
 
             await act(async () => {
-                vi.advanceTimersByTime(200);
+                vi.advanceTimersByTime(300);
                 await Promise.resolve();
             });
             expect(audioElement.play).toHaveBeenCalledTimes(1);
 
-            // Without external conflict, a fresh background track transition still recovers once after debounce.
+            // Without external conflict, a fresh background track transition still recovers once after the 480ms debounce.
             resetAndroidAudioInterruptionStateForTests();
             const bgSrc2 = 'https://example.com/bg-track-2.mp3';
             audioElement.src = bgSrc2;
@@ -425,8 +427,16 @@ describe('usePlaybackAudioBridge Android passthrough & background poll gating', 
             audioElement.dispatchEvent(new Event('pause'));
             expect(audioElement.play).toHaveBeenCalledTimes(2);
 
+            // Still waiting inside the 480ms debounce window.
             await act(async () => {
-                vi.advanceTimersByTime(250);
+                vi.advanceTimersByTime(400);
+                await Promise.resolve();
+            });
+            expect(audioElement.play).toHaveBeenCalledTimes(2);
+
+            // Once 480ms elapses with no conflict, retries play once.
+            await act(async () => {
+                vi.advanceTimersByTime(100);
                 await Promise.resolve();
             });
             expect(audioElement.play).toHaveBeenCalledTimes(3);

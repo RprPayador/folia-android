@@ -460,7 +460,6 @@ class AudioInterruptionObserverTest {
             isAppPlaybackActive = { appPlaying },
             expectedAppMediaStreamCount = { expectedStreams },
             clock = { nowMs },
-            conflictConfirmDebounceMs = 600L,
             onEvent = { emittedEvents.add(it) },
         ) {
             override fun hasAudioManager(): Boolean = true
@@ -480,15 +479,19 @@ class AudioInterruptionObserverTest {
             }
         }
 
-        // 1. Pause drain grace suppresses draining USAGE_MEDIA + isMusicActive while !appPlaying.
+        // 1. Pause drain grace suppresses draining USAGE_MEDIA + isMusicActive while !appPlaying,
+        // scheduling only the pause-grace expiry recheck (and NOT a 200ms conflict confirm timer).
         observer.markPauseDrainGrace(2_000L)
+        assertEquals(1, scheduledTasks.size)
+        assertEquals(2_000L, scheduledTasks[0].second)
         musicActive = true
         observer.handlePlaybackUsagesChanged(listOf(1))
         assertTrue("Expected no conflict during pause drain grace", emittedEvents.isEmpty())
-        assertTrue("Expected no conflict confirm timer during pause drain grace", scheduledTasks.isEmpty())
+        assertEquals("Expected no conflict confirm timer during pause drain grace", 1, scheduledTasks.size)
+        assertEquals(2_000L, scheduledTasks[0].second)
 
         // 2. Call ends -> automatically opens start-sync grace so WebView AudioTrack starting before
-        // updateMediaState(isPlaying=true) does not false-trigger conflict.
+        // updateMediaState(isPlaying=true) does not false-trigger conflict (and cancels pause recheck).
         nowMs = 20_000L
         currentMode = 2
         observer.pollAudioMode()
@@ -500,6 +503,7 @@ class AudioInterruptionObserverTest {
         observer.pollAudioMode()
         assertEquals(2, emittedEvents.size)
         assertEquals(AudioInterruptionPhase.ENDED, emittedEvents[1].phase)
+        assertTrue("Expected start-sync grace to cancel pending pause-grace recheck", scheduledTasks.isEmpty())
 
         // AudioTrack starts 200ms after call ended while appPlaying is still false.
         nowMs = 25_200L
@@ -509,28 +513,30 @@ class AudioInterruptionObserverTest {
         assertTrue(scheduledTasks.isEmpty())
 
         // 3. Normal foreground start outside grace: AudioTrack starts before updateMediaState(isPlaying=true).
-        // Conflict confirmation is debounced, and cancelled as soon as appPlaying flips true.
+        // Conflict confirmation is debounced at 200ms, and cancelled as soon as appPlaying flips true.
         nowMs = 30_000L
         musicActive = true
         observer.handlePlaybackUsagesChanged(listOf(1))
         assertEquals(2, emittedEvents.size)
         assertEquals(1, scheduledTasks.size)
-        assertEquals(600L, scheduledTasks[0].second)
+        assertEquals(AudioInterruptionObserver.CONFLICT_CONFIRM_DEBOUNCE_MS, scheduledTasks[0].second)
+        assertEquals(200L, scheduledTasks[0].second)
 
         appPlaying = true
         observer.onAppPlaybackStateChanged(isActive = true)
         assertTrue("Expected pending conflict confirm to be cancelled once app becomes active", scheduledTasks.isEmpty())
         assertEquals(2, emittedEvents.size)
 
-        // 4. Real third-party media player while paused outside grace: confirmed after debounce once.
+        // 4. Real third-party media player while paused outside grace: confirmed after 200ms debounce once.
         appPlaying = false
         nowMs = 40_000L
         musicActive = true
         observer.handlePlaybackUsagesChanged(listOf(1))
         assertEquals(2, emittedEvents.size)
         assertEquals(1, scheduledTasks.size)
+        assertEquals(200L, scheduledTasks[0].second)
 
-        nowMs = 40_600L
+        nowMs = 40_200L
         val confirmTask = scheduledTasks.removeAt(0).first
         confirmTask.run()
         assertEquals(3, emittedEvents.size)
@@ -576,7 +582,6 @@ class AudioInterruptionObserverTest {
             isAppPlaybackActive = { service.isPlaybackActive },
             expectedAppMediaStreamCount = { service.expectedAppMediaStreamCount() },
             clock = { wallNowMs },
-            conflictConfirmDebounceMs = 600L,
             onEvent = { emittedEvents.add(it) },
         ) {
             override fun hasAudioManager(): Boolean = true
@@ -611,17 +616,8 @@ class AudioInterruptionObserverTest {
         assertTrue(emittedEvents.isEmpty())
         assertTrue(scheduledTasks.isEmpty())
 
-        // Notification pause enters pause-drain grace before flipping isPlaying=false, suppressing drain false conflict.
-        service.handleControlAction("pause")
-        assertFalse(service.isPlaybackActive)
-        assertTrue(observer.isInConflictTransitionGrace(wallNowMs))
-        observer.handlePlaybackUsagesChanged(listOf(1))
-        assertTrue(emittedEvents.isEmpty())
-        assertTrue(scheduledTasks.isEmpty())
-
-        // Track switch via applyStateUpdate opens dynamic dual-deck transition quota even when reported count is 1.
-        elapsedNowMs = 10_000L
-        wallNowMs = 55_000L
+        // Transitioning directly from active dual-deck playback to Track B keeps dual-deck grace for 3s.
+        elapsedNowMs = 6_000L
         service.applyStateUpdate(
             MediaPlaybackStateSnapshot(
                 title = "Track B",
@@ -637,6 +633,191 @@ class AudioInterruptionObserverTest {
         )
         assertEquals(2, service.expectedAppMediaStreamCount())
         observer.handlePlaybackUsagesChanged(listOf(1, 1))
+        assertTrue(emittedEvents.isEmpty())
+
+        // After dual-deck grace expires, a single-deck track switch keeps quota at 1 and detects concurrent external media.
+        elapsedNowMs = 10_000L
+        wallNowMs = 55_000L
+        service.applyStateUpdate(
+            MediaPlaybackStateSnapshot(
+                title = "Track C",
+                artist = "Artist",
+                album = "Album",
+                coverUrl = "",
+                isPlaying = true,
+                durationMs = 210_000L,
+                positionMs = 0L,
+                mediaId = "track-c",
+                activeMediaStreamCount = 1,
+            ),
+        )
+        assertEquals(1, service.expectedAppMediaStreamCount())
+        observer.handlePlaybackUsagesChanged(listOf(1, 1))
+        assertEquals(1, scheduledTasks.size)
+        assertEquals(AudioInterruptionObserver.CONFLICT_CONFIRM_DEBOUNCE_MS, scheduledTasks[0].second)
+        wallNowMs += AudioInterruptionObserver.CONFLICT_CONFIRM_DEBOUNCE_MS
+        scheduledTasks.removeAt(0).first.run()
+        assertEquals(1, emittedEvents.size)
+        assertEquals(AudioInterruptionPhase.CONFLICT, emittedEvents[0].phase)
+        assertEquals(AudioInterruptionKind.EXTERNAL_MEDIA_CONFLICT, emittedEvents[0].kind)
+
+        // Notification pause enters pause-drain grace before flipping isPlaying=false, suppressing drain false conflict
+        // while scheduling only the 2000ms pause-grace expiry recheck.
+        service.handleControlAction("pause")
+        assertFalse(service.isPlaybackActive)
+        assertTrue(observer.isInConflictTransitionGrace(wallNowMs))
+        assertEquals(1, scheduledTasks.size)
+        assertEquals(AudioInterruptionObserver.PAUSE_DRAIN_CONFLICT_GRACE_MS, scheduledTasks[0].second)
+        observer.handlePlaybackUsagesChanged(listOf(1))
+        assertEquals(1, emittedEvents.size)
+        assertEquals(1, scheduledTasks.size)
+    }
+
+    @Test
+    fun pauseDrainGracePreservesHighConfidenceConflictAndRechecksSteadyExternalMediaOnExpiry() {
+        var nowMs = 10_000L
+        var appPlaying = true
+        var musicActive = true
+        var livePlaybackUsages: List<Int> = listOf(1, 1)
+        val scheduledTasks = mutableListOf<Pair<Runnable, Long>>()
+        val emittedEvents = mutableListOf<AudioInterruptionEvent>()
+
+        val observer = object : AudioInterruptionObserver(
+            context = null,
+            mainHandler = null,
+            sdkIntProvider = { 33 },
+            serviceGeneration = 20L,
+            isAppPlaybackActive = { appPlaying },
+            expectedAppMediaStreamCount = { 1 },
+            clock = { nowMs },
+            onEvent = { emittedEvents.add(it) },
+        ) {
+            override fun hasAudioManager(): Boolean = true
+            override fun isMusicActive(): Boolean = musicActive
+            override fun readCurrentPlaybackUsages(): List<Int> = livePlaybackUsages
+            override fun registerModeChangedListenerApi31() {}
+            override fun unregisterModeChangedListenerApi31() {}
+            override fun registerPlaybackCallbackApi26() {}
+            override fun unregisterPlaybackCallbackApi26() {}
+            override fun postDelayedOnMain(task: Runnable, delayMs: Long): Boolean {
+                scheduledTasks.add(task to delayMs)
+                return true
+            }
+
+            override fun removeMainCallback(task: Runnable) {
+                scheduledTasks.removeAll { it.first === task }
+            }
+        }
+
+        // Case 1: Third-party USAGE_MEDIA overlaps single-track playback -> 200ms confirm scheduled.
+        // WebView pauses and invokes markPauseDrainGrace() before 200ms elapses; high-confidence conflict
+        // (activeMediaConfigCount=2 > allowedStreams=1) MUST be preserved instead of cancelled.
+        observer.handlePlaybackUsagesChanged(listOf(1, 1))
+        assertEquals(1, scheduledTasks.size)
+        assertEquals(200L, scheduledTasks[0].second)
+
+        nowMs += 50L
+        appPlaying = false
+        observer.markPauseDrainGrace(AudioInterruptionObserver.PAUSE_DRAIN_CONFLICT_GRACE_MS)
+        assertEquals(
+            "Expected both pending 200ms conflict confirm and 2000ms grace-expiry recheck",
+            2,
+            scheduledTasks.size,
+        )
+        assertEquals(200L, scheduledTasks[0].second)
+        assertEquals(AudioInterruptionObserver.PAUSE_DRAIN_CONFLICT_GRACE_MS, scheduledTasks[1].second)
+
+        // Confirm timer fires at 200ms while still inside pause-drain grace -> emits CONFLICT immediately.
+        nowMs += 150L
+        scheduledTasks.removeAt(0).first.run()
+        assertEquals(1, emittedEvents.size)
+        assertEquals(AudioInterruptionPhase.CONFLICT, emittedEvents[0].phase)
+        assertEquals(AudioInterruptionKind.EXTERNAL_MEDIA_CONFLICT, emittedEvents[0].kind)
+
+        // Grace-expiry recheck fires at +2000ms while third-party is still playing -> deduplicated, no duplicate pulse.
+        nowMs += AudioInterruptionObserver.PAUSE_DRAIN_CONFLICT_GRACE_MS
+        livePlaybackUsages = listOf(1)
+        scheduledTasks.removeAt(0).first.run()
+        assertEquals(1, emittedEvents.size)
+
+        // Case 2: App resumes (clears conflict state), then WebView pauses BEFORE onPlaybackConfigChanged reports overlap.
+        // Third-party plays steadily as a single USAGE_MEDIA stream with no further callbacks after grace expires.
+        appPlaying = true
+        observer.onAppPlaybackStateChanged(isActive = true)
+        assertTrue(scheduledTasks.isEmpty())
+
+        nowMs = 30_000L
+        appPlaying = false
+        livePlaybackUsages = listOf(1)
+        musicActive = true
+        observer.handlePlaybackUsagesChanged(emptyList())
+        observer.markPauseDrainGrace(AudioInterruptionObserver.PAUSE_DRAIN_CONFLICT_GRACE_MS)
+        assertEquals(1, scheduledTasks.size)
+        assertEquals(AudioInterruptionObserver.PAUSE_DRAIN_CONFLICT_GRACE_MS, scheduledTasks[0].second)
+
+        // During grace, single USAGE_MEDIA stream is suppressed.
+        nowMs = 30_500L
+        observer.handlePlaybackUsagesChanged(listOf(1))
+        assertEquals(1, emittedEvents.size)
+        assertEquals(1, scheduledTasks.size)
+
+        // When grace expires with no new callbacks, recheck reads live configs and emits CONFLICT once.
+        nowMs = 32_000L
+        scheduledTasks.removeAt(0).first.run()
+        assertEquals(2, emittedEvents.size)
+        assertEquals(AudioInterruptionPhase.CONFLICT, emittedEvents[1].phase)
+        assertEquals(AudioInterruptionKind.EXTERNAL_MEDIA_CONFLICT, emittedEvents[1].kind)
+    }
+
+    @Test
+    fun pauseGraceRecheckIsCancelledWhenAppResumesOrObserverStops() {
+        var nowMs = 50_000L
+        var appPlaying = false
+        val scheduledTasks = mutableListOf<Pair<Runnable, Long>>()
+        val emittedEvents = mutableListOf<AudioInterruptionEvent>()
+
+        val observer = object : AudioInterruptionObserver(
+            context = null,
+            mainHandler = null,
+            sdkIntProvider = { 33 },
+            serviceGeneration = 21L,
+            isAppPlaybackActive = { appPlaying },
+            expectedAppMediaStreamCount = { 1 },
+            clock = { nowMs },
+            onEvent = { emittedEvents.add(it) },
+        ) {
+            override fun hasAudioManager(): Boolean = true
+            override fun isMusicActive(): Boolean = true
+            override fun readCurrentPlaybackUsages(): List<Int> = listOf(1)
+            override fun registerModeChangedListenerApi31() {}
+            override fun unregisterModeChangedListenerApi31() {}
+            override fun registerPlaybackCallbackApi26() {}
+            override fun unregisterPlaybackCallbackApi26() {}
+            override fun postDelayedOnMain(task: Runnable, delayMs: Long): Boolean {
+                scheduledTasks.add(task to delayMs)
+                return true
+            }
+
+            override fun removeMainCallback(task: Runnable) {
+                scheduledTasks.removeAll { it.first === task }
+            }
+        }
+
+        observer.start()
+        observer.markPauseDrainGrace(2_000L)
+        assertEquals(1, scheduledTasks.size)
+
+        // Resuming playback immediately cancels the pending recheck.
+        appPlaying = true
+        observer.onAppPlaybackStateChanged(isActive = true)
+        assertTrue("Expected onAppPlaybackStateChanged(true) to cancel pause-grace recheck", scheduledTasks.isEmpty())
+
+        // Stopping observer also cancels any pending pause-grace recheck.
+        appPlaying = false
+        observer.markPauseDrainGrace(2_000L)
+        assertEquals(1, scheduledTasks.size)
+        observer.stop()
+        assertTrue("Expected stop() to cancel pause-grace recheck", scheduledTasks.isEmpty())
         assertTrue(emittedEvents.isEmpty())
     }
 }

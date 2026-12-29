@@ -34,6 +34,44 @@ export const moveOrderSongs = (
     };
 };
 
+/**
+ * Resolves the target insertion gap in `list` for stepping the selected songs one slot up or down.
+ * Returns `null` when nothing is selected or the selected block is already flush at that boundary.
+ */
+export const resolveOrderStepDestination = (
+    list: readonly OrderSong[],
+    picked: ReadonlySet<string>,
+    direction: 'up' | 'down',
+): number | null => {
+    if (picked.size === 0 || list.length < 2) return null;
+    let firstIndex = -1;
+    let lastIndex = -1;
+    let pickedCount = 0;
+    for (let i = 0; i < list.length; i++) {
+        if (!picked.has(list[i].id)) continue;
+        if (firstIndex === -1) firstIndex = i;
+        lastIndex = i;
+        pickedCount++;
+    }
+    if (pickedCount === 0) return null;
+    if (direction === 'up') {
+        if (firstIndex === 0 && lastIndex === pickedCount - 1) return null;
+        return firstIndex > 0 ? firstIndex - 1 : 0;
+    }
+    if (lastIndex === list.length - 1 && firstIndex === list.length - pickedCount) return null;
+    return lastIndex < list.length - 1 ? lastIndex + 2 : list.length;
+};
+
+/** Steps the selected songs one position up or down by delegating to `moveOrderSongs`. */
+export const stepOrderSongs = (
+    draft: OrderDraft,
+    picked: ReadonlySet<string>,
+    direction: 'up' | 'down',
+): OrderDraft => {
+    const destination = resolveOrderStepDestination(draft.list, picked, direction);
+    return destination === null ? draft : moveOrderSongs(draft, picked, destination);
+};
+
 export const insertStagedSongs = (draft: OrderDraft, gap: number): OrderDraft => ({
     list: [...draft.list.slice(0, gap), ...draft.staged, ...draft.list.slice(gap)],
     staged: [],
