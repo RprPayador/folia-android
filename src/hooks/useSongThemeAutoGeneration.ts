@@ -146,14 +146,25 @@ export function useSongThemeAutoGeneration({
                 }
 
                 attemptedSongKeysRef.current.add(targetSongKey);
-                await generateAIThemeRef.current(latestInput.lyrics, latestSong, {
-                    source: 'auto',
-                    shouldApply: () => isSongThemeGenerationStillCurrent({
-                        latestSongKey: latestSongKeyRef.current,
-                        targetSongKey,
-                        enabled: latestEnabledRef.current,
-                    }),
-                });
+                try {
+                    const result = await generateAIThemeRef.current(latestInput.lyrics, latestSong, {
+                        source: 'auto',
+                        shouldApply: () => isSongThemeGenerationStillCurrent({
+                            latestSongKey: latestSongKeyRef.current,
+                            targetSongKey,
+                            enabled: latestEnabledRef.current,
+                        }),
+                    });
+                    if (result.status === 'failed' && !getAndroidNetworkPolicy().allowAutoAiTheme) {
+                        attemptedSongKeysRef.current.delete(targetSongKey);
+                    }
+                } catch (error) {
+                    if (!getAndroidNetworkPolicy().allowAutoAiTheme) {
+                        attemptedSongKeysRef.current.delete(targetSongKey);
+                    } else {
+                        console.warn('[Theme] Auto AI theme generation failed:', error);
+                    }
+                }
             })();
         }, AUTO_GENERATE_DELAY_MS);
 

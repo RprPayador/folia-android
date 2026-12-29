@@ -1,8 +1,12 @@
-import { isAndroidDataSaverEnabled, isAndroidNetworkMetered } from './androidNetworkState';
+import {
+    isAndroidDataSaverEnabled,
+    isAndroidNetworkMetered,
+    isNetworkDefinitelyOffline,
+} from './androidNetworkState';
 
-// Maps Android metered and Data Saver network signals into a unified three-tier throttling policy.
+// Maps Android offline, metered, and Data Saver network signals into a unified four-tier throttling policy.
 
-export type AndroidNetworkPolicyMode = 'unmetered' | 'metered' | 'data-saver';
+export type AndroidNetworkPolicyMode = 'unmetered' | 'metered' | 'data-saver' | 'offline';
 
 export interface AndroidNetworkPolicy {
     readonly mode: AndroidNetworkPolicyMode;
@@ -48,8 +52,22 @@ const DATA_SAVER_POLICY: AndroidNetworkPolicy = Object.freeze({
     allowAutoAiTheme: false,
 });
 
-/** Resolves the active Android network throttling tier; non-Android runtimes stay `unmetered`. */
+const OFFLINE_POLICY: AndroidNetworkPolicy = Object.freeze({
+    mode: 'offline',
+    prefetchNextCount: 0,
+    prefetchPrevCount: 0,
+    allowRemotePrefetch: false,
+    allowRemoteAutomixAnalysis: false,
+    allowPlayedTrackAudioCache: false,
+    allowPlayedTrackCoverCache: false,
+    allowAutoAiTheme: false,
+});
+
+/** Resolves the active Android network throttling tier; non-Android runtimes stay `unmetered` while online. */
 export const getAndroidNetworkPolicyMode = (): AndroidNetworkPolicyMode => {
+    if (isNetworkDefinitelyOffline()) {
+        return 'offline';
+    }
     if (isAndroidDataSaverEnabled()) {
         return 'data-saver';
     }
@@ -62,6 +80,7 @@ export const getAndroidNetworkPolicyMode = (): AndroidNetworkPolicyMode => {
 /** Returns the frozen capability policy for the current Android network throttling tier. */
 export const getAndroidNetworkPolicy = (): AndroidNetworkPolicy => {
     const mode = getAndroidNetworkPolicyMode();
+    if (mode === 'offline') return OFFLINE_POLICY;
     if (mode === 'data-saver') return DATA_SAVER_POLICY;
     if (mode === 'metered') return METERED_POLICY;
     return UNMETERED_POLICY;
