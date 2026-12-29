@@ -51,7 +51,11 @@ vi.mock('@/services/coverCache', () => ({
     getCachedCoverUrl: vi.fn(async () => null),
     loadCachedOrFetchCover: vi.fn(async () => null),
 }));
-vi.mock('@/services/db', () => ({ getLocalSongs: vi.fn(async () => []) }));
+vi.mock('@/services/db', () => ({
+    getLocalSongs: vi.fn(async () => []),
+    removeFromCache: vi.fn(async () => undefined),
+    saveToCache: vi.fn(async () => undefined),
+}));
 vi.mock('@/services/localMusicService', () => ({
     ensureLocalSongCoverAsset: vi.fn(),
     getAudioFromLocalSong: vi.fn(),
@@ -76,7 +80,7 @@ import { askForSong, dropPlaysOfProvider, startRestore } from '@/components/app/
 import { onlineFailureOf } from '@/services/onlineMusic/failure/onlineFailureCase';
 import type { OnlineFailureCaseId, OnlineFailureDetail } from '@/types/onlineMusic';
 import { installPlaybackFailedListener } from '@/services/hostExtensionHooks';
-import { getLocalSongs } from '@/services/db';
+import { getLocalSongs, removeFromCache } from '@/services/db';
 import { ensureLocalSongCoverAsset, getAudioFromLocalSong } from '@/services/localMusicService';
 import { getLocalLibraryCatalogSnapshot } from '@/services/localLibraryEntityRepository';
 import { getNavidromeConfig } from '@/services/navidromeService';
@@ -390,6 +394,32 @@ describe('restorePlaybackSourceForSong (local)', () => {
         expect(shownWhenReported).toEqual({ type: 'info', text: 'status.localSongNotInLibrary' });
         expect(listener).toHaveBeenCalledOnce();
         expect(listener).toHaveBeenCalledWith({ song: localSong, reason: null, phase: 'restore', willAutoSkip: false });
+    });
+
+    it('silently clears stale persisted external audio records without showing localSongNotInLibrary', async () => {
+        const externalSong = {
+            ...song,
+            isLocal: true,
+            localRef: { songId: 'android-external-audio:folia-external-audio://staged/legacy-1' },
+            sourceRef: { kind: 'local', mediaId: 'android-external-audio:folia-external-audio://staged/legacy-1' },
+        } as unknown as SongResult;
+        playbackState.currentSong = externalSong;
+        askForSong(externalSong);
+
+        await expect(restorePlaybackSourceForSong(externalSong, {
+            audioQuality: 'high',
+            blobUrlRef: { current: null },
+            currentOnlineAudioUrlFetchedAtRef: { current: null },
+            setLyrics: vi.fn(),
+            queue: [externalSong],
+            stillWanted: startRestore(),
+        })).resolves.toBe('failed');
+
+        expect(getLocalSongs).not.toHaveBeenCalled();
+        expect(removeFromCache).toHaveBeenCalledWith('last_song');
+        expect(removeFromCache).toHaveBeenCalledWith('last_queue');
+        expect(setStatusMsgMock).not.toHaveBeenCalled();
+        expect(listener).not.toHaveBeenCalled();
     });
 
     it('reports a local file that can no longer be opened', async () => {

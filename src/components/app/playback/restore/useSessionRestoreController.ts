@@ -7,7 +7,13 @@ import { prefetchNearbySongs } from '../../../../services/prefetchService';
 import { reportYieldedQueue, wholeQueueWritesSoFar } from '../../../../services/wholeQueueWrites';
 import type { ThemeCacheSongKey } from '../../../../services/themeCache';
 import { restorePlaybackSourceForSong, type RestorePlaybackSourceOutcome } from './restorePlaybackSource';
-import { getPlaybackSongKey, isStagePlaybackSong, normalizePlaybackSongSource } from '../../../../utils/appPlaybackGuards';
+import { forgetPlaybackCache } from '../persistPlaybackCache';
+import {
+    getPlaybackSongKey,
+    isExternalAudioPlaybackSong,
+    isStagePlaybackSong,
+    normalizePlaybackSongSource,
+} from '../../../../utils/appPlaybackGuards';
 import type { LyricData, SongResult, StatusMessage } from '../../../../types';
 import type { AudioQualityPreference, MediaId } from '../../../../types/onlineMusic';
 import { setStatusMessage as setStatusMsg } from '../../../../stores/useStatusMessageStore';
@@ -116,6 +122,14 @@ export function useSessionRestoreController({
                 if (isStagePlaybackSong(lastSong) || lastQueue?.some(song => isStagePlaybackSong(song))) {
                     await clearPersistedStagePlaybackCache();
                     return;
+                }
+
+                if (isExternalAudioPlaybackSong(lastSong)) {
+                    await forgetPlaybackCache();
+                    return;
+                }
+                if (lastQueue?.some(song => isExternalAudioPlaybackSong(song))) {
+                    lastQueue = lastQueue.filter(song => !isExternalAudioPlaybackSong(song));
                 }
 
                 if (!lastSong) {

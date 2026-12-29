@@ -10,6 +10,7 @@ import {
     type AndroidSharedContentEvent,
 } from '../../platform/runtime';
 import i18n from '../../i18n/config';
+import { registerExternalAudioSongs } from '../../services/externalAudioRegistry';
 import { usePlaybackStore } from '../../stores/usePlaybackStore';
 import { useSearchNavigationStore } from '../../stores/useSearchNavigationStore';
 import { useSettingsModalStore } from '../../stores/useSettingsModalStore';
@@ -389,6 +390,7 @@ export const useAndroidExternalIntents = ({
                 }
                 const firstSong = songs[0];
                 const skippedCount = normalizePositiveInt(payload.skippedCount);
+                registerExternalAudioSongs(songs);
                 void Promise.resolve(playExternalAudio(firstSong, songs))
                     .then(() => {
                         if (disposed) return;

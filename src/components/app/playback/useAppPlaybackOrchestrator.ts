@@ -58,6 +58,7 @@ import { startExternalSong, seekExternalSongIfNotLoaded } from './start/external
 import { createLyricsSetter } from './createLyricsSetter';
 import { createLyricSegmentationActions } from './createLyricSegmentationActions';
 import { handleOnlineMediaFailure } from './handleOnlineMediaFailure';
+import { handleNavidromeMediaFailure } from './handleNavidromeMediaFailure';
 import { createOnlineRecoveryController } from './restore/createOnlineRecoveryController';
 import { createNonOnlineRecoveryController } from './restore/createNonOnlineRecoveryController';
 import { notePreviewPlaying } from './source/previewNotice';
@@ -75,6 +76,7 @@ import { isHifiRoute } from '../../../services/hifi/hifiPlayback';
 import { hifiEngine } from '../../../services/hifi/hifiEngine';
 import { previewExternalPlaybackVolume, seekExternalPlayback } from '../../../services/onlineMusic/externalPlayback';
 import { getLocalSongArrayBuffer } from '../../../services/localMusicService';
+import { retainExternalAudioSongsForPlayback } from '../../../services/externalAudioRegistry';
 import { registerLocalTrackFileReader } from '../../../services/analysis/trackAudio';
 import {
     deckMatchesAudioSrc,
@@ -419,6 +421,10 @@ export const useAppPlaybackOrchestrator = ({
         currentOnlineAudioUrlFetchedAtRef,
     }), [audioRef, blobUrlRef, currentOnlineAudioUrlFetchedAtRef, pendingResumeTimeRef, shouldAutoPlay]);
 
+    useEffect(() => {
+        retainExternalAudioSongsForPlayback(currentSong, playQueue);
+    }, [currentSong, playQueue]);
+
     const stageController = useStagePlaybackController({
         isDev,
         isElectronWindow,
@@ -679,6 +685,17 @@ export const useAppPlaybackOrchestrator = ({
                 return;
             }
             endLoadingToPlay();
+            if (currentSong && isNavidromePlaybackSong(currentSong)) {
+                void handleNavidromeMediaFailure({
+                    audioElement: element,
+                    song: currentSong,
+                    hlsError,
+                    recoverNonOnlinePlaybackSource,
+                    skipAfterPlaybackFailure,
+                    autoplay: (!element.paused && !element.ended) || playerState === PlayerState.PLAYING || shouldAutoPlay.current,
+                });
+                return;
+            }
             if (
                 currentSong
                 && failedSrc
@@ -1203,6 +1220,16 @@ export const useAppPlaybackOrchestrator = ({
                 }
 
                 const failedSrc = getEffectiveDeckSource(audioElement) || audioSrc;
+                if (currentSong && isNavidromePlaybackSong(currentSong)) {
+                    void handleNavidromeMediaFailure({
+                        audioElement,
+                        song: currentSong,
+                        recoverNonOnlinePlaybackSource,
+                        skipAfterPlaybackFailure,
+                        autoplay: (!audioElement.paused && !audioElement.ended) || playerState === PlayerState.PLAYING || shouldAutoPlay.current,
+                    });
+                    return;
+                }
                 if (
                     currentSong
                     && failedSrc

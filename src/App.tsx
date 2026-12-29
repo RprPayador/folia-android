@@ -42,6 +42,7 @@ import { useCollectionNavigationStore } from './stores/useCollectionNavigationSt
 import { usePlayerPanelModel } from './components/app/player-panel/usePlayerPanelModel';
 import { PlayerState } from './types';
 import { omni } from './services/onlineMusic/omni';
+import { registerExternalAudioSongs } from './services/externalAudioRegistry';
 import { canShuffleQueue } from './utils/playbackNeighbors';
 import { useAppNavigation } from './hooks/useAppNavigation';
 import { useLibraryAccountController } from './library/app/useLibraryAccountController';
@@ -289,7 +290,9 @@ export default function App() {
         onNavigateToPlayer: navigateToPlayer,
         onNavigateBackFromLattice: navigateBackFromLattice,
         onPlayExternalAudio: async (song, queue) => {
-            await playback.libraryPlayback.onPlayLocalSong(song, queue && queue.length > 0 ? queue : [song], { shouldNavigateToPlayer: true });
+            const externalQueue = queue && queue.length > 0 ? queue : [song];
+            registerExternalAudioSongs(externalQueue);
+            await playback.libraryPlayback.onPlayLocalSong(song, externalQueue, { shouldNavigateToPlayer: true });
         },
         onPlaySong: song => playback.queueController.playSong(song),
         onCloseOverlay: () => {

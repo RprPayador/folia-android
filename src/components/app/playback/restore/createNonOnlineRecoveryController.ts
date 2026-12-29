@@ -1,8 +1,9 @@
 import type { RefObject } from 'react';
 import { getLocalSong } from '../../../../services/db';
+import { getExternalAudioSong } from '../../../../services/externalAudioRegistry';
 import { getNavidromeConfig } from '../../../../services/navidromeService';
 import { reloadAudioSrc } from '../../../../stores/usePlaybackStore';
-import type { SongResult } from '../../../../types';
+import type { LocalSong, SongResult } from '../../../../types';
 import {
     getPlaybackSongKey,
     isLocalPlaybackSong,
@@ -95,24 +96,31 @@ export const createNonOnlineRecoveryController = ({
                     };
                 }
 
-                let localSong;
+                let localSong: LocalSong | null | undefined;
                 try {
                     localSong = await getLocalSong(localSongId);
                 } catch (error) {
                     if (!isStillCurrent()) {
                         return { recovered: false, stale: true };
                     }
-                    console.error('[NonOnlineRecovery] Failed to read local song record', error);
-                    return {
-                        recovered: false,
-                        reason: 'local-read-failed',
-                        messageKey: 'status.localLibraryReadFailed',
-                        error,
-                    };
+                    localSong = getExternalAudioSong(localSongId);
+                    if (!localSong) {
+                        console.error('[NonOnlineRecovery] Failed to read local song record', error);
+                        return {
+                            recovered: false,
+                            reason: 'local-read-failed',
+                            messageKey: 'status.localLibraryReadFailed',
+                            error,
+                        };
+                    }
                 }
 
                 if (!isStillCurrent()) {
                     return { recovered: false, stale: true };
+                }
+
+                if (!localSong) {
+                    localSong = getExternalAudioSong(localSongId);
                 }
 
                 if (!localSong) {

@@ -53,4 +53,40 @@ describe('persistPlaybackCache', () => {
             expect.objectContaining(navidrome),
         ]);
     });
+
+    it('skips persisting last_song and last_queue when the active song is an external audio file', async () => {
+        const external = song(-1, 'External Recording', {
+            isLocal: true,
+            localRef: { songId: 'android-external-audio:folia-external-audio://staged/abc123' },
+            sourceRef: { kind: 'local', mediaId: 'android-external-audio:folia-external-audio://staged/abc123' },
+        } as Partial<SongResult>);
+
+        await persistPlaybackCache(external, [external]);
+
+        expect(saveToCache).not.toHaveBeenCalled();
+    });
+
+    it('filters external audio entries out of a mixed queue while persisting regular playback', async () => {
+        const netease = song(1, 'NetEase');
+        const local = song(-1, 'Library Local', {
+            isLocal: true,
+            localRef: { songId: 'local-1' },
+        } as Partial<SongResult>);
+        const external = song(-1, 'External Audio', {
+            isLocal: true,
+            localRef: { songId: 'android-external-audio:folia-external-audio://staged/xyz789' },
+            sourceRef: { kind: 'local', mediaId: 'android-external-audio:folia-external-audio://staged/xyz789' },
+        } as Partial<SongResult>);
+
+        await persistPlaybackCache(netease, [netease, external, local]);
+
+        expect(saveToCache).toHaveBeenCalledWith('last_song', expect.objectContaining(netease));
+        expect(saveToCache).toHaveBeenCalledWith('last_queue', [
+            expect.objectContaining(netease),
+            expect.objectContaining({
+                isLocal: true,
+                localRef: { songId: 'local-1' },
+            }),
+        ]);
+    });
 });
