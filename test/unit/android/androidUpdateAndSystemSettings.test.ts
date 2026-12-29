@@ -122,6 +122,9 @@ describe('AndroidUpdateSection', () => {
             const errorRow = container.querySelector('[data-testid="android-update-status-error"]');
             expect(errorRow).not.toBeNull();
             expect(errorRow?.textContent).toContain(testCase.expected);
+            const errorIcon = errorRow?.querySelector('svg');
+            expect(errorIcon?.getAttribute('class')).toContain('var(--st-err,var(--android-like-cloud-ink,#ef6f6f))');
+            expect(errorIcon?.getAttribute('class')).not.toContain('text-rose-500');
         }
 
         const openReleasesBtn = container.querySelector<HTMLButtonElement>(
@@ -161,9 +164,11 @@ describe('AndroidUpdateSection', () => {
         await act(async () => {
             useAndroidVersionStore.setState({ updateStatus: 'up-to-date', latestRelease: SAMPLE_RELEASE });
         });
-        const upToDateBtn = container.querySelector<HTMLButtonElement>(
-            '[data-testid="android-update-status-uptodate"] button',
-        );
+        const upToDateRow = container.querySelector('[data-testid="android-update-status-uptodate"]');
+        const upToDateIcon = upToDateRow?.querySelector('svg');
+        expect(upToDateIcon?.getAttribute('class')).toContain('var(--st-ok,var(--android-status-ok,#34d399))');
+        expect(upToDateIcon?.getAttribute('class')).not.toContain('text-emerald-500');
+        const upToDateBtn = upToDateRow?.querySelector<HTMLButtonElement>('button');
         await act(async () => {
             upToDateBtn?.click();
         });
@@ -174,9 +179,11 @@ describe('AndroidUpdateSection', () => {
         await act(async () => {
             useAndroidVersionStore.setState({ updateStatus: 'offline', errorCode: 'offline' });
         });
-        const retryBtn = container.querySelector<HTMLButtonElement>(
-            '[data-testid="android-update-status-offline"] button',
-        );
+        const offlineRow = container.querySelector('[data-testid="android-update-status-offline"]');
+        const offlineIcon = offlineRow?.querySelector('svg');
+        expect(offlineIcon?.getAttribute('class')).toContain('var(--st-warn,var(--android-warning-ink,#fcd34d))');
+        expect(offlineIcon?.getAttribute('class')).not.toContain('text-amber-500');
+        const retryBtn = offlineRow?.querySelector<HTMLButtonElement>('button');
         await act(async () => {
             retryBtn?.click();
         });

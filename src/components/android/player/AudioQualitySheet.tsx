@@ -61,7 +61,7 @@ export const AudioQualitySheet: FC<AudioQualitySheetProps> = ({
             isDaylight={isDaylight}
             isCompactLandscape={isCompactLandscape}
             reduceMicroMotion={reduceMicroMotion}
-            maxWidthClass="max-w-sm"
+            maxWidthClass="sm:max-w-sm"
         >
             <div
                 className="android-scroll android-sheet-scroll-fade min-h-0 flex-1 space-y-2.5 overflow-y-auto"

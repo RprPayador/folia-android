@@ -491,6 +491,29 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
         expect(css).toContain('.android-sheet-option.is-active .android-dialog-subtle');
         expect(css).toContain('.android-sheet-switch-row.is-active');
         expect(css).toContain('.android-surface-tokens.is-daylight .android-queue-row.is-active .android-queue-row-title');
+        expect(css).toContain('--android-like-cloud-ink:');
+        expect(css).toContain('--android-like-cloud-bg:');
+        expect(css).toContain('--android-like-cloud-border:');
+        expect(css).toContain('--android-seam-overflow-edge:');
+        expect(css).toContain('--android-seam-overflow-edge-fallback:');
+
+        const darkCloudLikeBlock = css.match(/\.android-hud-tile\.is-liked-cloud\s*\{[^}]*\}/)?.[0] ?? '';
+        expect(darkCloudLikeBlock).toContain('var(--android-like-cloud-border');
+        expect(darkCloudLikeBlock).toContain('var(--android-like-cloud-bg');
+        expect(darkCloudLikeBlock).toContain('var(--android-like-cloud-ink');
+
+        const daylightCloudLikeBlock = css.match(/\.android-player-controls-surface\.is-daylight \.android-hud-tile\.is-liked-cloud\s*\{[^}]*\}/)?.[0] ?? '';
+        expect(daylightCloudLikeBlock).toContain('var(--android-like-cloud-border');
+        expect(daylightCloudLikeBlock).toContain('var(--android-like-cloud-bg');
+        expect(daylightCloudLikeBlock).toContain('var(--android-like-cloud-ink');
+
+        const darkLocalWarningBlock = css.match(/\.android-hud-tile\.is-liked-local,\s*\.android-hud-tile\.is-warning-active\s*\{[^}]*\}/)?.[0] ?? '';
+        expect(darkLocalWarningBlock).toContain('var(--android-warning-border');
+        expect(darkLocalWarningBlock).toContain('var(--android-warning-bg');
+        expect(darkLocalWarningBlock).toContain('var(--android-warning-ink');
+
+        expect(css).toContain('var(--android-seam-overflow-edge,');
+        expect(css).toContain('var(--android-seam-overflow-edge-fallback,');
     });
 
     it('binds standard action aria-labels (player.pause / player.play) on AndroidPlayerOverlay play/pause button', async () => {

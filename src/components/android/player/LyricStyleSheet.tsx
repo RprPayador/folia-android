@@ -158,7 +158,7 @@ const PlayerThemeSection: FC<PlayerThemeSectionProps> = ({
                     ))}
                 </div>
             )}
-            <div className="grid grid-cols-2 gap-2">
+            <div className={`grid gap-2 ${compact ? 'grid-cols-1' : 'grid-cols-2'}`}>
                 {onGenerateTheme && (
                     <button
                         type="button"
@@ -278,7 +278,7 @@ export const LyricStyleSheet: FC<LyricStyleSheetProps> = ({
             isDaylight={isDaylight}
             isCompactLandscape={isCompactLandscape}
             reduceMicroMotion={reduceMicroMotion}
-            maxWidthClass={useDualColumnStyleSheet ? 'max-w-2xl' : 'max-w-lg'}
+            maxWidthClass={useDualColumnStyleSheet ? 'sm:max-w-2xl' : 'sm:max-w-lg'}
         >
             {useDualColumnStyleSheet ? (
                 <div

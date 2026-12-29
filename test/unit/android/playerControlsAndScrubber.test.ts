@@ -475,6 +475,126 @@ describe('PlayerControlPrimitives and AndroidScrubber behavioral tests', () => {
             expect(actions.onOpenQualityPicker).toHaveBeenCalledTimes(1);
             expect(actions.onToggleKeepScreenOn).toHaveBeenCalledTimes(1);
         });
+
+        it('stacks portrait CloudLikeButton into two lines without middle dot when cloudShortStatus is set and keeps single line otherwise', async () => {
+            await act(async () => {
+                root.render(
+                    React.createElement(PlayerDualLikeRow, {
+                        mode: 'phone-portrait',
+                        isActiveSurface: true,
+                        likeState: makeLikeState({
+                            cloudDisabled: true,
+                            cloudDisabledReason: 'signed-out',
+                            cloudLikeLabel: 'NetEase Heart',
+                            cloudDisabledHint: 'Sign in required',
+                            cloudShortStatus: 'Signed out',
+                        }),
+                    }),
+                );
+            });
+
+            const stackedBtn = container.querySelector('[data-testid="android-cloud-like-btn"]') as HTMLButtonElement | null;
+            expect(stackedBtn).not.toBeNull();
+            expect(stackedBtn?.className).toContain('min-h-[44px]');
+            expect(stackedBtn?.getAttribute('data-disabled-reason')).toBe('signed-out');
+            expect(stackedBtn?.getAttribute('aria-label')).toBe('NetEase Heart · Sign in required');
+            expect(stackedBtn?.getAttribute('title')).toBe('Sign in required');
+            expect(stackedBtn?.querySelector('.flex-col')).not.toBeNull();
+            expect(stackedBtn?.textContent).toContain('NetEase Heart');
+            expect(stackedBtn?.textContent).toContain('Signed out');
+            expect(stackedBtn?.textContent).not.toContain('·');
+
+            // Without cloudShortStatus, full-width button stays single-line centered.
+            await act(async () => {
+                root.render(
+                    React.createElement(PlayerDualLikeRow, {
+                        mode: 'phone-portrait',
+                        isActiveSurface: true,
+                        likeState: makeLikeState({
+                            cloudLikeLabel: 'NetEase Heart',
+                            cloudShortStatus: '',
+                        }),
+                    }),
+                );
+            });
+
+            const singleLineBtn = container.querySelector('[data-testid="android-cloud-like-btn"]') as HTMLButtonElement | null;
+            expect(singleLineBtn?.querySelector('.flex-col')).toBeNull();
+            expect(singleLineBtn?.textContent).toContain('NetEase Heart');
+        });
+
+        it('toggles has-overflow-left and has-overflow-right on phone-landscape action strip across scroll and ResizeObserver updates', async () => {
+            let resizeCallback: ResizeObserverCallback | null = null;
+            const disconnect = vi.fn();
+            class TrackingResizeObserver {
+                constructor(cb: ResizeObserverCallback) {
+                    resizeCallback = cb;
+                }
+                observe() {}
+                unobserve() {}
+                disconnect() {
+                    disconnect();
+                }
+            }
+            vi.stubGlobal('ResizeObserver', TrackingResizeObserver);
+
+            await act(async () => {
+                root.render(
+                    React.createElement(PlayerActionBar, {
+                        mode: 'phone-landscape',
+                        isActiveSurface: true,
+                        likeState: makeLikeState(),
+                        actions: makeActionBarState(),
+                    }),
+                );
+            });
+
+            const strip = container.querySelector('.android-landscape-actions-strip') as HTMLDivElement | null;
+            expect(strip).not.toBeNull();
+            // Initially no overflow (0 / 0 in jsdom) -> neither edge mask class is set.
+            expect(strip?.classList.contains('has-overflow-left')).toBe(false);
+            expect(strip?.classList.contains('has-overflow-right')).toBe(false);
+
+            // Simulate horizontal overflow at scrollLeft = 0 via ResizeObserver.
+            Object.defineProperty(strip, 'clientWidth', { value: 360, configurable: true });
+            Object.defineProperty(strip, 'scrollWidth', { value: 500, configurable: true });
+            Object.defineProperty(strip, 'scrollLeft', { value: 0, configurable: true, writable: true });
+
+            await act(async () => {
+                resizeCallback?.([], {} as ResizeObserver);
+            });
+            expect(strip?.classList.contains('has-overflow-left')).toBe(false);
+            expect(strip?.classList.contains('has-overflow-right')).toBe(true);
+
+            // Scroll to middle -> both left and right overflow masks active.
+            await act(async () => {
+                strip!.scrollLeft = 60;
+                strip?.dispatchEvent(new Event('scroll'));
+            });
+            expect(strip?.classList.contains('has-overflow-left')).toBe(true);
+            expect(strip?.classList.contains('has-overflow-right')).toBe(true);
+
+            // Scroll to far right end -> right mask removed so last pill border is crisp.
+            await act(async () => {
+                strip!.scrollLeft = 140;
+                strip?.dispatchEvent(new Event('scroll'));
+            });
+            expect(strip?.classList.contains('has-overflow-left')).toBe(true);
+            expect(strip?.classList.contains('has-overflow-right')).toBe(false);
+
+            // Switch to tablet mode -> observer disconnects cleanly.
+            await act(async () => {
+                root.render(
+                    React.createElement(PlayerActionBar, {
+                        mode: 'tablet',
+                        isActiveSurface: true,
+                        likeState: makeLikeState(),
+                        actions: makeActionBarState(),
+                    }),
+                );
+            });
+            expect(disconnect).toHaveBeenCalledTimes(1);
+        });
     });
 
     describe('AndroidScrubber', () => {
