@@ -181,6 +181,121 @@ class AndroidLocalLibraryBridgeTest {
     }
 
     @Test
+    fun safUriContainmentAllowsNonHierarchicalProvidersWhilePreservingExternalStorageGuards() {
+        // 1. DownloadsProvider (msd:123 -> msf:456) uses opaque colon-prefixed IDs and must pass
+        val downloadsTree = "content://com.android.providers.downloads.documents/tree/msd%3A123"
+        val downloadsAudioDoc = "content://com.android.providers.downloads.documents/tree/msd%3A123/document/msf%3A456"
+        val downloadsLyricDoc = "content://com.android.providers.downloads.documents/tree/msd%3A123/document/msf%3A457"
+        assertTrue(
+            AndroidLocalLibraryHelper.isDocumentUriWithinTree(
+                downloadsTree,
+                downloadsAudioDoc,
+                setOf(downloadsTree),
+            ),
+        )
+
+        // 2. Third-party non-hierarchical SAF providers (e.g. Nextcloud / SMB) must pass
+        val nextcloudTree = "content://org.nextcloud.documents/tree/acct%3A1"
+        val nextcloudDoc = "content://org.nextcloud.documents/tree/acct%3A1/document/file%3A98765"
+        assertTrue(
+            AndroidLocalLibraryHelper.isDocumentUriWithinTree(
+                nextcloudTree,
+                nextcloudDoc,
+                setOf(nextcloudTree),
+            ),
+        )
+
+        val smbTree = "content://com.example.smb.documents/tree/share%3Amusic"
+        val smbDoc = "content://com.example.smb.documents/tree/share%3Amusic/document/opaque-id-42"
+        assertTrue(
+            AndroidLocalLibraryHelper.isDocumentUriWithinTree(
+                smbTree,
+                smbDoc,
+                setOf(smbTree),
+            ),
+        )
+
+        // 3. Non-hierarchical providers still reject unauthorized tree, authority mismatch, treeId mismatch, and traversal
+        val otherDownloadsTree = "content://com.android.providers.downloads.documents/tree/msd%3A999"
+        val otherDownloadsDoc = "content://com.android.providers.downloads.documents/tree/msd%3A999/document/msf%3A456"
+        assertFalse(
+            AndroidLocalLibraryHelper.isDocumentUriWithinTree(
+                otherDownloadsTree,
+                otherDownloadsDoc,
+                setOf(downloadsTree),
+            ),
+        )
+        assertFalse(
+            AndroidLocalLibraryHelper.isDocumentUriWithinTree(
+                downloadsTree,
+                "content://com.evil.provider/tree/msd%3A123/document/msf%3A456",
+                setOf(downloadsTree),
+            ),
+        )
+        assertFalse(
+            AndroidLocalLibraryHelper.isDocumentUriWithinTree(
+                downloadsTree,
+                "content://com.android.providers.downloads.documents/tree/msd%3A999/document/msf%3A456",
+                setOf(downloadsTree),
+            ),
+        )
+        assertFalse(
+            AndroidLocalLibraryHelper.isDocumentUriWithinTree(
+                downloadsTree,
+                "content://com.android.providers.downloads.documents/tree/msd%3A123/document/msf%3A456%2F..%2Fsecret",
+                setOf(downloadsTree),
+            ),
+        )
+        assertFalse(
+            AndroidLocalLibraryHelper.isDocumentUriWithinTree(
+                downloadsTree,
+                "content://com.android.providers.downloads.documents/tree/msd%3A123/document/msf%3A456%00evil",
+                setOf(downloadsTree),
+            ),
+        )
+
+        // 4. ExternalStorageProvider (including mixed-case authority) still blocks sibling escape & traversal
+        val upperExtTree = "content://COM.ANDROID.EXTERNALSTORAGE.DOCUMENTS/tree/primary%3AMusic"
+        val upperSiblingEscape = "content://COM.ANDROID.EXTERNALSTORAGE.DOCUMENTS/tree/primary%3AMusic/document/primary%3AMusic2%2Fsecret.mp3"
+        assertFalse(
+            AndroidLocalLibraryHelper.isDocumentUriWithinTree(
+                upperExtTree,
+                upperSiblingEscape,
+                setOf(upperExtTree),
+            ),
+        )
+
+        // 5. End-to-end proxy check: DownloadsProvider audio (206), embedded cover (200), and lyric (200) succeed
+        val audioPayload = "DOWNLOADS_AUDIO_PAYLOAD_12345".toByteArray(StandardCharsets.UTF_8)
+        val lyricPayload = "[00:00.50]Downloads Lyric".toByteArray(StandardCharsets.UTF_8)
+        val pngCover = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01)
+        val dataSource = FakeLocalMediaDataSource(
+            authorizedTrees = setOf(downloadsTree),
+            files = mapOf(
+                downloadsAudioDoc to (LocalMediaFileMeta(audioPayload.size.toLong(), "audio/mpeg", "song.mp3") to audioPayload),
+                downloadsLyricDoc to (LocalMediaFileMeta(lyricPayload.size.toLong(), "text/plain", "song.lrc") to lyricPayload),
+            ),
+            embeddedCovers = mapOf(downloadsAudioDoc to pngCover),
+        )
+        val proxy = AndroidLocalMediaProxy(dataSource)
+
+        val audioQuery = AndroidLocalLibraryHelper.buildLocalMediaUrl(downloadsTree, downloadsAudioDoc, "audio").substringAfter('?')
+        val audioRes = proxy.handleRequest("GET", audioQuery, mapOf("Range" to "bytes=0-8"))
+        assertEquals(206, audioRes.statusCode)
+        assertEquals("DOWNLOADS", String(audioRes.stream!!.use { it.readBytes() }, StandardCharsets.UTF_8))
+
+        val coverQuery = AndroidLocalLibraryHelper.buildLocalMediaUrl(downloadsTree, downloadsAudioDoc, "embeddedCover").substringAfter('?')
+        val coverRes = proxy.handleRequest("GET", coverQuery, emptyMap())
+        assertEquals(200, coverRes.statusCode)
+        assertArrayEquals(pngCover, coverRes.body)
+
+        val lyricQuery = AndroidLocalLibraryHelper.buildLocalMediaUrl(downloadsTree, downloadsLyricDoc, "lyric").substringAfter('?')
+        val lyricRes = proxy.handleRequest("GET", lyricQuery, emptyMap())
+        assertEquals(200, lyricRes.statusCode)
+        assertEquals("[00:00.50]Downloads Lyric", String(lyricRes.stream!!.use { it.readBytes() }, StandardCharsets.UTF_8))
+    }
+
+    @Test
     fun parsesHttpByteRangesAccurately() {
         assertEquals(ByteRangeResult.Full, AndroidLocalLibraryHelper.parseByteRange(null, 100L))
         assertEquals(

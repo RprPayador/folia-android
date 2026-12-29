@@ -8,6 +8,7 @@ import android.util.Log
 import top.izuna.foliamajor.android.FoliaBridgeWebViewClient
 import top.izuna.foliamajor.android.LocalInterceptResponse
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 
@@ -46,6 +47,7 @@ class AndroidLocalMediaProxy(
     private val externalAudioStagingStore: ExternalAudioStagingStore? = null,
 ) {
     internal var warnLogger: (String, String) -> Unit = { tag, message -> Log.w(tag, message) }
+    internal var stagedFileStreamOpener: (File) -> FileInputStream = { file -> FileInputStream(file) }
 
     companion object {
         fun create(
@@ -254,13 +256,17 @@ class AndroidLocalMediaProxy(
 
         fun openResolvedStream(startOffset: Long): OpenedLocalMediaStream? {
             if (resolvedStagedExternalAudio != null) {
+                var fis: FileInputStream? = null
                 return try {
-                    val fis = FileInputStream(resolvedStagedExternalAudio.file)
+                    fis = stagedFileStreamOpener(resolvedStagedExternalAudio.file)
                     if (startOffset > 0L) {
                         fis.channel.position(startOffset)
                     }
                     OpenedLocalMediaStream(stream = fis, alreadyPositioned = true)
                 } catch (err: Exception) {
+                    fis?.let { stream ->
+                        runCatching { stream.close() }
+                    }
                     warnLogger(
                         TAG,
                         "[AndroidLocalMediaProxy] openResolvedStream kind=$kind startOffset=$startOffset failed (${err.javaClass.simpleName})",
