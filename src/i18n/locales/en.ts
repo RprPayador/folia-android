@@ -4469,6 +4469,7 @@ export default {
     "importFieldUrlBackgroundList": "URL background list",
     "importFieldUrlBackgroundSelected": "Selected URL background",
     "importFieldVisualizerTunings": "Visualizer render settings",
+    "importFieldFoliumParams": "Mod settings",
     "importFieldMonetBackgroundTuning": "Monet background settings",
     "importFieldNomandBackgroundTuning": "Nomand background settings",
     "importFieldLatentBackgroundTuning": "Latent background settings",

@@ -87,6 +87,7 @@ const FIELD_LABEL_KEYS: Record<string, string> = {
     urlBackgroundList: 'options.importFieldUrlBackgroundList',
     urlBackgroundSelectedId: 'options.importFieldUrlBackgroundSelected',
     visualizerTunings: 'options.importFieldVisualizerTunings',
+    foliumParams: 'options.importFieldFoliumParams',
     monetBackgroundTuning: 'options.importFieldMonetBackgroundTuning',
     nomandBackgroundTuning: 'options.importFieldNomandBackgroundTuning',
     latentBackgroundTuning: 'options.importFieldLatentBackgroundTuning',

@@ -4469,6 +4469,7 @@ export default {
     "importFieldUrlBackgroundList": "Danh sách URL nền",
     "importFieldUrlBackgroundSelected": "URL nền đã chọn",
     "importFieldVisualizerTunings": "Cài đặt kết xuất hiệu ứng",
+    "importFieldFoliumParams": "Cài đặt mod",
     "importFieldMonetBackgroundTuning": "Cài đặt nền Monet",
     "importFieldNomandBackgroundTuning": "Cài đặt nền Nomand",
     "importFieldLatentBackgroundTuning": "Cài đặt nền Latent",

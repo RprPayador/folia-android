@@ -191,6 +191,50 @@ export const isSyncLibraryExportBundle = (value: unknown): value is SyncLibraryE
     parseSyncLibraryExportBundle(value) !== null
 );
 
+const parseIsoTimestampMs = (value: string | null | undefined): number | null => {
+    if (!value) {
+        return null;
+    }
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+};
+
+const computeMonotonicImportTimestamp = (
+    bundle: SyncLibraryExportBundle,
+    localSettingsUpdatedAt: string | null,
+    remoteState: SyncRemoteState | null | undefined,
+): string => {
+    let maxMs = Date.now();
+    const candidates: Array<string | null | undefined> = [
+        localSettingsUpdatedAt,
+        remoteState?.settingsUpdatedAt,
+        remoteState?.themesUpdatedAt,
+        bundle.settings?.updatedAt,
+        ...bundle.themes.map(theme => theme.updatedAt),
+    ];
+    for (const candidate of candidates) {
+        const parsed = parseIsoTimestampMs(candidate);
+        if (parsed !== null && parsed > maxMs) {
+            maxMs = parsed;
+        }
+    }
+    return new Date(maxMs + 1).toISOString();
+};
+
+const withRefreshedImportTimestamp = (
+    bundle: SyncLibraryExportBundle,
+    updatedAt: string,
+): SyncLibraryExportBundle => ({
+    ...bundle,
+    settings: bundle.settings
+        ? { ...bundle.settings, updatedAt }
+        : null,
+    themes: bundle.themes.map(theme => ({
+        ...theme,
+        updatedAt,
+    })),
+});
+
 export const importSyncLibraryBundle = async (
     bundle: unknown,
     options: { pushRemote?: boolean } = {},
@@ -207,28 +251,38 @@ export const importSyncLibraryBundle = async (
     isSyncingInProgress = true;
     setSyncStatus({ state: 'syncing', lastError: null });
     try {
+        const remoteState = shouldPushRemote && isSyncConfigured()
+            ? await fetchRemoteSyncState()
+            : null;
+        const refreshedUpdatedAt = computeMonotonicImportTimestamp(
+            validatedBundle,
+            getLocalSettingsUpdatedAt(),
+            remoteState,
+        );
+        const bundleToImport = withRefreshedImportTimestamp(validatedBundle, refreshedUpdatedAt);
+
         // Push to remote first so network/auth failures never leave partial local mutations.
         if (shouldPushRemote) {
-            await pushSyncLibraryBundleToRemote(validatedBundle);
+            await pushSyncLibraryBundleToRemote(bundleToImport);
         }
 
-        const previousVisualSettings = validatedBundle.settings
+        const previousVisualSettings = bundleToImport.settings
             ? buildSyncedVisualSettings(readSyncableSettingsState())
             : null;
-        const previousLocalSettingsUpdatedAt = validatedBundle.settings
+        const previousLocalSettingsUpdatedAt = bundleToImport.settings
             ? getLocalSettingsUpdatedAt()
             : null;
-        const previousThemeCacheSnapshot = validatedBundle.settings
+        const previousThemeCacheSnapshot = bundleToImport.settings
             ? await snapshotLocalThemeCache()
             : null;
 
-        await saveSyncLibraryBundleToLocalCache(validatedBundle);
+        await saveSyncLibraryBundleToLocalCache(bundleToImport);
 
-        if (validatedBundle.settings) {
+        if (bundleToImport.settings) {
             applyingRemoteSettings = true;
             try {
-                applySyncedVisualSettings(readSyncableSettingsState(), validatedBundle.settings.data);
-                setLocalSettingsUpdatedAt(validatedBundle.settings.updatedAt);
+                applySyncedVisualSettings(readSyncableSettingsState(), bundleToImport.settings.data);
+                setLocalSettingsUpdatedAt(bundleToImport.settings.updatedAt);
             } catch (error) {
                 if (previousVisualSettings) {
                     try {
@@ -256,8 +310,8 @@ export const importSyncLibraryBundle = async (
         setSyncStatus({ state: 'success', lastSyncAt: new Date().toISOString(), lastError: null });
         console.info('[sync] Import completed', {
             pushedRemote: shouldPushRemote,
-            themeCount: validatedBundle.themes.length,
-            appliedSettings: Boolean(validatedBundle.settings),
+            themeCount: bundleToImport.themes.length,
+            appliedSettings: Boolean(bundleToImport.settings),
         });
         return true;
     } catch (error) {

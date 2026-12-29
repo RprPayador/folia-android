@@ -28,8 +28,32 @@ const registryMocks = vi.hoisted(() => ({
     upsertThemeSyncRecords: vi.fn(),
 }));
 
+const syncConfigMocks = vi.hoisted(() => ({
+    getSyncConfig: vi.fn(() => ({
+        provider: 'sync-server' as const,
+        enabled: true,
+        workerBaseUrl: 'https://sync.example.com',
+        authToken: 'secret-token',
+    })),
+    isSyncConfigured: vi.fn(() => true),
+    setSyncStatus: vi.fn(),
+}));
+
+const syncClientMocks = vi.hoisted(() => ({
+    getRemoteState: vi.fn(),
+    getRemoteSettings: vi.fn(),
+    getRemoteThemes: vi.fn(),
+    getRemoteThemeManifest: vi.fn(),
+    getRemoteThemesByBuckets: vi.fn(),
+    listRemoteThemes: vi.fn(),
+    putRemoteSettings: vi.fn(),
+    putRemoteThemes: vi.fn(),
+}));
+
 vi.mock('@/services/db', () => dbMocks);
 vi.mock('@/services/sync/themeSyncRegistry', () => registryMocks);
+vi.mock('@/services/sync/syncConfig', () => syncConfigMocks);
+vi.mock('@/services/sync/syncClient', () => syncClientMocks);
 
 const createLocalStorageMock = () => {
     const values = new Map<string, string>();
@@ -167,5 +191,47 @@ describe('syncRepository saveSyncLibraryBundleToLocalCache', () => {
         expect(dbMocks.saveToCache).toHaveBeenLastCalledWith('dual_theme_77', oldTheme);
         expect(registryMocks.replaceThemeSyncRecords).toHaveBeenLastCalledWith(oldRegistry);
         expect(JSON.parse(localStorage.getItem(WATERMARK_KEY) ?? 'null')).toEqual(oldWatermark);
+    });
+});
+
+describe('syncRepository pushSyncLibraryBundleToRemote', () => {
+    beforeEach(() => {
+        vi.resetModules();
+        vi.clearAllMocks();
+        syncConfigMocks.isSyncConfigured.mockReturnValue(true);
+        syncClientMocks.putRemoteSettings.mockResolvedValue({ ok: true });
+        syncClientMocks.putRemoteThemes.mockResolvedValue({ ok: true, savedCount: 1 });
+    });
+
+    it('forwards refreshed settings and theme updatedAt timestamps to remote endpoints', async () => {
+        const refreshedAt = '2026-12-29T00:00:00.001Z';
+        const bundle: SyncLibraryExportBundle = {
+            kind: 'folia-sync-export',
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            exportedAt: '2026-07-08T00:00:00.000Z',
+            settings: {
+                schemaVersion: SYNC_SCHEMA_VERSION,
+                updatedAt: refreshedAt,
+                data: { visualizerMode: 'monet' },
+            },
+            themes: [{
+                fingerprint: 'netease:id:123',
+                theme: makeTheme('Imported'),
+                updatedAt: refreshedAt,
+                source: 'manual',
+            }],
+        };
+
+        const { pushSyncLibraryBundleToRemote } = await import('@/services/sync/syncRepository');
+        await expect(pushSyncLibraryBundleToRemote(bundle)).resolves.toBe(true);
+
+        expect(syncClientMocks.putRemoteSettings).toHaveBeenCalledWith(
+            expect.objectContaining({ workerBaseUrl: 'https://sync.example.com' }),
+            expect.objectContaining({ updatedAt: refreshedAt }),
+        );
+        expect(syncClientMocks.putRemoteThemes).toHaveBeenCalledWith(
+            expect.objectContaining({ workerBaseUrl: 'https://sync.example.com' }),
+            [expect.objectContaining({ fingerprint: 'netease:id:123', updatedAt: refreshedAt })],
+        );
     });
 });

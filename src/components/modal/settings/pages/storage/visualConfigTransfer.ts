@@ -78,7 +78,11 @@ export const planConfigImport = (text: string, theme: ConfigThemeControls): { co
     const customFont = useTypographySettingsStore.getState().lyricsCustomFont;
     const plan = buildImportPlan({
         incoming: config,
-        current: { ...buildVisualSettingsConfig(), theme: theme.customTheme ?? null },
+        current: {
+            ...buildVisualSettingsConfig(),
+            theme: theme.customTheme ?? null,
+            foliumParams: snapshotFoliumParams(),
+        },
         switches: {
             isCustomThemePreferred: theme.isCustomThemePreferred,
             songThemeAutoSwitchEnabled: theme.songThemeAutoSwitchEnabled,
