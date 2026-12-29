@@ -346,7 +346,7 @@ export const useAndroidNativeEvents = ({
                 }));
             }
             if (prev === true && !isBackground) {
-                refs.pushMediaStateRef.current?.();
+                refs.pushMediaStateRef.current?.(undefined, { forceFullSync: true });
                 refs.syncSystemBarAppearanceRef.current?.();
             }
         };
