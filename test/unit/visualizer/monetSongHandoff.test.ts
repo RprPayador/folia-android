@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { motionValue } from 'framer-motion';
 import type { Line, Theme } from '@/types';
 import type { VisualizerSongHandoff } from '@/components/visualizer/definition';
+import { getSizedCoverUrl } from '@/utils/coverUrl';
 import {
     MONET_HANDOFF_TEXT_SWITCH,
     monetTextShowsIncoming,
+    resolveMonetPortraitCover,
     resolveMonetSongText,
     type MonetSongText,
 } from '@/components/visualizer/monet/monetSongHandoff';
@@ -66,5 +68,41 @@ describe('which song Monet\'s words show through a blend', () => {
     it('shows the props without a blend, and after a cancel', () => {
         expect(resolveMonetSongText(outgoing, null, true)).toBe(outgoing);
         expect(resolveMonetSongText(outgoing, undefined, false)).toBe(outgoing);
+    });
+});
+
+describe('Monet portrait through a blend', () => {
+    it('uses an available incoming cover from the start', () => {
+        expect(resolveMonetPortraitCover('cover-a', handoff)).toEqual({ src: 'cover-b', progress: handoff.progress });
+    });
+
+    it('keeps the outgoing cover after the words change until the incoming cover arrives', () => {
+        const pending = { ...handoff, progress: motionValue(0.75), coverUrl: null };
+        const crossed = monetTextShowsIncoming(pending.progress.get());
+        expect(resolveMonetSongText(outgoing, pending, crossed).songTitle).toBe('B');
+        expect(resolveMonetPortraitCover('cover-a', pending)).toEqual({ src: 'cover-a' });
+        expect(resolveMonetPortraitCover('cover-a', { ...pending, coverUrl: 'cover-b' }))
+            .toEqual({ src: 'cover-b', progress: pending.progress });
+    });
+
+    it('lets custom and shared artwork appear independently of a paused blend', () => {
+        expect(resolveMonetPortraitCover('cover-a', handoff, 'custom', true)).toEqual({ src: 'custom' });
+        expect(resolveMonetPortraitCover('cover-b', handoff)).toEqual({ src: 'cover-b' });
+        expect(resolveMonetPortraitCover(null, { ...handoff, coverUrl: null }, 'custom')).toEqual({ src: 'custom' });
+        expect(resolveMonetPortraitCover('a', handoff, null, true)).toEqual({ src: 'cover-b', progress: handoff.progress });
+    });
+
+    it('does not attach progress when Android 600px cover sizing resolves shown and incoming URLs to the same artwork', () => {
+        const shownSized = getSizedCoverUrl('https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/bb/cc/300x300bb.jpg', 600);
+        const incomingSized = getSizedCoverUrl('https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/bb/cc/1200x1200bb.jpg', 600);
+        expect(shownSized).toBe(incomingSized);
+        expect(resolveMonetPortraitCover(shownSized, { coverUrl: incomingSized, progress: handoff.progress }))
+            .toEqual({ src: shownSized });
+    });
+
+    it('uses the shown cover on cancellation and allows a coverless song after the blend', () => {
+        expect(resolveMonetPortraitCover('cover-a', null)).toEqual({ src: 'cover-a' });
+        expect(resolveMonetPortraitCover(null, null)).toEqual({ src: null });
+        expect(resolveMonetPortraitCover(undefined, undefined)).toEqual({ src: null });
     });
 });
