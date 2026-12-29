@@ -1,4 +1,4 @@
-import type { MutableRefObject, RefObject } from 'react';
+import type { RefObject } from 'react';
 import { applyOnlineAudioSourceMetadata } from '../../../../services/onlinePlayback';
 import type { SongResult } from '../../../../types';
 import type { AudioQualityPreference } from '../../../../types/onlineMusic';
@@ -41,14 +41,14 @@ type RecoveryControllerParams = {
     currentSong: SongResult | null;
     audioSrc: string | null;
     audioRef: RefObject<HTMLAudioElement | null>;
-    blobUrlRef: MutableRefObject<string | null>;
-    shouldAutoPlayRef: MutableRefObject<boolean>;
-    pendingResumeTimeRef: MutableRefObject<number | null>;
+    blobUrlRef: RefObject<string | null>;
+    shouldAutoPlayRef: RefObject<boolean>;
+    pendingResumeTimeRef: RefObject<number | null>;
     // The recoveries in flight, one per start of a song (its key and `startOfAskedSong`): one for a
     // start never answers for another, also when the same song was started again.
-    onlinePlaybackRecoveryRef: MutableRefObject<Map<string, Promise<OnlineRecovery>>>;
-    lastAudioRecoverySourceRef: MutableRefObject<string | null>;
-    currentOnlineAudioUrlFetchedAtRef: MutableRefObject<number | null>;
+    onlinePlaybackRecoveryRef: RefObject<Map<string, Promise<OnlineRecovery>>>;
+    lastAudioRecoverySourceRef: RefObject<string | null>;
+    currentOnlineAudioUrlFetchedAtRef: RefObject<number | null>;
     persistLastPlaybackCache: (song: SongResult | null, queue: SongResult[]) => Promise<void>;
     onlineAudioUrlTtlMs: number;
     onlineAudioUrlRefreshBufferMs: number;

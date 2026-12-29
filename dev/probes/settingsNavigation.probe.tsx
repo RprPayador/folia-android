@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Boxes, Cpu, Database, Monitor, Settings2, Sparkles } from 'lucide-react';
+import { Boxes, Cpu, Database, Monitor, Settings2, Sparkles, type LucideIcon } from 'lucide-react';
 import { PageHeader } from '../../src/components/modal/settings/kit';
 import { settingsTokens } from '../../src/components/modal/settings/kit/kitTheme';
 import { SettingsAnchor, SettingsAnchorProvider, useSettingsAnchorList, useSettingsAnchorStore } from '../../src/components/modal/settings/navigation/SettingsAnchorContext';
-import SettingsSectionHeading from '../../src/components/modal/settings/navigation/SettingsSectionHeading';
 import SettingsSideList from '../../src/components/modal/settings/navigation/SettingsSideList';
 import SettingsCompactNav from '../../src/components/modal/settings/navigation/SettingsCompactNav';
 import type { SettingsAnchorId } from '../../src/utils/settingsAnchorModel';
@@ -63,6 +62,18 @@ const useDelayedMount = (frames: number): boolean => {
 
     return mounted;
 };
+
+const SettingsSectionHeading: React.FC<{
+    icon: LucideIcon;
+    label: string;
+}> = ({ icon: Icon, label }) => (
+    <h3
+        className="mb-4 flex items-center gap-2 text-sm font-bold uppercase tracking-wider opacity-50"
+        style={{ color: 'var(--text-secondary)' }}
+    >
+        <Icon size={14} /> {label}
+    </h3>
+);
 
 const ProbeBody: React.FC = () => {
     const store = useSettingsAnchorStore();

@@ -50,7 +50,7 @@ interface CameraRigProps {
     currentTime: MotionValue<number>;
     sequencer: SequencerState;
     globalIndex: number;
-    activeLineWidthRef: React.MutableRefObject<number>;
+    activeLineWidthRef: React.RefObject<number>;
     motion: DioramaMotionParams;
     /** Left-side split-stage safe inset ratio (0..0.65): shifts projection principal point right so 3D lyrics frame cleanly inside the right safe area while the scene stays full-bleed. */
     safeInsetLeft?: number;

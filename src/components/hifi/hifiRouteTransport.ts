@@ -1,4 +1,4 @@
-import type { MutableRefObject } from 'react';
+import type { RefObject } from 'react';
 import { PlayerState } from '../../types';
 import type { SongResult } from '../../types';
 import type { PlaybackNavigationOptions } from '../../types/appPlayback';
@@ -33,10 +33,10 @@ export type HifiPlaySong = (
 let queueEndReplay: { trackKey: string; startAtSec: number; replay: (startAtSec: number) => void } | null = null;
 // 桥挂载时交来的播放意图（和 Web 引擎的自动播放是同一个 ref），以及已经开播过（或恢复时决定停着）的那一首：
 // 模块级的 resumeHifiPlayback / seekHifiRoute 也要用掉或补上这份意图。
-const intent: { ref: MutableRefObject<boolean> | null; startedTrackKey: string | null } = { ref: null, startedTrackKey: null };
+const intent: { ref: RefObject<boolean> | null; startedTrackKey: string | null } = { ref: null, startedTrackKey: null };
 
 /** 桥挂载时交来播放意图的 ref；返回的函数在卸载时交还，连同“已经开播过的那一首”一起忘掉。 */
-export const bindHifiPlayIntent = (ref: MutableRefObject<boolean>) => {
+export const bindHifiPlayIntent = (ref: RefObject<boolean>) => {
     intent.ref = ref;
     return () => {
         intent.ref = null;

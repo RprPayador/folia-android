@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { MutableRefObject, RefObject } from 'react';
+import type { RefObject } from 'react';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { setStatusMessage as setStatusMsg } from '../stores/useStatusMessageStore';
@@ -16,8 +16,8 @@ import { setStatusMessage as setStatusMsg } from '../stores/useStatusMessageStor
 
 type AudioOutputDeviceParams = {
     audioRef: RefObject<HTMLAudioElement | null>;
-    audioContextRef: MutableRefObject<AudioContext | null>;
-    gainNodeRef: MutableRefObject<GainNode | null>;
+    audioContextRef: RefObject<AudioContext | null>;
+    gainNodeRef: RefObject<GainNode | null>;
 };
 
 // 自动重新套用失败、已经提示过的那个设备（见下面的 catch）。

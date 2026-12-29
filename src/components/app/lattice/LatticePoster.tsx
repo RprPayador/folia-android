@@ -1,7 +1,7 @@
 import { WallTitle } from '../../wall/WallTitle';
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { ArrowUpRight } from 'lucide-react';
-import type { KeyboardEvent, MouseEvent, MutableRefObject, PointerEvent } from 'react';
+import type { KeyboardEvent, MouseEvent, RefObject, PointerEvent } from 'react';
 import type { ReflowTile } from '../../wall/layout';
 import { latticeBadgeIsIndex, type LatticeTile } from './latticeModel';
 import { useLatticeChromeDisclosure } from './useLatticeChromeDisclosure';
@@ -70,7 +70,7 @@ type LatticePosterProps = {
     badgeNowLabel: string;
     /** Localized label for opening an expanded collection card. */
     openCollectionLabel: string;
-    didDragRef: MutableRefObject<boolean>;
+    didDragRef: RefObject<boolean>;
     /** Registers this poster's DOM node with PosterWall's batched reflow and exit driver. */
     registerNode: (instanceId: string, node: HTMLElement | null) => void;
     /** Reads the live in-flight rect when a reflow spring is running so re-renders never flash the destination. */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { getPitch, type ReflowTile, type WallMetrics } from '../../wall/layout';
 import type { LatticeCamera } from '../../wall/useWallCameraPan';
 import {
@@ -48,7 +48,7 @@ export const useLatticeWallHandoff = ({
     waitingForFocus,
 }: {
     containerRef: RefObject<HTMLDivElement | null>;
-    cameraRef: MutableRefObject<LatticeCamera>;
+    cameraRef: RefObject<LatticeCamera>;
     applyCamera: (camera: LatticeCamera, updateBounds?: boolean) => void;
     measured: boolean;
     metrics: WallMetrics;

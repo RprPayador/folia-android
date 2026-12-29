@@ -28,7 +28,7 @@ type FlipProps = Omit<HTMLAttributes<HTMLDivElement>, 'children'> & {
 /** 把外面给的 ref 与自己用的 ref 接到同一个元素上。 */
 const assignRef = <T,>(ref: Ref<T> | undefined, value: T | null) => {
     if (typeof ref === 'function') ref(value);
-    else if (ref) (ref as React.MutableRefObject<T | null>).current = value;
+    else if (ref) (ref as React.RefObject<T | null>).current = value;
 };
 
 export const BravaisSeamFlip: React.FC<FlipProps> = ({ flipKey, axis = 'y', children, ref, ...rest }) => {

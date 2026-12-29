@@ -1,4 +1,4 @@
-import { useEffect, type MutableRefObject } from 'react';
+import { useEffect, type RefObject } from 'react';
 import { installBravaisTransitionHook } from './entry';
 import type { BravaisDisplay } from './bravaisDisplay';
 import { setBravaisPendingOrigin, useBravaisStageStore } from './bravaisStageStore';
@@ -34,7 +34,7 @@ export const recordPushOrigin = (layerKey: string | null, focusedSlotKey: string
 
 /** stage 挂着时装上 beforePush（卸载时卸下；卸下之后宿主的压栈不记起点，回来时按记忆摆）。 */
 export const useBravaisBeforePush = (
-    displayRef: MutableRefObject<BravaisDisplay | null>,
+    displayRef: RefObject<BravaisDisplay | null>,
     getFocusedSlotKey: () => string | null,
 ) => {
     useEffect(() => installBravaisTransitionHook('beforePush', () => {

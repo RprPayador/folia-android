@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import type { WallSlot } from '../../../components/wall/wallSlots';
 import { resolveSlotItem, type BravaisDisplay } from './bravaisDisplay';
 import { findDisplayItemSlot } from './bravaisItemSlots';
@@ -68,7 +68,7 @@ export const useBravaisPlayingCard = ({
     display: BravaisDisplay | null;
     isSettling: boolean;
     focus: BravaisFocus;
-    frameRef: MutableRefObject<BravaisFrameState>;
+    frameRef: RefObject<BravaisFrameState>;
 }) => {
     const seq = display?.shift?.seq ?? null;
     const kind = display?.shift?.kind ?? null;

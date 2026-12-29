@@ -1,29 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { MutableRefObject } from 'react';
-import type { MotionValue } from 'framer-motion';
+import type { RefObject } from 'react';
 import type {
-    AudioBands,
     CappellaAvatarImage,
     CappellaEmojiImage,
-    CappellaTuning,
-    CadenzaTuning,
-    ClassicTuning,
-    CladdaghTuning,
-    DioramaTuning,
-    FumeTuning,
-    LyricData,
     MonetBackgroundImage,
     MonetPortraitImage,
-    MonetTuning,
-    PartitaTuning,
-    PlaybackContext,
-    PlayerState,
     SongResult,
     StageSource,
-    SubtitleContentMode,
     Theme,
-    TiltTuning,
-    VisualizerMode,
 } from '../types';
 import type {
     ObsBrowserSourceAudio,
@@ -46,8 +30,6 @@ import {
 } from '../utils/obsBrowserSource';
 import type { TemperaLayerImage } from '../types';
 import { loadTemperaLayerImageBlobs } from '../services/temperaLayerImages';
-import type { VisualizerTuningBundle } from '../components/visualizer/tuningRegistry';
-import type { VisualizerBackgroundConfig } from '../components/visualizer/backgrounds/definition';
 import { getSongAlbumLabel, getSongArtistLabel } from '../services/onlineMusic/songMetadata';
 import { selectDisplayDuration, selectDisplayLyrics, selectDisplayPlayerState, selectDisplaySong, usePlaybackStore } from '../stores/usePlaybackStore';
 import { omni } from '../services/onlineMusic/omni';
@@ -75,7 +57,7 @@ type UseObsBrowserSourcePublisherOptions = {
 
 
     isElectronWindow: boolean;
-    audioRef: MutableRefObject<HTMLAudioElement | null>;
+    audioRef: RefObject<HTMLAudioElement | null>;
     getDisplayAudioElement?: () => HTMLAudioElement | null;
     stageSource: StageSource | null;
     coverUrl: string | null;

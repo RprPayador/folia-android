@@ -1,6 +1,6 @@
 // src/components/wall/useWallPointerPan.ts
 
-import { useCallback, useEffect, useRef, type MutableRefObject, type PointerEvent, type MouseEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type PointerEvent, type MouseEvent, type RefObject } from 'react';
 import type { Bounds } from './layout';
 import type { LatticeCamera, WallCameraVelocityRef } from './useWallCameraPan';
 import {
@@ -123,7 +123,7 @@ export const computeAnchoredZoomCamera = (
 
 type WallPointerPanOptions = {
     applyCamera: (camera: LatticeCamera, updateBounds?: boolean) => void;
-    animationRef: MutableRefObject<{ stop: () => void } | null>;
+    animationRef: RefObject<{ stop: () => void } | null>;
     stopPan: () => void;
     containerRef: RefObject<HTMLDivElement | null>;
     reducedMotion: boolean | null;
@@ -131,9 +131,9 @@ type WallPointerPanOptions = {
     /** World-unit edge margin inside overscan that triggers a re-cull; defaults to 160. */
     cullEdgeMargin?: number;
     bounds: Bounds;
-    cameraRef: MutableRefObject<LatticeCamera>;
+    cameraRef: RefObject<LatticeCamera>;
     getWorldBounds: (camera: LatticeCamera, viewport: { width: number; height: number }) => Bounds;
-    viewportRef: MutableRefObject<{ width: number; height: number }>;
+    viewportRef: RefObject<{ width: number; height: number }>;
     /** Enables two-finger pinch zoom and Ctrl/Meta + wheel zoom within these scale bounds. */
     zoom?: WallZoomBounds | null;
     /** Optional shared live velocity ref so `panTo` can inherit inertia/wheel/drag velocity smoothly. */

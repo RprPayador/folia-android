@@ -61,19 +61,11 @@ describe('D113 lyrics architecture', () => {
     // Reads every source file under src/: next to the suite's real source builds (buildSources.test.ts) that goes past
     // the default 5 s on a Windows machine, so it gets a limit of its own.
     it('does not allow functional source files to import legacy parser wrappers directly', async () => {
-        const allowedFiles = new Set([
-            'src/utils/lrcParser.ts',
-            'src/utils/yrcParser.ts'
-        ]);
         const sourceFiles = (await collectSourceFiles('src'))
             .filter(file => /\.(ts|tsx)$/.test(file));
 
         const offenders: string[] = [];
         for (const file of sourceFiles) {
-            if (allowedFiles.has(file.replace(/\\/g, '/'))) {
-                continue;
-            }
-
             const content = await readRepoFile(file);
             if (/from ['"].*(?:lrcParser|yrcParser)['"]/.test(content)) {
                 offenders.push(file.replace(/\\/g, '/'));
@@ -83,15 +75,11 @@ describe('D113 lyrics architecture', () => {
         expect(offenders).toEqual([]);
     }, 30_000);
 
-    it('keeps worker and compatibility wrappers wired to parserCore', async () => {
+    it('keeps worker wired to parserCore', async () => {
         const workerContent = await readRepoFile('src/workers/lyricsParser.worker.ts');
-        const lrcWrapperContent = await readRepoFile('src/utils/lrcParser.ts');
-        const yrcWrapperContent = await readRepoFile('src/utils/yrcParser.ts');
 
         expect(workerContent).toContain('parseLyricsByFormat');
         expect(workerContent).not.toContain('buildTimedWords');
-        expect(lrcWrapperContent).toContain('parseCoreLRC');
-        expect(yrcWrapperContent).toContain('parseCoreYRC');
     });
 
     it('gives every auto-match of an online song the way to the artist\'s other name', async () => {

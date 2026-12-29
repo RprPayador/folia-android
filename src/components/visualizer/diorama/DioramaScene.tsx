@@ -81,7 +81,7 @@ interface DioramaSceneProps {
     currentTime: MotionValue<number>;
     // Written each frame with the active line's measured WORLD width so CameraRig can size its
     // word-following lateral truck to the actual subtitle - the subtitle/camera coupling.
-    activeLineWidthRef: React.MutableRefObject<number>;
+    activeLineWidthRef: React.RefObject<number>;
     // Live audio levels (0..255) - geometry/light reaction only (the camera stays audio-free).
     audioPower: MotionValue<number>;
     audioBands: AudioBands;

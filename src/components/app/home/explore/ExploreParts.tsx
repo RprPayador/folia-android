@@ -115,7 +115,7 @@ export interface RowBodyProps extends BodyProps {
     /** The section these entries are of: where the row was left is kept under it. */
     sectionId: string;
     /** Given the row's element while it is shown: the section's own buttons scroll and measure it. */
-    holder: React.MutableRefObject<HTMLDivElement | null>;
+    holder: React.RefObject<HTMLDivElement | null>;
     /** The mask that fades the row's entries out at an end that hides more of them (a body that shows whole columns only has no use for it). */
     fade: string | undefined;
     /** The row's entries, its width or how far it is scrolled changed. */

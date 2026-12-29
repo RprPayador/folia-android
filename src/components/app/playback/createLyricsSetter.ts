@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction, MutableRefObject } from 'react';
+import type { Dispatch, SetStateAction, RefObject } from 'react';
 import type { LyricChorusOrigin, LyricData, SongResult } from '../../../types';
 import { applyLyricLineRules, compileLyricLineRules, lyricsBeforeRules, rememberLyricsBeforeRules, type LyricLineRule } from '../../../utils/lyrics/lyricLineRules';
 import { isPureMusicLyricLines } from '../../../utils/lyrics/pureMusic';
@@ -60,7 +60,7 @@ const readChorusLines = (lyrics: LyricData): CachedChorus => {
 export const createLyricsSetter = (
     setLyricsState: Dispatch<SetStateAction<LyricData | null>>,
     lyricLineRules: readonly LyricLineRule[],
-    currentSongFullRef?: MutableRefObject<SongResult | null>,
+    currentSongFullRef?: RefObject<SongResult | null>,
     staffOptions?: LyricStaffPolicyOptions,
 ) => {
     let lastSongId: number | string | null = null;

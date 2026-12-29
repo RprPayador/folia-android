@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useMemo, useRef, type RefObject } from 'react';
 import type { WallViewCenter } from '../../../components/wall/wallView';
 import type { WallDirection } from '../../../components/wall/wallNavigation';
 import type { WallSlot } from '../../../components/wall/wallSlots';
@@ -77,17 +77,17 @@ export const useBravaisInteractions = ({
     togglesCurrent,
     hasEnter,
 }: {
-    displayRef: MutableRefObject<BravaisDisplay | null>;
+    displayRef: RefObject<BravaisDisplay | null>;
     focus: BravaisFocus;
-    slotsRef: MutableRefObject<readonly WallSlot[]>;
-    frameRef: MutableRefObject<BravaisFrameState>;
+    slotsRef: RefObject<readonly WallSlot[]>;
+    frameRef: RefObject<BravaisFrameState>;
     tweenTo: (center: WallViewCenter) => void;
     rootRef: RefObject<HTMLElement | null>;
     fieldRef: RefObject<HTMLDivElement | null>;
     seamRef: RefObject<HTMLDivElement | null>;
     /** 缝的边缘标签（折叠 / 出屏收起时点它恢复）：不在 seamRef 里，但算缝的一部分。 */
     seamTabRef: RefObject<HTMLButtonElement | null>;
-    playbackRef: MutableRefObject<BravaisStagePlayback>;
+    playbackRef: RefObject<BravaisStagePlayback>;
     /** 宿主给了播放开关（正在播放的那首上，play 改为暂停 / 继续）。 */
     togglesCurrent: boolean;
     /** 宿主给了「进入播放视图」。 */

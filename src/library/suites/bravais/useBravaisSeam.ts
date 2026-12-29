@@ -1,5 +1,5 @@
 import { animate } from 'framer-motion';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { SEAM_EDGE_MARGIN, blockSeamPlan, blockSeamPlanY, getSeamGeometry, getSeamGeometryY, type SeamAxis } from '../../../components/wall/seamPlan';
 import type { WallViewCenter } from '../../../components/wall/wallView';
 import { BRAVAIS_METRICS, BRAVAIS_SEAM_TWEEN_S, BRAVAIS_TILT_EASE, BRAVAIS_TILT_OUT_S } from './bravaisConstants';
@@ -58,7 +58,7 @@ export const useBravaisSeam = ({
     onAxisSettled,
     tiltFor,
 }: {
-    frameRef: MutableRefObject<BravaisFrameState>;
+    frameRef: RefObject<BravaisFrameState>;
     renderFrame: () => void;
     layer: BravaisLayer | null;
     /** 此刻的开口、内容与方向（等级之上还有表单、列表面板、过滤框的临时展开，见 bravaisSeamTarget）。 */

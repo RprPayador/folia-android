@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import type { MutableRefObject } from 'react';
+import type { RefObject } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { findLatestActiveLineIndex } from '../../../../utils/appPlaybackHelpers';
 import { PlayerState } from '../../../../types';
@@ -38,15 +38,15 @@ const EMPTY_SPECTRUM = new Uint8Array(0);
 
 type UsePlaybackVisualizerBridgeParams = {
 
-    audioRef: MutableRefObject<HTMLAudioElement | null>;
-    analyserRef: MutableRefObject<AnalyserNode | null>;
-    animationFrameRef: MutableRefObject<number>;
+    audioRef: RefObject<HTMLAudioElement | null>;
+    analyserRef: RefObject<AnalyserNode | null>;
+    animationFrameRef: RefObject<number>;
     effectiveLoopMode: 'off' | 'all' | 'one';
     isNowPlayingStageActive: boolean;
     isPlayerCapStageActive: boolean;
     stageActiveEntryKind: string | null;
     stageLyricsSession: StageLyricsSession | null;
-    stageLyricsClockRef: MutableRefObject<{
+    stageLyricsClockRef: RefObject<{
         startTimeSec: number;
         endTimeSec: number;
         baseTimeSec: number;

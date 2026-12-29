@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from 'react';
+import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { PlayerState } from '../../../../types';
 import { setStatusMessage as setStatusMsg } from '../../../../stores/useStatusMessageStore';
 import { setPlayerState } from '../../../../stores/usePlaybackStore';
@@ -49,10 +49,10 @@ type UsePlaybackTransportControllerParams = {
     stageActiveEntryKind: string | null;
     isNowPlayingStageActive: boolean;
     audioRef: RefObject<HTMLAudioElement | null>;
-    audioContextRef: MutableRefObject<AudioContext | null>;
+    audioContextRef: RefObject<AudioContext | null>;
     /** Autoplay intent shared with the queue and audio bridges; cleared immediately on pause. */
-    shouldAutoPlayRef?: MutableRefObject<boolean>;
-    stageLyricsClockRef: MutableRefObject<{
+    shouldAutoPlayRef?: RefObject<boolean>;
+    stageLyricsClockRef: RefObject<{
         startTimeSec: number;
         endTimeSec: number;
         baseTimeSec: number;

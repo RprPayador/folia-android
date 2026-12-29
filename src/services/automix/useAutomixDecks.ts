@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MutableRefObject } from 'react';
+import type { RefObject } from 'react';
 import { PlayerState } from '../../types';
 import type { LyricData, SongResult, StageLoopMode } from '../../types';
 import type { AudioQualityPreference } from '../../types/onlineMusic';
@@ -166,8 +166,8 @@ export const resolveDeckSrc = ({
 
 type UseAutomixDecksParams = {
 
-    audioRef: MutableRefObject<HTMLAudioElement | null>;
-    audioContextRef: MutableRefObject<AudioContext | null>;
+    audioRef: RefObject<HTMLAudioElement | null>;
+    audioContextRef: RefObject<AudioContext | null>;
     /**
      * Playback key of the track the app has committed to, updated synchronously by playSong.
      *
@@ -175,7 +175,7 @@ type UseAutomixDecksParams = {
      * disagree for exactly as long as it takes React to commit, and the deck can start playing
      * inside that window.
      */
-    currentSongKeyRef: MutableRefObject<string | number | null>;
+    currentSongKeyRef: RefObject<string | number | null>;
     /** Only ever read to freeze the picture across a transition - see `transitionDisplay`. */
     coverUrl: string | null;
     loopMode: StageLoopMode;

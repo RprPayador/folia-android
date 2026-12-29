@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type MutableRefObject } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { WallTitle } from '../../../components/wall/WallTitle';
 import { useWallPosterArtwork } from '../../../components/wall/useWallPosterArtwork';
 import { parseWallSlotKey } from '../../../components/wall/wallSlots';
@@ -93,7 +93,7 @@ type BravaisTileProps = {
     reducedMotion: boolean;
     /** B11：整墙入场（来源是搜索 / 播放页）；没有时为 null。 */
     entrance?: BravaisEntrance | null;
-    didDragRef: MutableRefObject<boolean>;
+    didDragRef: RefObject<boolean>;
     handlers: BravaisTileHandlers;
 };
 

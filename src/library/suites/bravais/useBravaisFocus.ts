@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useMemo, useRef, useState, type RefObject } from 'react';
 import { resolveRevealCenter, type RevealRect } from '../../../components/wall/revealRect';
 import type { WallViewCenter } from '../../../components/wall/wallView';
 import type { WallSlot } from '../../../components/wall/wallSlots';
@@ -22,7 +22,7 @@ export const useBravaisFocus = ({
     onFocusEntry,
     getShape,
 }: {
-    frameRef: MutableRefObject<BravaisFrameState>;
+    frameRef: RefObject<BravaisFrameState>;
     tweenTo: (center: WallViewCenter) => void;
     /** 此刻播放条安全区的高度（屏幕 px）；没有播放条时是普通边距。 */
     getBottomInset: () => number;

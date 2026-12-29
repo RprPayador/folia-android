@@ -1,4 +1,4 @@
-import type { MutableRefObject } from 'react';
+import type { RefObject } from 'react';
 import { AUDIO_EQUALIZER_BANDS, audioEqualizerBandShape, type AudioEqualizerSettings } from '../utils/audioEqualizer';
 import type { AudioEqualizerChangeOrigin } from '../utils/audioEqualizerModCurve';
 
@@ -9,7 +9,7 @@ type ConnectAudioEqualizerGraphParams = {
     context: AudioContext;
     input: AudioNode;
     output: AudioNode;
-    nodesRef: MutableRefObject<BiquadFilterNode[]>;
+    nodesRef: RefObject<BiquadFilterNode[]>;
     settings: AudioEqualizerSettings;
 };
 

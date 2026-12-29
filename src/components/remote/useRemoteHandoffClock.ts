@@ -1,4 +1,4 @@
-import { useEffect, useState, type MutableRefObject } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 import { animate, useMotionValue, useTransform, type MotionValue } from 'framer-motion';
 import type { RemoteTrackTransition } from '../../types/remoteControl';
 import { mapTrackHandoffProgress } from '../../services/automix/handoffProgress';
@@ -26,7 +26,7 @@ type UseRemoteHandoffClockParams = {
     isPlaying: boolean;
     trackIdentity: string;
     /** 本条 cue 锁定的 A→B；停表时要靠它判断是走完了还是被取消了 */
-    pairRef: MutableRefObject<RemoteTrackHandoffPair | null>;
+    pairRef: RefObject<RemoteTrackHandoffPair | null>;
 };
 
 export type RemoteHandoffClock = {

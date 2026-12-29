@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { getFromCache, getLocalSongs } from '../../../../services/db';
 import { getLocalLibraryCatalogSnapshot } from '../../../../services/localLibraryEntityRepository';
 import { buildLocalQueue } from '../../../../services/playbackAdapters';
@@ -26,8 +26,8 @@ type SetState<T> = Dispatch<SetStateAction<T>>;
 
 type UseSessionRestoreControllerParams = {
     userId?: MediaId;
-    blobUrlRef: MutableRefObject<string | null>;
-    currentOnlineAudioUrlFetchedAtRef: MutableRefObject<number | null>;
+    blobUrlRef: RefObject<string | null>;
+    currentOnlineAudioUrlFetchedAtRef: RefObject<number | null>;
     setLyrics: (nextLyrics: LyricData | null) => void;
     restoreCachedThemeForSong: (songId: ThemeCacheSongKey | SongResult, options?: {
         allowLastUsedFallback?: boolean;
@@ -42,7 +42,7 @@ type UseSessionRestoreControllerParams = {
      * The autoplay intent the audio bridge spends when a source lands. Restore normally leaves it
      * alone so the session comes back paused; the lab switch below is the only thing that arms it.
      */
-    shouldAutoPlayRef: MutableRefObject<boolean>;
+    shouldAutoPlayRef: RefObject<boolean>;
 };
 
 // Restores the main playback session without pushing more boot logic into App.tsx.

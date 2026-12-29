@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import type { WallLayout } from './wallLayout';
 import type { LatticeCamera } from '../../wall/useWallCameraPan';
 
@@ -11,10 +11,10 @@ import type { LatticeCamera } from '../../wall/useWallCameraPan';
 
 type WallSectionsOptions = {
     layout: WallLayout;
-    cameraRef: MutableRefObject<LatticeCamera>;
-    viewportRef: MutableRefObject<{ width: number; height: number }>;
+    cameraRef: RefObject<LatticeCamera>;
+    viewportRef: RefObject<{ width: number; height: number }>;
     /** The pan under way, if any (useWallCameraPan). */
-    animationRef: MutableRefObject<{ stop: () => void } | null>;
+    animationRef: RefObject<{ stop: () => void } | null>;
     panTo: (rect: { x: number; y: number; width: number; height: number }, instant?: boolean) => void;
     /** Where in the window a section's heading is put, in window pixels. Must keep its identity. */
     corner: { x: number; y: number };

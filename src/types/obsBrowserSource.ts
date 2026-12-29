@@ -1,12 +1,6 @@
 import type {
     CappellaAvatarImage,
     CappellaEmojiImage,
-    CappellaTuning,
-    CadenzaTuning,
-    ClassicTuning,
-    CladdaghTuning,
-    DioramaTuning,
-    FumeTuning,
     LyricData,
     MonetBackgroundImage,
     MonetBackgroundTuning,
