@@ -28,6 +28,7 @@ import {
 import {
   readLocalSong,
   readLocalSongs,
+  readLocalSongsByIds,
 } from './repositories/localSongRepository';
 import { clearSessionValues, putSessionValue, readSession } from './repositories/sessionRepository';
 import {
@@ -251,6 +252,20 @@ export const getLocalSong = async (id: string): Promise<LocalSong | undefined> =
   } catch (error) {
     console.error('Failed to get local song', error);
     return undefined;
+  }
+};
+
+/**
+ * 按主键集合分批读取本地歌曲的最新记录。
+ * 不走 ensureLocalLibraryInitialized：与 getLocalSong 一致，用于扫描收尾等只关心目标主键集合的热路径，
+ * 避免对 local_music 和 assignments 执行全表扫描。
+ */
+export const getLocalSongsByIds = async (ids: readonly string[]): Promise<LocalSong[]> => {
+  try {
+    return await readLocalSongsByIds(ids);
+  } catch (error) {
+    console.error('[DB] Failed to get local songs by ids', error);
+    throw error;
   }
 };
 

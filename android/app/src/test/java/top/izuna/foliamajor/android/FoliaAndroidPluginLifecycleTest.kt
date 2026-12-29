@@ -449,7 +449,6 @@ class FoliaAndroidPluginLifecycleTest {
                 relevantFileCount = 1,
                 ignoreRuleCount = 0,
                 unreadablePaths = emptyList(),
-                files = emptyList(),
                 audioTracks = emptyList(),
                 lyrics = listOf(
                     SafLyricFileEntry(
@@ -495,7 +494,9 @@ class FoliaAndroidPluginLifecycleTest {
             plugin.scanLocalDirectory(scanCall)
             assertTrue(scanCall.resolvedLatch.await(5, TimeUnit.SECONDS))
             assertTrue(scanCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-io-"))
-            val lyricsArr = scanCall.resolvedData.get()?.getJSONArray("lyrics")
+            val scanData = scanCall.resolvedData.get()
+            assertFalse("scanLocalDirectory must not serialize redundant files array", scanData?.has("files") == true)
+            val lyricsArr = scanData?.getJSONArray("lyrics")
             assertEquals(1, lyricsArr?.length())
             val lyricObj = lyricsArr?.getJSONObject(0)
             assertEquals(lyricDocUri, lyricObj?.getString("documentUri"))
