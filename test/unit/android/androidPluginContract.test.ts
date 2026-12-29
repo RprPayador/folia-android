@@ -547,11 +547,11 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-plat
     const kotlinWindowGlobals = extractKotlinWindowGlobals(kotlinSources);
     const tsModel = parseTsContractFile(tsSource);
 
-    it('enforces 100% manifest completeness across all 51 @PluginMethods, 9 notifyListeners, 13 CustomEvents, and 3 cold-start globals', () => {
-        expect(PLUGIN_METHOD_MANIFEST.length).toBe(51);
+    it('enforces 100% manifest completeness across all 53 @PluginMethods, 10 notifyListeners, 14 CustomEvents, and 3 cold-start globals', () => {
+        expect(PLUGIN_METHOD_MANIFEST.length).toBe(53);
         expect(new Set(PLUGIN_METHOD_MANIFEST.map(m => m.name)).size).toBe(PLUGIN_METHOD_MANIFEST.length);
-        expect(NOTIFY_LISTENER_EVENT_MANIFEST.length).toBe(9);
-        expect(CUSTOM_EVENT_MANIFEST.length).toBe(13);
+        expect(NOTIFY_LISTENER_EVENT_MANIFEST.length).toBe(10);
+        expect(CUSTOM_EVENT_MANIFEST.length).toBe(14);
         expect(COLD_START_GLOBAL_MANIFEST.length).toBe(3);
 
         const issues = collectManifestCompletenessIssues(
@@ -564,7 +564,7 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-plat
         expect(issues, issues.join('\n')).toEqual([]);
     });
 
-    describe('all 51 @PluginMethod request, response, nested object, and enum contracts', () => {
+    describe('all 53 @PluginMethod request, response, nested object, and enum contracts', () => {
         for (const entry of PLUGIN_METHOD_MANIFEST) {
             it(`keeps ${entry.name} bidirectionally aligned`, () => {
                 const issues = collectMethodContractIssues(entry, kotlinMethods, kotlinSources, tsModel);
@@ -573,7 +573,7 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-plat
         }
     });
 
-    describe('all 9 notifyListeners events and evaluateJavascript dual-channel consistency', () => {
+    describe('all 10 notifyListeners events and evaluateJavascript dual-channel consistency', () => {
         for (const entry of NOTIFY_LISTENER_EVENT_MANIFEST) {
             it(`keeps ${entry.eventName} <-> ${entry.customEventName} three-way aligned`, () => {
                 const issues = collectNotifyEventIssues(entry, kotlinSources, tsModel);
@@ -582,7 +582,7 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-plat
         }
     });
 
-    it('keeps all 13 native-injected CustomEvent names, TS constants, and CustomEvent-only payloads aligned', () => {
+    it('keeps all 14 native-injected CustomEvent names, TS constants, and CustomEvent-only payloads aligned', () => {
         const issues: string[] = [];
 
         for (const entry of CUSTOM_EVENT_MANIFEST) {

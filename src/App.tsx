@@ -1827,6 +1827,7 @@ export default function App() {
         hours: sleepTimerHours,
         minutes: sleepTimerMinutes,
         onExpireFallback: handleSleepTimerExpireFallback,
+        getActiveAudioElement: () => automix.getDisplayElement() ?? audioRef.current,
     });
     // Saving or clearing a segmentation has to re-lay the current song's lyrics, so it needs the
     // same preview-then-setLyrics pair the lyric filter saver uses. currentSongFullRef rather than

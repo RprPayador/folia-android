@@ -337,6 +337,14 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         returnKind: 'void',
     },
     {
+        name: 'setSleepTimer',
+        returnKind: 'void',
+    },
+    {
+        name: 'cancelSleepTimer',
+        returnKind: 'void',
+    },
+    {
         name: 'moveTaskToBack',
         returnKind: 'void',
     },
@@ -806,7 +814,7 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
     },
 ];
 
-/** All 9 Capacitor `notifyListeners` events and their paired `evaluateJavascript` (`CustomEvent`) channels. */
+/** All 10 Capacitor `notifyListeners` events and their paired `evaluateJavascript` (`CustomEvent`) channels. */
 export const NOTIFY_LISTENER_EVENT_MANIFEST: readonly NotifyListenerEventContractEntry[] = [
     {
         eventName: 'mediaAction',
@@ -828,6 +836,13 @@ export const NOTIFY_LISTENER_EVENT_MANIFEST: readonly NotifyListenerEventContrac
                 kotlinExtractor: MEDIA_SHUFFLE_MODE_EXTRACTOR,
             },
         ],
+    },
+    {
+        eventName: 'sleepTimerExpired',
+        customEventName: 'folia-android-sleep-timer-expired',
+        tsEventConstant: 'ANDROID_SLEEP_TIMER_EXPIRED_EVENT',
+        kotlinNotifySources: [{ ref: 'buildSleepTimerExpiredPayload', mode: 'put' }],
+        kotlinEvaluateJsSources: [{ ref: 'buildSleepTimerExpiredDispatchScript', mode: 'put' }],
     },
     {
         eventName: 'appBackgroundChanged',
@@ -930,11 +945,16 @@ export const NOTIFY_LISTENER_EVENT_MANIFEST: readonly NotifyListenerEventContrac
     },
 ];
 
-/** All 13 native-injected browser `CustomEvent` names across the Kotlin bridge files. */
+/** All 14 native-injected browser `CustomEvent` names across the Kotlin bridge files. */
 export const CUSTOM_EVENT_MANIFEST: readonly CustomEventContractEntry[] = [
     {
         eventName: 'folia-android-media-action',
         tsConstantName: 'ANDROID_MEDIA_ACTION_EVENT',
+        kotlinFiles: ['PluginMediaBridgeHandler.kt'],
+    },
+    {
+        eventName: 'folia-android-sleep-timer-expired',
+        tsConstantName: 'ANDROID_SLEEP_TIMER_EXPIRED_EVENT',
         kotlinFiles: ['PluginMediaBridgeHandler.kt'],
     },
     {
