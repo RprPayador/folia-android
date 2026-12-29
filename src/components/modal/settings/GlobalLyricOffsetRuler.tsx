@@ -167,6 +167,7 @@ const GlobalLyricOffsetRuler: React.FC<GlobalLyricOffsetRulerProps> = ({
             ref={trackRef}
             role="slider"
             tabIndex={0}
+            data-android-gesture-exclusion="slider"
             aria-label={ariaLabel}
             aria-valuemin={-limitMs}
             aria-valuemax={limitMs}

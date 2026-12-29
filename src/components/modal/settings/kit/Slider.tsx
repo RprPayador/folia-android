@@ -121,6 +121,7 @@ export const Slider: React.FC<SliderProps> = ({ value, min, max, step = 1, onCha
                 step={step}
                 value={shown}
                 disabled={disabled}
+                data-android-gesture-exclusion="slider"
                 onPointerDown={() => {
                     dragging.current = true;
                 }}
