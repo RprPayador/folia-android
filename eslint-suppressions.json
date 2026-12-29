@@ -9237,11 +9237,6 @@
       "count": 1
     }
   },
-  "src/services/sync/syncConfig.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 3
-    }
-  },
   "src/services/sync/syncCoordinator.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
