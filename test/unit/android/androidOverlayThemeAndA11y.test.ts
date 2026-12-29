@@ -111,7 +111,8 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
         expect(dialog).not.toBeNull();
         expect(dialog?.getAttribute('aria-modal')).toBe('true');
         expect(dialog?.className).toContain('android-dialog-panel');
-        expect(dialog?.className).toContain('max-h-[calc(100dvh-2rem)]');
+        expect(dialog?.className).toContain('max-h-full');
+        expect(dialog?.className).not.toContain('max-h-[calc(100dvh-2rem)]');
         expect(dialog?.className).not.toContain('bg-white');
         expect(dialog?.className).not.toContain('bg-[#121218]');
         expect(dialog?.className).not.toContain('rounded-3xl');
