@@ -713,10 +713,7 @@ class MediaPlaybackServicePolicyTest {
                 isPlaying = false
                 isForeground = false
             }
-            val clearIntent = object : Intent() {
-                override fun getAction(): String = MediaPlaybackService.ACTION_CLEAR
-                override fun getBooleanExtra(name: String?, defaultValue: Boolean): Boolean = defaultValue
-            }
+            val clearIntent = fakeIntent(action = MediaPlaybackService.ACTION_CLEAR)
 
             service.onStartCommand(clearIntent, 0, 1)
 
@@ -863,10 +860,7 @@ class MediaPlaybackServicePolicyTest {
                 service.handleControlAction("play")
             },
             "onStartCommand_ACTION_CLEAR" to { service ->
-                val clearIntent = object : Intent() {
-                    override fun getAction(): String = MediaPlaybackService.ACTION_CLEAR
-                    override fun getBooleanExtra(name: String?, defaultValue: Boolean): Boolean = defaultValue
-                }
+                val clearIntent = fakeIntent(action = MediaPlaybackService.ACTION_CLEAR)
                 service.onStartCommand(clearIntent, 0, 1)
             },
             "mandatoryStartForegroundFailure" to { service ->
@@ -963,10 +957,7 @@ class MediaPlaybackServicePolicyTest {
                 isPlaying = false
                 isForeground = false
             }
-            val clearIntent = object : Intent() {
-                override fun getAction(): String = MediaPlaybackService.ACTION_CLEAR
-                override fun getBooleanExtra(name: String?, defaultValue: Boolean): Boolean = defaultValue
-            }
+            val clearIntent = fakeIntent(action = MediaPlaybackService.ACTION_CLEAR)
             service.onStartCommand(clearIntent, 0, 1)
 
             assertFalse(MediaPlaybackService.pendingServiceStart)
@@ -1943,14 +1934,28 @@ class MediaPlaybackServicePolicyTest {
         booleans: Map<String, Boolean> = emptyMap(),
         strings: Map<String, String> = emptyMap(),
         longs: Map<String, Long> = emptyMap(),
-    ): Intent = object : Intent() {
-        override fun getAction(): String? = action
-        override fun getBooleanExtra(name: String?, defaultValue: Boolean): Boolean =
-            if (name != null && booleans.containsKey(name)) booleans.getValue(name) else defaultValue
-        override fun getStringExtra(name: String?): String? =
-            if (name != null) strings[name] else null
-        override fun getLongExtra(name: String?, defaultValue: Long): Long =
-            if (name != null && longs.containsKey(name)) longs.getValue(name) else defaultValue
+        authorized: Boolean = true,
+    ): Intent {
+        val mergedStrings = LinkedHashMap(strings)
+        return object : Intent() {
+            override fun getAction(): String? = action
+            override fun putExtra(name: String?, value: String?): Intent {
+                if (name != null && value != null) {
+                    mergedStrings[name] = value
+                }
+                return this
+            }
+            override fun getBooleanExtra(name: String?, defaultValue: Boolean): Boolean =
+                if (name != null && booleans.containsKey(name)) booleans.getValue(name) else defaultValue
+            override fun getStringExtra(name: String?): String? =
+                if (name != null) mergedStrings[name] else null
+            override fun getLongExtra(name: String?, defaultValue: Long): Long =
+                if (name != null && longs.containsKey(name)) longs.getValue(name) else defaultValue
+        }.also { intent ->
+            if (authorized && !mergedStrings.containsKey(MediaPlaybackService.EXTRA_INTERNAL_COMMAND_TOKEN)) {
+                MediaPlaybackService.attachInternalCommandToken(intent)
+            }
+        }
     }
 
     @Test
@@ -4441,10 +4446,7 @@ class MediaPlaybackServicePolicyTest {
                 isPlaying = false
                 isForeground = false
             }
-            val clearIntent = object : Intent() {
-                override fun getAction(): String = MediaPlaybackService.ACTION_CLEAR
-                override fun getBooleanExtra(name: String?, defaultValue: Boolean): Boolean = defaultValue
-            }
+            val clearIntent = fakeIntent(action = MediaPlaybackService.ACTION_CLEAR)
             clearService.onStartCommand(clearIntent, 0, 2)
             assertEquals(1, clearService.startForegroundCount)
             assertEquals(1, clearService.stopForegroundCount)

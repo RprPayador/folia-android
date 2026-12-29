@@ -47,6 +47,9 @@ import top.izuna.foliamajor.android.SdkIntProvider
 import top.izuna.foliamajor.android.isAtLeastSdk
 import java.io.File
 import java.io.InputStream
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
@@ -107,6 +110,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         const val EXTRA_REPEAT_MODE = "repeatMode"
         const val EXTRA_SHUFFLE_MODE = "shuffleMode"
         const val EXTRA_PENDING_NETWORK_RECOVERY = "pendingNetworkRecovery"
+        internal const val EXTRA_INTERNAL_COMMAND_TOKEN = "folia_internal_command_token"
+        private const val INTERNAL_COMMAND_TOKEN_BYTE_LENGTH = 32
+        private const val HEX_DIGITS = "0123456789abcdef"
 
         const val REPEAT_MODE_OFF = "off"
         const val REPEAT_MODE_ALL = "all"
@@ -254,6 +260,46 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         private val audioInterruptionGeneration = AtomicLong(0L)
         private val coldStartQueueTokenSeq = AtomicLong(0L)
         private val pendingColdStartQueue = AtomicReference<PendingColdStartQueueHandoff?>(null)
+        private val internalCommandToken: String = generateInternalCommandToken()
+        private val internalCommandTokenBytes: ByteArray =
+            internalCommandToken.toByteArray(StandardCharsets.UTF_8)
+
+        /** 使用加密安全随机数生成 32 字节进程级内部控制令牌（十六进制编码）。 */
+        private fun generateInternalCommandToken(): String {
+            val bytes = ByteArray(INTERNAL_COMMAND_TOKEN_BYTE_LENGTH)
+            SecureRandom().nextBytes(bytes)
+            val hex = CharArray(bytes.size * 2)
+            for (i in bytes.indices) {
+                val value = bytes[i].toInt() and 0xFF
+                hex[i * 2] = HEX_DIGITS[value ushr 4]
+                hex[i * 2 + 1] = HEX_DIGITS[value and 0x0F]
+            }
+            return String(hex)
+        }
+
+        /** 为进程内发往 MediaPlaybackService 的合法 Intent 附加当前进程随机令牌。 */
+        internal fun attachInternalCommandToken(intent: Intent): Intent = intent.apply {
+            putExtra(EXTRA_INTERNAL_COMMAND_TOKEN, internalCommandToken)
+        }
+
+        /** 使用常量时间比较校验 Intent 是否携带当前进程的合法内部控制令牌。 */
+        internal fun hasValidInternalCommandToken(intent: Intent?): Boolean {
+            if (intent == null) return false
+            val provided = try {
+                intent.getStringExtra(EXTRA_INTERNAL_COMMAND_TOKEN)
+            } catch (err: Exception) {
+                Log.w(
+                    TAG,
+                    "[MediaPlaybackService] Failed to read internal command token (${err.javaClass.simpleName})",
+                )
+                return false
+            } ?: return false
+            if (provided.isEmpty()) return false
+            return MessageDigest.isEqual(
+                internalCommandTokenBytes,
+                provided.toByteArray(StandardCharsets.UTF_8),
+            )
+        }
 
         internal fun clearPendingColdStartQueue(expectedToken: Long? = null) {
             if (expectedToken == null) {
@@ -531,7 +577,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             }
         }
 
-        fun dispatchClear(context: Context?) {
+        fun dispatchClear(
+            context: Context?,
+            intentFactory: (Context) -> Intent = { ctx ->
+                Intent(ctx, MediaPlaybackService::class.java)
+            },
+        ) {
             clearPendingColdStartQueue()
             pendingSleepTimerSpec = null
             val running = activeInstance
@@ -542,8 +593,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             if (context == null || (!pendingForegroundStart && !pendingServiceStart)) {
                 return
             }
-            val intent = Intent(context, MediaPlaybackService::class.java).apply {
+            val intent = intentFactory(context).apply {
                 action = ACTION_CLEAR
+                attachInternalCommandToken(this)
             }
             try {
                 context.startService(intent)
@@ -1926,6 +1978,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         stopSelf()
     }
 
+    internal open fun performStopSelfResult(startId: Int): Boolean = stopSelfResult(startId)
+
     internal open fun performBuildNotification(): Notification = buildNotification()
 
     internal open fun performSetMetadata(metadata: MediaMetadataCompat) {
@@ -2597,11 +2651,58 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
+    private fun shouldStopIdleServiceOnRejectedCommand(): Boolean =
+        !isDestroyed &&
+            !isStopping &&
+            !isForeground &&
+            !isPlaybackActive &&
+            !hasRecordedInitialState &&
+            !pendingForegroundStart &&
+            !pendingServiceStart &&
+            pendingResumeCommand == null
+
+    private fun rejectUnauthorizedStartCommand(action: String?, startId: Int) {
+        Log.w(
+            TAG,
+            "[MediaPlaybackService] Rejected unauthorized onStartCommand intent (action=${action ?: "<null>"})",
+        )
+        if (shouldStopIdleServiceOnRejectedCommand()) {
+            performStopSelfResult(startId)
+        }
+    }
+
+    private fun shouldMarkPendingForegroundStart(
+        intent: Intent?,
+        action: String?,
+        hasValidToken: Boolean,
+    ): Boolean {
+        val authorizedForegroundFlag = hasValidToken &&
+            intent?.getBooleanExtra(EXTRA_STARTED_FOREGROUND, false) == true
+        val coldMediaButtonStart = action == Intent.ACTION_MEDIA_BUTTON && !isForeground
+        return authorizedForegroundFlag || coldMediaButtonStart
+    }
+
+    private fun finalizePendingForegroundStartAfterCommand() {
+        if (!pendingForegroundStart) return
+        if (!isAliveForUpdates()) {
+            if (!isDestroyed) {
+                finishStop(satisfyPendingForeground = true)
+            } else {
+                pendingForegroundStart = false
+            }
+        } else {
+            satisfyPendingForegroundStartIfNeeded()
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        if (intent?.getBooleanExtra(EXTRA_STARTED_FOREGROUND, false) == true ||
-            (action == Intent.ACTION_MEDIA_BUTTON && !isForeground)
-        ) {
+        val hasValidToken = hasValidInternalCommandToken(intent)
+        if (intent != null && action != Intent.ACTION_MEDIA_BUTTON && !hasValidToken) {
+            rejectUnauthorizedStartCommand(action, startId)
+            return START_NOT_STICKY
+        }
+        if (shouldMarkPendingForegroundStart(intent, action, hasValidToken)) {
             pendingForegroundStart = true
         }
         when (action) {
@@ -2630,17 +2731,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 }
             }
         }
-        if (pendingForegroundStart) {
-            if (!isAliveForUpdates()) {
-                if (!isDestroyed) {
-                    finishStop(satisfyPendingForeground = true)
-                } else {
-                    pendingForegroundStart = false
-                }
-            } else {
-                satisfyPendingForegroundStartIfNeeded()
-            }
-        }
+        finalizePendingForegroundStartAfterCommand()
         return START_NOT_STICKY
     }
 
