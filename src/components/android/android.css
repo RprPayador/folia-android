@@ -1803,7 +1803,7 @@ html[data-android-app='true'] .st-window.st-sheet .st-sheet-body label:has(> inp
     touch-action: manipulation;
 }
 
-html[data-android-app='true'] .st-window.st-sheet .st-sheet-body button:not(.st-row):not([role='switch']):not(.st-swatch):not([data-control-remove]):not([data-control-tile]):not([data-control-slot]) {
+html[data-android-app='true'] .st-window.st-sheet .st-sheet-body button:not(.st-row):not([role='switch']):not([role='checkbox']):not(.st-swatch):not([data-control-remove]):not([data-control-tile]):not([data-control-slot]) {
     height: auto;
     min-width: 44px;
     min-height: 44px;

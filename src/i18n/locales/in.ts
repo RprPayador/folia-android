@@ -2692,6 +2692,7 @@ export default {
     "fixEdgesOnly": "Biarkan tengah lagu",
     "fixNarrower": "Ubah menjadi: {{rule}}",
     "emptyTitle": "Belum ada aturan. Ada baris yang tidak ingin Anda lihat? Klik di sebelah kiri.",
+    "emptyTitleStacked": "Belum ada aturan. Ada baris yang tidak ingin Anda lihat? Klik baris di atas.",
     "emptyAddWords": "Tambah dengan kata",
     "deleteRule": "Hapus aturan ini",
     "suggestTitle": "Hapus baris seperti ini",

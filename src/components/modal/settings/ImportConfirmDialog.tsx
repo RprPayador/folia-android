@@ -10,6 +10,7 @@ import { resolveSettingLabelKey, resolveSettingValueLabelKey } from '../../../ut
 import { isLibraryWallSeamStyle, LIBRARY_WALL_SEAM_STYLE_LABEL_KEYS } from '../../../utils/libraryWallSeamStyle';
 import { isScratchpadHandleStyle, SCRATCHPAD_HANDLE_STYLE_LABEL_KEYS } from '../../../stores/useScratchpadSettingsStore';
 import { isLibraryWallSeamDirection, LIBRARY_WALL_SEAM_DIRECTION_TEXT } from '../../../utils/libraryWallSeamDirection';
+import { isAndroidRuntime } from '../../../platform/runtime';
 
 // src/components/modal/settings/ImportConfirmDialog.tsx
 // What an imported config would change, before it is applied, chosen field by field. Rows spell out
@@ -146,12 +147,13 @@ const BoxControl: React.FC<{
     label?: string;
     onClick?: () => void;
 }> = ({ state, tone, label, onClick }) => {
-    const className = `flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+    const isAndroid = isAndroidRuntime();
+    const boxClassName = `flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
         state === 'off' ? `${tone.uncheckedBorder} bg-transparent`
             : state === 'locked' ? `${tone.uncheckedBorder} opacity-40 cursor-default`
                 : 'border-transparent'
     }`;
-    const style = state === 'on' || state === 'partial' ? { backgroundColor: tone.checkedFill } : undefined;
+    const boxStyle = state === 'on' || state === 'partial' ? { backgroundColor: tone.checkedFill } : undefined;
     const glyph = (
         <>
             {state === 'partial' && <Minus size={13} className="text-white" />}
@@ -162,7 +164,7 @@ const BoxControl: React.FC<{
     // A locked box has nothing to toggle, and the unchanged section puts one inside its own header
     // button -- a button within a button is invalid and swallows clicks on that region.
     if (state === 'locked') {
-        return <span aria-hidden="true" className={className} style={style}>{glyph}</span>;
+        return <span aria-hidden="true" data-checkbox-box="true" className={boxClassName} style={boxStyle}>{glyph}</span>;
     }
 
     return (
@@ -174,10 +176,13 @@ const BoxControl: React.FC<{
             role="checkbox"
             aria-checked={state === 'partial' ? 'mixed' : state === 'on'}
             aria-label={label}
-            className={className}
-            style={style}
+            className={isAndroid
+                ? 'flex h-11 w-11 -m-3 shrink-0 touch-manipulation items-center justify-center rounded-md bg-transparent'
+                : 'flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-transparent'}
         >
-            {glyph}
+            <span aria-hidden="true" data-checkbox-box="true" className={boxClassName} style={boxStyle}>
+                {glyph}
+            </span>
         </button>
     );
 };

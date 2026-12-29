@@ -2692,6 +2692,7 @@ export default {
     "fixEdgesOnly": "不删中段",
     "fixNarrower": "改为：{{rule}}",
     "emptyTitle": "暂无规则。点击左侧歌词中的一行，即可删除同类的行。",
+    "emptyTitleStacked": "暂无规则。点击上方歌词中的一行，即可删除同类的行。",
     "emptyAddWords": "按文字添加",
     "deleteRule": "删除这条规则",
     "suggestTitle": "删除同类的行",

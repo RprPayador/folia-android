@@ -2692,6 +2692,7 @@ export default {
     "fixEdgesOnly": "Spare the middle of songs",
     "fixNarrower": "Change to: {{rule}}",
     "emptyTitle": "No rules yet. A line you don't want in the lyrics? Click it on the left.",
+    "emptyTitleStacked": "No rules yet. A line you don't want in the lyrics? Click it above.",
     "emptyAddWords": "Add by words",
     "deleteRule": "Delete this rule",
     "suggestTitle": "Remove lines like this",

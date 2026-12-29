@@ -63,6 +63,7 @@ import StudioWindow, { StudioColumnBody } from '../../../src/components/shared/S
 import { AndroidCookieLoginDialog } from '../../../src/components/android/AndroidCookieLoginDialog';
 import { LocalFolderAccessPrompt } from '../../../src/components/local-folder-access/LocalFolderAccessPrompt';
 import { useLocalFolderAccessStore } from '../../../src/components/local-folder-access/localFolderAccessCheck';
+import LyricFilterSettingsModal from '../../../src/components/modal/LyricFilterSettingsModal';
 import { UserGuideModal } from '../../../src/components/modal/UserGuideModal';
 import { PageHeader } from '../../../src/components/modal/settings/kit/PageHeader';
 import { Tabs } from '../../../src/components/modal/settings/kit/Tabs';
@@ -277,6 +278,61 @@ describe('Android fullscreen modal safe-area and narrow layout contracts', () =>
 
         const lyricFilterSource = readFileSync(resolve(process.cwd(), 'src/components/modal/LyricFilterSettingsModal.tsx'), 'utf8');
         expect(lyricFilterSource).toContain('flex-col gap-0.5 px-4 pb-1.5 pt-2.5 text-[13px] text-[color:var(--st-t2)] sm:px-6 lg:flex-row lg:items-baseline lg:justify-between lg:gap-4');
+        expect(lyricFilterSource).toContain('lg:w-[clamp(320px,46%,500px)] lg:flex-none');
+        expect(lyricFilterSource).not.toContain('md:w-[500px]');
+    });
+
+    it('stacks LyricFilterSettingsModal with stacked empty-state copy on Android compact landscape and portrait, and uses elastic split on wide screens', async () => {
+        const baseProps = {
+            isOpen: true,
+            isDaylight: false,
+            currentSongTitle: 'Sample Track',
+            initialRules: [],
+            initialStaffPolicy: 'smart' as const,
+            initialStaffMinDwellSeconds: 1.5,
+            initialStaffAbsorbMode: 'off' as const,
+            initialStaffPattern: '',
+            loadPreviewLyrics: vi.fn().mockResolvedValue(null),
+            onClose: () => {},
+            onSave: () => {},
+        };
+
+        // Android compact landscape (844x390): stacked single scroll column with stacked empty-state copy.
+        setAndroidRuntime(true);
+        mockMatchMedia(query => query === '(max-height: 500px)');
+        await act(async () => {
+            root.render(React.createElement(LyricFilterSettingsModal, baseProps));
+        });
+
+        const compactLayout = document.body.querySelector<HTMLElement>('[data-lyric-filter-layout]');
+        expect(compactLayout?.getAttribute('data-lyric-filter-layout')).toBe('stacked');
+        expect(compactLayout?.className).toContain('overflow-y-auto');
+        expect(document.body.textContent).toContain('lyricFilter.emptyTitleStacked');
+        expect(document.body.textContent).not.toContain('lyricFilter.emptyTitle"');
+
+        // Android portrait (390x844): stacked panes with stacked empty-state copy.
+        mockMatchMedia(() => false);
+        await act(async () => {
+            root.render(React.createElement(LyricFilterSettingsModal, baseProps));
+        });
+
+        const portraitLayout = document.body.querySelector<HTMLElement>('[data-lyric-filter-layout]');
+        expect(portraitLayout?.getAttribute('data-lyric-filter-layout')).toBe('stacked');
+        expect(document.body.textContent).toContain('lyricFilter.emptyTitleStacked');
+
+        // Wide desktop (>= 1024px): side-by-side split with elastic right column and left-oriented empty-state copy.
+        setAndroidRuntime(false);
+        mockMatchMedia(query => query === '(min-width: 1024px)');
+        await act(async () => {
+            root.render(React.createElement(LyricFilterSettingsModal, baseProps));
+        });
+
+        const wideLayout = document.body.querySelector<HTMLElement>('[data-lyric-filter-layout]');
+        expect(wideLayout?.getAttribute('data-lyric-filter-layout')).toBe('split');
+        const rulesPane = wideLayout?.children[1] as HTMLElement | undefined;
+        expect(rulesPane?.className).toContain('lg:w-[clamp(320px,46%,500px)]');
+        expect(document.body.textContent).toContain('lyricFilter.emptyTitle');
+        expect(document.body.textContent).not.toContain('lyricFilter.emptyTitleStacked');
     });
 
     it('forwards left safe-area style to .st-tabs-strip and right safe-area style to .st-tabs-action when action is present', async () => {
