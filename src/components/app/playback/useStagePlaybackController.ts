@@ -614,7 +614,8 @@ export function useStagePlaybackController({
 
     const loadStageSessionIntoPlayback = useCallback(async (session: StageMediaSession | null, options: LoadPlaybackOptions = {}) => {
         // A lyrics push still being parsed is overtaken by this one.
-        stageLyricsLoadIdRef.current += 1;
+        const loadId = stageLyricsLoadIdRef.current + 1;
+        stageLyricsLoadIdRef.current = loadId;
         if (!session) {
             resetStageLyricsClock();
             clearPlaybackSurface();
@@ -636,6 +637,9 @@ export function useStagePlaybackController({
             } catch (error) {
                 console.warn('[Stage] Failed to parse stage lyrics', error);
             }
+        }
+        if (stageLyricsLoadIdRef.current !== loadId || askedSongKeyRef.current !== getPlaybackSongKey(stageSong)) {
+            return;
         }
         showSong(stageSong);
         setLyrics(parsedLyrics);

@@ -76,7 +76,7 @@ export const hasFoliumEventHandlers = (type: keyof FoliumEventMap) => (handlersB
 
 // The gate catches a throw and a rejected promise, and does the timing for the budget warning.
 const runSync = (registration: Registration, type: string, event: unknown) => {
-    callFoliumMod(registration.modId, `event ${type}`, () => registration.handler(event), SYNC_BUDGET_MS);
+    void callFoliumMod(registration.modId, `event ${type}`, () => registration.handler(event), SYNC_BUDGET_MS);
 };
 
 /** Notification: every handler sees the same frozen payload; nothing is awaited. */

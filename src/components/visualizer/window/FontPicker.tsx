@@ -184,7 +184,7 @@ export const FontPicker: React.FC<FontPickerProps> = ({
         }).catch((reason) => {
             console.error('[VisPlayground] Failed to query local fonts:', reason);
             if (!stopped) {
-                setError(reason instanceof Error && reason.message ? reason.message : t('options.systemFontPermissionDenied'));
+                setError(t('options.systemFontPermissionDenied'));
             }
         }).finally(() => {
             if (!stopped) {
@@ -208,7 +208,10 @@ export const FontPicker: React.FC<FontPickerProps> = ({
         if (!box) {
             return undefined;
         }
-        const measure = () => setListHeight(box.clientHeight);
+        const measure = () => {
+            const next = box.clientHeight;
+            setListHeight(prev => (prev === next ? prev : next));
+        };
         measure();
         const observer = new ResizeObserver(measure);
         observer.observe(box);
@@ -235,6 +238,9 @@ export const FontPicker: React.FC<FontPickerProps> = ({
             } else {
                 setError(result.error || t('options.uploadFontFailed'));
             }
+        } catch (uploadError) {
+            console.error('[VisPlayground] Failed to upload custom font:', uploadError);
+            setError(t('options.uploadFontFailed'));
         } finally {
             setIsUploading(false);
         }
@@ -300,7 +306,7 @@ export const FontPicker: React.FC<FontPickerProps> = ({
 
                     {uploadsInstead ? (
                         <>
-                            <input ref={uploadInputRef} type="file" accept={FONT_FILE_TYPES} className="hidden" onChange={handleUploadFile} />
+                            <input ref={uploadInputRef} type="file" accept={FONT_FILE_TYPES} className="hidden" onChange={event => { void handleUploadFile(event); }} />
                             {error && <Notice error>{error}</Notice>}
                             <div className="flex flex-wrap gap-2">
                                 <Button variant="primary" icon={isUploading ? undefined : Upload} disabled={isUploading} onClick={() => uploadInputRef.current?.click()}>

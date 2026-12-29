@@ -905,8 +905,8 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
                                 declaredActions={artistSurface.declaredActions}
                                 onBack={handleBackCollection}
                                 onDone={handleDoneCollection}
-                                onOpenAlbum={handlePushAlbumCollection}
-                                onOpenArtist={handlePushArtistCollection}
+                                onOpenAlbum={(...args) => { void handlePushAlbumCollection(...args); }}
+                                onOpenArtist={(...args) => { void handlePushArtistCollection(...args); }}
                                 onOpenCollection={handlePushCollection}
                                 onPopTo={onPopCollectionTo}
                             />
@@ -927,8 +927,8 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
                                 declaredActions={collectionSurface.declaredActions}
                                 onBack={handleBackCollection}
                                 onDone={handleDoneCollection}
-                                onOpenAlbum={handlePushAlbumCollection}
-                                onOpenArtist={handlePushArtistCollection}
+                                onOpenAlbum={(...args) => { void handlePushAlbumCollection(...args); }}
+                                onOpenArtist={(...args) => { void handlePushArtistCollection(...args); }}
                                 onPopTo={onPopCollectionTo}
                             />
                         </React.Suspense>

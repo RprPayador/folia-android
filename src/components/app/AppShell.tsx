@@ -96,12 +96,16 @@ const AppShell: React.FC<AppShellProps> = ({
             }
         };
 
+        const handleResize = () => {
+            void syncMaximizedState();
+        };
+
         void syncMaximizedState();
-        window.addEventListener('resize', syncMaximizedState);
+        window.addEventListener('resize', handleResize);
 
         return () => {
             isCancelled = true;
-            window.removeEventListener('resize', syncMaximizedState);
+            window.removeEventListener('resize', handleResize);
         };
     }, [useCustomWindowRadius]);
 

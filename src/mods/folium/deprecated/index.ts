@@ -89,26 +89,26 @@ const CLOCKS = [['lyricTime', 'onLyricTime'], ['playbackTime', 'onPlaybackTime']
  * Each use says `where` once; `subscribe` also says its own name.
  */
 const oldSettingsAccess = (settings: FoliumSettingAccess, where: string, now: string, warn: Warn) => {
-    const use = () => warn(where, OLD.params, now);
+    const warnParams = () => warn(where, OLD.params, now);
     return Object.freeze({
         get schema() {
-            use();
+            warnParams();
             return settings.schema;
         },
         get: () => {
-            use();
+            warnParams();
             return settings.get();
         },
         set: (patch: Record<string, unknown>) => {
-            use();
+            warnParams();
             settings.set(patch);
         },
         reset: () => {
-            use();
+            warnParams();
             settings.reset();
         },
         subscribe: (listener: () => void) => {
-            use();
+            warnParams();
             warn('params.subscribe', OLD.settingsSubscribe);
             return settings.onChange(listener);
         },

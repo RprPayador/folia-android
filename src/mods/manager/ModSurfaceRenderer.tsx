@@ -79,7 +79,7 @@ const ModCommandCard: React.FC<{
     const cancelButton = (
         <button
             type="button"
-            onClick={cancelActiveExport}
+            onClick={() => { void cancelActiveExport(); }}
             className={`shrink-0 ${isDaylight ? 'text-red-600 hover:text-red-700' : 'text-red-300 hover:text-red-200'}`}
         >
             {t('mods.cancelExport')}

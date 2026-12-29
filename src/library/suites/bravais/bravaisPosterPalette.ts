@@ -179,7 +179,7 @@ export const useBravaisPosterPalette = (urls: readonly string[], enabled: boolea
             { priority: 'low', signal: controller.signal },
         ).catch(() => [] as string[]);
         // 专辑那套主要看第一张（专辑封面）：多取几个色，强调色才挑得到封面上那一小块亮色。
-        Promise.all([Promise.all(urls.map(url => sample(url, 2))), urls[0] ? sample(urls[0], ALBUM_SAMPLE_COLORS) : []])
+        void Promise.all([Promise.all(urls.map(url => sample(url, 2))), urls[0] ? sample(urls[0], ALBUM_SAMPLE_COLORS) : []])
             .then(([perCover, lead]) => {
                 if (cancelled || controller.signal.aborted) return;
                 const colors = interleavePosterColors(perCover);
@@ -187,6 +187,9 @@ export const useBravaisPosterPalette = (urls: readonly string[], enabled: boolea
                 const next = artist ? { artist, album: resolveBravaisAlbumPalette([...colors, ...lead.filter(color => !colors.includes(color))]) } : null;
                 cache.set(key, next);
                 setPalette(next);
+            })
+            .catch((error: unknown) => {
+                console.warn('[Bravais] Failed to sample poster palette:', error);
             });
         return () => {
             cancelled = true;

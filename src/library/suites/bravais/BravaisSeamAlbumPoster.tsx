@@ -96,10 +96,12 @@ const BravaisSeamAlbumPoster: React.FC<{ layer: BravaisLayer; actions: BravaisSe
         // 展开时可能在行内滚过：收起回到开头，不然两行里露的是中间几位。
         line.scrollTop = 0;
         const check = () => {
-            setArtistsClamped(line.scrollHeight > line.clientHeight + 1);
+            const clamped = line.scrollHeight > line.clientHeight + 1;
+            setArtistsClamped(prev => (prev === clamped ? prev : clamped));
             const names = [...line.querySelectorAll<HTMLElement>(':scope > .bravais-album-artist')];
             const clipped = names.findIndex(name => name.offsetTop + name.offsetHeight / 2 > line.clientHeight);
-            setArtistsClippedFrom(clipped < 0 ? null : clipped);
+            const nextClippedFrom = clipped < 0 ? null : clipped;
+            setArtistsClippedFrom(prev => (prev === nextClippedFrom ? prev : nextClippedFrom));
         };
         check();
         const observer = new ResizeObserver(check);

@@ -76,10 +76,12 @@ const openDevice = async (): Promise<GPUDevice> => {
     if (f16) requiredFeatures.push('shader-f16');
     if (adapter.features.has('timestamp-query')) requiredFeatures.push('timestamp-query');
     const opened = await adapter.requestDevice({ requiredFeatures });
-    opened.lost.then((info) => {
+    void opened.lost.then((info) => {
         lost = `device lost (${info.reason}): ${info.message}`;
         models.clear();
         htdemucs = null;
+    }).catch((error: unknown) => {
+        console.warn('[BeatThisGpu] Device lost listener rejected:', error);
     });
     deviceName = `${adapter.info.vendor} ${adapter.info.architecture}`;
     deviceLabel = `${deviceName}${f16 ? ' f16' : ''}`;

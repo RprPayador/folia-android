@@ -39,20 +39,31 @@ export default function WindowControls({
             if (active) setIsFullscreen(fullscreen);
         });
         const checkMaximized = async () => {
-            const maximized = await electron.isWindowMaximized();
-            if (active) setIsMaximized(maximized);
+            try {
+                const maximized = await electron.isWindowMaximized();
+                if (active) setIsMaximized(maximized);
+            } catch (error) {
+                console.warn('[WindowControls] Failed to check window maximized state:', error);
+            }
         };
         const checkFullscreen = async () => {
-            const fullscreen = await electron.isWindowFullscreen();
-            if (active && !fullscreenEventReceived) setIsFullscreen(fullscreen);
+            try {
+                const fullscreen = await electron.isWindowFullscreen();
+                if (active && !fullscreenEventReceived) setIsFullscreen(fullscreen);
+            } catch (error) {
+                console.warn('[WindowControls] Failed to check window fullscreen state:', error);
+            }
+        };
+        const handleResize = () => {
+            void checkMaximized();
         };
         void checkMaximized();
         void checkFullscreen();
-        window.addEventListener('resize', checkMaximized);
+        window.addEventListener('resize', handleResize);
         return () => {
             active = false;
             unsubscribe?.();
-            window.removeEventListener('resize', checkMaximized);
+            window.removeEventListener('resize', handleResize);
         };
     }, [electron]);
 
@@ -113,7 +124,11 @@ export default function WindowControls({
             mirrorTitle
             className={btnClass}
             tabIndex={standardControlsVisible ? 0 : -1}
-            onClick={() => electron.minimizeWindow()}
+            onClick={() => {
+                void Promise.resolve(electron.minimizeWindow()).catch((error: unknown) => {
+                    console.warn('[WindowControls] Failed to minimize window:', error);
+                });
+            }}
         >
             <Minus size={16} aria-hidden="true" />
         </IconButton>
@@ -128,13 +143,17 @@ export default function WindowControls({
             aria-label={t(usesNativeFullscreen
                 ? isExpanded ? 'ui.exitFullscreen' : 'ui.enterFullscreen'
                 : isExpanded ? 'ui.restoreWindow' : 'ui.maximizeWindow')}
-            onClick={async () => {
-                if (usesNativeFullscreen) {
-                    await electron.toggleFullscreenWindow();
-                } else {
-                    await electron.toggleMaximizeWindow();
-                    setIsMaximized(await electron.isWindowMaximized());
-                }
+            onClick={() => {
+                void (async () => {
+                    if (usesNativeFullscreen) {
+                        await electron.toggleFullscreenWindow();
+                    } else {
+                        await electron.toggleMaximizeWindow();
+                        setIsMaximized(await electron.isWindowMaximized());
+                    }
+                })().catch((error: unknown) => {
+                    console.warn('[WindowControls] Failed to toggle window maximize/fullscreen:', error);
+                });
             }}
         >
             {usesNativeFullscreen
@@ -148,7 +167,11 @@ export default function WindowControls({
             mirrorTitle
             className={closeBtnClass}
             tabIndex={standardControlsVisible ? 0 : -1}
-            onClick={() => electron.closeWindow()}
+            onClick={() => {
+                void Promise.resolve(electron.closeWindow()).catch((error: unknown) => {
+                    console.warn('[WindowControls] Failed to close window:', error);
+                });
+            }}
         >
             <X size={16} aria-hidden="true" />
         </IconButton>

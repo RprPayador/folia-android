@@ -127,11 +127,14 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
 
         let active = true;
 
-        loadPreviewLyrics()
+        void loadPreviewLyrics()
             .then((lyrics) => {
                 if (active) {
                     setPreviewLyrics(lyrics);
                 }
+            })
+            .catch((error: unknown) => {
+                console.warn('[LyricFilter] Failed to load preview lyrics:', error);
             })
             .finally(() => {
                 if (active) {
@@ -271,7 +274,7 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
                     <SheetButton
                         variant="primary"
                         disabled={saveDisabled}
-                        onClick={handleSave}
+                        onClick={() => { void handleSave(); }}
                     >
                         {isSaving ? t('lyricFilter.saving') : t('lyricFilter.save')}
                     </SheetButton>
@@ -364,7 +367,7 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
                 footer={(
                     <>
                         <SheetButton disabled={isSaving} onClick={() => setIsAskingToSave(false)}>{t('ui.cancel')}</SheetButton>
-                        <SheetButton data-autofocus variant="primary" disabled={saveDisabled} onClick={handleSave}>
+                        <SheetButton data-autofocus variant="primary" disabled={saveDisabled} onClick={() => { void handleSave(); }}>
                             {isSaving ? t('lyricFilter.saving') : t('lyricFilter.save')}
                         </SheetButton>
                     </>

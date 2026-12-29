@@ -299,7 +299,9 @@ export async function loadOnlineSongLyrics(
                     : (prefetched.lyricRaw?.isPureMusic || isPureMusicLyricText(effectiveText) || isPureMusicLyricText(prefetched.lyricRaw?.mainLrc))
             );
             onLyrics(effectiveLyrics);
-            saveToCache(lyricCacheKey, prefetched.lyrics);
+            void Promise.resolve(saveToCache(lyricCacheKey, prefetched.lyrics)).catch((error: unknown) => {
+                console.warn('[OnlinePlayback] Failed to cache prefetched lyrics:', error);
+            });
             saveLyricCacheSongMetadata(song);
             onDone();
             return;
@@ -435,7 +437,9 @@ export async function loadOnlineSongLyrics(
     }
 
     onLyrics(resolvedLyrics);
-    saveToCache(lyricCacheKey, resolvedLyrics);
+    void Promise.resolve(saveToCache(lyricCacheKey, resolvedLyrics)).catch((error: unknown) => {
+        console.warn('[OnlinePlayback] Failed to cache resolved lyrics:', error);
+    });
     saveLyricCacheSongMetadata(song);
     onDone();
 }

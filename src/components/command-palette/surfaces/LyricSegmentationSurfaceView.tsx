@@ -147,7 +147,8 @@ const LyricSegmentationSurfaceView: React.FC<LyricSegmentationSurfaceViewProps> 
             }
         } catch (aiError) {
             if (!isMountedRef.current || (aiError instanceof DOMException && aiError.name === 'AbortError')) return;
-            setError(aiError instanceof Error ? aiError.message : String(aiError));
+            console.warn('[LyricSegmentation] AI segmentation failed:', aiError);
+            setError(t('lyricSegmentation.autoFailed', 'AI segmentation failed'));
         } finally {
             if (isMountedRef.current) {
                 setIsRunningAi(false);
@@ -180,12 +181,13 @@ const LyricSegmentationSurfaceView: React.FC<LyricSegmentationSurfaceViewProps> 
             await onSave(lines, 'manual');
         } catch (importError) {
             if (!isMountedRef.current) return;
+            console.warn('[LyricSegmentation] Failed to import segmentation:', importError);
             setError(importError instanceof SegmentationImportError
                 ? t(
                     `lyricSegmentation.importError.${importError.message}`,
                     importError.row ? `Line ${importError.row} does not match the lyrics` : 'Could not read that segmentation',
                 ).replace('{{row}}', String(importError.row ?? ''))
-                : String(importError));
+                : t('lyricSegmentation.importError.invalid-json-shape', 'Could not read that segmentation'));
         } finally {
             if (isMountedRef.current) setIsImporting(false);
         }
@@ -211,7 +213,7 @@ const LyricSegmentationSurfaceView: React.FC<LyricSegmentationSurfaceViewProps> 
         // Before lyrics arrive, leave paste events to the input so their content is not swallowed.
         if (!hasSegmentableLyrics) return;
         return registerLyricSegmentationHandle({
-            runAi: () => handleRef.current.runAi(),
+            runAi: () => { void handleRef.current.runAi(); },
             copyPrompt: () => { void handleRef.current.copyPrompt(); },
             copySegmentation: () => { void handleRef.current.copySegmentation(); },
             importText: (text: string) => { void handleRef.current.importText(text); },
@@ -247,9 +249,9 @@ const LyricSegmentationSurfaceView: React.FC<LyricSegmentationSurfaceViewProps> 
                 isImporting={isImporting}
                 hasRecord={Boolean(record)}
                 pendingAction={pendingAction ?? null}
-                onRunAi={runAi}
+                onRunAi={() => { void runAi(); }}
                 onCancelAi={cancelAi}
-                onCopyPrompt={copyPrompt}
+                onCopyPrompt={() => { void copyPrompt(); }}
                 onCopyCurrent={() => { void copySegmentation(); }}
                 onReset={() => { setError(null); void onReset(); }}
             />

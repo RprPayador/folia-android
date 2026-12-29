@@ -9,6 +9,46 @@ import { codeInfo } from './codes.mjs';
 export const BASELINE_FILE = 'dev/dedicatus/baseline.json';
 export const ESLINT_SUPPRESSIONS_FILE = 'eslint-suppressions.json';
 
+/** 实行高风险 ESLint 规则零抑制的生产目录前缀。 */
+export const PROD_PATH_PREFIXES = ['src/', 'shared/', 'sources/'];
+
+/** 生产目录（src/、shared/、sources/）禁止写入 eslint-suppressions.json 的 7 类高风险规则。 */
+export const PROD_ZERO_SUPPRESSION_RULES = new Set([
+    'react-hooks/rules-of-hooks',
+    'dedicatus/stale-after-await',
+    'dedicatus/effect-cleanup',
+    'dedicatus/error-text-in-ui',
+    'dedicatus/hot-callback-state',
+    '@typescript-eslint/no-floating-promises',
+    '@typescript-eslint/no-misused-promises',
+]);
+
+/** 判断仓库相对路径是否属于生产目录（src/、shared/、sources/）。 */
+export function isProductionPath(file) {
+    if (typeof file !== 'string') return false;
+    const normalized = file.replaceAll('\\', '/');
+    return PROD_PATH_PREFIXES.some(prefix => normalized.startsWith(prefix));
+}
+
+/**
+ * 扫描当前 eslint-suppressions.json 中违反“生产目录高风险规则零抑制”门禁的条目（D001）。
+ * 不论是否有比较基点、也不论是否经过文件拆分搬家，只要生产路径中存在这 7 类规则的任意抑制即上报。
+ * @param {object} suppressions
+ * @returns {{ file: string, rule: string, count: number }[]}
+ */
+export function forbiddenProductionSuppressions(suppressions) {
+    const violations = [];
+    for (const [file, rules] of Object.entries(suppressions ?? {})) {
+        if (!isProductionPath(file)) continue;
+        for (const [rule, entry] of Object.entries(rules ?? {})) {
+            if (!PROD_ZERO_SUPPRESSION_RULES.has(rule)) continue;
+            const count = Number(entry?.count ?? 0);
+            if (count > 0) violations.push({ file, rule, count });
+        }
+    }
+    return violations.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.rule < b.rule ? -1 : 1));
+}
+
 const NOTE = '已知的旧违规，只减不增：修好一条就跑 `npm run dedicatus -- --prune` 删掉；不要手动往里加（CI 会报 D001）。';
 
 /** 从 codes.mjs 源码中提取已登记的 Dxxx 代码集合；源码不存在时返回 null。 */

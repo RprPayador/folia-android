@@ -206,7 +206,7 @@ const HelpPage: React.FC<HelpPageProps> = ({ onOpenReleaseNotes, onOpenAiHelp, o
                         <button type="button" onClick={onProjectLabelClick} className="inline-flex min-h-6 min-w-6 cursor-default items-center">{t('help.madeBy')}</button>
                     )}
                 >
-                    <Button variant="quiet" onClick={() => openOutsideLink(repoUrl)}>
+                    <Button variant="quiet" onClick={() => { void openOutsideLink(repoUrl); }}>
                         {repoName}
                         <ExternalLink size={12} />
                     </Button>

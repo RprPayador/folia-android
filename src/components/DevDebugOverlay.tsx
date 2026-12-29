@@ -624,11 +624,11 @@ const DevDebugOverlay: React.FC<DevDebugOverlayProps> = ({
     const previousUsedHeapRef = useRef<number | null>(null);
 
     useMotionValueEvent(currentTime, 'change', latest => {
-        setLiveCurrentTime(latest);
+        setLiveCurrentTime(prev => (prev === latest ? prev : latest));
     });
 
     useMotionValueEvent(lyricCurrentTime, 'change', latest => {
-        setLiveLyricCurrentTime(latest);
+        setLiveLyricCurrentTime(prev => (prev === latest ? prev : latest));
     });
 
     useEffect(() => {

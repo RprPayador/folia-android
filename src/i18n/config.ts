@@ -117,7 +117,7 @@ const detectSystemLanguage = (): Exclude<AppLanguagePreference, 'system'> => (
   normalizeSupportedLanguage(typeof navigator !== 'undefined' ? (navigator.languages?.[0] ?? navigator.language) : 'en')
 );
 
-i18n
+void i18n
   .use(initReactI18next)
   .init({
     resources: {
@@ -146,6 +146,8 @@ i18n
     interpolation: {
       escapeValue: false
     }
+  }).catch((error: unknown) => {
+    console.error('[i18n] Failed to initialize i18next:', error);
   });
 
 /*

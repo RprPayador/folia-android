@@ -1586,9 +1586,6 @@
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     },
-    "dedicatus/hot-callback-state": {
-      "count": 2
-    },
     "dedicatus/ui-literal-text": {
       "count": 23
     }
@@ -1636,9 +1633,6 @@
     }
   },
   "src/components/WindowControls.tsx": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 5
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     }
@@ -1658,11 +1652,6 @@
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 4
-    }
-  },
-  "src/components/app/AppShell.tsx": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 2
     }
   },
   "src/components/app/backgroundThrottling/useBackgroundLyricHold.ts": {
@@ -1688,9 +1677,6 @@
   "src/components/app/dialogs/buildAppDialogsModel.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2
-    },
-    "@typescript-eslint/no-misused-promises": {
-      "count": 3
     },
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
@@ -1730,9 +1716,6 @@
   "src/components/app/home/buildHomeModel.ts": {
     "@typescript-eslint/no-invalid-void-type": {
       "count": 1
-    },
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
     }
   },
   "src/components/app/home/createLyricFilterPatternSaver.ts": {
@@ -1761,11 +1744,6 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
-    }
-  },
-  "src/components/app/home/explore/ExploreSurface.tsx": {
-    "dedicatus/hot-callback-state": {
-      "count": 1
     }
   },
   "src/components/app/home/explore/ownSections.ts": {
@@ -1835,9 +1813,6 @@
       "count": 2
     },
     "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
-    "dedicatus/hot-callback-state": {
       "count": 1
     }
   },
@@ -1926,9 +1901,6 @@
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     },
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
-    },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 3
     },
@@ -1968,9 +1940,6 @@
     },
     "@typescript-eslint/no-explicit-any": {
       "count": 1
-    },
-    "@typescript-eslint/no-floating-promises": {
-      "count": 2
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 5
@@ -2128,9 +2097,6 @@
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 2
-    },
-    "dedicatus/stale-after-await": {
-      "count": 7
     },
     "react-hooks/exhaustive-deps": {
       "count": 19
@@ -2375,14 +2341,8 @@
     }
   },
   "src/components/command-palette/surfaces/LyricSegmentationSurfaceView.tsx": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 3
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "dedicatus/error-text-in-ui": {
-      "count": 2
     }
   },
   "src/components/command-palette/surfaces/PickerSurfaceView.tsx": {
@@ -2497,11 +2457,6 @@
       "count": 2
     }
   },
-  "src/components/local-library-entity/FolderAutoMatchEditor.tsx": {
-    "react-hooks/rules-of-hooks": {
-      "count": 1
-    }
-  },
   "src/components/login/LoginHost.tsx": {
     "@typescript-eslint/unbound-method": {
       "count": 2
@@ -2581,9 +2536,6 @@
     }
   },
   "src/components/modal/AiHelpPromptModal.tsx": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
-    },
     "dedicatus/log-module-prefix": {
       "count": 1
     }
@@ -2601,18 +2553,7 @@
       "count": 3
     }
   },
-  "src/components/modal/LocalSongMetadataMatchDialog.tsx": {
-    "react-hooks/rules-of-hooks": {
-      "count": 2
-    }
-  },
   "src/components/modal/LyricFilterSettingsModal.tsx": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    },
-    "@typescript-eslint/no-misused-promises": {
-      "count": 2
-    },
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
     },
@@ -2642,9 +2583,6 @@
   },
   "src/components/modal/SettingsModal.tsx": {
     "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-misused-promises": {
       "count": 2
     },
     "@typescript-eslint/no-unnecessary-condition": {
@@ -2718,9 +2656,6 @@
     "@typescript-eslint/no-explicit-any": {
       "count": 3
     },
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 7
     },
@@ -2744,9 +2679,6 @@
     }
   },
   "src/components/modal/lyric-match/NavidromeSongLyricMatch.tsx": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     },
@@ -2834,11 +2766,6 @@
       "count": 1
     }
   },
-  "src/components/modal/settings/pages/HelpPage.tsx": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
-    }
-  },
   "src/components/modal/settings/pages/graphics/GpuPreferenceRow.tsx": {
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
@@ -2923,9 +2850,6 @@
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
     },
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
     },
@@ -2970,11 +2894,6 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
-    }
-  },
-  "src/components/panelTab/shell/PanelShell.tsx": {
-    "dedicatus/hot-callback-state": {
-      "count": 1
     }
   },
   "src/components/panelTab/shell/SongCredits.tsx": {
@@ -3334,9 +3253,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 3
-    },
-    "dedicatus/hot-callback-state": {
-      "count": 1
     }
   },
   "src/components/shared/SlideActionButton.tsx": {
@@ -3346,11 +3262,6 @@
   },
   "src/components/shared/StudioWindow.tsx": {
     "react-hooks/exhaustive-deps": {
-      "count": 1
-    }
-  },
-  "src/components/shared/TextInputDialog.tsx": {
-    "@typescript-eslint/no-misused-promises": {
       "count": 1
     }
   },
@@ -3719,14 +3630,8 @@
     "@eslint-community/eslint-comments/require-description": {
       "count": 5
     },
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    },
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 10
+      "count": 9
     }
   },
   "src/components/visualizer/diorama/VisualizerDiorama.tsx": {
@@ -5112,9 +5017,6 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "dedicatus/hot-callback-state": {
-      "count": 1
     }
   },
   "src/components/visualizer/monet/monetBackgroundPaint.ts": {
@@ -6051,19 +5953,10 @@
     "@eslint-community/eslint-comments/require-description": {
       "count": 1
     },
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
-      "count": 1
-    },
-    "dedicatus/error-text-in-ui": {
-      "count": 1
-    },
-    "dedicatus/hot-callback-state": {
       "count": 1
     }
   },
@@ -6306,14 +6199,6 @@
       "count": 1
     }
   },
-  "src/hooks/useMediaSessionBridge.ts": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
-    },
-    "dedicatus/log-module-prefix": {
-      "count": 1
-    }
-  },
   "src/hooks/useNavidromeScrobbleReporter.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
@@ -6449,9 +6334,6 @@
     "@typescript-eslint/no-explicit-any": {
       "count": 2
     },
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     },
@@ -6512,9 +6394,6 @@
   "src/library/app/GridViewOverlayHost.tsx": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
-    },
-    "@typescript-eslint/no-misused-promises": {
-      "count": 4
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
@@ -6929,9 +6808,6 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "dedicatus/hot-callback-state": {
-      "count": 2
     }
   },
   "src/library/suites/bravais/BravaisSeamCollection.tsx": {
@@ -7102,11 +6978,6 @@
       "count": 2
     }
   },
-  "src/library/suites/bravais/bravaisPosterPalette.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    }
-  },
   "src/library/suites/bravais/bravaisProjection.ts": {
     "@typescript-eslint/switch-exhaustiveness-check": {
       "count": 1
@@ -7207,9 +7078,6 @@
   },
   "src/library/suites/bravais/useBravaisReflowDriver.ts": {
     "@eslint-community/eslint-comments/require-description": {
-      "count": 1
-    },
-    "dedicatus/effect-cleanup": {
       "count": 1
     }
   },
@@ -7545,9 +7413,6 @@
     },
     "dedicatus/log-module-prefix": {
       "count": 1
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 5
     }
   },
   "src/mods/folium/deprecated/warnings.ts": {
@@ -7591,9 +7456,6 @@
   },
   "src/mods/folium/events.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
-    "@typescript-eslint/no-floating-promises": {
       "count": 1
     },
     "@typescript-eslint/no-unnecessary-condition": {
@@ -7844,9 +7706,6 @@
     }
   },
   "src/mods/manager/ModSurfaceRenderer.tsx": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 7
     },
@@ -7858,9 +7717,6 @@
     }
   },
   "src/mods/market/ModsWorkbench.tsx": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     }
@@ -8750,9 +8606,6 @@
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
     },
-    "@typescript-eslint/no-floating-promises": {
-      "count": 2
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 4
     }
@@ -8797,9 +8650,6 @@
     },
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
-    },
-    "@typescript-eslint/no-misused-promises": {
-      "count": 2
     },
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
@@ -9090,9 +8940,6 @@
       "count": 1
     },
     "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
-    "dedicatus/error-text-in-ui": {
       "count": 1
     }
   },
@@ -9913,9 +9760,6 @@
     }
   },
   "src/workers/beatThisGpu.worker.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 14
     },
