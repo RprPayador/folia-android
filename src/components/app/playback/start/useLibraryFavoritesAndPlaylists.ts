@@ -18,7 +18,7 @@ import { omni } from '../../../../services/onlineMusic/omni';
 import { getProviderCacheKey } from '../../../../services/onlineMusic/providerStorage';
 import { useFoliaPlaylistsStore } from '../../../../stores/useFoliaPlaylistsStore';
 import { useLibraryStore } from '../../../../stores/useLibraryStore';
-import { useOnlineProviderAccountStore } from '../../../../stores/useOnlineProviderAccountStore';
+import { type OnlineProviderAccountState, useOnlineProviderAccountStore } from '../../../../stores/useOnlineProviderAccountStore';
 import { usePlaybackStore } from '../../../../stores/usePlaybackStore';
 import { useSearchNavigationStore } from '../../../../stores/useSearchNavigationStore';
 import { setStatusMessage as setStatusMsg } from '../../../../stores/useStatusMessageStore';
@@ -344,8 +344,9 @@ export function useLibraryFavoritesAndPlaylists({
             return;
         }
 
-        const account = useOnlineProviderAccountStore.getState().accounts[sourceRef.providerId];
-        if (account.status !== 'authenticated' || !account.user) {
+        const accounts: Partial<Record<string, OnlineProviderAccountState>> = useOnlineProviderAccountStore.getState().accounts;
+        const account = accounts[sourceRef.providerId];
+        if (account?.status !== 'authenticated' || !account.user) {
             setStatusMsg({
                 type: 'info',
                 text: t('android.likes.cloudRequiresSignIn', { provider: providerLabel }),
