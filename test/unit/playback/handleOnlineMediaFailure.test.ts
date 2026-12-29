@@ -212,4 +212,125 @@ describe('handleOnlineMediaFailure', () => {
         expect(deps.recover).toHaveBeenCalledTimes(3);
         expect(deps.skip).toHaveBeenCalledTimes(1);
     });
+
+    it('uses pre-captured HLS resumeTimeSec and marks originatedFromMediaNetworkError on fatal HLS networkError', async () => {
+        const deps = setup([
+            { recovered: false },
+            { recovered: false },
+        ]);
+        const hlsUrl = 'https://cf-hls-media.sndcdn.com/playlist/1/playlist.m3u8';
+        await handleOnlineMediaFailure({
+            audioElement: audioWithError(null, 0),
+            failedSrc: hlsUrl,
+            song,
+            autoplay: true,
+            hlsError: {
+                type: 'networkError',
+                details: 'fragLoadError',
+                fatal: true,
+                resumeTimeSec: 94.5,
+            },
+            recoverOnlinePlaybackSource: deps.recover,
+            skipAfterPlaybackFailure: deps.skip,
+        });
+
+        expect(deps.recover).toHaveBeenNthCalledWith(1, {
+            failedSrc: hlsUrl,
+            resumeAt: 94.5,
+            autoplay: true,
+            bypassMediaCache: false,
+        });
+        expect(deps.skip).toHaveBeenCalledWith(
+            expect.objectContaining({
+                case: 'unreachable',
+                operation: 'media',
+                providerId: 'qq',
+                facts: expect.objectContaining({ code: 'fragLoadError' }),
+            }),
+            {
+                failedSongKey: songKey,
+                failedStart: start,
+                retry: expect.any(Function),
+                failedAtMs: expect.any(Number),
+                originatedFromMediaNetworkError: true,
+                transportIntent: expect.any(Object),
+                resumeTimeSec: 94.5,
+            },
+        );
+
+        // Triggering retry preserves the pre-captured HLS breakpoint (94.5s) rather than 0s.
+        deps.skip.mock.calls[0][1]!.retry!();
+        await flush();
+        expect(deps.recover).toHaveBeenNthCalledWith(2, {
+            force: true,
+            autoplay: true,
+            resumeAt: 94.5,
+            bypassMediaCache: false,
+        });
+        expect(deps.skip).toHaveBeenLastCalledWith(
+            expect.objectContaining({ case: 'unreachable', operation: 'media' }),
+            expect.objectContaining({
+                originatedFromMediaNetworkError: true,
+                resumeTimeSec: 94.5,
+            }),
+        );
+    });
+
+    it('keeps HLS HTTP 4xx and non-network errors classified as audio-unplayable without media network flag', async () => {
+        const deps = setup([{ recovered: false }, { recovered: false }]);
+        const hlsUrl = 'https://cf-hls-media.sndcdn.com/playlist/2/playlist.m3u8';
+
+        await handleOnlineMediaFailure({
+            audioElement: audioWithError(null, 0),
+            failedSrc: hlsUrl,
+            song,
+            autoplay: true,
+            hlsError: {
+                type: 'networkError',
+                details: 'manifestLoadError',
+                fatal: true,
+                httpStatus: 403,
+                resumeTimeSec: 15,
+            },
+            recoverOnlinePlaybackSource: deps.recover,
+            skipAfterPlaybackFailure: deps.skip,
+        });
+
+        expect(deps.skip).toHaveBeenNthCalledWith(
+            1,
+            expect.objectContaining({ case: 'audio-unplayable', operation: 'media' }),
+            expect.objectContaining({
+                originatedFromMediaNetworkError: false,
+                resumeTimeSec: 15,
+            }),
+        );
+
+        await handleOnlineMediaFailure({
+            audioElement: audioWithError(null, 22),
+            failedSrc: hlsUrl,
+            song,
+            autoplay: true,
+            hlsError: {
+                type: 'mediaError',
+                details: 'bufferStalledError',
+                fatal: true,
+                resumeTimeSec: Number.NaN,
+            },
+            recoverOnlinePlaybackSource: deps.recover,
+            skipAfterPlaybackFailure: deps.skip,
+        });
+
+        // Non-finite resumeTimeSec falls back to audioElement.currentTime (22).
+        expect(deps.recover).toHaveBeenNthCalledWith(2, {
+            failedSrc: hlsUrl,
+            resumeAt: 22,
+            autoplay: true,
+            bypassMediaCache: false,
+        });
+        expect(deps.skip).toHaveBeenNthCalledWith(
+            2,
+            expect.objectContaining({ case: 'audio-unplayable', operation: 'media' }),
+            expect.objectContaining({ originatedFromMediaNetworkError: false }),
+        );
+    });
 });
