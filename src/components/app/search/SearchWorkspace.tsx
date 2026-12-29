@@ -81,6 +81,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
     const { t } = useTranslation();
     const kindTabsId = useId();
     const panelRef = useRef<HTMLElement | null>(null);
+    const inputRef = useRef<HTMLInputElement | null>(null);
     const {
         searchQuery,
         submittedQuery,
@@ -204,6 +205,7 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                             >
                                 <span className={`search-field-mark ${isSearching ? 'is-busy' : ''}`} aria-hidden="true" />
                                 <input
+                                    ref={inputRef}
                                     type="search"
                                     enterKeyHint="search"
                                     data-testid="search-input"
@@ -220,6 +222,21 @@ const SearchWorkspace: React.FC<SearchWorkspaceProps> = ({
                                     placeholder={t(PLACEHOLDER_KEYS[searchKind])}
                                     autoFocus
                                 />
+                                {searchQuery.length > 0 && (
+                                    <button
+                                        type="button"
+                                        data-testid="search-clear-btn"
+                                        aria-label={t('search.clear')}
+                                        title={t('search.clear')}
+                                        onClick={() => {
+                                            setSearchQuery('');
+                                            inputRef.current?.focus();
+                                        }}
+                                        className="search-clear-btn inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center"
+                                    >
+                                        <X size={16} aria-hidden="true" />
+                                    </button>
+                                )}
                                 <button
                                     type="submit"
                                     data-testid="search-submit-btn"

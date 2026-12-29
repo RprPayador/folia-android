@@ -35,7 +35,7 @@ export const AndroidPlayerBottomSheet: FC<AndroidPlayerBottomSheetProps> = ({
     isDaylight,
     isCompactLandscape,
     reduceMicroMotion,
-    maxWidthClass = 'max-w-lg',
+    maxWidthClass = 'sm:max-w-lg',
     children,
 }) => {
     const backdropTransition = { duration: reduceMicroMotion ? 0 : 0.2, ease: 'easeOut' as const };

@@ -15,6 +15,7 @@ import {
     Loader2,
     X,
 } from 'lucide-react';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import type { LibraryAccountController } from '../../library/core/account/account.contract';
 import type { Theme } from '../../types';
 import type { OnlineProviderId } from '../../types/onlineMusic';
@@ -108,7 +109,10 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
     const [fallbackExpanded, setFallbackExpanded] = useState(false);
     const mountedRef = useRef(true);
     const panelRef = useRef<HTMLDivElement>(null);
+    const isCompactHeight = useMediaQuery('(max-height: 500px)');
+    const overlayInset = isCompactHeight ? 8 : 16;
     const titleId = useId();
+    const formId = useId();
     const verifyLinkErrorId = useId();
     const cookieErrorId = useId();
 
@@ -394,10 +398,10 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
             className={`android-surface-tokens${isDaylight ? ' is-daylight' : ''} android-sheet-backdrop fixed inset-0 z-[260] flex items-center justify-center`}
             style={{
                 ...portalThemeVars,
-                paddingTop: 'calc(var(--folia-safe-top, 0px) + 16px)',
-                paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 16px)',
-                paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
-                paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
+                paddingTop: `calc(var(--folia-safe-top, 0px) + ${overlayInset}px)`,
+                paddingBottom: `calc(var(--folia-safe-bottom, 0px) + ${overlayInset}px)`,
+                paddingLeft: `calc(var(--folia-safe-left, 0px) + ${overlayInset}px)`,
+                paddingRight: `calc(var(--folia-safe-right, 0px) + ${overlayInset}px)`,
             }}
             onClick={onClose}
         >
@@ -408,7 +412,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                 aria-labelledby={titleId}
                 tabIndex={-1}
                 style={{ outline: 'none' }}
-                className="android-dialog-panel flex max-h-[calc(100dvh-2rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border p-5 sm:p-6"
+                className={`android-dialog-panel flex max-h-full w-full max-w-md flex-col overflow-hidden rounded-2xl border ${isCompactHeight ? 'p-4' : 'p-5 sm:p-6'}`}
                 onClick={event => event.stopPropagation()}
             >
                 <div className="flex shrink-0 items-center justify-between gap-3">
@@ -428,7 +432,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                     </button>
                 </div>
 
-                <div className="android-scroll min-h-0 flex-1 overflow-y-auto pt-4">
+                <div className={`android-scroll min-h-0 flex-1 overflow-y-auto ${isCompactHeight ? 'pt-3' : 'pt-4'}`}>
                     {supportsWebLogin && (
                         <div
                             data-testid="android-dialog-weblogin-section"
@@ -774,7 +778,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                         {dialogDescription}
                     </p>
 
-                    <form onSubmit={event => { void handleSubmit(event); }} className="mt-3.5 space-y-3.5">
+                    <form id={formId} onSubmit={event => { void handleSubmit(event); }} className="mt-3.5 space-y-3.5">
                         <div className="relative">
                             <input
                                 type={showMasked ? 'text' : 'password'}
@@ -792,7 +796,7 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                                 autoCapitalize="off"
                                 spellCheck={false}
                                 disabled={isSubmitting}
-                                className="android-dialog-input min-h-[46px] w-full rounded-[14px] border py-2.5 pl-4 pr-14 text-sm transition-colors"
+                                className="android-dialog-input min-h-[46px] w-full rounded-[14px] border py-2.5 pl-3 pr-12 text-sm transition-colors placeholder:text-xs sm:pl-4 sm:pr-14 sm:placeholder:text-sm"
                             />
                             <button
                                 type="button"
@@ -814,26 +818,30 @@ export const AndroidCookieLoginDialog: React.FC<AndroidCookieLoginDialogProps> =
                                 {t('android.cookieDialog.invalid')}
                             </div>
                         )}
-
-                        <div className="flex items-center justify-end gap-3 pt-1">
-                            <button
-                                type="button"
-                                onClick={onClose}
-                                disabled={isSubmitting}
-                                className="android-touch-target android-dialog-subtle rounded-[14px] px-4 text-sm font-medium"
-                            >
-                                {t('android.actions.close')}
-                            </button>
-                            <button
-                                type="submit"
-                                disabled={!cookieInput.trim() || isSubmitting}
-                                className="android-touch-target android-dialog-primary-btn inline-flex items-center justify-center gap-2 rounded-[14px] px-5 text-sm font-semibold transition-opacity disabled:opacity-40"
-                            >
-                                {isSubmitting && <Loader2 size={16} className="shrink-0 animate-spin" />}
-                                <span>{isSubmitting ? t('android.cookieDialog.verifying') : t('android.cookieDialog.submit')}</span>
-                            </button>
-                        </div>
                     </form>
+                </div>
+
+                <div
+                    data-testid="android-cookie-login-footer"
+                    className={`flex shrink-0 items-center justify-end gap-3 border-t border-[var(--android-hairline)] ${isCompactHeight ? 'mt-3 pt-3' : 'mt-4 pt-3.5'}`}
+                >
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        disabled={isSubmitting}
+                        className="android-touch-target android-dialog-subtle rounded-[14px] px-4 text-sm font-medium"
+                    >
+                        {t('android.actions.close')}
+                    </button>
+                    <button
+                        type="submit"
+                        form={formId}
+                        disabled={!cookieInput.trim() || isSubmitting}
+                        className="android-touch-target android-dialog-primary-btn inline-flex items-center justify-center gap-2 rounded-[14px] px-5 text-sm font-semibold transition-opacity disabled:opacity-40"
+                    >
+                        {isSubmitting && <Loader2 size={16} className="shrink-0 animate-spin" />}
+                        <span>{isSubmitting ? t('android.cookieDialog.verifying') : t('android.cookieDialog.submit')}</span>
+                    </button>
                 </div>
             </div>
         </div>

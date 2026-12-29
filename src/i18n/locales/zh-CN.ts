@@ -2139,7 +2139,8 @@ export default {
     "kindPlaylist": "歌单",
     "resultCount": "共 {{n}} 条",
     "trackCount": "{{n}} 首",
-    "playCount": "{{n}} 次播放"
+    "playCount": "{{n}} 次播放",
+    "clear": "清空搜索"
   },
   "personalFmMode": {
     "openPicker": "切换私人 FM 模式",
@@ -2691,6 +2692,7 @@ export default {
     "fixEdgesOnly": "不删中段",
     "fixNarrower": "改为：{{rule}}",
     "emptyTitle": "暂无规则。点击左侧歌词中的一行，即可删除同类的行。",
+    "emptyTitleStacked": "暂无规则。点击上方歌词中的一行，即可删除同类的行。",
     "emptyAddWords": "按文字添加",
     "deleteRule": "删除这条规则",
     "suggestTitle": "删除同类的行",
@@ -5598,6 +5600,7 @@ export default {
     "selectedCount": "已选 {{count}} 张",
     "finishStaging": "暂存区里还有歌单，插回列表后才能保存。",
     "listEmpty": "歌单都在暂存区里，把它们插回来。",
+    "noItems": "暂无可排序的歌单。",
     "stageHint": "选中歌单后放进这里，再整组插回想要的位置。",
     "insertHint": "拖动整组到两张歌单之间，或点列表行尾的插入键。",
     "insertBefore": "将暂存的歌单插在「{{title}}」前",
@@ -5678,6 +5681,7 @@ export default {
     "insertHint": "拖动整组到两首歌之间，或点列表行尾的插入键。",
     "stageHint": "选中歌曲后放进这里，再整组插回想要的位置。",
     "listEmpty": "歌曲都在暂存区里，把它们插回来。",
+    "noItems": "当前列表为空，暂无可排序的歌曲。",
     "finishStaging": "暂存区里还有歌，插回列表后才能保存。",
     "unsaved": "顺序已改动，尚未保存",
     "selectAll": "全选",

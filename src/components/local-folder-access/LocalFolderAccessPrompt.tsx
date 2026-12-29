@@ -1,9 +1,11 @@
-import React, { useRef } from 'react';
+import React, { useRef, type CSSProperties } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { Check, FolderOpen, Loader2, TriangleAlert } from 'lucide-react';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import type { Theme } from '../../types';
+import { settingsTokens } from '../modal/settings/kit/kitTheme';
 import { useDialogA11y } from '../shared/useDialogA11y';
 import {
     closeLocalFolderAccessPrompt,
@@ -18,6 +20,11 @@ import {
 
 export const LocalFolderAccessPrompt: React.FC<{ theme?: Theme | null }> = ({ theme }) => {
     const isOpen = useLocalFolderAccessStore(state => state.isOpen);
+    const isDaylight = useThemeSettingsStore(state => state.isDaylight);
+    const isCompactHeight = useMediaQuery('(max-height: 500px)');
+    const overlayInset = isCompactHeight ? 8 : 16;
+    const fallbackInk = theme?.primaryColor ?? (isDaylight ? '#18181b' : '#f4f4f5');
+
     return (
         <AnimatePresence>
             {isOpen && (
@@ -27,19 +34,29 @@ export const LocalFolderAccessPrompt: React.FC<{ theme?: Theme | null }> = ({ th
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
                     transition={{ duration: 0.3 }}
-                    className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 p-4"
+                    className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60"
+                    style={{
+                        '--modal-ink': `var(--text-primary, ${fallbackInk})`,
+                        paddingTop: `calc(var(--folia-safe-top, 0px) + ${overlayInset}px)`,
+                        paddingRight: `calc(var(--folia-safe-right, 0px) + ${overlayInset}px)`,
+                        paddingBottom: `calc(var(--folia-safe-bottom, 0px) + ${overlayInset}px)`,
+                        paddingLeft: `calc(var(--folia-safe-left, 0px) + ${overlayInset}px)`,
+                    } as CSSProperties}
                 >
-                    <PromptPanel theme={theme} />
+                    <PromptPanel theme={theme} isDaylight={isDaylight} isCompactHeight={isCompactHeight} />
                 </motion.div>
             )}
         </AnimatePresence>
     );
 };
 
-const PromptPanel: React.FC<{ theme?: Theme | null }> = ({ theme }) => {
+const PromptPanel: React.FC<{
+    theme?: Theme | null;
+    isDaylight: boolean;
+    isCompactHeight: boolean;
+}> = ({ theme, isDaylight, isCompactHeight }) => {
     const { t } = useTranslation();
     const rows = useLocalFolderAccessStore(state => state.rows);
-    const isDaylight = useThemeSettingsStore(state => state.isDaylight);
     const busy = rows.some(row => row.result === 'scanning');
     const allRestored = rows.every(row => row.result === 'restored');
     const panelRef = useRef<HTMLDivElement>(null);
@@ -52,22 +69,21 @@ const PromptPanel: React.FC<{ theme?: Theme | null }> = ({ theme }) => {
     });
 
     const accentColor = theme?.accentColor || (isDaylight ? '#3b82f6' : '#60a5fa');
-    const bgClass = isDaylight ? 'bg-white border-zinc-200' : 'bg-[#18181b] border-zinc-800';
-    const textPrimary = isDaylight ? 'text-zinc-900' : 'text-zinc-50';
-    const textSecondary = isDaylight ? 'text-zinc-500' : 'text-zinc-400';
-    const rowClass = isDaylight ? 'bg-zinc-50 border-zinc-200' : 'bg-white/[0.03] border-zinc-800';
-    const btnClass = isDaylight
-        ? 'bg-gradient-to-r from-zinc-800 to-zinc-900 hover:from-zinc-700 hover:to-zinc-800 text-white shadow-xl shadow-zinc-900/10'
-        : 'bg-gradient-to-r from-zinc-100 to-white hover:from-white hover:to-zinc-100 text-zinc-900 shadow-xl shadow-white/10';
-    const secondaryBtnClass = isDaylight
-        ? 'bg-zinc-100 hover:bg-zinc-200 text-zinc-700'
-        : 'bg-white/[0.06] hover:bg-white/10 text-zinc-200';
+    const textPrimary = 'text-[color:var(--st-t1)]';
+    const textSecondary = 'text-[color:var(--st-t2)]';
+    const rowClass = 'bg-[var(--st-fill)] border-[var(--st-line)]';
+    const btnClass = 'bg-[var(--st-accent)] text-[color:var(--st-on-accent)] hover:opacity-90 active:opacity-80 shadow-sm';
+    const secondaryBtnClass = 'bg-[var(--st-fill)] hover:bg-[var(--st-fill2)] active:bg-[var(--st-fill2)] text-[color:var(--st-t1)]';
 
     return (
         <motion.div
             ref={panelRef}
             tabIndex={-1}
-            style={{ outline: 'none' }}
+            style={{
+                outline: 'none',
+                '--text-primary': 'var(--modal-ink)',
+                ...settingsTokens(isDaylight, theme ?? undefined),
+            } as CSSProperties}
             initial={{ scale: 0.95, opacity: 0, y: 20 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.95, opacity: 0, y: 10 }}
@@ -76,43 +92,47 @@ const PromptPanel: React.FC<{ theme?: Theme | null }> = ({ theme }) => {
             aria-modal="true"
             aria-labelledby="local-folder-access-title"
             data-testid="local-folder-access-prompt"
-            className={`${bgClass} border rounded-[2rem] max-w-lg w-full max-h-[85vh] p-8 shadow-2xl relative overflow-y-auto overflow-x-hidden hide-scrollbar`}
+            className="relative flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-[2rem] border border-[var(--st-line)] bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-2xl"
         >
-            <div id="local-folder-access-title" className={`text-lg font-semibold ${textPrimary}`}>
-                {t('localFolderAccess.title')}
-            </div>
-            <div className={`mt-2 text-sm leading-relaxed ${textSecondary}`}>
-                {t('localFolderAccess.description')}
-            </div>
+            <div className={`st-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain ${isCompactHeight ? 'px-5 pb-3 pt-5' : 'px-8 pb-4 pt-8'}`}>
+                <div id="local-folder-access-title" className={`text-lg font-semibold ${textPrimary}`}>
+                    {t('localFolderAccess.title')}
+                </div>
+                <div className={`mt-2 text-sm leading-relaxed ${textSecondary}`}>
+                    {t('localFolderAccess.description')}
+                </div>
 
-            <ul className="mt-5 flex flex-col gap-2">
-                {rows.map(row => (
-                    <FolderRow
-                        key={row.rootFolderName}
-                        row={row}
-                        disabled={busy}
-                        rowClass={rowClass}
-                        textPrimary={textPrimary}
-                        textSecondary={textSecondary}
-                        accentColor={accentColor}
-                        secondaryBtnClass={secondaryBtnClass}
-                    />
-                ))}
-            </ul>
-
-            <div className={`mt-5 text-[11px] ${textSecondary}`}>
-                {t('localFolderAccess.laterHint')}
+                <ul className={`${isCompactHeight ? 'mt-3.5' : 'mt-5'} flex flex-col gap-2`}>
+                    {rows.map(row => (
+                        <FolderRow
+                            key={row.rootFolderName}
+                            row={row}
+                            disabled={busy}
+                            rowClass={rowClass}
+                            textPrimary={textPrimary}
+                            textSecondary={textSecondary}
+                            accentColor={accentColor}
+                            secondaryBtnClass={secondaryBtnClass}
+                        />
+                    ))}
+                </ul>
             </div>
 
-            <div className="mt-5 flex justify-end">
-                <button
-                    type="button"
-                    data-testid="local-folder-access-close"
-                    onClick={closeLocalFolderAccessPrompt}
-                    className={`px-5 py-2.5 rounded-full text-sm font-medium transition-all disabled:opacity-50 ${allRestored ? btnClass : secondaryBtnClass}`}
-                >
-                    {t(allRestored ? 'localFolderAccess.done' : 'localFolderAccess.later')}
-                </button>
+            <div className={`shrink-0 border-t border-[var(--st-line)] ${isCompactHeight ? 'px-5 py-3' : 'px-8 py-5'}`}>
+                <div className={`text-[11px] ${textSecondary}`}>
+                    {t('localFolderAccess.laterHint')}
+                </div>
+
+                <div className={`${isCompactHeight ? 'mt-2.5' : 'mt-4'} flex justify-end`}>
+                    <button
+                        type="button"
+                        data-testid="local-folder-access-close"
+                        onClick={closeLocalFolderAccessPrompt}
+                        className={`inline-flex min-h-11 items-center justify-center rounded-full px-5 py-2.5 text-sm font-medium transition-all disabled:opacity-50 ${allRestored ? btnClass : secondaryBtnClass}`}
+                    >
+                        {t(allRestored ? 'localFolderAccess.done' : 'localFolderAccess.later')}
+                    </button>
+                </div>
             </div>
         </motion.div>
     );
@@ -153,7 +173,7 @@ const FolderRow: React.FC<{
                     type="button"
                     disabled={disabled}
                     onClick={() => { void reauthorizeFolder(row.rootFolderName); }}
-                    className={`shrink-0 px-4 py-2 rounded-full text-xs font-medium transition-all disabled:opacity-50 ${secondaryBtnClass}`}
+                    className={`inline-flex min-h-11 shrink-0 items-center justify-center rounded-full px-4 py-2 text-xs font-medium transition-all disabled:opacity-50 ${secondaryBtnClass}`}
                 >
                     {t('localFolderAccess.pick')}
                 </button>

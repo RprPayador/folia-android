@@ -102,14 +102,14 @@ const GlobalLyricOffsetModal: React.FC<GlobalLyricOffsetModalProps> = ({
                             compact
                         />
                     </div>
-                    <div className="flex w-[144px] shrink-0 flex-col items-end justify-center">
+                    <div className="flex min-w-[152px] max-w-[46%] shrink-0 flex-col items-end justify-center">
                         <div className="flex items-baseline justify-end gap-1">
                             <span className="text-[28px] font-semibold leading-8 tabular-nums">
                                 {formattedOffset}
                             </span>
                             <span className="text-xs text-[color:var(--st-t2)]">ms</span>
                         </div>
-                        <div className="mt-0.5 max-w-full truncate text-right text-[11px] leading-4 text-[color:var(--st-t2)]">
+                        <div className="mt-0.5 max-w-full line-clamp-2 break-words text-right text-[11px] leading-4 text-[color:var(--st-t2)]">
                             {hintText}
                         </div>
                     </div>

@@ -37,6 +37,7 @@ import { LOGIN_DONE } from '@/components/login/done/loginDoneFrame';
 import { useLoginWindowStore } from '@/components/login/loginWindowStore';
 import SwitcherPill from '@/components/login/SwitcherPill';
 import LoginScreen, { type LoginScreenProps } from '@/components/login/window/LoginScreen';
+import type * as LoginWindowModule from '@/components/login/window/LoginWindow';
 import PlatformColumn from '@/components/login/window/PlatformColumn';
 import type { LibraryAccountController, LibraryLoginPhase } from '@/library/core/account/account.contract';
 
@@ -174,5 +175,60 @@ describe('the sign-in window, drawn', () => {
         list.scrollLeft = 100;
         expect(wheel(0, 40)).toBe(false);
         expect(wheel(40, 40)).toBe(false);
+    });
+
+    it('drops desktop pt-[70px] padding in LoginWindow on short landscape viewports while keeping desktop layout unchanged', async () => {
+        const { LoginWindow } = await vi.importActual<typeof LoginWindowModule>(
+            '@/components/login/window/LoginWindow',
+        );
+        const setMatchMedia = (matcher: (query: string) => boolean) => {
+            Object.defineProperty(window, 'matchMedia', {
+                writable: true,
+                configurable: true,
+                value: vi.fn((query: string) => ({
+                    matches: matcher(query),
+                    media: query,
+                    onchange: null,
+                    addListener: vi.fn(),
+                    removeListener: vi.fn(),
+                    addEventListener: vi.fn(),
+                    removeEventListener: vi.fn(),
+                    dispatchEvent: vi.fn(),
+                })),
+            });
+        };
+
+        const renderWindow = () => React.createElement(LoginWindow, {
+            isOpen: true,
+            onClose: () => { },
+            title: 'Sign in',
+            closeTip: 'Close',
+            providerId: 'netease',
+            providerLabel: 'NetEase',
+            rings: true,
+            column: (lie) => React.createElement('div', { 'data-testid': `col-${lie}` }, lie),
+            tile: React.createElement('div', { 'data-testid': 'qr-tile' }, 'QR'),
+            message: React.createElement('div', { 'data-testid': 'qr-msg' }, 'Scan'),
+        });
+
+        // Short landscape (844x390): max-height: 500px matches, max-width: 803px does not.
+        setMatchMedia(query => query === '(max-height: 500px)');
+        draw(renderWindow());
+
+        const compactBody = document.body.querySelector<HTMLElement>('[data-login-compact-height="true"]');
+        expect(compactBody).not.toBeNull();
+        expect(compactBody?.className).not.toContain('pt-[70px]');
+        expect(document.body.querySelector('[data-testid="col-column"]')).not.toBeNull();
+        expect(document.body.querySelector('[data-testid="col-row"]')).toBeNull();
+
+        // Desktop viewport (e.g. 1280x800): neither narrow nor compact height matches.
+        setMatchMedia(() => false);
+        draw(renderWindow());
+
+        expect(document.body.querySelector('[data-login-compact-height="true"]')).toBeNull();
+        const desktopTile = document.body.querySelector<HTMLElement>('[data-testid="qr-tile"]');
+        const desktopBody = desktopTile?.parentElement?.parentElement;
+        expect(desktopBody?.className).toContain('pt-[70px]');
+        expect(document.body.querySelector('[data-testid="col-column"]')).not.toBeNull();
     });
 });

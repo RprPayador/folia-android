@@ -1,4 +1,4 @@
-import type { FC } from 'react';
+import { useCallback, useEffect, useRef, useState, type FC } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import {
@@ -153,10 +153,14 @@ const CLOUD_LIKED_CLASS = 'android-hud-tile is-liked-cloud active:scale-95';
 const LOCAL_LIKED_CLASS = 'android-hud-tile is-liked-local active:scale-95';
 
 const resolveLikeShapeClass = (layout: LikeButtonLayout): string => {
-    if (layout === 'full-width') return 'w-full min-w-0 rounded-xl px-2.5 text-xs';
-    if (layout === 'landscape-pill') return 'shrink-0 whitespace-nowrap rounded-xl px-2.5 text-[11px]';
+    if (layout === 'full-width') return 'w-full min-w-0 rounded-xl px-2.5 py-1 text-xs';
+    if (layout === 'landscape-pill') return 'shrink-0 whitespace-nowrap rounded-xl px-2 text-[11px]';
     return 'shrink-0 rounded-full px-3.5 text-xs';
 };
+
+const resolveLikeGapClass = (layout: LikeButtonLayout): string => (
+    layout === 'landscape-pill' ? 'gap-1' : 'gap-1.5'
+);
 
 interface LikeButtonProps {
     isActiveSurface: boolean;
@@ -164,32 +168,44 @@ interface LikeButtonProps {
     likeState: PlayerLikeControlState;
 }
 
-export const CloudLikeButton: FC<LikeButtonProps> = ({ isActiveSurface, layout, likeState }) => (
-    <button
-        type="button"
-        onClick={likeState.onCloudLikeClick}
-        disabled={likeState.cloudDisabled}
-        data-testid={isActiveSurface ? 'android-cloud-like-btn' : undefined}
-        data-like-scope="cloud"
-        data-disabled-reason={likeState.cloudDisabledReason ?? ''}
-        aria-pressed={likeState.cloudLiked}
-        aria-label={likeState.cloudDisabledHint ? `${likeState.cloudLikeLabel} · ${likeState.cloudDisabledHint}` : likeState.cloudLikeLabel}
-        title={likeState.cloudDisabledHint || likeState.cloudLikeLabel}
-        className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 border font-medium transition-colors ${resolveLikeShapeClass(layout)} ${
-            likeState.cloudDisabled
-                ? LIKE_DISABLED_CLASS
-                : likeState.cloudLiked
-                    ? CLOUD_LIKED_CLASS
-                    : LIKE_NEUTRAL_CLASS
-        }`}
-    >
-        <Heart size={15} fill={likeState.cloudLiked ? 'currentColor' : 'none'} className="shrink-0" />
-        <span className={layout === 'landscape-pill' ? 'whitespace-nowrap' : 'truncate'}>{likeState.cloudLikeLabel}</span>
-        {likeState.cloudShortStatus && layout !== 'landscape-pill' && (
-            <span className="min-w-0 truncate text-[10px] opacity-75">· {likeState.cloudShortStatus}</span>
-        )}
-    </button>
-);
+export const CloudLikeButton: FC<LikeButtonProps> = ({ isActiveSurface, layout, likeState }) => {
+    const isStackedStatus = layout === 'full-width' && Boolean(likeState.cloudShortStatus);
+    return (
+        <button
+            type="button"
+            onClick={likeState.onCloudLikeClick}
+            disabled={likeState.cloudDisabled}
+            data-testid={isActiveSurface ? 'android-cloud-like-btn' : undefined}
+            data-like-scope="cloud"
+            data-disabled-reason={likeState.cloudDisabledReason ?? ''}
+            aria-pressed={likeState.cloudLiked}
+            aria-label={likeState.cloudDisabledHint ? `${likeState.cloudLikeLabel} · ${likeState.cloudDisabledHint}` : likeState.cloudLikeLabel}
+            title={likeState.cloudDisabledHint || likeState.cloudLikeLabel}
+            className={`inline-flex min-h-[44px] items-center justify-center ${resolveLikeGapClass(layout)} border font-medium transition-colors ${resolveLikeShapeClass(layout)} ${
+                likeState.cloudDisabled
+                    ? LIKE_DISABLED_CLASS
+                    : likeState.cloudLiked
+                        ? CLOUD_LIKED_CLASS
+                        : LIKE_NEUTRAL_CLASS
+            }`}
+        >
+            <Heart size={15} fill={likeState.cloudLiked ? 'currentColor' : 'none'} className="shrink-0" />
+            {isStackedStatus ? (
+                <span className="flex min-w-0 flex-col items-start text-left leading-tight">
+                    <span className="max-w-full truncate text-[11px] leading-tight">{likeState.cloudLikeLabel}</span>
+                    <span className="max-w-full truncate text-[10px] leading-tight opacity-75">{likeState.cloudShortStatus}</span>
+                </span>
+            ) : (
+                <>
+                    <span className={layout === 'landscape-pill' ? 'whitespace-nowrap' : 'truncate'}>{likeState.cloudLikeLabel}</span>
+                    {likeState.cloudShortStatus && layout !== 'landscape-pill' && (
+                        <span className="min-w-0 truncate text-[10px] opacity-75">· {likeState.cloudShortStatus}</span>
+                    )}
+                </>
+            )}
+        </button>
+    );
+};
 
 export const LocalLikeButton: FC<LikeButtonProps> = ({ isActiveSurface, layout, likeState }) => (
     <button
@@ -201,7 +217,7 @@ export const LocalLikeButton: FC<LikeButtonProps> = ({ isActiveSurface, layout, 
         aria-pressed={likeState.localLiked}
         aria-label={likeState.localLikeLabel}
         title={likeState.localLikeLabel}
-        className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 border font-medium transition-colors ${resolveLikeShapeClass(layout)} ${
+        className={`inline-flex min-h-[44px] items-center justify-center ${resolveLikeGapClass(layout)} border font-medium transition-colors ${resolveLikeShapeClass(layout)} ${
             likeState.localDisabled
                 ? LIKE_DISABLED_CLASS
                 : likeState.localLiked
@@ -222,7 +238,7 @@ export const AddToPlaylistButton: FC<LikeButtonProps> = ({ isActiveSurface, layo
         data-testid={isActiveSurface ? 'android-add-to-playlist-btn' : undefined}
         aria-label={likeState.addToPlaylistLabel}
         title={likeState.addToPlaylistLabel}
-        className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 border font-medium transition-colors ${resolveLikeShapeClass(layout)} ${
+        className={`inline-flex min-h-[44px] items-center justify-center ${resolveLikeGapClass(layout)} border font-medium transition-colors ${resolveLikeShapeClass(layout)} ${
             !likeState.canAddCurrentToPlaylist
                 ? LIKE_DISABLED_CLASS
                 : LIKE_NEUTRAL_CLASS
@@ -349,6 +365,131 @@ export const PlayerTransportRow: FC<PlayerTransportRowProps> = ({ mode, isActive
     );
 };
 
+const STRIP_OVERFLOW_TOLERANCE_PX = 1;
+
+interface PhoneLandscapeActionStripProps {
+    isActiveSurface: boolean;
+    likeState: PlayerLikeControlState;
+    actions: PlayerActionBarState;
+}
+
+/** Scrollable phone-landscape action strip that tracks left/right overflow edges for dynamic edge masks. */
+const PhoneLandscapeActionStrip: FC<PhoneLandscapeActionStripProps> = ({
+    isActiveSurface,
+    likeState,
+    actions,
+}) => {
+    const { t } = useTranslation();
+    const stripRef = useRef<HTMLDivElement>(null);
+    const [overflowEdges, setOverflowEdges] = useState<{ left: boolean; right: boolean }>({
+        left: false,
+        right: false,
+    });
+
+    const syncOverflowEdges = useCallback(() => {
+        const el = stripRef.current;
+        if (!el) return;
+        const maxScrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+        const hasOverflow = maxScrollLeft > STRIP_OVERFLOW_TOLERANCE_PX;
+        const nextLeft = hasOverflow && el.scrollLeft > STRIP_OVERFLOW_TOLERANCE_PX;
+        const nextRight = hasOverflow && el.scrollLeft < maxScrollLeft - STRIP_OVERFLOW_TOLERANCE_PX;
+        setOverflowEdges(prev => (
+            prev.left === nextLeft && prev.right === nextRight
+                ? prev
+                : { left: nextLeft, right: nextRight }
+        ));
+    }, []);
+
+    useEffect(() => {
+        const el = stripRef.current;
+        if (!el) return undefined;
+        syncOverflowEdges();
+        el.addEventListener('scroll', syncOverflowEdges, { passive: true });
+
+        let observer: ResizeObserver | null = null;
+        if (typeof ResizeObserver !== 'undefined') {
+            observer = new ResizeObserver(syncOverflowEdges);
+            observer.observe(el);
+        } else {
+            window.addEventListener('resize', syncOverflowEdges, { passive: true });
+        }
+
+        return () => {
+            el.removeEventListener('scroll', syncOverflowEdges);
+            if (observer) {
+                observer.disconnect();
+            } else {
+                window.removeEventListener('resize', syncOverflowEdges);
+            }
+        };
+    }, [
+        syncOverflowEdges,
+        actions.onOpenLattice,
+        likeState.replaceCloudWithPlaylistAction,
+        likeState.canAddCurrentToPlaylist,
+        likeState.cloudLikeLabel,
+    ]);
+
+    const pillBase = 'inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border px-2 text-[11px] font-medium transition-colors active:scale-95';
+    const pillNeutral = 'android-hud-tile';
+    const pillActive = 'android-hud-tile is-warning-active';
+    const edgeClasses = `${overflowEdges.left ? ' has-overflow-left' : ''}${overflowEdges.right ? ' has-overflow-right' : ''}`;
+
+    return (
+        <div
+            ref={stripRef}
+            data-testid={isActiveSurface ? 'android-player-bottom-actions' : undefined}
+            className={`android-landscape-actions-strip${edgeClasses} flex min-w-0 flex-1 items-center gap-1 overflow-x-auto`}
+        >
+            <PrimarySaveButton isActiveSurface={isActiveSurface} layout="landscape-pill" likeState={likeState} />
+            <LocalLikeButton isActiveSurface={isActiveSurface} layout="landscape-pill" likeState={likeState} />
+            {actions.onOpenLattice && (
+                <button
+                    type="button"
+                    onClick={actions.onOpenLattice}
+                    data-testid={isActiveSurface ? 'android-player-lattice-btn' : undefined}
+                    className={`${pillBase} ${pillNeutral}`}
+                >
+                    <LayoutGrid size={15} className="shrink-0" />
+                    <span>{t('home.lattice')}</span>
+                </button>
+            )}
+            <button
+                type="button"
+                onClick={actions.onOpenStylePicker}
+                data-testid={isActiveSurface ? 'android-lyric-style-btn' : undefined}
+                aria-haspopup="dialog"
+                aria-expanded={actions.isStylePickerOpen}
+                className={`${pillBase} ${pillNeutral}`}
+            >
+                <Sparkles size={15} className="shrink-0" />
+                <span>{t('android.actions.lyricStyle')}</span>
+            </button>
+            <button
+                type="button"
+                onClick={actions.onOpenQualityPicker}
+                data-testid={isActiveSurface ? 'android-quality-btn' : undefined}
+                aria-haspopup="dialog"
+                aria-expanded={actions.isQualityPickerOpen}
+                className={`${pillBase} ${pillNeutral}`}
+            >
+                <SlidersHorizontal size={15} className="shrink-0" />
+                <span>{t('android.actions.quality')}</span>
+            </button>
+            <button
+                type="button"
+                onClick={actions.onToggleKeepScreenOn}
+                data-testid={isActiveSurface ? 'android-keep-screen-on-btn' : undefined}
+                aria-pressed={actions.keepScreenOn}
+                className={`${pillBase} ${actions.keepScreenOn ? pillActive : pillNeutral}`}
+            >
+                <Sun size={15} className="shrink-0" />
+                <span>{t('android.actions.keepScreenOn')}</span>
+            </button>
+        </div>
+    );
+};
+
 export interface PlayerActionBarProps {
     mode: PlayerControlMode;
     isActiveSurface: boolean;
@@ -420,60 +561,12 @@ export const PlayerActionBar: FC<PlayerActionBarProps> = ({ mode, isActiveSurfac
     }
 
     if (mode === 'phone-landscape') {
-        const pillBase = 'inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-2.5 text-[11px] font-medium transition-colors active:scale-95';
-        const pillNeutral = 'android-hud-tile';
-        const pillActive = 'android-hud-tile is-warning-active';
         return (
-            <div
-                data-testid={isActiveSurface ? 'android-player-bottom-actions' : undefined}
-                className="android-landscape-actions-strip flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto"
-            >
-                <PrimarySaveButton isActiveSurface={isActiveSurface} layout="landscape-pill" likeState={likeState} />
-                <LocalLikeButton isActiveSurface={isActiveSurface} layout="landscape-pill" likeState={likeState} />
-                {actions.onOpenLattice && (
-                    <button
-                        type="button"
-                        onClick={actions.onOpenLattice}
-                        data-testid={isActiveSurface ? 'android-player-lattice-btn' : undefined}
-                        className={`${pillBase} ${pillNeutral}`}
-                    >
-                        <LayoutGrid size={15} className="shrink-0" />
-                        <span>{t('home.lattice')}</span>
-                    </button>
-                )}
-                <button
-                    type="button"
-                    onClick={actions.onOpenStylePicker}
-                    data-testid={isActiveSurface ? 'android-lyric-style-btn' : undefined}
-                    aria-haspopup="dialog"
-                    aria-expanded={actions.isStylePickerOpen}
-                    className={`${pillBase} ${pillNeutral}`}
-                >
-                    <Sparkles size={15} className="shrink-0" />
-                    <span>{t('android.actions.lyricStyle')}</span>
-                </button>
-                <button
-                    type="button"
-                    onClick={actions.onOpenQualityPicker}
-                    data-testid={isActiveSurface ? 'android-quality-btn' : undefined}
-                    aria-haspopup="dialog"
-                    aria-expanded={actions.isQualityPickerOpen}
-                    className={`${pillBase} ${pillNeutral}`}
-                >
-                    <SlidersHorizontal size={15} className="shrink-0" />
-                    <span>{t('android.actions.quality')}</span>
-                </button>
-                <button
-                    type="button"
-                    onClick={actions.onToggleKeepScreenOn}
-                    data-testid={isActiveSurface ? 'android-keep-screen-on-btn' : undefined}
-                    aria-pressed={actions.keepScreenOn}
-                    className={`${pillBase} ${actions.keepScreenOn ? pillActive : pillNeutral}`}
-                >
-                    <Sun size={15} className="shrink-0" />
-                    <span>{t('android.actions.keepScreenOn')}</span>
-                </button>
-            </div>
+            <PhoneLandscapeActionStrip
+                isActiveSurface={isActiveSurface}
+                likeState={likeState}
+                actions={actions}
+            />
         );
     }
 

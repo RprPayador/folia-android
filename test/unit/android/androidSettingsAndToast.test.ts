@@ -8,6 +8,7 @@ import { motionValue } from 'framer-motion';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Button, ColorPicker, Row, Segmented, Tabs, Toggle } from '../../../src/components/modal/settings/kit';
 import GlobalLyricOffsetModal from '../../../src/components/modal/settings/GlobalLyricOffsetModal';
+import ImportConfirmDialog from '../../../src/components/modal/settings/ImportConfirmDialog';
 import PlayerControlLayoutEditor from '../../../src/components/modal/settings/pages/player/PlayerControlLayoutEditor';
 import SettingsSearchField from '../../../src/components/modal/settings/navigation/SettingsSearchField';
 import Sheet, { SheetButton } from '../../../src/components/shared/Sheet';
@@ -169,6 +170,7 @@ describe('Android settings 44px touch-target markup and CSS contracts', () => {
         expect(css).toContain("html[data-android-app='true'] .st-window .st-color-hue");
         expect(css).toContain("html[data-android-app='true'] .st-window .st-swatch-grid");
         expect(css).toContain("html[data-android-app='true'] .st-window [data-control-remove]");
+        expect(css).toContain(":not([role='switch']):not([role='checkbox'])");
         expect(css).toContain(':not([data-control-remove]):not([data-control-tile]):not([data-control-slot])');
         expect(css).toContain('min-width: 44px;');
         expect(css).toContain("html[data-android-app='true'] .status-toast-portal");
@@ -235,6 +237,67 @@ describe('Android settings 44px touch-target markup and CSS contracts', () => {
         expect(host?.querySelector('.st-color-hue .st-color-hue-track')).not.toBeNull();
         expect(host?.querySelector('.st-swatch-grid')).not.toBeNull();
         expect(host?.querySelectorAll('.st-swatch .st-swatch-dot').length).toBe(2);
+    });
+
+    it('decouples ImportConfirmDialog checkbox 44px touch target from 20px visual box on Android while keeping desktop compact', async () => {
+        const plan = {
+            groups: ['visualizer' as const],
+            changes: [
+                { group: 'visualizer' as const, key: 'visualizerOpacity', from: 0.5, to: 0.9 },
+                { group: 'visualizer' as const, key: 'smartBeat', from: false, to: true },
+            ],
+            unchanged: [],
+        };
+
+        setAndroidRuntime(true);
+        await render(React.createElement(ImportConfirmDialog, {
+            isOpen: true,
+            plan,
+            isDaylight: false,
+            onCancel: () => {},
+            onConfirm: () => {},
+        }));
+
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+        const checkboxes = Array.from(dialog?.querySelectorAll<HTMLButtonElement>('button[role="checkbox"]') ?? []);
+        expect(checkboxes.length).toBe(3);
+
+        for (const checkbox of checkboxes) {
+            expect(checkbox.className).toContain('h-11');
+            expect(checkbox.className).toContain('w-11');
+            expect(checkbox.className).toContain('-m-3');
+            expect(checkbox.className).toContain('bg-transparent');
+            const visualBox = checkbox.querySelector<HTMLSpanElement>('[data-checkbox-box="true"]');
+            expect(visualBox).not.toBeNull();
+            expect(visualBox?.className).toContain('h-5');
+            expect(visualBox?.className).toContain('w-5');
+            expect(visualBox?.className).toContain('rounded-md');
+        }
+
+        // Toggling one row switches group checkbox to mixed state.
+        await act(async () => {
+            checkboxes[1]?.click();
+        });
+        expect(checkboxes[1]?.getAttribute('aria-checked')).toBe('false');
+        expect(checkboxes[0]?.getAttribute('aria-checked')).toBe('mixed');
+
+        // Desktop keeps compact 20px outer button with the same inner 20px visual box.
+        setAndroidRuntime(false);
+        await render(React.createElement(ImportConfirmDialog, {
+            isOpen: true,
+            plan,
+            isDaylight: false,
+            onCancel: () => {},
+            onConfirm: () => {},
+        }));
+        const desktopCheckboxes = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button[role="checkbox"]'));
+        expect(desktopCheckboxes.length).toBe(3);
+        for (const checkbox of desktopCheckboxes) {
+            expect(checkbox.className).toContain('h-5');
+            expect(checkbox.className).toContain('w-5');
+            expect(checkbox.className).not.toContain('h-11');
+            expect(checkbox.querySelector('[data-checkbox-box="true"]')?.className).toContain('h-5 w-5');
+        }
     });
 });
 
@@ -323,7 +386,16 @@ describe('Android Sheet and StudioWindow compact landscape adaptations', () => {
         );
 
         const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
-        expect(dialog?.querySelector('[data-compact-landscape="true"]')).not.toBeNull();
+        const compactRow = dialog?.querySelector<HTMLElement>('[data-compact-landscape="true"]');
+        expect(compactRow).not.toBeNull();
+        const infoColumn = compactRow?.children[1] as HTMLElement | undefined;
+        expect(infoColumn?.className).toContain('min-w-[152px]');
+        expect(infoColumn?.className).toContain('max-w-[46%]');
+        expect(infoColumn?.className).not.toContain('w-[144px]');
+        const hintEl = infoColumn?.children[1] as HTMLElement | undefined;
+        expect(hintEl?.className).toContain('line-clamp-2');
+        expect(hintEl?.className).toContain('break-words');
+        expect(hintEl?.className).not.toContain('truncate');
         const ruler = dialog?.querySelector<HTMLElement>('[role="slider"]');
         expect(ruler?.className).toContain('h-[56px]');
         expect(ruler?.querySelector('div.pointer-events-none.absolute.left-1\\/2.top-0.h-10 > div.flex-1')).not.toBeNull();

@@ -2139,7 +2139,8 @@ export default {
     "kindPlaylist": "Playlist",
     "resultCount": "{{n}} ditemukan",
     "trackCount": "{{n}} lagu",
-    "playCount": "{{n}} kali diputar"
+    "playCount": "{{n}} kali diputar",
+    "clear": "Hapus pencarian"
   },
   "personalFmMode": {
     "openPicker": "Ganti mode FM Pribadi",
@@ -2691,6 +2692,7 @@ export default {
     "fixEdgesOnly": "Biarkan tengah lagu",
     "fixNarrower": "Ubah menjadi: {{rule}}",
     "emptyTitle": "Belum ada aturan. Ada baris yang tidak ingin Anda lihat? Klik di sebelah kiri.",
+    "emptyTitleStacked": "Belum ada aturan. Ada baris yang tidak ingin Anda lihat? Klik baris di atas.",
     "emptyAddWords": "Tambah dengan kata",
     "deleteRule": "Hapus aturan ini",
     "suggestTitle": "Hapus baris seperti ini",
@@ -5598,6 +5600,7 @@ export default {
     "selectedCount": "{{count}} dipilih",
     "finishStaging": "Sisipkan kembali playlist yang ditahan sebelum menyimpan.",
     "listEmpty": "Semua playlist sedang ditahan. Sisipkan kembali.",
+    "noItems": "Belum ada playlist untuk diurutkan.",
     "stageHint": "Taruh playlist yang dipilih di sini, lalu sisipkan kembali sebagai grup.",
     "insertHint": "Seret grup ke antara dua playlist, atau gunakan tombol sisip di ujung baris.",
     "insertBefore": "Sisipkan playlist yang ditahan sebelum “{{title}}”",
@@ -5678,6 +5681,7 @@ export default {
     "insertHint": "Seret kelompok ini ke antara dua lagu, atau gunakan tombol sisipkan di ujung baris.",
     "stageHint": "Taruh lagu yang dipilih di sini, lalu sisipkan bersama di tempat yang diinginkan.",
     "listEmpty": "Semua lagu ada di penampung. Sisipkan kembali.",
+    "noItems": "Daftar ini kosong. Belum ada lagu untuk diurutkan.",
     "finishStaging": "Sisipkan kembali lagu di penampung ke daftar sebelum menyimpan.",
     "unsaved": "Urutan diubah, belum disimpan",
     "selectAll": "Pilih semua",

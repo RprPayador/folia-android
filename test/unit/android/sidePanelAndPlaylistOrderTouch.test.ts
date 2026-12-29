@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import fs from 'node:fs';
+import path from 'node:path';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,9 +43,20 @@ vi.mock('framer-motion', async (importOriginal) => {
                 const { children, ...rest } = props;
                 const domProps: Record<string, unknown> = {};
                 for (const [k, v] of Object.entries(rest)) {
-                    if (!['initial', 'animate', 'exit', 'transition', 'variants'].includes(k)) {
-                        domProps[k] = v;
+                    if (['initial', 'animate', 'exit', 'transition', 'variants'].includes(k)) {
+                        continue;
                     }
+                    if (k === 'style' && v && typeof v === 'object') {
+                        const resolvedStyle: Record<string, unknown> = {};
+                        for (const [sk, sv] of Object.entries(v as Record<string, unknown>)) {
+                            resolvedStyle[sk] = sv && typeof sv === 'object' && 'get' in sv && typeof (sv as { get?: unknown }).get === 'function'
+                                ? (sv as { get: () => unknown }).get()
+                                : sv;
+                        }
+                        domProps[k] = resolvedStyle;
+                        continue;
+                    }
+                    domProps[k] = v;
                 }
                 return React.createElement('div', { ...domProps, ref }, children);
             }),
@@ -149,6 +162,12 @@ describe('SidePanelList Android back, safe-area & coarse pointer touch support',
         expect(panel?.style.top).toContain('var(--folia-safe-top, 0px)');
         expect(panel?.style.right).toContain('var(--folia-safe-right, 0px)');
         expect(panel?.style.maxWidth).toContain('var(--folia-safe-right, 0px)');
+        expect(panel?.style.bottom).toContain('var(--folia-safe-bottom, 0px)');
+
+        const closeBtn = panel?.querySelector<HTMLButtonElement>('[data-side-panel-close="true"]');
+        expect(closeBtn).not.toBeNull();
+        expect(closeBtn?.className).toContain('[@media(pointer:coarse)]:min-h-11');
+        expect(closeBtn?.className).toContain('[@media(pointer:coarse)]:min-w-11');
 
         expect(runAndroidBackHandlers()).toBe(true);
         expect(onClose).toHaveBeenCalledTimes(1);
@@ -184,7 +203,11 @@ describe('SidePanelList Android back, safe-area & coarse pointer touch support',
         const collectBtn = container?.querySelector<HTMLButtonElement>('[data-track-action="collect"]');
         const addBtn = container?.querySelector<HTMLButtonElement>('button[aria-label="navidrome.addToQueue"]');
         expect(collectBtn?.className).toContain('[@media(pointer:coarse)]:opacity-100');
+        expect(collectBtn?.className).toContain('[@media(pointer:coarse)]:min-h-11');
+        expect(collectBtn?.className).toContain('[@media(pointer:coarse)]:min-w-11');
         expect(addBtn?.className).toContain('[@media(pointer:coarse)]:opacity-100');
+        expect(addBtn?.className).toContain('[@media(pointer:coarse)]:min-h-11');
+        expect(addBtn?.className).toContain('[@media(pointer:coarse)]:min-w-11');
     });
 });
 
@@ -289,8 +312,10 @@ describe('PlaylistOrderLists Pointer drag & FoliaPlaylistOrderDialog step button
             const rows = container?.querySelectorAll<HTMLElement>('[data-order-index]') ?? [];
             expect(handles.length).toBe(3);
 
-            // Grip handle is visible on coarse pointer and uses touch-none; row container does NOT use touch-none.
+            // Grip handle is visible on coarse pointer, expands to 44x44px, and uses touch-none; row container does NOT use touch-none.
             expect(handles[0].className).toContain('[@media(pointer:coarse)]:opacity-100');
+            expect(handles[0].className).toContain('[@media(pointer:coarse)]:h-11');
+            expect(handles[0].className).toContain('[@media(pointer:coarse)]:w-11');
             expect(handles[0].className).toContain('touch-none');
             expect(rows[0].className).not.toContain('touch-none');
 
@@ -409,10 +434,105 @@ describe('PlaylistOrderLists Pointer drag & FoliaPlaylistOrderDialog step button
                 saveBtn?.click();
             });
             expect(onSave).toHaveBeenCalledWith(['a', 'c', 'b', 'd']);
+
+            const toolbar = document.querySelector<HTMLElement>('[data-testid="playlist-order-toolbar"]');
+            expect(toolbar).not.toBeNull();
+            expect(toolbar?.className).toContain('flex-nowrap');
+            expect(toolbar?.className).toContain('overflow-x-auto');
         } finally {
             Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
             Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
             Reflect.deleteProperty(HTMLElement.prototype, 'offsetHeight');
         }
+    });
+
+    it('distinguishes empty list from all-staged list, omits empty duration column, and removes max-w-[60%] when meta is absent', async () => {
+        Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, value: 240 });
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 360 });
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, value: 240 });
+
+        try {
+            root = createRoot(container as HTMLDivElement);
+
+            // 1. Empty list with empty staging renders `noItems` instead of `listEmpty`.
+            await act(async () => {
+                root?.render(React.createElement(PlaylistOrderLists, {
+                    draft: { list: [], staged: [] },
+                    selected: new Set<string>(),
+                    onToggle: vi.fn(),
+                    onMove: vi.fn(),
+                    onInsert: vi.fn(),
+                }));
+            });
+            const listBox = container?.querySelector<HTMLElement>('[data-testid="playlist-order-list-container"]');
+            expect(listBox?.textContent).toContain('localPlaylistOrder.noItems');
+            expect(listBox?.textContent).not.toContain('localPlaylistOrder.listEmpty');
+
+            // 2. Empty list with staged items renders `listEmpty` ("all staged").
+            await act(async () => {
+                root?.render(React.createElement(PlaylistOrderLists, {
+                    draft: { list: [], staged: [makeSong('s1')] },
+                    selected: new Set<string>(),
+                    onToggle: vi.fn(),
+                    onMove: vi.fn(),
+                    onInsert: vi.fn(),
+                }));
+            });
+            expect(listBox?.textContent).toContain('localPlaylistOrder.listEmpty');
+
+            // 3. Playlist-style items without durationMs or meta omit duration column and do not clamp title to max-w-[60%].
+            await act(async () => {
+                root?.render(React.createElement(PlaylistOrderLists, {
+                    draft: {
+                        list: [
+                            { id: 'p1', title: '深夜电台精选歌单', fileName: 'p1' },
+                            { id: 'p2', title: '通勤节奏合集', fileName: 'p2' },
+                        ],
+                        staged: [],
+                    },
+                    selected: new Set<string>(),
+                    onToggle: vi.fn(),
+                    onMove: vi.fn(),
+                    onInsert: vi.fn(),
+                }));
+            });
+            expect(container?.querySelectorAll('[data-order-duration="true"]').length).toBe(0);
+            const playlistTitle = container?.querySelector<HTMLElement>('[data-order-title="true"]');
+            expect(playlistTitle).not.toBeNull();
+            expect(playlistTitle?.className).not.toContain('max-w-[60%]');
+
+            // 4. Song items with durationMs render the duration column.
+            await act(async () => {
+                root?.render(React.createElement(PlaylistOrderLists, {
+                    draft: {
+                        list: [{ id: 't1', title: 'Track 1', fileName: 't1.flac', artist: 'Artist', durationMs: 215_000 }],
+                        staged: [],
+                    },
+                    selected: new Set<string>(),
+                    onToggle: vi.fn(),
+                    onMove: vi.fn(),
+                    onInsert: vi.fn(),
+                }));
+            });
+            const durationCell = container?.querySelector<HTMLElement>('[data-order-duration="true"]');
+            expect(durationCell).not.toBeNull();
+            expect(durationCell?.textContent).toBe('3:35');
+        } finally {
+            Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
+            Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+            Reflect.deleteProperty(HTMLElement.prototype, 'offsetHeight');
+        }
+    });
+
+    it('enforces 44px Android touch targets for lattice section menu, playlist order drag handle, and SidePanelList in android.css', () => {
+        const androidCss = fs.readFileSync(
+            path.resolve(process.cwd(), 'src/components/android/android.css'),
+            'utf8',
+        );
+        expect(androidCss).toMatch(/html\[data-android-app='true'\]\s+\.lattice-sections-list\s+button\s*\{[^}]*min-height:\s*44px;/s);
+        expect(androidCss).toMatch(/html\[data-android-app='true'\]\s+\[data-order-drag-handle='song'\]\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s);
+        expect(androidCss).toContain("html[data-android-app='true'] [data-testid='side-panel-list'] [data-side-panel-close='true']");
+        expect(androidCss).toContain("html[data-android-app='true'] [data-testid='side-panel-list'] [data-track-action='collect']");
+        expect(androidCss).toContain("html[data-android-app='true'] [data-testid='side-panel-list'] [data-track-action='add-to-queue']");
     });
 });

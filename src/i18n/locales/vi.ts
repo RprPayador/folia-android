@@ -2139,7 +2139,8 @@ export default {
     "kindPlaylist": "Danh sách phát",
     "resultCount": "Tìm thấy {{n}}",
     "trackCount": "{{n}} bài",
-    "playCount": "{{n}} lượt phát"
+    "playCount": "{{n}} lượt phát",
+    "clear": "Xóa tìm kiếm"
   },
   "personalFmMode": {
     "openPicker": "Chuyển chế độ FM cá nhân",
@@ -2691,6 +2692,7 @@ export default {
     "fixEdgesOnly": "Giữ nguyên phần giữa bài",
     "fixNarrower": "Đổi thành: {{rule}}",
     "emptyTitle": "Chưa có quy tắc nào. Có dòng nào bạn không muốn thấy trong lời bài hát? Nhấp vào nó ở bên trái.",
+    "emptyTitleStacked": "Chưa có quy tắc nào. Có dòng nào bạn không muốn thấy trong lời bài hát? Nhấp vào dòng ở phía trên.",
     "emptyAddWords": "Thêm theo từ ngữ",
     "deleteRule": "Xóa quy tắc này",
     "suggestTitle": "Xóa các dòng như thế này",
@@ -5599,6 +5601,7 @@ export default {
     "selectedCount": "Đã chọn {{count}}",
     "finishStaging": "Hãy chèn lại các danh sách đang giữ trước khi lưu.",
     "listEmpty": "Mọi danh sách đang được giữ. Hãy chèn lại.",
+    "noItems": "Chưa có danh sách phát nào để sắp xếp.",
     "stageHint": "Đặt các danh sách đã chọn vào đây, rồi chèn lại theo nhóm.",
     "insertHint": "Kéo cả nhóm vào giữa hai danh sách, hoặc dùng nút chèn ở cuối hàng.",
     "insertBefore": "Chèn các danh sách đang giữ trước “{{title}}”",
@@ -5680,6 +5683,7 @@ export default {
     "insertHint": "Kéo cả nhóm vào giữa hai bài hát hoặc dùng nút chèn ở cuối dòng.",
     "stageHint": "Đưa các bài hát đã chọn vào đây, rồi chèn cả nhóm vào vị trí mong muốn.",
     "listEmpty": "Tất cả bài hát đang tạm giữ. Hãy chèn chúng trở lại.",
+    "noItems": "Danh sách này đang trống, chưa có bài hát nào để sắp xếp.",
     "finishStaging": "Chèn lại các bài hát đang tạm giữ vào danh sách trước khi lưu.",
     "unsaved": "Đã đổi thứ tự, chưa lưu",
     "selectAll": "Chọn tất cả",

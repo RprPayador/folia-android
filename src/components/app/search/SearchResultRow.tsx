@@ -124,7 +124,7 @@ const SearchResultRow: React.FC<SearchResultRowProps> = ({
                                             type="button"
                                             disabled={!canOpenArtist}
                                             onClick={() => onOpenArtist(track, artist.name, artist.id, artist.entityId)}
-                                            className="enabled:hover:underline disabled:cursor-default"
+                                            className="inline p-0 text-left enabled:hover:underline disabled:cursor-default"
                                         >
                                             {artist.name}
                                         </button>
@@ -184,6 +184,8 @@ const SearchResultRow: React.FC<SearchResultRowProps> = ({
                         onClick={() => onAddTrackToQueue(track)}
                         className="search-row-action"
                         title={t('navidrome.addToQueue')}
+                        aria-label={t('navidrome.addToQueue')}
+                        data-search-row-action="add-to-queue"
                     >
                         <Plus size={16} />
                     </button>

@@ -120,6 +120,7 @@ interface ListsProps {
 }
 
 type RowProps = Pick<ListsProps, 'draft' | 'selected' | 'onToggle' | 'onInsert'> & {
+    hasDuration: boolean;
     gap: number | null;
     dragging: ReadonlySet<string> | null;
     startDrag: StartDrag;
@@ -137,6 +138,7 @@ const SongRow = ({
     selected,
     onToggle,
     onInsert,
+    hasDuration,
     gap,
     dragging,
     startDrag,
@@ -166,9 +168,9 @@ const SongRow = ({
                     event.preventDefault();
                     toggle(event);
                 }}
-                className={`st-focus-inside st-t-fast group flex h-full cursor-pointer items-center gap-2.5 rounded-lg pl-1 pr-2 outline-none transition-[background-color,opacity] ${checked ? SELECTED_ROW : 'hover:bg-[var(--st-fill)]'} ${dragging?.has(song.id) ? 'opacity-35' : ''}`}
+                className={`st-focus-inside st-t-fast group flex h-full cursor-pointer items-center gap-1.5 rounded-lg pl-0.5 pr-1.5 outline-none transition-[background-color,opacity] sm:gap-2.5 sm:pl-1 sm:pr-2 ${checked ? SELECTED_ROW : 'hover:bg-[var(--st-fill)]'} ${dragging?.has(song.id) ? 'opacity-35' : ''}`}
             >
-                <Tooltip text={ot('dragSong')} className="inline-flex">
+                <Tooltip text={ot('dragSong')} className="inline-flex shrink-0">
                     <span
                         draggable
                         data-order-drag-handle="song"
@@ -179,19 +181,29 @@ const SongRow = ({
                         onPointerCancel={onHandlePointerCancel}
                         onLostPointerCapture={onHandlePointerCancel}
                         onClick={event => event.stopPropagation()}
-                        className={`grid h-7 w-5 cursor-grab touch-none place-items-center text-[color:var(--st-t3)] transition-opacity active:cursor-grabbing ${checked ? '' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100'}`}
+                        className={`grid h-7 w-5 shrink-0 cursor-grab touch-none place-items-center rounded-md text-[color:var(--st-t3)] transition-opacity active:cursor-grabbing [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 [@media(pointer:coarse)]:opacity-100 ${checked ? '' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'}`}
                     >
                         <GripVertical size={15} />
                     </span>
                 </Tooltip>
                 <OrderCheck checked={checked} />
-                <span className="w-7 shrink-0 text-right text-xs tabular-nums text-[color:var(--st-t3)]">{index + 1}</span>
+                <span className="w-5 shrink-0 text-right text-xs tabular-nums text-[color:var(--st-t3)] sm:w-7">{index + 1}</span>
                 <Cover song={song} size={32} />
-                <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
-                    <span className="max-w-[60%] shrink-0 truncate text-[13px] font-medium leading-5" title={title}>{title}</span>
-                    {meta && <span className="min-w-0 flex-1 truncate text-xs text-[color:var(--st-t2)]" title={meta}>{meta}</span>}
+                <span className="flex min-w-0 flex-1 flex-col justify-center sm:flex-row sm:items-baseline sm:gap-2.5">
+                    <span
+                        data-order-title="true"
+                        className={`min-w-0 truncate text-[13px] font-medium leading-5 ${meta ? 'sm:max-w-[60%] sm:shrink-0' : 'flex-1'}`}
+                        title={title}
+                    >
+                        {title}
+                    </span>
+                    {meta && <span className="min-w-0 truncate text-[11px] leading-4 text-[color:var(--st-t2)] sm:flex-1 sm:text-xs sm:leading-5" title={meta}>{meta}</span>}
                 </span>
-                <span className="w-10 shrink-0 text-right text-xs tabular-nums text-[color:var(--st-t3)]">{formatDuration(song.durationMs)}</span>
+                {hasDuration && (
+                    <span data-order-duration="true" className="w-10 shrink-0 text-right text-xs tabular-nums text-[color:var(--st-t3)]">
+                        {formatDuration(song.durationMs)}
+                    </span>
+                )}
                 {draft.staged.length > 0 && (
                     <Tooltip text={ot('insertBefore', { title })} className="inline-flex">
                         <button
@@ -448,9 +460,10 @@ export default function PlaylistOrderLists({ draft, selected, onToggle, onMove, 
         }
     };
     const hasStaged = draft.staged.length > 0;
+    const hasDuration = draft.list.some(song => formatDuration(song.durationMs).length > 0);
     const stageTargeted = target === 'stage';
     return (
-        <div className="flex min-h-0 flex-1 flex-col gap-3 sm:flex-row" onDragEnd={finishDrag}
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 sm:flex-row sm:gap-3" onDragEnd={finishDrag}
             onDragLeave={event => {
                 if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setTarget(null);
             }}
@@ -470,7 +483,7 @@ export default function PlaylistOrderLists({ draft, selected, onToggle, onMove, 
                     {ot('dragCount', { count: pointerBadge.count })}
                 </div>
             )}
-            <div ref={listContainerRef} data-testid="playlist-order-list-container" className="st-card flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-[var(--st-card)] shadow-[0_0_0_1px_var(--st-line)]"
+            <div ref={listContainerRef} data-testid="playlist-order-list-container" className="st-card flex min-h-[140px] min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-[var(--st-card)] shadow-[0_0_0_1px_var(--st-line)] sm:min-h-0"
                 onDragOver={event => accept(event, listGapAtPointer(event, draft.list.length))}
                 onDrop={event => accept(event, listGapAtPointer(event, draft.list.length), true)}
             >
@@ -482,6 +495,7 @@ export default function PlaylistOrderLists({ draft, selected, onToggle, onMove, 
                             selected,
                             onToggle,
                             onInsert,
+                            hasDuration,
                             gap: typeof target === 'number' ? target : null,
                             dragging,
                             startDrag,
@@ -491,15 +505,15 @@ export default function PlaylistOrderLists({ draft, selected, onToggle, onMove, 
                             onHandlePointerCancel,
                         }} />
                 ) : (
-                    <div className={`m-3 grid flex-1 place-items-center rounded-lg border border-dashed text-center text-xs text-[color:var(--st-t3)] ${target === 0 ? 'border-[var(--st-accent)]' : 'border-[var(--st-line2)]'}`}>
-                        {ot('listEmpty')}
+                    <div className={`m-3 grid flex-1 place-items-center rounded-lg border border-dashed px-4 text-center text-xs text-[color:var(--st-t3)] ${target === 0 ? 'border-[var(--st-accent)]' : 'border-[var(--st-line2)]'}`}>
+                        {hasStaged ? ot('listEmpty') : ot('noItems')}
                     </div>
                 )}
             </div>
             <div
                 ref={stageContainerRef}
                 data-testid="playlist-order-stage-container"
-                className={`st-card st-t-fast flex min-h-0 flex-col overflow-hidden rounded-xl bg-[var(--st-card)] transition-shadow sm:w-[248px] ${hasStaged ? 'h-[34%] sm:h-auto' : ''} ${stageTargeted
+                className={`st-card st-t-fast flex min-h-0 flex-col overflow-hidden rounded-xl bg-[var(--st-card)] transition-shadow sm:w-[280px] sm:shrink-0 ${hasStaged ? 'min-h-[196px] max-h-[48%] flex-[0_1_42%] sm:h-auto sm:min-h-0 sm:max-h-none sm:flex-none' : 'shrink-0'} ${stageTargeted
                     ? 'shadow-[0_0_0_1.5px_var(--st-accent)]'
                     : 'shadow-[0_0_0_1px_var(--st-line)]'}`}
                 onDragOver={event => accept(event, 'stage')} onDrop={event => accept(event, 'stage', true)}
@@ -513,7 +527,7 @@ export default function PlaylistOrderLists({ draft, selected, onToggle, onMove, 
                     onPointerUp={hasStaged ? onHandlePointerUp : undefined}
                     onPointerCancel={hasStaged ? onHandlePointerCancel : undefined}
                     onLostPointerCapture={hasStaged ? onHandlePointerCancel : undefined}
-                    className={`flex shrink-0 items-center gap-2 px-3.5 pb-2 pt-3 ${hasStaged ? 'cursor-grab touch-none active:cursor-grabbing' : ''}`}
+                    className={`flex shrink-0 items-center gap-2 px-3.5 pb-1.5 pt-2.5 sm:pb-2 sm:pt-3 ${hasStaged ? 'cursor-grab touch-none active:cursor-grabbing [@media(pointer:coarse)]:min-h-11' : ''}`}
                 >
                     <Layers size={15} className="text-[color:var(--st-t2)]" />
                     <span className="text-[13px] font-semibold">{ot('stageTitle')}</span>
@@ -526,16 +540,16 @@ export default function PlaylistOrderLists({ draft, selected, onToggle, onMove, 
                 </div>
                 {hasStaged ? (
                     <>
-                        <p className="shrink-0 px-3.5 pb-2 text-[11px] leading-4 text-[color:var(--st-t3)]">{ot('insertHint')}</p>
-                        <List style={{ height: '100%', width: '100%' }} className="st-scroll min-h-0 flex-1"
+                        <p className="shrink-0 px-3.5 pb-1.5 text-[11px] leading-4 text-[color:var(--st-t3)] [@media(max-height:500px)]:truncate [@media(max-height:500px)]:pb-1">{ot('insertHint')}</p>
+                        <List style={{ height: '100%', width: '100%' }} className="st-scroll min-h-[40px] flex-1"
                             rowCount={draft.staged.length} rowHeight={STAGED_ROW_HEIGHT} rowComponent={StagedRow} rowProps={{ songs: draft.staged }} />
-                        <div className="flex shrink-0 gap-2 border-t border-[var(--st-line)] p-2.5">
-                            <div className="flex-1 [&>button]:w-full"><SheetButton onClick={() => onInsert(0)}><ArrowUpToLine size={14} />{ot('insertStart')}</SheetButton></div>
-                            <div className="flex-1 [&>button]:w-full"><SheetButton onClick={() => onInsert(draft.list.length)}><ArrowDownToLine size={14} />{ot('insertEnd')}</SheetButton></div>
+                        <div data-playlist-order-stage-actions="true" className="flex shrink-0 flex-wrap gap-2 border-t border-[var(--st-line)] p-2">
+                            <div className="min-w-0 flex-1 basis-[116px] [&>button]:w-full [&>button]:min-w-0 [&>button]:px-2.5"><SheetButton onClick={() => onInsert(0)}><ArrowUpToLine size={14} className="shrink-0" /><span className="truncate">{ot('insertStart')}</span></SheetButton></div>
+                            <div className="min-w-0 flex-1 basis-[116px] [&>button]:w-full [&>button]:min-w-0 [&>button]:px-2.5"><SheetButton onClick={() => onInsert(draft.list.length)}><ArrowDownToLine size={14} className="shrink-0" /><span className="truncate">{ot('insertEnd')}</span></SheetButton></div>
                         </div>
                     </>
                 ) : (
-                    <div className={`st-t-fast mx-3 mb-3 flex flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center transition-colors ${stageTargeted
+                    <div className={`st-t-fast mx-3 mb-3 flex flex-1 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-4 py-3 text-center transition-colors sm:gap-2 sm:py-6 ${stageTargeted
                         ? 'border-[var(--st-accent)] bg-[color-mix(in_srgb,var(--st-accent)_8%,transparent)]'
                         : 'border-[var(--st-line2)]'}`}
                     >

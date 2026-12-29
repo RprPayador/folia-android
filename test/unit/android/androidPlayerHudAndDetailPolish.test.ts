@@ -520,14 +520,22 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         const styleSheet = container.querySelector('[data-testid="android-lyric-style-sheet"]') as HTMLElement | null;
         expect(styleSheet).not.toBeNull();
         expect(styleSheet?.className).toContain('px-5 pt-2');
+        expect(styleSheet?.className).toContain('sm:max-w-2xl');
+        expect(styleSheet?.className).not.toMatch(/(?:^|\s)max-w-2xl(?:\s|$)/);
         expect(styleSheet?.className).toContain('max-h-[min(88dvh,calc(100dvh-1rem))]');
         expect(styleSheet?.style.paddingBottom).toBe('calc(var(--folia-safe-bottom, 0px) + 16px)');
         expect(styleSheet?.querySelector('[data-testid="android-sheet-drag-handle"]')).not.toBeNull();
         expect(styleSheet?.querySelector('[data-testid="android-lyric-style-body"]')?.getAttribute('data-layout')).toBe('landscape-dual');
         expect(styleSheet?.textContent).toContain('ui.aiTheme');
         expect(styleSheet?.textContent).not.toContain('player.aiTheme');
+        const compactGenerateBtn = styleSheet?.querySelector('[data-testid="android-player-generate-theme-btn"]') as HTMLButtonElement | null;
+        const compactThemeParkBtn = styleSheet?.querySelector('[data-testid="android-player-theme-park-btn"]') as HTMLButtonElement | null;
+        expect(compactGenerateBtn?.className).toContain('min-h-[44px]');
+        expect(compactThemeParkBtn?.className).toContain('min-h-[44px]');
+        expect(compactThemeParkBtn?.parentElement?.className).toContain('grid-cols-1');
+        expect(compactThemeParkBtn?.parentElement?.className).not.toContain('grid-cols-2');
 
-        // 2) Quality sheet: drag handle, unified padding, 88dvh cap.
+        // 2) Quality sheet: drag handle, unified padding, 88dvh cap, sm:max-w-sm edge-to-edge on narrow screens.
         useAndroidUiStore.setState({ isStylePickerOpen: false, isQualityPickerOpen: true, isQueueSheetOpen: false });
         act(() => {
             root.render(React.createElement(AndroidPlayerOverlay, baseProps));
@@ -535,11 +543,13 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         const qualitySheet = container.querySelector('[data-testid="android-quality-sheet"]') as HTMLElement | null;
         expect(qualitySheet).not.toBeNull();
         expect(qualitySheet?.className).toContain('px-5 pt-2');
+        expect(qualitySheet?.className).toContain('sm:max-w-sm');
+        expect(qualitySheet?.className).not.toMatch(/(?:^|\s)max-w-sm(?:\s|$)/);
         expect(qualitySheet?.className).toContain('max-h-[min(88dvh,calc(100dvh-1rem))]');
         expect(qualitySheet?.style.paddingBottom).toBe('calc(var(--folia-safe-bottom, 0px) + 16px)');
         expect(qualitySheet?.querySelector('[data-testid="android-sheet-drag-handle"]')).not.toBeNull();
 
-        // 3) Queue sheet: preserves android-queue-drag-handle, unified padding, 88dvh cap.
+        // 3) Queue sheet: preserves android-queue-drag-handle, unified padding, 88dvh cap, sm:max-w-lg.
         useAndroidUiStore.setState({ isStylePickerOpen: false, isQualityPickerOpen: false, isQueueSheetOpen: true });
         act(() => {
             root.render(React.createElement(AndroidPlayerOverlay, baseProps));
@@ -547,9 +557,32 @@ describe('Android player HUD, scrubber, queue drawer, detail view & manual pagin
         const queueSheet = container.querySelector('[data-testid="android-queue-sheet"]') as HTMLElement | null;
         expect(queueSheet).not.toBeNull();
         expect(queueSheet?.className).toContain('px-5 pt-2');
+        expect(queueSheet?.className).toContain('sm:max-w-lg');
+        expect(queueSheet?.className).not.toMatch(/(?:^|\s)max-w-lg(?:\s|$)/);
         expect(queueSheet?.className).toContain('max-h-[min(88dvh,calc(100dvh-1rem))]');
         expect(queueSheet?.style.paddingBottom).toBe('calc(var(--folia-safe-bottom, 0px) + 16px)');
         expect(queueSheet?.querySelector('[data-testid="android-queue-drag-handle"]')).not.toBeNull();
+
+        // 4) Portrait stacked LyricStyleSheet keeps sm:max-w-lg and 2-column theme action row.
+        setViewportSize(390, 844);
+        useAndroidUiStore.setState({ isStylePickerOpen: true, isQualityPickerOpen: false, isQueueSheetOpen: false });
+        act(() => {
+            root.render(React.createElement(AndroidPlayerOverlay, { ...baseProps, key: 'portrait-style-sheet' }));
+        });
+        const portraitStyleSheet = container.querySelector('[data-testid="android-lyric-style-sheet"]') as HTMLElement | null;
+        expect(portraitStyleSheet?.className).toContain('sm:max-w-lg');
+        expect(portraitStyleSheet?.className).not.toMatch(/(?:^|\s)max-w-lg(?:\s|$)/);
+        const portraitThemeParkBtn = portraitStyleSheet?.querySelector('[data-testid="android-player-theme-park-btn"]') as HTMLButtonElement | null;
+        expect(portraitThemeParkBtn?.parentElement?.className).toContain('grid-cols-2');
+
+        // 5) Landscape action strip CSS uses dynamic overflow classes and >=18px right padding instead of static mask.
+        const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
+        const baseStripBlock = css.match(/\.android-landscape-actions-strip\s*\{[^}]*\}/)?.[0] ?? '';
+        expect(baseStripBlock).toContain('padding-right: 18px;');
+        expect(baseStripBlock).not.toContain('mask-image:');
+        expect(css).toContain('.android-landscape-actions-strip.has-overflow-right');
+        expect(css).toContain('.android-landscape-actions-strip.has-overflow-left');
+        expect(css).toContain('.android-landscape-actions-strip.has-overflow-left.has-overflow-right');
     });
 
     it('resolves every static t() key in AndroidPlayerOverlay.tsx and player submodules against en.ts and zh-CN.ts locales', () => {

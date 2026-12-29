@@ -1,5 +1,6 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import type { OnlineProviderId } from '../../../types/onlineMusic';
 import { KIT_EASE, KIT_MOTION, useKitReducedMotion } from '../../modal/settings/kit/motion';
 import Sheet from '../../shared/Sheet';
@@ -23,17 +24,8 @@ const TILE_CENTER = { x: 212 + 24 + 100, y: 130 + 100 };
 /** 标题前面那个记号的大小。 */
 const LEAD = 24;
 
-const useNarrow = (): boolean => {
-    const query = `(max-width: ${WIDTH + 2 * MARGIN - 1}px)`;
-    const [narrow, setNarrow] = useState(() => window.matchMedia(query).matches);
-    useEffect(() => {
-        const media = window.matchMedia(query);
-        const read = () => setNarrow(media.matches);
-        media.addEventListener('change', read);
-        return () => media.removeEventListener('change', read);
-    }, [query]);
-    return narrow;
-};
+const NARROW_QUERY = `(max-width: ${WIDTH + 2 * MARGIN - 1}px)`;
+const COMPACT_HEIGHT_QUERY = '(max-height: 500px)';
 
 /**
  * 平台的记号从按下去的地方走进标题（480 毫秒，两头慢，缩到标题里那个记号的大小），走的时候标题里的
@@ -110,7 +102,8 @@ type LoginWindowProps = {
 export const LoginWindow: React.FC<LoginWindowProps> = ({
     isOpen, onClose, title, closeTip, providerId, providerLabel, rings, column, tile, message, below, origin = null, overlay, quiet = false, leavesThrough = false,
 }) => {
-    const narrow = useNarrow();
+    const narrow = useMediaQuery(NARROW_QUERY);
+    const compactHeight = useMediaQuery(COMPACT_HEIGHT_QUERY);
     const still = useKitReducedMotion();
     const mark = providerId ? platformMarkOf(providerId, providerLabel) : null;
     // 这个平台的颜色，和画在它上面的字的颜色。
@@ -150,7 +143,7 @@ export const LoginWindow: React.FC<LoginWindowProps> = ({
                             className="login-fade absolute inset-0"
                             style={{ background: 'radial-gradient(62% 120% at 100% 0%, color-mix(in srgb, var(--login-pc) 17%, transparent), transparent 72%)' }}
                         />
-                        {rings && !narrow && (
+                        {rings && !narrow && !compactHeight && (
                             <svg className="login-rings login-fade absolute overflow-visible" width="1" height="1" style={{ left: TILE_CENTER.x, top: TILE_CENTER.y }}>
                                 <circle r="104" /><circle r="104" /><circle r="104" />
                             </svg>
@@ -159,9 +152,16 @@ export const LoginWindow: React.FC<LoginWindowProps> = ({
                 )}
                 overlay={overlay && <div className="absolute inset-0" style={colour}>{overlay(narrow)}</div>}
             >
-                <div style={colour} data-login-still={still || undefined} className={narrow ? 'flex flex-col gap-4' : 'pb-1 pt-[70px]'}>
+                <div
+                    style={colour}
+                    data-login-still={still || undefined}
+                    data-login-compact-height={compactHeight ? 'true' : undefined}
+                    className={narrow
+                        ? `flex flex-col ${compactHeight ? 'gap-3' : 'gap-4'}`
+                        : (compactHeight ? 'py-1' : 'pb-1 pt-[70px]')}
+                >
                     {narrow && <div className={`-mx-2 ${fades}`}>{column('row')}</div>}
-                    <div className={narrow ? 'flex flex-col items-center gap-4' : 'flex gap-6'}>
+                    <div className={narrow ? `flex flex-col items-center ${compactHeight ? 'gap-3' : 'gap-4'}` : 'flex gap-6'}>
                         {tile}
                         <div className={`${narrow ? 'flex w-full min-w-0' : 'flex min-w-0 flex-1'} ${fades}`}>{message}</div>
                     </div>

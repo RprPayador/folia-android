@@ -74,7 +74,7 @@ export const AndroidUpdateSection: React.FC<AndroidUpdateSectionProps> = ({ sub 
                     testId="android-update-status-uptodate"
                     label={(
                         <span className="inline-flex items-center gap-2 text-[color:var(--st-t1)]">
-                            <CheckCircle2 size={15} className="shrink-0 text-emerald-500" aria-hidden="true" />
+                            <CheckCircle2 size={15} className="shrink-0 text-[color:var(--st-ok,var(--android-status-ok,#34d399))]" aria-hidden="true" />
                             <span>{t('android.updates.upToDate', { version: versionInfo.version, latest: latestRelease.tagName })}</span>
                         </span>
                     )}
@@ -117,7 +117,7 @@ export const AndroidUpdateSection: React.FC<AndroidUpdateSectionProps> = ({ sub 
                     testId="android-update-status-offline"
                     label={(
                         <span className="inline-flex items-center gap-2 text-[color:var(--st-t2)]">
-                            <WifiOff size={15} className="shrink-0 text-amber-500" aria-hidden="true" />
+                            <WifiOff size={15} className="shrink-0 text-[color:var(--st-warn,var(--android-warning-ink,#fcd34d))]" aria-hidden="true" />
                             <span>{t('android.updates.offline')}</span>
                         </span>
                     )}
@@ -134,7 +134,7 @@ export const AndroidUpdateSection: React.FC<AndroidUpdateSectionProps> = ({ sub 
                     testId="android-update-status-error"
                     label={(
                         <span className="inline-flex items-center gap-2 text-[color:var(--st-t2)]">
-                            <AlertCircle size={15} className="shrink-0 text-rose-500" aria-hidden="true" />
+                            <AlertCircle size={15} className="shrink-0 text-[color:var(--st-err,var(--android-like-cloud-ink,#ef6f6f))]" aria-hidden="true" />
                             <span>{resolveErrorMessage()}</span>
                         </span>
                     )}

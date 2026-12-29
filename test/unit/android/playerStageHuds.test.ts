@@ -390,5 +390,79 @@ describe('Android player stage HUD behavioral tests', () => {
             expect(container.querySelector('.android-utility-dock')).not.toBeNull();
             expect(container.querySelector('[data-testid="android-stage-mode-toggle"]')).not.toBeNull();
         });
+
+        it('uses adaptive header track-info width on tablet and phone-landscape instead of fixed 420-560px caps', async () => {
+            const baseProps = {
+                isDaylight: false,
+                isFullscreenHudExiting: false,
+                isFullscreenHudInteractive: true,
+                headerArtwork: '',
+                currentSongName: 'A Very Long Multilingual Track Title With Extended Subtitle (Remastered 2026)',
+                artistLabel: 'Orchestra Ensemble',
+                currentTime: motionValue(5),
+                safeDuration: 150,
+                onSeek: vi.fn(),
+                onBack: vi.fn(),
+                onOpenSettings: vi.fn(),
+                likeState: makeLikeState(),
+                transport: makeTransportState(),
+                actions: makeActionBarState(),
+                fullscreenBackRef: createRef<HTMLButtonElement>(),
+                fullscreenSettingsRef: createRef<HTMLButtonElement>(),
+                fullscreenFooterRef: createRef<HTMLElement>(),
+            };
+
+            // Tablet visible HUD: fills flex-1 space without fixed max-w-[460px].
+            await act(async () => {
+                root.render(React.createElement(FullscreenLyricsHud, {
+                    ...baseProps,
+                    hudVisible: true,
+                    isTablet: true,
+                    isPhoneLandscape: false,
+                }));
+            });
+            const tabletVisibleInfo = container.querySelector('[data-testid="android-fullscreen-track-info"]') as HTMLElement;
+            expect(tabletVisibleInfo.className).toContain('flex-1');
+            expect(tabletVisibleInfo.className).not.toContain('max-w-[460px]');
+            expect(tabletVisibleInfo.className).not.toContain('max-w-[560px]');
+
+            // Tablet hidden HUD: uses responsive viewport cap.
+            await act(async () => {
+                root.render(React.createElement(FullscreenLyricsHud, {
+                    ...baseProps,
+                    hudVisible: false,
+                    isTablet: true,
+                    isPhoneLandscape: false,
+                }));
+            });
+            const tabletHiddenInfo = container.querySelector('[data-testid="android-fullscreen-track-info"]') as HTMLElement;
+            expect(tabletHiddenInfo.className).toContain('max-w-[min(80vw,1080px)]');
+            expect(tabletHiddenInfo.className).not.toContain('max-w-[560px]');
+
+            // Phone-landscape visible HUD: fills flex-1 space without fixed max-w-[420px].
+            await act(async () => {
+                root.render(React.createElement(FullscreenLyricsHud, {
+                    ...baseProps,
+                    hudVisible: true,
+                    isTablet: false,
+                    isPhoneLandscape: true,
+                }));
+            });
+            const landscapeVisibleInfo = container.querySelector('[data-testid="android-fullscreen-track-info"]') as HTMLElement;
+            expect(landscapeVisibleInfo.className).not.toContain('max-w-[420px]');
+
+            // Phone-landscape hidden HUD: uses responsive viewport cap.
+            await act(async () => {
+                root.render(React.createElement(FullscreenLyricsHud, {
+                    ...baseProps,
+                    hudVisible: false,
+                    isTablet: false,
+                    isPhoneLandscape: true,
+                }));
+            });
+            const landscapeHiddenInfo = container.querySelector('[data-testid="android-fullscreen-track-info"]') as HTMLElement;
+            expect(landscapeHiddenInfo.className).toContain('max-w-[min(82vw,680px)]');
+            expect(landscapeHiddenInfo.className).not.toContain('max-w-[420px]');
+        });
     });
 });
