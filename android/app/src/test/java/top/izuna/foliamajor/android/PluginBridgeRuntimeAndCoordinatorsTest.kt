@@ -557,8 +557,146 @@ class PluginBridgeRuntimeAndCoordinatorsTest {
             posted.forEach { it.run() }
             assertEquals(0, blockRuns.get())
             assertEquals(1, destroyRuns.get())
+
+            // 4. clearMainHandlerCallbacks drains pending callbacks even before isDestroyed is set,
+            // guaranteeing mutual exclusion and at-most-once execution.
+            runtime.markLoaded()
+            posted.clear()
+            val clearedBlockRuns = AtomicInteger(0)
+            val clearedDropRuns = AtomicInteger(0)
+            runtime.runOnMainThread(
+                onDestroyed = { clearedDropRuns.incrementAndGet() },
+                block = { clearedBlockRuns.incrementAndGet() },
+            )
+            assertEquals(1, posted.size)
+            runtime.clearMainHandlerCallbacks()
+            assertEquals(0, clearedBlockRuns.get())
+            assertEquals(1, clearedDropRuns.get())
+            posted.forEach { it.run() }
+            assertEquals(0, clearedBlockRuns.get())
+            assertEquals(1, clearedDropRuns.get())
         } finally {
             runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun exportCoordinatorCleansUpTempFileSlotAndCallWhenDestroyedBeforeSafOrShareMainThreadRuns() {
+        val logs = CopyOnWriteArrayList<LogRecord>()
+        val cacheDir = tempFolder.newFolder("export-destroy-race")
+        val posted = CopyOnWriteArrayList<Runnable>()
+        val queuedLatch = CountDownLatch(1)
+        val runtime = PluginBridgeRuntime(
+            warnLogger = { tag, message -> logs.add(LogRecord("W", tag, message)) },
+            errorLogger = { tag, message -> logs.add(LogRecord("E", tag, message)) },
+        ).apply {
+            cacheDirOverride = { cacheDir }
+            isOnMainThreadOverride = { false }
+            mainThreadPosterOverride = { runnable ->
+                posted.add(runnable)
+                queuedLatch.countDown()
+            }
+            mainThreadClearOverride = {}
+        }
+        val coordinator = PluginExportCacheCoordinator(runtime = runtime).apply {
+            exportCleanupSubmitOverride = { it.run() }
+        }
+        try {
+            // 1. Direct exportFile destroyed while launchSafOrShareFallback is queued on main thread.
+            val exportCall = CapturingPluginCall(
+                "exportFile",
+                JSObject().apply {
+                    put("fileName", "backup.json")
+                    put("mimeType", "application/json")
+                    put("encoding", "utf8")
+                    put("data", """{"hello":"world"}""")
+                },
+            )
+            coordinator.exportFile(exportCall)
+            assertTrue("Expected SAF launch runnable to be posted", queuedLatch.await(5, TimeUnit.SECONDS))
+            val exportId = exportCall.data.getString("stagedExportId")
+            assertNotNull(exportId)
+            val pendingFile = AndroidFileExportHelper.pendingExportFile(cacheDir, exportId!!)
+            assertTrue("Pending file should exist before destroy", pendingFile.isFile)
+            assertEquals(PluginExportCacheCoordinator.ExportPhase.PENDING_SAF_LAUNCH, coordinator.activeExportPhaseSnapshot())
+
+            // Simulate FoliaAndroidPlugin.handleOnDestroy sequence.
+            runtime.markDestroyed()
+            coordinator.handleOnDestroy()
+            runtime.clearMainHandlerCallbacks()
+
+            assertTrue("Pending export call must be settled on destroy", exportCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(1, exportCall.resolveCount.get())
+            assertEquals("failed", exportCall.resolvedData.get()?.getString("status"))
+            assertEquals("picker-failed", exportCall.resolvedData.get()?.getString("reason"))
+            assertFalse("Pending file must be deleted when destroyed before SAF launch", pendingFile.exists())
+            assertTrue("Export slot must be released on destroy", coordinator.activePendingExportIdsSnapshot().isEmpty())
+            assertNull(coordinator.activeExportPhaseSnapshot())
+        } finally {
+            runtime.shutdownExecutors()
+        }
+
+        // 2. Share fallback destroyed while shareStagedExportFile is queued on main thread.
+        val sharePosted = CopyOnWriteArrayList<Runnable>()
+        val shareQueuedLatch = CountDownLatch(1)
+        val shareRuntime = PluginBridgeRuntime(
+            warnLogger = { tag, message -> logs.add(LogRecord("W", tag, message)) },
+            errorLogger = { tag, message -> logs.add(LogRecord("E", tag, message)) },
+        ).apply {
+            cacheDirOverride = { cacheDir }
+            isOnMainThreadOverride = { false }
+            mainThreadPosterOverride = { runnable ->
+                sharePosted.add(runnable)
+                if (sharePosted.size == 1) {
+                    // Run SAF launch immediately so it throws ActivityNotFoundException and enters shareStagedExportFile.
+                    runnable.run()
+                } else {
+                    shareQueuedLatch.countDown()
+                }
+            }
+            mainThreadClearOverride = {}
+            startActivityForResultOverride = { _, _, _ -> throw ActivityNotFoundException("No SAF picker") }
+        }
+        val stagedShareFileRef = AtomicReference<java.io.File?>()
+        val shareCoordinator = PluginExportCacheCoordinator(
+            runtime = shareRuntime,
+            shareUriProviderOverride = { file ->
+                stagedShareFileRef.set(file)
+                null
+            },
+        ).apply {
+            exportCleanupSubmitOverride = { it.run() }
+        }
+        try {
+            val shareCall = CapturingPluginCall(
+                "exportFile",
+                JSObject().apply {
+                    put("fileName", "share-fallback.json")
+                    put("mimeType", "application/json")
+                    put("encoding", "utf8")
+                    put("data", """{"share":true}""")
+                },
+            )
+            shareCoordinator.exportFile(shareCall)
+            assertTrue("Expected share sheet runnable to be posted", shareQueuedLatch.await(5, TimeUnit.SECONDS))
+            val stagedShareFile = stagedShareFileRef.get()
+            assertNotNull("Expected staged share file before destroy", stagedShareFile)
+            assertTrue(stagedShareFile!!.isFile)
+            assertEquals(PluginExportCacheCoordinator.ExportPhase.SHARING, shareCoordinator.activeExportPhaseSnapshot())
+
+            shareRuntime.markDestroyed()
+            shareCoordinator.handleOnDestroy()
+            shareRuntime.clearMainHandlerCallbacks()
+
+            assertTrue("Share fallback call must be settled on destroy", shareCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(1, shareCall.resolveCount.get())
+            assertEquals("failed", shareCall.resolvedData.get()?.getString("status"))
+            assertEquals("share-failed", shareCall.resolvedData.get()?.getString("reason"))
+            assertFalse("Staged share file must be deleted when destroyed before share sheet opens", stagedShareFile.exists())
+            assertTrue("Export slot must be released on share destroy", shareCoordinator.activePendingExportIdsSnapshot().isEmpty())
+            assertNull(shareCoordinator.activeExportPhaseSnapshot())
+        } finally {
+            shareRuntime.shutdownExecutors()
         }
     }
 

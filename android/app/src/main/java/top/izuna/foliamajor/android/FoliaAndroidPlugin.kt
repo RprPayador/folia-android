@@ -487,6 +487,11 @@ class FoliaAndroidPlugin : Plugin() {
     internal fun tryAcquireExportSlot(exportId: String): Boolean =
         exportCacheCoordinator.tryAcquireExportSlot(exportId)
 
+    internal fun transitionExportPhase(
+        exportId: String,
+        nextPhase: PluginExportCacheCoordinator.ExportPhase,
+    ): Boolean = exportCacheCoordinator.transitionExportPhase(exportId, nextPhase)
+
     internal fun attachStagedExportServer(sessionId: String, server: AndroidStagedExportServer): Boolean =
         exportCacheCoordinator.attachStagedExportServer(sessionId, server)
 

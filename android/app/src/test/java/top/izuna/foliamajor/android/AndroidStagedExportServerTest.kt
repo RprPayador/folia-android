@@ -255,6 +255,7 @@ class AndroidStagedExportServerTest {
         val closedCompleted = AtomicBoolean(true)
         val server = AndroidStagedExportServer(
             cacheDir = cacheDir,
+            maxBytes = 4L,
             onSessionClosed = { _, completed ->
                 closedCompleted.set(completed)
                 latch.countDown()
@@ -263,14 +264,16 @@ class AndroidStagedExportServerTest {
         )
         try {
             server.start(executor)
+            val oversized = "too-large-payload".toByteArray(StandardCharsets.UTF_8)
             val conn = (URL(server.uploadUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "PUT"
                 doOutput = true
+                setFixedLengthStreamingMode(oversized.size)
                 setRequestProperty("Origin", "https://localhost")
-                setRequestProperty("X-Folia-Export-Token", "bad-token")
+                setRequestProperty("X-Folia-Export-Token", server.token)
             }
-            conn.outputStream.use { it.write("denied".toByteArray(StandardCharsets.UTF_8)) }
-            assertEquals(403, conn.responseCode)
+            runCatching { conn.outputStream.use { it.write(oversized) } }
+            assertEquals(413, conn.responseCode)
             conn.disconnect()
 
             assertTrue("Expected failed-upload close callback", latch.await(5, TimeUnit.SECONDS))
@@ -322,6 +325,193 @@ class AndroidStagedExportServerTest {
             assertEquals(server.sessionId, closedId.get())
             assertTrue(closedCompleted.get())
             assertTrue(server.stagedFile.isFile)
+        } finally {
+            server.abort()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun continuesListeningAfterEmptyEofAndInvalidProbesBeforeValidPutUpload() {
+        val cacheDir = tempFolder.newFolder("cache-resilience")
+        val executor = Executors.newSingleThreadExecutor()
+        val latch = CountDownLatch(1)
+        val closedCompleted = AtomicBoolean(false)
+        val server = AndroidStagedExportServer(
+            cacheDir = cacheDir,
+            onSessionClosed = { _, completed ->
+                closedCompleted.set(completed)
+                latch.countDown()
+            },
+        )
+        try {
+            server.start(executor)
+
+            // 1. Multiple empty TCP preconnects that immediately close (EOF).
+            repeat(3) {
+                Socket("127.0.0.1", server.port).close()
+            }
+
+            // 2. Malformed HTTP request -> 400
+            Socket("127.0.0.1", server.port).use { socket ->
+                socket.getOutputStream().write("INVALID\r\n\r\n".toByteArray(StandardCharsets.US_ASCII))
+                socket.getOutputStream().flush()
+                val response = socket.getInputStream().bufferedReader(StandardCharsets.UTF_8).readText()
+                assertTrue("Expected 400 Bad Request, got: $response", response.startsWith("HTTP/1.1 400"))
+            }
+
+            // 3. Unknown path GET -> 404
+            Socket("127.0.0.1", server.port).use { socket ->
+                val req = "GET /unknown HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nOrigin: https://localhost\r\n\r\n"
+                socket.getOutputStream().write(req.toByteArray(StandardCharsets.US_ASCII))
+                socket.getOutputStream().flush()
+                val response = socket.getInputStream().bufferedReader(StandardCharsets.UTF_8).readText()
+                assertTrue("Expected 404 Not Found, got: $response", response.startsWith("HTTP/1.1 404"))
+            }
+
+            // 4. Wrong method GET on uploadPath -> 405
+            Socket("127.0.0.1", server.port).use { socket ->
+                val req = "GET ${server.uploadPath} HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nOrigin: https://localhost\r\n\r\n"
+                socket.getOutputStream().write(req.toByteArray(StandardCharsets.US_ASCII))
+                socket.getOutputStream().flush()
+                val response = socket.getInputStream().bufferedReader(StandardCharsets.UTF_8).readText()
+                assertTrue("Expected 405 Method Not Allowed, got: $response", response.startsWith("HTTP/1.1 405"))
+            }
+
+            // 5. Disallowed origin -> 403
+            Socket("127.0.0.1", server.port).use { socket ->
+                val req = "PUT ${server.uploadPath} HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nOrigin: https://evil.example\r\nX-Folia-Export-Token: ${server.token}\r\nContent-Length: 0\r\n\r\n"
+                socket.getOutputStream().write(req.toByteArray(StandardCharsets.US_ASCII))
+                socket.getOutputStream().flush()
+                val response = socket.getInputStream().bufferedReader(StandardCharsets.UTF_8).readText()
+                assertTrue("Expected 403 Forbidden origin, got: $response", response.startsWith("HTTP/1.1 403"))
+            }
+
+            // 6. Wrong token -> 403
+            Socket("127.0.0.1", server.port).use { socket ->
+                val req = "PUT ${server.uploadPath} HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nOrigin: https://localhost\r\nX-Folia-Export-Token: wrong-token\r\nContent-Length: 0\r\n\r\n"
+                socket.getOutputStream().write(req.toByteArray(StandardCharsets.US_ASCII))
+                socket.getOutputStream().flush()
+                val response = socket.getInputStream().bufferedReader(StandardCharsets.UTF_8).readText()
+                assertTrue("Expected 403 Invalid token, got: $response", response.startsWith("HTTP/1.1 403"))
+            }
+
+            // 7. Valid OPTIONS preflight -> 204
+            Socket("127.0.0.1", server.port).use { socket ->
+                val req = "OPTIONS ${server.uploadPath} HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nOrigin: https://localhost\r\n\r\n"
+                socket.getOutputStream().write(req.toByteArray(StandardCharsets.US_ASCII))
+                socket.getOutputStream().flush()
+                val response = socket.getInputStream().bufferedReader(StandardCharsets.UTF_8).readText()
+                assertTrue("Expected 204 No Content, got: $response", response.startsWith("HTTP/1.1 204"))
+            }
+
+            // 8. Valid authenticated PUT must still succeed!
+            val payload = "resilient-staged-upload".toByteArray(StandardCharsets.UTF_8)
+            val conn = (URL(server.uploadUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                setFixedLengthStreamingMode(payload.size)
+                setRequestProperty("Origin", "https://localhost")
+                setRequestProperty("X-Folia-Export-Token", server.token)
+            }
+            conn.outputStream.use { it.write(payload) }
+            assertEquals(200, conn.responseCode)
+            conn.disconnect()
+
+            assertTrue("Expected completion close callback", latch.await(5, TimeUnit.SECONDS))
+            assertTrue(closedCompleted.get())
+            assertTrue(server.isUploadComplete)
+            assertArrayEquals(payload, server.stagedFile.readBytes())
+        } finally {
+            server.abort()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun closesSessionWhenNonUploadConnectionsReachProtectionLimit() {
+        val cacheDir = tempFolder.newFolder("cache-non-upload-limit")
+        val executor = Executors.newSingleThreadExecutor()
+        val latch = CountDownLatch(1)
+        val closedId = AtomicReference<String?>()
+        val closedCompleted = AtomicBoolean(true)
+        val server = AndroidStagedExportServer(
+            cacheDir = cacheDir,
+            maxNonUploadConnections = 4,
+            onSessionClosed = { id, completed ->
+                closedId.set(id)
+                closedCompleted.set(completed)
+                latch.countDown()
+            },
+        )
+        try {
+            server.start(executor)
+            repeat(4) {
+                Socket("127.0.0.1", server.port).close()
+            }
+            assertTrue("Expected session close when non-upload connection limit reached", latch.await(5, TimeUnit.SECONDS))
+            assertTrue(server.isClosed)
+            assertFalse(server.isUploadComplete)
+            assertEquals(server.sessionId, closedId.get())
+            assertFalse(closedCompleted.get())
+            assertFalse(server.stagedFile.exists())
+        } finally {
+            server.abort()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun rejectsChunkedIntegerOverflowNearLongMaxValueWith413AndDeletesTempFile() {
+        val cacheDir = tempFolder.newFolder("cache-chunk-overflow")
+        val executor = Executors.newSingleThreadExecutor()
+        val maxBytes = 1024L
+        val latch = CountDownLatch(1)
+        val closedCompleted = AtomicBoolean(true)
+        val server = AndroidStagedExportServer(
+            cacheDir = cacheDir,
+            maxBytes = maxBytes,
+            onSessionClosed = { _, completed ->
+                closedCompleted.set(completed)
+                latch.countDown()
+            },
+        )
+        try {
+            server.start(executor)
+            Socket("127.0.0.1", server.port).use { socket ->
+                val out = socket.getOutputStream()
+                val headers = buildString {
+                    append("PUT ${server.uploadPath} HTTP/1.1\r\n")
+                    append("Host: 127.0.0.1:${server.port}\r\n")
+                    append("Origin: https://localhost\r\n")
+                    append("X-Folia-Export-Token: ${server.token}\r\n")
+                    append("Transfer-Encoding: chunked\r\n")
+                    append("\r\n")
+                }
+                out.write(headers.toByteArray(StandardCharsets.US_ASCII))
+                // First chunk: 16 bytes (total = 16 > 0), second chunk: 0x7fffffffffffffff (Long.MAX_VALUE)
+                // Previously `total + chunkSize` overflowed to negative and bypassed maxBytes!
+                val firstChunk = ByteArray(16) { 0x41 }
+                val body = ByteArrayOutputStream().apply {
+                    write("10\r\n".toByteArray(StandardCharsets.US_ASCII))
+                    write(firstChunk)
+                    write("\r\n".toByteArray(StandardCharsets.US_ASCII))
+                    write("7fffffffffffffff\r\n".toByteArray(StandardCharsets.US_ASCII))
+                    write(ByteArray(2048) { 0x42 })
+                }.toByteArray()
+                runCatching {
+                    out.write(body)
+                    out.flush()
+                }
+                val response = socket.getInputStream().bufferedReader(StandardCharsets.UTF_8).readText()
+                assertTrue("Expected 413 Payload Too Large, got: $response", response.startsWith("HTTP/1.1 413"))
+                assertTrue(response.contains("payload-too-large"))
+            }
+            assertTrue("Expected close callback after 413 abort", latch.await(5, TimeUnit.SECONDS))
+            assertFalse(closedCompleted.get())
+            assertFalse(server.isUploadComplete)
+            assertFalse(server.stagedFile.exists())
+            assertFalse(AndroidFileExportHelper.pendingExportTempFile(cacheDir, server.sessionId).exists())
         } finally {
             server.abort()
             executor.shutdownNow()

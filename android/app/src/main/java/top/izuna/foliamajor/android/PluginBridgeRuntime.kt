@@ -275,21 +275,19 @@ internal class PluginBridgeRuntime(
         } else {
             mainHandler.removeCallbacksAndMessages(null)
         }
-        if (isDestroyed.get()) {
-            val callbacks = ArrayList<() -> Unit>()
-            val iterator = pendingMainThreadDestroyCallbacks.entries.iterator()
-            while (iterator.hasNext()) {
-                val entry = iterator.next()
-                if (pendingMainThreadDestroyCallbacks.remove(entry.key, entry.value)) {
-                    callbacks.add(entry.value)
-                }
+        val callbacks = ArrayList<() -> Unit>()
+        val iterator = pendingMainThreadDestroyCallbacks.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (pendingMainThreadDestroyCallbacks.remove(entry.key, entry.value)) {
+                callbacks.add(entry.value)
             }
-            for (callback in callbacks) {
-                try {
-                    callback()
-                } catch (err: Exception) {
-                    logWarn("clearMainHandlerCallbacks", "Destroy fallback callback failed", err)
-                }
+        }
+        for (callback in callbacks) {
+            try {
+                callback()
+            } catch (err: Exception) {
+                logWarn("clearMainHandlerCallbacks", "Destroy fallback callback failed", err)
             }
         }
     }

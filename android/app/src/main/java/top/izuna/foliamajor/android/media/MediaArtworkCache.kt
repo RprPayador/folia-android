@@ -2,6 +2,8 @@ package top.izuna.foliamajor.android.media
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.lang.ref.WeakReference
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
@@ -18,7 +20,7 @@ internal class MediaArtworkCache(
     private val touchThrottleMs: Long = DEFAULT_TOUCH_THROTTLE_MS,
     private val nowWallMs: () -> Long = { System.currentTimeMillis() },
 ) {
-    private val lock = Any()
+    private val lock: Any = directoryLockFor(rootCacheDir)
     internal val lruEvictionScanCount = AtomicInteger(0)
     internal val lastModifiedTouchCount = AtomicInteger(0)
 
@@ -174,6 +176,62 @@ internal class MediaArtworkCache(
 
         private val SUPPORTED_EXTENSIONS = listOf("jpg", "png", "webp")
         private val SAFE_CACHE_FILE_NAME = Regex("^(inline|remote)_[0-9a-f]{64}\\.(jpg|png|webp)$")
+
+        private val directoryLocksLock = Any()
+        private val directoryLocks = HashMap<String, WeakReference<Any>>()
+
+        private fun canonicalArtworkDirKey(cacheDir: File): String {
+            val canonicalCacheDir = try {
+                cacheDir.canonicalFile
+            } catch (_: IOException) {
+                cacheDir.absoluteFile
+            }
+            return File(canonicalCacheDir, ARTWORK_CACHE_SUBDIR).path
+        }
+
+        internal fun directoryLockFor(cacheDir: File): Any {
+            val key = canonicalArtworkDirKey(cacheDir)
+            synchronized(directoryLocksLock) {
+                val existing = directoryLocks[key]?.get()
+                if (existing != null) {
+                    return existing
+                }
+                val iterator = directoryLocks.entries.iterator()
+                while (iterator.hasNext()) {
+                    if (iterator.next().value.get() == null) {
+                        iterator.remove()
+                    }
+                }
+                val created = Any()
+                directoryLocks[key] = WeakReference(created)
+                return created
+            }
+        }
+
+        /**
+         * 原生缓存清理期间受控清理 `<cacheDir>/media_artwork/`：
+         * 持有目录级共享锁，无条件保留不可再生的 `inline_*` 本地内嵌封面、正在原子写入的 `.tmp_*` 临时文件
+         * 以及 `protectedFileNames` 指定文件，仅清理可再生的 `remote_*` 远程封面缓存。
+         */
+        internal fun cleanArtworkCacheForNativeClear(
+            cacheDir: File,
+            protectedFileNames: Set<String> = emptySet(),
+        ) {
+            val dirLock = directoryLockFor(cacheDir)
+            synchronized(dirLock) {
+                val dir = File(cacheDir, ARTWORK_CACHE_SUBDIR)
+                if (!dir.exists() || !dir.isDirectory) return
+                val entries = dir.listFiles() ?: return
+                for (entry in entries) {
+                    val name = entry.name
+                    if (name in protectedFileNames) continue
+                    if (name.startsWith("inline_") || name.startsWith(".tmp_")) continue
+                    if (entry.isFile && name.startsWith("remote_")) {
+                        entry.delete()
+                    }
+                }
+            }
+        }
 
         internal fun isValidCacheKey(key: String?): Boolean {
             if (key.isNullOrBlank() || !key.startsWith(CACHE_KEY_PREFIX)) return false

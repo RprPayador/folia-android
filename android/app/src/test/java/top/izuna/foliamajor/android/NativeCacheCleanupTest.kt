@@ -12,10 +12,12 @@ import org.junit.rules.TemporaryFolder
 import top.izuna.foliamajor.android.local.ExternalAudioStageResult
 import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
 import top.izuna.foliamajor.android.local.ExtractedExternalAudioMetadata
+import top.izuna.foliamajor.android.media.MediaArtworkCache
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
+import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -460,5 +462,129 @@ class NativeCacheCleanupTest {
         assertEquals("Shared Track", resolved?.entry?.title)
         assertTrue(incomingBytes.contentEquals(resolved?.file?.readBytes() ?: ByteArray(0)))
         assertNull("Unprotected activeEntry should have been removed by empty clear", verifyStore.resolveStagedEntry(activeEntry.stagedUri, touchLru = false))
+    }
+
+    @Test
+    fun clearAppOwnedCacheDirectoryPreservesInlineArtworkAndTmpFilesWhileCleaningRemoteArtwork() {
+        val cacheDir = tempFolder.newFolder("artwork-aware-cache")
+        val artworkCache = MediaArtworkCache(rootCacheDir = cacheDir)
+
+        val inlineBytes = "fake-png-inline-cover-bytes".toByteArray(StandardCharsets.UTF_8)
+        val inlineDataUrl = "data:image/png;base64,${Base64.getEncoder().encodeToString(inlineBytes)}"
+        val inlineKey = artworkCache.storeInlineDataUrl(inlineDataUrl)
+        assertNotNull("Expected inline artwork to be cached", inlineKey)
+
+        val remoteUrl = "https://p1.music.126.net/album/cover.jpg"
+        val remoteBytes = "remote-jpeg-cover-bytes".toByteArray(StandardCharsets.UTF_8)
+        val remoteFile = artworkCache.storeRemoteArtwork(remoteUrl, remoteBytes, "image/jpeg")
+        assertNotNull("Expected remote artwork to be cached", remoteFile)
+        assertTrue(remoteFile!!.isFile)
+
+        val protectedRemoteUrl = "https://p1.music.126.net/album/protected.jpg"
+        val protectedRemoteFile = artworkCache.storeRemoteArtwork(protectedRemoteUrl, remoteBytes, "image/jpeg")
+        assertNotNull(protectedRemoteFile)
+
+        val artworkDir = File(cacheDir, MediaArtworkCache.ARTWORK_CACHE_SUBDIR)
+        val inFlightTmp = File(artworkDir, ".tmp_inline_in_progress_12345").apply {
+            writeBytes("partial".toByteArray(StandardCharsets.UTF_8))
+        }
+        val unrelatedCacheFile = File(cacheDir, "unrelated.tmp").apply { writeText("bye") }
+
+        // 1. Direct cleanArtworkCacheForNativeClear honors protectedFileNames.
+        MediaArtworkCache.cleanArtworkCacheForNativeClear(
+            cacheDir = cacheDir,
+            protectedFileNames = setOf(protectedRemoteFile!!.name),
+        )
+        assertTrue("Protected remote file must survive targeted native clear", protectedRemoteFile.isFile)
+        assertFalse("Unprotected remote file must be deleted", remoteFile.exists())
+        assertTrue("In-flight .tmp_* file must be preserved", inFlightTmp.isFile)
+        assertNotNull("Inline artwork key must remain resolvable", artworkCache.resolveCachedFile(inlineKey))
+
+        // 2. Full clearAppOwnedCacheDirectory routes media_artwork through controlled cleanup.
+        FoliaAndroidPlugin.clearAppOwnedCacheDirectory(cacheDir = cacheDir)
+
+        assertFalse("Unrelated cache file must be deleted", unrelatedCacheFile.exists())
+        assertTrue("media_artwork directory must remain while protected files exist", artworkDir.isDirectory)
+        assertTrue("In-flight .tmp_* file must remain", inFlightTmp.isFile)
+        assertFalse("Unprotected remote file must be deleted by full native clear", protectedRemoteFile.exists())
+        val resolvedInline = MediaArtworkCache(rootCacheDir = cacheDir).resolveCachedFile(inlineKey)
+        assertNotNull("Inline artwork must remain resolvable after clearAppOwnedCacheDirectory", resolvedInline)
+        assertTrue(inlineBytes.contentEquals(resolvedInline!!.readBytes()))
+    }
+
+    @Test
+    fun cleanArtworkCacheForNativeClearHandlesMissingAndEmptyDirsWithoutCreatingDirectory() {
+        val freshCacheDir = tempFolder.newFolder("artwork-missing-cache")
+        val missingArtworkDir = File(freshCacheDir, MediaArtworkCache.ARTWORK_CACHE_SUBDIR)
+        assertFalse(missingArtworkDir.exists())
+
+        MediaArtworkCache.cleanArtworkCacheForNativeClear(freshCacheDir)
+        assertFalse("cleanArtworkCacheForNativeClear must not create missing media_artwork dir", missingArtworkDir.exists())
+
+        assertTrue(missingArtworkDir.mkdirs())
+        MediaArtworkCache.cleanArtworkCacheForNativeClear(freshCacheDir)
+        assertTrue(missingArtworkDir.isDirectory)
+    }
+
+    @Test
+    fun concurrentStoreInlineArtworkAndNativeCacheClearShareDirectoryLockWithoutCorruption() {
+        val cacheDir = tempFolder.newFolder("artwork-concurrent-cache")
+        val lock1 = MediaArtworkCache.directoryLockFor(cacheDir)
+        val lock2 = MediaArtworkCache.directoryLockFor(File(cacheDir.path))
+        assertTrue("Expected canonical directory lock to be shared", lock1 === lock2)
+
+        val writerCache = MediaArtworkCache(rootCacheDir = cacheDir)
+        val storedKeys = java.util.concurrent.CopyOnWriteArrayList<Pair<String, ByteArray>>()
+        val failureRef = AtomicReference<Throwable?>(null)
+        val startLatch = CountDownLatch(1)
+
+        val writerThread = Thread {
+            try {
+                startLatch.await(5, TimeUnit.SECONDS)
+                for (i in 0 until 25) {
+                    val bytes = "inline-concurrent-payload-$i".toByteArray(StandardCharsets.UTF_8)
+                    val dataUrl = "data:image/png;base64,${Base64.getEncoder().encodeToString(bytes)}"
+                    val key = writerCache.storeInlineDataUrl(dataUrl)
+                    assertNotNull("Expected storeInlineDataUrl to succeed under concurrent clear", key)
+                    storedKeys.add(key!! to bytes)
+                    writerCache.storeRemoteArtwork(
+                        url = "https://p1.music.126.net/concurrent/$i.jpg",
+                        bytes = "remote-$i".toByteArray(StandardCharsets.UTF_8),
+                        contentType = "image/jpeg",
+                    )
+                }
+            } catch (t: Throwable) {
+                failureRef.compareAndSet(null, t)
+            }
+        }
+
+        val cleanerThread = Thread {
+            try {
+                startLatch.await(5, TimeUnit.SECONDS)
+                repeat(25) {
+                    FoliaAndroidPlugin.clearAppOwnedCacheDirectory(cacheDir)
+                }
+            } catch (t: Throwable) {
+                failureRef.compareAndSet(null, t)
+            }
+        }
+
+        writerThread.start()
+        cleanerThread.start()
+        startLatch.countDown()
+        writerThread.join(10_000L)
+        cleanerThread.join(10_000L)
+
+        assertFalse("Writer thread did not finish in time", writerThread.isAlive)
+        assertFalse("Cleaner thread did not finish in time", cleanerThread.isAlive)
+        assertNull("Unexpected concurrent error: ${failureRef.get()}", failureRef.get())
+        assertEquals(25, storedKeys.size)
+
+        val verifyCache = MediaArtworkCache(rootCacheDir = cacheDir)
+        for ((key, expectedBytes) in storedKeys) {
+            val file = verifyCache.resolveCachedFile(key)
+            assertNotNull("Inline artwork $key must survive concurrent native cache clears", file)
+            assertTrue(expectedBytes.contentEquals(file!!.readBytes()))
+        }
     }
 }

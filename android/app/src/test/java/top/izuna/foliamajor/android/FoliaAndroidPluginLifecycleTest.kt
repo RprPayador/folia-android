@@ -684,6 +684,7 @@ class FoliaAndroidPluginLifecycleTest {
             }
         }
         assertTrue(plugin.tryAcquireExportSlot(activeId))
+        assertTrue(plugin.transitionExportPhase(activeId, PluginExportCacheCoordinator.ExportPhase.SAF_LAUNCHED))
 
         invokeHandleOnDestroy(plugin)
 

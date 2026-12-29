@@ -34,6 +34,7 @@ class AndroidStagedExportServer(
     val maxBytes: Long = AndroidFileExportHelper.MAX_EXPORT_PAYLOAD_BYTES,
     private val sessionTimeoutMs: Long = DEFAULT_SESSION_TIMEOUT_MS,
     private val socketReadTimeoutMs: Int = DEFAULT_SOCKET_READ_TIMEOUT_MS,
+    private val maxNonUploadConnections: Int = DEFAULT_MAX_NON_UPLOAD_CONNECTIONS,
     private val onSessionClosed: ((sessionId: String, completed: Boolean) -> Unit)? = null,
 ) : AutoCloseable {
 
@@ -41,8 +42,8 @@ class AndroidStagedExportServer(
         const val TOKEN_HEADER = "x-folia-export-token"
         const val DEFAULT_SESSION_TIMEOUT_MS = 60_000L
         const val DEFAULT_SOCKET_READ_TIMEOUT_MS = 15_000
+        const val DEFAULT_MAX_NON_UPLOAD_CONNECTIONS = 32
         private const val MAX_HEADER_BYTES = 16 * 1024
-        private const val MAX_PREFLIGHT_REQUESTS = 8
 
         private val ALLOWED_LOCAL_ORIGIN_REGEX =
             Regex("""^(https?://(localhost|127\.0\.0\.1)(:\d{1,5})?|capacitor://localhost)$""", RegexOption.IGNORE_CASE)
@@ -107,9 +108,15 @@ class AndroidStagedExportServer(
         AndroidFileExportHelper.deletePendingExportFile(cacheDir, sessionId)
     }
 
+    private enum class ClientHandleResult {
+        CONTINUE_LISTENING,
+        FINISH_SESSION,
+    }
+
     private fun runAcceptLoop() {
         val deadlineMs = System.currentTimeMillis() + sessionTimeoutMs
-        var preflightCount = 0
+        val nonUploadLimit = maxNonUploadConnections.coerceAtLeast(1)
+        var nonUploadConnections = 0
         try {
             while (!closed.get()) {
                 val remainingMs = deadlineMs - System.currentTimeMillis()
@@ -125,15 +132,15 @@ class AndroidStagedExportServer(
                     break
                 }
 
-                val keepListening = socket.use { client ->
+                val result = socket.use { client ->
                     client.soTimeout = socketReadTimeoutMs
                     handleClient(client)
                 }
-                if (!keepListening) {
+                if (result == ClientHandleResult.FINISH_SESSION) {
                     break
                 }
-                preflightCount += 1
-                if (preflightCount >= MAX_PREFLIGHT_REQUESTS) {
+                nonUploadConnections += 1
+                if (nonUploadConnections >= nonUploadLimit) {
                     break
                 }
             }
@@ -157,11 +164,12 @@ class AndroidStagedExportServer(
 
     /**
      * Handles a single HTTP connection.
-     * Returns `true` only when the request was a valid CORS `OPTIONS` preflight so the server
-     * continues listening for the subsequent `PUT` upload; returns `false` after handling any
-     * non-preflight request.
+     * Returns [ClientHandleResult.CONTINUE_LISTENING] for empty EOF connections, valid CORS
+     * `OPTIONS` preflights, and unauthenticated/malformed/disallowed requests (400/403/404/405)
+     * so browser preconnects or stray local probes cannot kill an active export session.
+     * Returns [ClientHandleResult.FINISH_SESSION] only after handling an authenticated `PUT`.
      */
-    private fun handleClient(socket: Socket): Boolean {
+    private fun handleClient(socket: Socket): ClientHandleResult {
         val input = BufferedInputStream(socket.getInputStream(), AndroidFileExportHelper.STREAM_CHUNK_BYTES)
         val output = socket.getOutputStream()
 
@@ -169,34 +177,34 @@ class AndroidStagedExportServer(
             readHttpRequestHead(input)
         } catch (_: Exception) {
             writeJsonResponse(output, 400, "Bad Request", null, """{"error":"invalid-request","message":"Malformed HTTP request"}""")
-            return false
-        } ?: return false
+            return ClientHandleResult.CONTINUE_LISTENING
+        } ?: return ClientHandleResult.CONTINUE_LISTENING
 
         val origin = head.headers["origin"]
         if (!isAllowedOrigin(origin)) {
             writeJsonResponse(output, 403, "Forbidden", null, """{"error":"forbidden-origin","message":"Disallowed export origin"}""")
-            return false
+            return ClientHandleResult.CONTINUE_LISTENING
         }
 
         if (head.path != uploadPath) {
             writeJsonResponse(output, 404, "Not Found", origin, """{"error":"not-found","message":"Unknown upload session"}""")
-            return false
+            return ClientHandleResult.CONTINUE_LISTENING
         }
 
         if (head.method.equals("OPTIONS", ignoreCase = true)) {
             writePreflightResponse(output, origin)
-            return true
+            return ClientHandleResult.CONTINUE_LISTENING
         }
 
         if (!head.method.equals("PUT", ignoreCase = true)) {
             writeJsonResponse(output, 405, "Method Not Allowed", origin, """{"error":"method-not-allowed","message":"Only PUT is supported"}""")
-            return false
+            return ClientHandleResult.CONTINUE_LISTENING
         }
 
         val providedToken = head.headers[TOKEN_HEADER].orEmpty()
         if (!constantTimeEquals(token, providedToken)) {
             writeJsonResponse(output, 403, "Forbidden", origin, """{"error":"invalid-token","message":"Invalid export upload token"}""")
-            return false
+            return ClientHandleResult.CONTINUE_LISTENING
         }
 
         val transferEncoding = head.headers["transfer-encoding"]?.lowercase(Locale.US).orEmpty()
@@ -210,7 +218,7 @@ class AndroidStagedExportServer(
 
         if (!isChunked && contentLengthHeader != null && (contentLength == null || contentLength < 0L)) {
             writeJsonResponse(output, 400, "Bad Request", origin, """{"error":"invalid-payload","message":"Invalid Content-Length header"}""")
-            return false
+            return ClientHandleResult.FINISH_SESSION
         }
         if (contentLength != null && contentLength > maxBytes) {
             writeJsonResponse(
@@ -220,7 +228,7 @@ class AndroidStagedExportServer(
                 origin,
                 """{"error":"payload-too-large","message":"Export file exceeds the ${maxBytes / (1024 * 1024)} MiB Android limit"}""",
             )
-            return false
+            return ClientHandleResult.FINISH_SESSION
         }
 
         if (head.headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
@@ -254,7 +262,7 @@ class AndroidStagedExportServer(
             tempFile.delete()
             writeJsonResponse(output, 500, "Internal Server Error", origin, """{"error":"write-failed","message":"Failed to stream staged export"}""")
         }
-        return false
+        return ClientHandleResult.FINISH_SESSION
     }
 
     private data class HttpRequestHead(
@@ -361,8 +369,10 @@ class AndroidStagedExportServer(
                 }
                 break
             }
-            if (total + chunkSize > maxBytes) {
-                throw AndroidFileExportHelper.PayloadTooLargeException(total + chunkSize, maxBytes)
+            val remainingAllowance = maxBytes - total
+            if (chunkSize > remainingAllowance) {
+                val reportedActual = if (chunkSize > Long.MAX_VALUE - total) Long.MAX_VALUE else total + chunkSize
+                throw AndroidFileExportHelper.PayloadTooLargeException(reportedActual, maxBytes)
             }
             var remaining = chunkSize
             while (remaining > 0L) {
@@ -370,6 +380,9 @@ class AndroidStagedExportServer(
                 val read = input.read(buffer, 0, toRead)
                 if (read < 0) {
                     throw EOFException("Unexpected EOF inside chunk")
+                }
+                if (read.toLong() > maxBytes - total) {
+                    throw AndroidFileExportHelper.PayloadTooLargeException(Long.MAX_VALUE, maxBytes)
                 }
                 output.write(buffer, 0, read)
                 remaining -= read.toLong()
@@ -399,8 +412,10 @@ class AndroidStagedExportServer(
         headers.append("Access-Control-Max-Age: 60\r\n")
         headers.append("Content-Length: 0\r\n")
         headers.append("Connection: close\r\n\r\n")
-        output.write(headers.toString().toByteArray(StandardCharsets.US_ASCII))
-        output.flush()
+        runCatching {
+            output.write(headers.toString().toByteArray(StandardCharsets.US_ASCII))
+            output.flush()
+        }
     }
 
     private fun writeJsonResponse(
