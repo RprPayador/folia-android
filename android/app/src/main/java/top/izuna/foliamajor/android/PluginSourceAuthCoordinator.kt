@@ -75,6 +75,7 @@ internal class PluginSourceAuthCoordinator(
             secretStore = resolveSourceSecretStore(),
             httpClient = FoliaHttpClients.soundCloudOAuthClient(),
             requestTag = runtime.httpScopeTag,
+            onAuthCleared = ::handleSoundCloudAuthCleared,
         )
     }
     private val sourceHttpProxy: AndroidSourceHttpProxy by lazy {
@@ -657,32 +658,49 @@ internal class PluginSourceAuthCoordinator(
     }
 
     fun onHostResumed() {
-        val shouldScheduleCancel = synchronized(oauthLock) {
-            soundCloudOAuthPhase == FoliaAndroidPlugin.SoundCloudOAuthPhase.AWAITING_CALLBACK &&
+        val scheduledSessionToken = synchronized(oauthLock) {
+            if (soundCloudOAuthPhase == FoliaAndroidPlugin.SoundCloudOAuthPhase.AWAITING_CALLBACK &&
                 pendingSoundCloudOAuthCall != null &&
                 (runtime.currentTimeMs() - soundCloudOAuthLaunchedAtMs) >= 300L
-        }
-        if (!shouldScheduleCancel) return
+            ) {
+                soundCloudOAuthSessionToken
+            } else {
+                null
+            }
+        } ?: return
         cancelOAuthResumeTimeout()
         val task = Runnable {
-            val abandoned = synchronized(oauthLock) {
-                if (soundCloudOAuthPhase != FoliaAndroidPlugin.SoundCloudOAuthPhase.AWAITING_CALLBACK) {
-                    oauthResumeCancelRunnable = null
-                    return@synchronized null
+            val (abandoned, cancelledSessionToken) = synchronized(oauthLock) {
+                if (soundCloudOAuthPhase != FoliaAndroidPlugin.SoundCloudOAuthPhase.AWAITING_CALLBACK ||
+                    soundCloudOAuthSessionToken != scheduledSessionToken
+                ) {
+                    if (soundCloudOAuthSessionToken == scheduledSessionToken) {
+                        oauthResumeCancelRunnable = null
+                    }
+                    return@synchronized null to 0L
                 }
                 val pending = pendingSoundCloudOAuthCall
                 pendingSoundCloudOAuthCall = null
                 soundCloudOAuthPhase = FoliaAndroidPlugin.SoundCloudOAuthPhase.IDLE
                 soundCloudOAuthSessionToken++
+                val token = soundCloudOAuthSessionToken
                 oauthResumeCancelRunnable = null
-                pending
+                pending to token
             }
             if (abandoned != null) {
+                val shouldClearSession = synchronized(oauthLock) {
+                    soundCloudOAuthSessionToken == cancelledSessionToken
+                }
+                if (shouldClearSession) {
+                    resolveSoundCloudOAuthManager().clearPendingSession()
+                }
                 resolveSoundCloudOAuthCall(abandoned, status = "cancelled")
             }
         }
         val scheduled = synchronized(oauthLock) {
-            if (soundCloudOAuthPhase != FoliaAndroidPlugin.SoundCloudOAuthPhase.AWAITING_CALLBACK) {
+            if (soundCloudOAuthPhase != FoliaAndroidPlugin.SoundCloudOAuthPhase.AWAITING_CALLBACK ||
+                soundCloudOAuthSessionToken != scheduledSessionToken
+            ) {
                 false
             } else {
                 oauthResumeCancelRunnable = task
@@ -838,6 +856,10 @@ internal class PluginSourceAuthCoordinator(
             }
             loginDialogShower(loginDialog)
         }
+    }
+
+    internal fun handleSoundCloudAuthCleared() {
+        emitSourceAuthChanged(SoundCloudOAuthManager.SOURCE_ID, false)
     }
 
     private fun emitSourceAuthChanged(sourceId: String, authenticated: Boolean) {

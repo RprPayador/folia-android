@@ -1242,10 +1242,20 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                 }
                 const transport = requireTransport();
                 await transport.saveCookie(cookie);
-                const summary = await fetchCollectionSummary();
-                if (!summary) {
-                    await transport.clearAuth();
-                    throw bandcampError('auth-required', 'Bandcamp cookie could not be verified');
+                let summary: BandcampCollectionSummary | null;
+                try {
+                    summary = await fetchCollectionSummary();
+                    if (!summary) {
+                        throw bandcampError('auth-required', 'Bandcamp cookie could not be verified');
+                    }
+                } catch (error) {
+                    cachedSummary = null;
+                    try {
+                        await transport.clearAuth();
+                    } catch (clearError) {
+                        console.warn('[Bandcamp] Failed to roll back unverified cookie after login check failed', clearError);
+                    }
+                    throw error;
                 }
                 clearUserAlbumsCache();
                 clearTralbumPageCache();

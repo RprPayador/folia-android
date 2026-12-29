@@ -2243,14 +2243,16 @@ describe('SoundCloud playback error grading, HLS fragment marker, and library/li
         const source = createSource(createMockEnv(transport));
         const auth = source.capabilities['auth@1']!;
 
-        // HTTP 200 HTML -> network
+        // HTTP 200 HTML -> network; getLoginStatus preserves cookie, while submitLoginForm rolls back unverified cookie.
         await expectFoliumSourceError(() => auth.getLoginStatus(), 'network', 200);
+        expect(clearAuth).not.toHaveBeenCalled();
         await expectFoliumSourceError(() => auth.submitLoginForm!({ cookie: 'oauth_token=abc' }), 'network', 200);
+        expect(clearAuth).toHaveBeenCalledTimes(1);
 
-        // HTTP 403 HTML -> network
+        // HTTP 403 HTML -> network, getLoginStatus does not clear existing cookie.
         meResponse = { ok: false, status: 403, statusText: 'Forbidden', bodyText: '<html>WAF</html>', contentType: 'text/html' };
         await expectFoliumSourceError(() => auth.getLoginStatus(), 'network', 403);
-        expect(clearAuth).not.toHaveBeenCalled();
+        expect(clearAuth).toHaveBeenCalledTimes(1);
 
         // HTTP 403 explicit JSON -> null (logged out)
         meResponse = {
@@ -2261,5 +2263,177 @@ describe('SoundCloud playback error grading, HLS fragment marker, and library/li
             contentType: 'application/json',
         };
         expect(await auth.getLoginStatus()).toBeNull();
+    });
+
+    it('propagates auth-required on 401/403 from stream feed, getUserPlaylists likes, and explore feed, and clears stale cachedProfile', async () => {
+        const respondClientId = createClientIdResponder();
+        let hasCookie = true;
+        let meStatus = 200;
+        let likesStatus = 200;
+        let streamStatus = 200;
+        let mixedStatus = 200;
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                const cidRes = respondClientId(input);
+                if (cidRes) return cidRes;
+                if (input.url.includes('/me/library/all')) {
+                    return okJson({ collection: [] });
+                }
+                if (input.url.includes('/me')) {
+                    if (meStatus !== 200) {
+                        return { ok: false, status: meStatus, statusText: 'Unauthorized', bodyText: '{"error":"unauthorized"}', contentType: 'application/json' };
+                    }
+                    return okJson({ id: 7001, username: 'SC User' });
+                }
+                if (input.url.includes('/track_likes')) {
+                    if (likesStatus !== 200) {
+                        return { ok: false, status: likesStatus, statusText: 'Unauthorized', bodyText: '{}', contentType: 'application/json' };
+                    }
+                    return okJson({ collection: [] });
+                }
+                if (input.url.includes('/stream')) {
+                    if (streamStatus !== 200) {
+                        return { ok: false, status: streamStatus, statusText: 'Unauthorized', bodyText: '{}', contentType: 'application/json' };
+                    }
+                    return okJson({ collection: [] });
+                }
+                if (input.url.includes('/mixed-selections')) {
+                    if (mixedStatus !== 200) {
+                        return { ok: false, status: mixedStatus, statusText: 'Forbidden', bodyText: '{}', contentType: 'application/json' };
+                    }
+                    return okJson({ collection: [] });
+                }
+                if (input.url.includes('/charts')) {
+                    return okJson({ collection: [{ track: makeTrack({ id: 7777 }) }] });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? Date.now() : null })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt: Date.now() })),
+            clearAuth: vi.fn(async () => {
+                hasCookie = false;
+                return { hasCookie: false, updatedAt: null };
+            }),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        // Warm cachedProfile
+        expect(await source.capabilities['auth@1']!.getLoginStatus()).toMatchObject({ id: '7001' });
+
+        // 1) getUserPlaylists propagates 401 from fetchUserLikesPage instead of swallowing to empty likes.
+        likesStatus = 401;
+        await expectFoliumSourceError(() => source.capabilities['library@1']!.getUserPlaylists('7001', 20, 0), 'auth-required', 401);
+
+        // Non-auth 500 on likes still degrades cleanly to empty likes list.
+        likesStatus = 500;
+        const playlistsOn500 = await source.capabilities['library@1']!.getUserPlaylists('7001', 20, 0);
+        expect(playlistsOn500.items).toHaveLength(1);
+
+        // 2) Explore getFeed propagates auth-required when /stream returns 401 and /me recheck confirms logged out.
+        likesStatus = 200;
+        expect(await source.capabilities['auth@1']!.getLoginStatus()).toMatchObject({ id: '7001' });
+        streamStatus = 401;
+        mixedStatus = 403;
+        meStatus = 401;
+        await expectFoliumSourceError(() => source.capabilities['explore@1']!.getFeed(), 'auth-required');
+
+        // 3) When native cleared cookie (hasCookie: false), getFeed ignores stale cachedProfile and serves anonymous discovery.
+        meStatus = 200;
+        streamStatus = 200;
+        mixedStatus = 200;
+        expect(await source.capabilities['auth@1']!.getLoginStatus()).toMatchObject({ id: '7001' });
+        hasCookie = false;
+        const anonFeed = await source.capabilities['explore@1']!.getFeed();
+        expect(anonFeed.sections.some(sec => sec.id === 'soundcloud-discover')).toBe(true);
+    });
+
+    it('rolls back unverified SoundCloud cookie in submitLoginForm on client_id discovery failure, HTTP 500, and HTML response while preserving valid login', async () => {
+        const respondClientId = createClientIdResponder();
+        const cases: Array<{
+            name: string;
+            failClientId?: boolean;
+            meResponse?: SoundCloudProxyResponse;
+            expectedStatus?: number;
+        }> = [
+            { name: 'client_id discovery failure', failClientId: true },
+            {
+                name: 'HTTP 500',
+                meResponse: { ok: false, status: 500, statusText: 'Internal Server Error', bodyText: 'err' },
+                expectedStatus: 500,
+            },
+            {
+                name: 'HTML response',
+                meResponse: okText('<html><body>Captive Portal</body></html>', 'text/html'),
+                expectedStatus: 200,
+            },
+        ];
+
+        for (const testCase of cases) {
+            resetSoundCloudClientIdCache();
+            let hasCookie = false;
+            const clearAuth = vi.fn(async () => {
+                hasCookie = false;
+                return { hasCookie: false, updatedAt: null };
+            });
+            const transport: SoundCloudTransport = {
+                request: vi.fn(async (input) => {
+                    if (testCase.failClientId && input.url === 'https://soundcloud.com/') {
+                        return { ok: false, status: 503, statusText: 'Service Unavailable', bodyText: '' };
+                    }
+                    const cidRes = respondClientId(input);
+                    if (cidRes) return cidRes;
+                    if (input.url.includes('/me') && testCase.meResponse) {
+                        return testCase.meResponse;
+                    }
+                    return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+                }),
+                getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? Date.now() : null })),
+                saveCookie: vi.fn(async () => {
+                    hasCookie = true;
+                    return { hasCookie: true, updatedAt: Date.now() };
+                }),
+                clearAuth,
+                openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+            };
+
+            const source = createSource(createMockEnv(transport));
+            await expectFoliumSourceError(
+                () => source.capabilities['auth@1']!.submitLoginForm!({ cookie: 'oauth_token=bad' }),
+                'network',
+                testCase.expectedStatus,
+            );
+            expect(clearAuth, `clearAuth must run for ${testCase.name}`).toHaveBeenCalledTimes(1);
+            expect(hasCookie).toBe(false);
+            disposeSource();
+        }
+
+        // Valid cookie still succeeds and returns normalized FoliumSourceUser.
+        resetSoundCloudClientIdCache();
+        let hasCookie = false;
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                const cidRes = respondClientId(input);
+                if (cidRes) return cidRes;
+                if (input.url.includes('/me')) {
+                    return okJson({ id: 9009, username: 'Valid SC User' });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: hasCookie ? Date.now() : null })),
+            saveCookie: vi.fn(async () => {
+                hasCookie = true;
+                return { hasCookie: true, updatedAt: Date.now() };
+            }),
+            clearAuth: vi.fn(async () => {
+                hasCookie = false;
+                return { hasCookie: false, updatedAt: null };
+            }),
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+        const source = createSource(createMockEnv(transport));
+        const user = await source.capabilities['auth@1']!.submitLoginForm!({ cookie: 'oauth_token=valid-token' });
+        expect(user).toEqual({ id: '9009', nickname: 'Valid SC User' });
     });
 });

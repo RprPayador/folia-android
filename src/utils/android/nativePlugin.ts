@@ -302,6 +302,12 @@ export interface AndroidSourceAuthChangedEvent {
     readOutcome?: AccountReadOutcome;
 }
 
+/** JS-side enriched payload dispatched on `ANDROID_SOURCE_AUTH_REFRESHED_EVENT`. */
+export interface AndroidSourceAuthRefreshedEvent extends AndroidSourceAuthChangedEvent {
+    /** Distinguishes background credential expiry ('expired') from active login flows. */
+    reason?: 'login' | 'expired';
+}
+
 export interface AndroidSharedContentEvent {
     text: string;
     url?: string | null;
