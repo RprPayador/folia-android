@@ -1,4 +1,4 @@
-import { useMemo, type MutableRefObject } from 'react';
+import { useMemo, type RefObject } from 'react';
 import { useLibrarySuiteChromeRegistration } from '../../core/suite/useLibrarySuiteChromeRegistration';
 import type { WallSlot } from '../../../components/wall/wallSlots';
 import { locatePlayingSongOnPage } from '../../../components/app/playing-song-locator/playingSongLocator';
@@ -46,8 +46,8 @@ export const useBravaisChromeActions = ({
     openList,
 }: {
     active: boolean;
-    displayRef: MutableRefObject<BravaisDisplay | null>;
-    frameRef: MutableRefObject<BravaisFrameState>;
+    displayRef: RefObject<BravaisDisplay | null>;
+    frameRef: RefObject<BravaisFrameState>;
     /** 缝本该张开却被挤到屏外收起了。 */
     isCollapsed: () => boolean;
     reopenHere: () => void;

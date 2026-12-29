@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { MutableRefObject, RefObject } from 'react';
+import type { RefObject } from 'react';
 import { usePlaybackStore } from '../../stores/usePlaybackStore';
 import type { PlaybackRoute } from '../../types/hifi';
 
@@ -12,7 +12,7 @@ export const PLAYBACK_DECK_ATTRIBUTE = 'data-playback-deck';
 
 type UseWebEngineYieldParams = {
     audioRef: RefObject<HTMLAudioElement | null>;
-    audioContextRef: MutableRefObject<AudioContext | null>;
+    audioContextRef: RefObject<AudioContext | null>;
     /** 只用它停掉进行中的过渡；App 每次渲染给的对象都不同，这里读最新的那个。 */
     automix: { abortTransition: () => void };
 };

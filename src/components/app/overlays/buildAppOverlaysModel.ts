@@ -104,7 +104,7 @@ export type AppOverlaysDeps = {
     isNowPlayingControlDisabled: boolean;
     stageActiveEntryKind: string | null;
     syncStageLyricsClock: (timeSec: number, endTimeSec: number, nextPlayerState: PlayerState, startTimeSec?: number) => void;
-    stageLyricsClockRef: React.MutableRefObject<{ startTimeSec: number }>;
+    stageLyricsClockRef: React.RefObject<{ startTimeSec: number }>;
     togglePlay: FloatingControlsProps['onTogglePlay'];
     toggleLoop: FloatingControlsProps['onToggleLoop'];
     navigateToPlayer: () => void;

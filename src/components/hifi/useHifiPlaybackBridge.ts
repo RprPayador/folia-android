@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { MutableRefObject } from 'react';
+import type { RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { PlayerState } from '../../types';
@@ -44,7 +44,7 @@ type UseHifiPlaybackBridgeParams = {
     handleNextTrack: (options?: NextTrackOptions) => Promise<void> | void;
     playSong: HifiPlaySong;
     /** 起播时记下的“载入好就播”；自动播放用掉它，和 Web 引擎的自动播放是同一个 ref。 */
-    shouldAutoPlayRef: MutableRefObject<boolean>;
+    shouldAutoPlayRef: RefObject<boolean>;
     isLyricsLoading: boolean;
     effectiveLoopMode: StageLoopMode;
     isFmMode: boolean;

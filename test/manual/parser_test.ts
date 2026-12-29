@@ -1,6 +1,5 @@
 import { detectChorusLines } from '@/utils/chorusDetector';
-import { parseLRC } from '@/utils/lrcParser';
-import { parseYRC } from '@/utils/yrcParser';
+import { parseLRC, parseYRC } from '@/utils/lyrics/parserCore';
 
 const lrcData = `[00:04.00]Line 1
 [00:06.00]Line 2

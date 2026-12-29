@@ -5,7 +5,7 @@ import {
     resolveContextTracks,
     type LocalTrackSortContext,
 } from '@/library/core/collection/collectionView';
-import { resolveGridViewContextTracks } from '@/library/suites/grid/collection/gridViewContextActions';
+import { isTrackShownUnplayable } from '@/services/foliaPlaylist/trackSourceState';
 import { buildLocalQueue } from '@/services/playbackAdapters';
 import { omni } from '@/services/onlineMusic/omni';
 import { getPlaybackSongKey } from '@/utils/appPlaybackGuards';
@@ -96,16 +96,16 @@ describe('playable and context tracks', () => {
         expect(resolveContextTracks([], playable, unavailable)).toEqual([]);
     });
 
-    it('keeps the grid wrapper on the same rule', () => {
+    it('filters out tracks whose source is unavailable or switched off', () => {
         // 网格那一层用的是「这一行现在播不播得了」（歌下架，或者它的音源不在）：这里让音源在。
         const naming = vi.spyOn(omni, 'getProviderNaming').mockReturnValue({ displayName: 'N', shortName: 'N' });
         const switchedOn = vi.spyOn(omni, 'isSourceSwitchedOn').mockReturnValue(true);
         const playable = derivePlayableTracks(tracks, () => false);
-        expect(resolveGridViewContextTracks([{ rawTrack: tracks[2] }, {}], playable, true)).toEqual([tracks[2]]);
-        expect(resolveGridViewContextTracks([{ rawTrack: tracks[2] }], playable, false)).toBe(playable);
+        expect(resolveContextTracks([tracks[2]], playable, isTrackShownUnplayable)).toEqual([tracks[2]]);
+        expect(resolveContextTracks(null, playable, isTrackShownUnplayable)).toBe(playable);
         // 音源被停用：筛选命中的那一行也不算在操作范围里。
         switchedOn.mockReturnValue(false);
-        expect(resolveGridViewContextTracks([{ rawTrack: tracks[2] }, {}], playable, true)).toEqual([]);
+        expect(resolveContextTracks([tracks[2]], playable, isTrackShownUnplayable)).toEqual([]);
         naming.mockRestore();
         switchedOn.mockRestore();
     });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import type { SongResult } from '../../../../types';
 import type { WallToolsHost } from '../../../wall/wallToolsHost';
 import { selectDisplaySong, usePlaybackStore } from '../../../../stores/usePlaybackStore';
@@ -17,7 +17,7 @@ export type RemoteQueueActions = Pick<WallToolsHost, 'playQueueSong' | 'playQueu
 export const useRemoteQueueCommands = (
     actions: RemoteQueueActions,
     playQueue: SongResult[],
-    isNowPlayingControlDisabledRef: MutableRefObject<boolean>,
+    isNowPlayingControlDisabledRef: RefObject<boolean>,
 ) => {
     const latest = useRef({ actions, playQueue });
     latest.current = { actions, playQueue };

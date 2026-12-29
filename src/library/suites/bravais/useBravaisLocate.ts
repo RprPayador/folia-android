@@ -1,4 +1,4 @@
-import { useEffect, type MutableRefObject } from 'react';
+import { useEffect, type RefObject } from 'react';
 import type { WallSlot } from '../../../components/wall/wallSlots';
 import { answerLocateRequest } from '../../../components/app/playing-song-locator/playingSongLocator';
 import { resolveLocateStep } from '../../../components/app/playing-song-locator/resolveLocateStep';
@@ -36,7 +36,7 @@ export const useBravaisLocate = ({
     active: boolean;
     /** 墙还在翻牌 / 入场：落定了再找那一份。 */
     isSettling: boolean;
-    frameRef: MutableRefObject<BravaisFrameState>;
+    frameRef: RefObject<BravaisFrameState>;
     showSlot: (slot: WallSlot) => void;
 }) => {
     const request = usePlayingSongLocatorStore(state => state.request);

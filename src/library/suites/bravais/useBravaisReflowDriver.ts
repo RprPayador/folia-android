@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type MutableRefObject, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { buildPlatePath, type PlateBlock, type PlateBlockSet, type PlateRect } from './bravaisBlockPlate';
 import { BRAVAIS_BLOCK_SHAPE, shapeSlotFromKey, type BravaisWallShape } from './bravaisWallShape';
 import { BRAVAIS_REFLOW_MS, bravaisReflowEase } from './bravaisReflowMotion';
@@ -143,7 +143,7 @@ export const useBravaisReflowDriver = ({
     enabled: boolean;
     fieldRef: RefObject<HTMLElement | null>;
     /** 此刻渲染的块底板（每次渲染更新）；实色档为空。 */
-    platesRef: MutableRefObject<PlateBlockSet>;
+    platesRef: RefObject<PlateBlockSet>;
     /** 墙此刻的形状（不在让位表里的 slot 回到它的原位）。 */
     getShape: () => BravaisWallShape;
 }) => {

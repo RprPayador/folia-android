@@ -60,13 +60,6 @@ export interface AutoMatchBestLyricOptions {
     searchAlias?: () => Promise<ProviderLyricSearchAlias | null>;
     /** Optional cancellation signal propagated across multi-source probes, AMLL requests, and retry rounds. */
     signal?: AbortSignal;
-    /** @deprecated Use providerCandidate so the baseline follows the song's provider. */
-    neteaseCandidate?: {
-        id: number | string;
-        lyrics: LyricData | null;
-        isPureMusic?: boolean;
-        chorusRanges?: ChorusRange[];
-    };
 }
 
 export type AutoMatchBestLyricMatch = {
@@ -220,22 +213,7 @@ async function matchUnderArtist(
     const normalizedDurationMs = normalizeLyricMatchDurationMs(durationMs);
     console.log(`[autoMatchBestLyric] Initiating best lyric auto-match for "${searchQuery}" (Duration: ${normalizedDurationMs}ms)`);
     const targetSong = { title, artist, album: options.album, durationMs: normalizedDurationMs };
-    const providerCandidate = options.providerCandidate ?? (options.neteaseCandidate ? {
-        providerId: 'netease' as const,
-        song: {
-            id: options.neteaseCandidate.id,
-            name: title,
-            artists: artist ? [{ id: 0, name: artist }] : [],
-            album: { id: 0, name: options.album || '' },
-            durationMs: normalizedDurationMs,
-            sourceRef: { kind: 'online' as const, providerId: 'netease', mediaId: String(options.neteaseCandidate.id) },
-        },
-        lyricsResult: {
-            lyrics: options.neteaseCandidate.lyrics,
-            isPureMusic: options.neteaseCandidate.isPureMusic ?? false,
-            chorusRanges: options.neteaseCandidate.chorusRanges ?? [],
-        },
-    } : undefined);
+    const providerCandidate = options.providerCandidate;
     const activeProviderChorusRanges: ChorusRange[] = providerCandidate?.lyricsResult.chorusRanges ?? [];
     // The chorus ranges a source that shares them (NetEase) gave in this run.
     let sharedChorusRanges: ChorusRange[] = [];

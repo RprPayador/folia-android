@@ -24,7 +24,7 @@ interface CappellaMessageRowProps {
     avatarSeed?: string | number;
     baseFontSize: number;
     maxTextWidth: number;
-    metricsCache: React.MutableRefObject<Map<string, PreparedBubbleMetrics>>;
+    metricsCache: React.RefObject<Map<string, PreparedBubbleMetrics>>;
     intensityConfig: CappellaIntensityConfig;
     customAvatarImages?: CappellaAvatarImage[];
 }

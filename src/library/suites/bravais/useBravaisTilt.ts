@@ -1,5 +1,5 @@
 import { animate } from 'framer-motion';
-import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import {
     BRAVAIS_SEAM_TWEEN_S,
     BRAVAIS_TILT_EASE,
@@ -30,7 +30,7 @@ export const useBravaisTilt = ({
     quickOut = false,
     reducedMotion,
 }: {
-    frameRef: MutableRefObject<BravaisFrameState>;
+    frameRef: RefObject<BravaisFrameState>;
     renderFrame: () => void;
     checkCull: (force?: boolean) => void;
     /** 整层该转到的角度（度；0 = 回正）。 */

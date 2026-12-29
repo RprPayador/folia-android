@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from 'react';
+import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { restorePlaybackSourceForSong, type RestorePlaybackSourceOutcome } from './restorePlaybackSource';
 import { PlayerState } from '../../../../types';
@@ -68,10 +68,10 @@ type UseElectronWindowPlaybackHandoffParams = {
     userId?: MediaId;
     navigateToPlayer: () => void;
     audioRef: RefObject<HTMLAudioElement | null>;
-    mainPlaybackSnapshotRef: MutableRefObject<PlaybackSnapshot | null>;
+    mainPlaybackSnapshotRef: RefObject<PlaybackSnapshot | null>;
     stageStatus: StageStatus | null;
     stageSource: StageSource | null;
-    stageLyricsClockRef: MutableRefObject<StageLyricsClockState>;
+    stageLyricsClockRef: RefObject<StageLyricsClockState>;
     nowPlayingTrack: WindowPlaybackHandoff['nowPlaying']['track'];
     nowPlayingLyricPayload: WindowPlaybackHandoff['nowPlaying']['lyricPayload'];
     nowPlayingPaused: boolean;
@@ -81,11 +81,11 @@ type UseElectronWindowPlaybackHandoffParams = {
     restoreStagePlaybackHandoff: (handoff: WindowPlaybackHandoff) => Promise<void>;
     setLyrics: (nextLyrics: LyricData | null) => void;
     setIsLyricsLoading: SetState<boolean>;
-    blobUrlRef: MutableRefObject<string | null>;
-    shouldAutoPlayRef: MutableRefObject<boolean>;
-    pendingResumeTimeRef: MutableRefObject<number | null>;
-    lastAudioRecoverySourceRef: MutableRefObject<string | null>;
-    currentOnlineAudioUrlFetchedAtRef: MutableRefObject<number | null>;
+    blobUrlRef: RefObject<string | null>;
+    shouldAutoPlayRef: RefObject<boolean>;
+    pendingResumeTimeRef: RefObject<number | null>;
+    lastAudioRecoverySourceRef: RefObject<string | null>;
+    currentOnlineAudioUrlFetchedAtRef: RefObject<number | null>;
     applyTransparentPlayerBackground: (enabled: boolean) => void;
     restoreCachedThemeForSong: (songId: ThemeCacheSongKey | SongResult, options?: {
         allowLastUsedFallback?: boolean;
@@ -110,7 +110,7 @@ const buildPlaybackSnapshot = ({
 // Spelled out rather than Pick<Params, ...>: the playback fields are read from the store inside the
 // hook now, so they are no longer part of its parameter type.
 }: Omit<PlaybackSnapshot, 'currentTime'> & {
-    audioRef: MutableRefObject<HTMLAudioElement | null>;
+    audioRef: RefObject<HTMLAudioElement | null>;
     /** Where a restored song resumes once <audio> has loaded it; null when there is none waiting. */
     pendingResumeTime: number | null;
     /** The signal, not a value: the snapshot resolves it to a number on the way out. */

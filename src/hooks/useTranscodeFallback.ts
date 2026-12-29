@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import type { MutableRefObject } from 'react';
+import type { RefObject } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { PlayerState, type LocalSong } from '../types';
 import type { PlaybackRecoveryTarget } from '../types/playbackRecovery';
@@ -21,8 +21,8 @@ type UseTranscodeFallbackParams = {
     audioSrc: string | null;
     localSongs: LocalSong[];
     currentTime: MotionValue<number>;
-    pendingResumeTimeRef: MutableRefObject<number | null>;
-    shouldAutoPlayRef: MutableRefObject<boolean>;
+    pendingResumeTimeRef: RefObject<number | null>;
+    shouldAutoPlayRef: RefObject<boolean>;
     getRecoveryTarget: (element: HTMLAudioElement) => PlaybackRecoveryTarget | null;
     replaceRecoverySource: (element: HTMLAudioElement, failedSource: string, nextSource: string) => boolean;
     clearFailedWarmSource: (element: HTMLAudioElement, failedSource: string) => void;

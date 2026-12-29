@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import type { MutableRefObject, RefObject } from 'react';
+import type { RefObject } from 'react';
 import { PlayerState } from '../../../../types';
 import type { ReplayGainInfo, ReplayGainMode, SongResult, StatusMessage } from '../../../../types';
 import type { LocalSong } from '../../../../types';
@@ -54,16 +54,16 @@ type UsePlaybackAudioBridgeParams = {
     audioRef: RefObject<HTMLAudioElement | null>;
     localSongs: LocalSong[];
     isLyricsLoading: boolean;
-    shouldAutoPlayRef: MutableRefObject<boolean>;
-    audioContextRef: MutableRefObject<AudioContext | null>;
-    analyserRef: MutableRefObject<AnalyserNode | null>;
-    gainNodeRef: MutableRefObject<GainNode | null>;
+    shouldAutoPlayRef: RefObject<boolean>;
+    audioContextRef: RefObject<AudioContext | null>;
+    analyserRef: RefObject<AnalyserNode | null>;
+    gainNodeRef: RefObject<GainNode | null>;
     /** Wires both automix decks into the shared mix point. Returns false if a deck is missing. */
     connectDecks: (context: AudioContext, output: AudioNode) => boolean;
     /** The deck the app is currently listening through, for per-track loudness compensation. */
     getActiveChain: () => AutomixDeckChain | null;
     /** Set when a pause interrupted an armed transition; suppresses exactly one autoplay. */
-    suppressAutoplayRef: MutableRefObject<boolean>;
+    suppressAutoplayRef: RefObject<boolean>;
     /** True while automix has the next track loaded but its blend is not due to start yet. */
     isAutoplayHeld: boolean;
     syncOutputGain: (targetVolume: number, smoothing?: number) => void;

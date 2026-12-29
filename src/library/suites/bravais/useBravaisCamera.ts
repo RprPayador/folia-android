@@ -1,5 +1,5 @@
 import { animate } from 'framer-motion';
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type PointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import type { Bounds } from '../../../components/wall/layout';
 import type { LatticeCamera } from '../../../components/wall/useWallCameraPan';
 import { useWallPointerPan } from '../../../components/wall/useWallPointerPan';
@@ -113,7 +113,7 @@ export const useBravaisCamera = ({
     reducedMotion,
     onMotionChange,
 }: {
-    frameRef: MutableRefObject<BravaisFrameState>;
+    frameRef: RefObject<BravaisFrameState>;
     renderFrame: () => void;
     fieldRef: RefObject<HTMLDivElement | null>;
     reducedMotion: boolean;

@@ -67,7 +67,7 @@ type UsePlaybackInteractionBridgeParams = {
      * resumes a paused deck; an arrow key on a paused track has always left it paused.
      */
     seekDuringTransition?: (time: number) => boolean;
-    stageLyricsClockRef: React.MutableRefObject<{
+    stageLyricsClockRef: React.RefObject<{
         startTimeSec: number;
         endTimeSec: number;
         baseTimeSec: number;

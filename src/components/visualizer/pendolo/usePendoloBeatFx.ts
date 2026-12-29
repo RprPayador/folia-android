@@ -67,7 +67,7 @@ export interface PendoloBeatFxLayout {
 }
 
 export interface PendoloBeatFxHandles {
-    shared: React.MutableRefObject<PendoloBeatFxShared>;
+    shared: React.RefObject<PendoloBeatFxShared>;
     waveRadius: MotionValue<number>;
     waveBand: MotionValue<number>;
     waveStrength: MotionValue<number>;

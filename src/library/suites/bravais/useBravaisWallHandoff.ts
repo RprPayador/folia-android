@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import {
     cubicBezierCss,
     getWallHandoffPitchPx,
@@ -134,7 +134,7 @@ export const useBravaisWallHandoff = ({
     /** 当前的交接会话（stage 已经订阅了 store，直接交进来）。 */
     session: WallHandoffSession | null;
     rootRef: RefObject<HTMLElement | null>;
-    frameRef: MutableRefObject<BravaisFrameState>;
+    frameRef: RefObject<BravaisFrameState>;
     display: BravaisDisplay | null;
     /** 此刻能交接：画着、可交互、当前层归 bravais。 */
     canHandoff: boolean;
@@ -145,7 +145,7 @@ export const useBravaisWallHandoff = ({
     /** 换层转场降级（bravaisMotion）：交接也换成淡入淡出交叉。 */
     reducedTransitions: boolean;
     expandedSlotKey: string | null;
-    focusedRef: MutableRefObject<string | null>;
+    focusedRef: RefObject<string | null>;
 }): void => {
     const role = resolveWallHandoffRole(session, 'home');
     const flip = session?.mode === 'flip';

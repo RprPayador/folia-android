@@ -1,4 +1,4 @@
-import React, { useRef, type MutableRefObject, type RefObject } from 'react';
+import React, { useRef, type RefObject } from 'react';
 import type { WallSlot } from '../../../components/wall/wallSlots';
 import { resolveWorldBackingRect, type WorldBackingRect } from '../../../components/wall/wallView';
 import { EMPTY_PLATE_BLOCKS, type PlateBlockSet } from './bravaisBlockPlate';
@@ -31,7 +31,7 @@ type BravaisWallProps = {
     managingHidden?: boolean;
     pixelScale: number;
     reducedMotion: boolean;
-    didDragRef: MutableRefObject<boolean>;
+    didDragRef: RefObject<boolean>;
     handlers: BravaisTileHandlers;
     leftRef: RefObject<HTMLDivElement | null>;
     rightRef: RefObject<HTMLDivElement | null>;

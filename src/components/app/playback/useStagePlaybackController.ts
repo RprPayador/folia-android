@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Dispatch, MutableRefObject, RefObject, SetStateAction } from 'react';
+import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { LyricParserFactory } from '../../../utils/lyrics/LyricParserFactory';
 import { getFromCache, removeFromCache, saveToCache } from '../../../services/db';
@@ -69,11 +69,11 @@ type UseStagePlaybackControllerParams = {
     isElectronWindow: boolean;
     audioRef: RefObject<HTMLAudioElement | null>;
     /** Handed to the source restore of a main song that comes back from the stage (see applyPlaybackSnapshot). */
-    blobUrlRef: MutableRefObject<string | null>;
-    shouldAutoPlayRef: MutableRefObject<boolean>;
-    pendingResumeTimeRef: MutableRefObject<number | null>;
-    lastAudioRecoverySourceRef: MutableRefObject<string | null>;
-    currentOnlineAudioUrlFetchedAtRef: MutableRefObject<number | null>;
+    blobUrlRef: RefObject<string | null>;
+    shouldAutoPlayRef: RefObject<boolean>;
+    pendingResumeTimeRef: RefObject<number | null>;
+    lastAudioRecoverySourceRef: RefObject<string | null>;
+    currentOnlineAudioUrlFetchedAtRef: RefObject<number | null>;
     setLyrics: (nextLyrics: LyricData | null) => void;
     setIsLyricsLoading: SetState<boolean>;
     navigateToPlayer: () => void;

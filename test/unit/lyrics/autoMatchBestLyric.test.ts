@@ -560,11 +560,21 @@ describe('autoMatchBestLyric', () => {
     it('stops matching when the preprocessed NetEase candidate is pure music', async () => {
         const result = await autoMatchBestLyric('Song Title', 'Artist Name', 200000, {
             preferredSource: 'netease',
-            neteaseCandidate: {
-                id: 101,
-                lyrics: null,
-                isPureMusic: true,
-                chorusRanges: []
+            providerCandidate: {
+                providerId: 'netease',
+                song: {
+                    id: 101,
+                    name: 'Song Title',
+                    artists: [{ id: 0, name: 'Artist Name' }],
+                    album: { id: 0, name: '' },
+                    durationMs: 200000,
+                    sourceRef: { kind: 'online', providerId: 'netease', mediaId: '101' },
+                },
+                lyricsResult: {
+                    lyrics: null,
+                    isPureMusic: true,
+                    chorusRanges: []
+                }
             }
         });
 
@@ -702,10 +712,21 @@ describe('autoMatchBestLyric', () => {
 
         const result = await autoMatchBestLyric('Song Title', 'Artist Name', 200000, {
             preferredSource: 'netease',
-            neteaseCandidate: {
-                id: 101,
-                lyrics: createLyrics(false),
-                chorusRanges: [{ startTime: 71.288, endTime: 100.79 }]
+            providerCandidate: {
+                providerId: 'netease',
+                song: {
+                    id: 101,
+                    name: 'Song Title',
+                    artists: [{ id: 0, name: 'Artist Name' }],
+                    album: { id: 0, name: '' },
+                    durationMs: 200000,
+                    sourceRef: { kind: 'online', providerId: 'netease', mediaId: '101' },
+                },
+                lyricsResult: {
+                    lyrics: createLyrics(false),
+                    isPureMusic: false,
+                    chorusRanges: [{ startTime: 71.288, endTime: 100.79 }]
+                }
             }
         }) as any;
 
@@ -720,10 +741,21 @@ describe('autoMatchBestLyric', () => {
     it('returns the preprocessed NetEase candidate directly when it is word-by-word', async () => {
         const result = await autoMatchBestLyric('Song Title', 'Artist Name', 200000, {
             preferredSource: 'netease',
-            neteaseCandidate: {
-                id: 101,
-                lyrics: createLyrics(true),
-                chorusRanges: [{ startTime: 10, endTime: 30 }]
+            providerCandidate: {
+                providerId: 'netease',
+                song: {
+                    id: 101,
+                    name: 'Song Title',
+                    artists: [{ id: 0, name: 'Artist Name' }],
+                    album: { id: 0, name: '' },
+                    durationMs: 200000,
+                    sourceRef: { kind: 'online', providerId: 'netease', mediaId: '101' },
+                },
+                lyricsResult: {
+                    lyrics: createLyrics(true),
+                    isPureMusic: false,
+                    chorusRanges: [{ startTime: 10, endTime: 30 }]
+                }
             }
         }) as any;
 
@@ -740,10 +772,21 @@ describe('autoMatchBestLyric', () => {
 
         const result = await autoMatchBestLyric('Song Title', 'Artist Name', 200000, {
             preferredSource: 'amll',
-            neteaseCandidate: {
-                id: 101,
-                lyrics: createLyrics(false),
-                chorusRanges: []
+            providerCandidate: {
+                providerId: 'netease',
+                song: {
+                    id: 101,
+                    name: 'Song Title',
+                    artists: [{ id: 0, name: 'Artist Name' }],
+                    album: { id: 0, name: '' },
+                    durationMs: 200000,
+                    sourceRef: { kind: 'online', providerId: 'netease', mediaId: '101' },
+                },
+                lyricsResult: {
+                    lyrics: createLyrics(false),
+                    isPureMusic: false,
+                    chorusRanges: []
+                }
             }
         }) as any;
 

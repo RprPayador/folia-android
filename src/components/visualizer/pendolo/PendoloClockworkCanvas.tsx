@@ -54,7 +54,7 @@ export interface PendoloClockworkCanvasProps {
     paused?: boolean;
     motionProfile: PendoloMotionProfile;
     /** 智能动感模式's beat effects (usePendoloBeatFx); nothing is drawn or stepped while inactive. */
-    beatFxRef?: React.MutableRefObject<PendoloBeatFxShared>;
+    beatFxRef?: React.RefObject<PendoloBeatFxShared>;
     /** 分辨率倍数（#929）：乘在 devicePixelRatio 上，WebGL 和 Canvas2D 两条路都按它；默认 1 是原样。 */
     renderScale?: LyricRenderScale;
     /** WebGL 上下文开不开 MSAA（#929，默认开）；变了换一块画布重建上下文。 */

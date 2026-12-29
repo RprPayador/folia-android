@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { planFlip, type FlipOrigin } from '../../../components/wall/flipPlan';
 import type { WallView, WallViewCenter } from '../../../components/wall/wallView';
 import type { WallSlot } from '../../../components/wall/wallSlots';
@@ -78,12 +78,12 @@ const FLIP_OVERSCAN = 160;
 const REMOVAL_SETTLE_MS = 40;
 
 export type BravaisDisplayControls = {
-    frameRef: MutableRefObject<BravaisFrameState>;
+    frameRef: RefObject<BravaisFrameState>;
     view: WallView | null;
     /** 透光偏好（B6b③）：换档 / 换窗数走同一层的数据更新，只翻开窗、关窗与内容因跳过窗位而变了的 slot。 */
     wallLook: BravaisWallLook;
     /** 此刻渲染着的 slot（翻牌只比较它们）。 */
-    slotsRef: MutableRefObject<readonly WallSlot[]>;
+    slotsRef: RefObject<readonly WallSlot[]>;
     /** 导航快照（深度、来源、各层的键）。 */
     navigation: LibraryNavigationContext;
     /** 换层转场降级成淡入淡出、不放整墙波次（bravaisMotion）。 */
@@ -114,7 +114,7 @@ export type BravaisDisplayControls = {
     /** 挂载时不跑整墙入场（翻牌交接从 Lattice 回来：磁贴由交接翻进来）。只在第一次显示时问。 */
     suppressEntrance?: () => boolean;
     /** 显示写进这个 ref（stage 的其余部分在换形状的同一次提交里就能读到新形状）；不给就用自己的。 */
-    displayRef?: MutableRefObject<BravaisDisplay | null>;
+    displayRef?: RefObject<BravaisDisplay | null>;
 };
 
 /** 换形状按住的那一段放完之后要做的事：新形状上的起点、相机与焦点。 */

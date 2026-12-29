@@ -1,5 +1,5 @@
 import i18n from '../../../../i18n/config';
-import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { getCachedCoverUrl, loadCachedOrFetchCover } from '../../../../services/coverCache';
 import { getLocalSongs } from '../../../../services/db';
 import { applyLocalLibraryEntityDisplay, buildUnifiedLocalSong } from '../../../../services/playbackAdapters';
@@ -64,8 +64,8 @@ export type RestorePlaybackSourceOutcome = 'restored' | 'failed' | 'stale';
 type RestorePlaybackSourceParams = {
     audioQuality: AudioQualityPreference;
     userId?: MediaId;
-    blobUrlRef: MutableRefObject<string | null>;
-    currentOnlineAudioUrlFetchedAtRef: MutableRefObject<number | null>;
+    blobUrlRef: RefObject<string | null>;
+    currentOnlineAudioUrlFetchedAtRef: RefObject<number | null>;
     setPlayQueue?: SetState<SongResult[]>;
     setLyrics: (nextLyrics: LyricData | null) => void;
     restoreCachedThemeForSong?: (songId: ThemeCacheSongKey | SongResult, options?: {
@@ -94,12 +94,12 @@ type RestorePlaybackSourceParams = {
      * <audio>'s loadedmetadata spends it; a local or Navidrome song restored on the HiFi route starts
      * there and spends it here. Not given: it starts at its beginning.
      */
-    pendingResumeTimeRef?: MutableRefObject<number | null>;
+    pendingResumeTimeRef?: RefObject<number | null>;
 };
 
 // null on the HiFi route, which makes no blob URL: the one that was there is revoked all the same.
 const replaceBlobUrl = (
-    blobUrlRef: MutableRefObject<string | null>,
+    blobUrlRef: RefObject<string | null>,
     nextBlobUrl: string | null,
 ) => {
     if (blobUrlRef.current) {
@@ -119,7 +119,7 @@ const restoredSongRoute = async (kind: 'local' | 'navidrome', songKey: string): 
 };
 
 /** The time a HiFi restore starts at: what the caller left to resume at, spent here. */
-const takeResumeTime = (pendingResumeTimeRef: MutableRefObject<number | null> | undefined): number => {
+const takeResumeTime = (pendingResumeTimeRef: RefObject<number | null> | undefined): number => {
     const startSec = pendingResumeTimeRef?.current ?? 0;
     if (pendingResumeTimeRef) pendingResumeTimeRef.current = null;
     return startSec;

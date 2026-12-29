@@ -1781,9 +1781,6 @@
     }
   },
   "src/components/app/home/explore/ExploreParts.tsx": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "react-hooks/exhaustive-deps": {
       "count": 1
     }
@@ -1856,9 +1853,6 @@
     }
   },
   "src/components/app/lattice/LatticePoster.tsx": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/no-misused-spread": {
       "count": 1
     }
@@ -1941,9 +1935,6 @@
     }
   },
   "src/components/app/lattice/useLatticeWallHandoff.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/no-non-null-assertion": {
       "count": 2
     },
@@ -1954,11 +1945,6 @@
   "src/components/app/lattice/useWallKeyboardFocus.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    }
-  },
-  "src/components/app/lattice/useWallSections.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 3
     }
   },
   "src/components/app/overlays/AutomixTransitionAnimation.tsx": {
@@ -1972,9 +1958,6 @@
     }
   },
   "src/components/app/overlays/buildAppOverlaysModel.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/no-explicit-any": {
       "count": 1
     },
@@ -2049,9 +2032,6 @@
     }
   },
   "src/components/app/playback/bridges/usePlaybackAudioBridge.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 5
-    },
     "@typescript-eslint/no-non-null-assertion": {
       "count": 2
     },
@@ -2072,9 +2052,6 @@
     }
   },
   "src/components/app/playback/bridges/usePlaybackInteractionBridge.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/no-meaningless-void-operator": {
       "count": 1
     },
@@ -2092,9 +2069,6 @@
     }
   },
   "src/components/app/playback/bridges/usePlaybackTransportController.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 2
-    },
     "@typescript-eslint/no-unused-vars": {
       "count": 2
     },
@@ -2108,9 +2082,6 @@
     }
   },
   "src/components/app/playback/bridges/usePlaybackVisualizerBridge.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 4
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     },
@@ -2119,17 +2090,11 @@
     }
   },
   "src/components/app/playback/bridges/useRemoteQueueCommands.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "dedicatus/restricted-apis": {
       "count": 2
     }
   },
   "src/components/app/playback/createLyricsSetter.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/no-explicit-any": {
       "count": 4
     },
@@ -2143,23 +2108,12 @@
       "count": 1
     }
   },
-  "src/components/app/playback/restore/createOnlineRecoveryController.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 6
-    }
-  },
   "src/components/app/playback/restore/restorePlaybackSource.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 5
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     }
   },
   "src/components/app/playback/restore/useElectronWindowPlaybackHandoff.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 8
-    },
     "@typescript-eslint/no-unnecessary-boolean-literal-compare": {
       "count": 1
     },
@@ -2180,9 +2134,6 @@
     }
   },
   "src/components/app/playback/restore/useSessionRestoreController.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 3
-    },
     "@typescript-eslint/no-explicit-any": {
       "count": 5
     },
@@ -2211,9 +2162,6 @@
   "src/components/app/playback/useStagePlaybackController.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
-    },
-    "@typescript-eslint/no-deprecated": {
-      "count": 5
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 6
@@ -2576,9 +2524,6 @@
     }
   },
   "src/components/hifi/hifiRouteTransport.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 2
-    },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
     }
@@ -2616,9 +2561,6 @@
     }
   },
   "src/components/hifi/useHifiPlaybackBridge.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
     },
@@ -2637,9 +2579,6 @@
     }
   },
   "src/components/hifi/useWebEngineYield.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 2
     }
@@ -3516,9 +3455,6 @@
     }
   },
   "src/components/remote/useRemoteHandoffClock.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     }
@@ -3893,9 +3829,6 @@
   "src/components/visualizer/cappella/CappellaMessageRow.tsx": {
     "@stylistic/indent": {
       "count": 1
-    },
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
     }
   },
   "src/components/visualizer/cappella/VisualizerCappella.tsx": {
@@ -3997,9 +3930,6 @@
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
     },
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 5
     }
@@ -4007,9 +3937,6 @@
   "src/components/visualizer/diorama/DioramaScene.tsx": {
     "@eslint-community/eslint-comments/require-description": {
       "count": 5
-    },
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
     },
     "@typescript-eslint/no-floating-promises": {
       "count": 1
@@ -5672,11 +5599,6 @@
       "count": 2
     }
   },
-  "src/components/visualizer/pendolo/PendoloClockworkCanvas.tsx": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    }
-  },
   "src/components/visualizer/pendolo/PendoloSettingsPanel.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 12
@@ -5736,9 +5658,6 @@
     }
   },
   "src/components/visualizer/pendolo/usePendoloBeatFx.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
@@ -6438,11 +6357,6 @@
       "count": 1
     }
   },
-  "src/components/wall/useWallPointerPan.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 3
-    }
-  },
   "src/components/wall/useWallPosterArtwork.ts": {
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
@@ -6508,9 +6422,6 @@
     }
   },
   "src/hooks/useAudioOutputDevice.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 2
-    },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 3
     },
@@ -6677,14 +6588,8 @@
     }
   },
   "src/hooks/useObsBrowserSourcePublisher.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 6
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 18
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 5
@@ -6796,9 +6701,6 @@
     }
   },
   "src/hooks/useTranscodeFallback.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 2
-    },
     "dedicatus/restricted-apis": {
       "count": 1
     }
@@ -7346,9 +7248,6 @@
     "@eslint-community/eslint-comments/require-description": {
       "count": 3
     },
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
     }
@@ -7394,18 +7293,10 @@
     "@stylistic/indent": {
       "count": 27
     },
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/no-misused-spread": {
       "count": 1
     },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    }
-  },
-  "src/library/suites/bravais/BravaisWall.tsx": {
-    "@typescript-eslint/no-deprecated": {
       "count": 1
     }
   },
@@ -7533,11 +7424,6 @@
       "count": 1
     }
   },
-  "src/library/suites/bravais/bravaisTransitions.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    }
-  },
   "src/library/suites/bravais/bravaisWallShape.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
@@ -7570,16 +7456,8 @@
     }
   },
   "src/library/suites/bravais/useBravaisCamera.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    }
-  },
-  "src/library/suites/bravais/useBravaisChromeActions.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 2
     }
   },
   "src/library/suites/bravais/useBravaisCollectionSeam.ts": {
@@ -7593,9 +7471,6 @@
     }
   },
   "src/library/suites/bravais/useBravaisDisplay.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 3
-    },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
     },
@@ -7608,9 +7483,6 @@
   },
   "src/library/suites/bravais/useBravaisFocus.ts": {
     "@eslint-community/eslint-comments/require-description": {
-      "count": 1
-    },
-    "@typescript-eslint/no-deprecated": {
       "count": 1
     }
   },
@@ -7625,9 +7497,6 @@
     }
   },
   "src/library/suites/bravais/useBravaisInteractions.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 4
-    },
     "@typescript-eslint/no-non-null-assertion": {
       "count": 5
     },
@@ -7638,43 +7507,17 @@
       "count": 1
     }
   },
-  "src/library/suites/bravais/useBravaisLocate.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    }
-  },
-  "src/library/suites/bravais/useBravaisPlayingCard.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    }
-  },
   "src/library/suites/bravais/useBravaisReflowDriver.ts": {
     "@eslint-community/eslint-comments/require-description": {
-      "count": 1
-    },
-    "@typescript-eslint/no-deprecated": {
       "count": 1
     },
     "dedicatus/effect-cleanup": {
       "count": 1
     }
   },
-  "src/library/suites/bravais/useBravaisSeam.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    }
-  },
-  "src/library/suites/bravais/useBravaisTilt.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    }
-  },
   "src/library/suites/bravais/useBravaisWallHandoff.ts": {
     "@eslint-community/eslint-comments/require-description": {
       "count": 1
-    },
-    "@typescript-eslint/no-deprecated": {
-      "count": 2
     }
   },
   "src/library/suites/grid/artist/ArtistGridView.tsx": {
@@ -8689,11 +8532,6 @@
       "count": 2
     }
   },
-  "src/services/audioEqualizerGraph.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 1
-    }
-  },
   "src/services/automix/automixSession.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 3
@@ -8762,9 +8600,6 @@
     }
   },
   "src/services/automix/useAutomixDecks.ts": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 3
-    },
     "@typescript-eslint/no-non-null-assertion": {
       "count": 3
     },
@@ -9654,11 +9489,6 @@
       "count": 1
     }
   },
-  "src/stores/useVisualizerAssetStore.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 19
-    }
-  },
   "src/stores/useVisualizerSettingsStore.ts": {
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
@@ -9711,11 +9541,6 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    }
-  },
-  "src/types/obsBrowserSource.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 6
     }
   },
   "src/types/onlineMusic.ts": {
@@ -10019,9 +9844,6 @@
   "src/utils/lyrics/autoMatchBestLyric.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
-    },
-    "@typescript-eslint/no-deprecated": {
-      "count": 6
     },
     "@typescript-eslint/no-explicit-any": {
       "count": 1
