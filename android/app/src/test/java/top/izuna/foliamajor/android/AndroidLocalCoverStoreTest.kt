@@ -454,6 +454,203 @@ class AndroidLocalCoverStoreTest {
         }
     }
 
+    @Test
+    fun multiInstanceConcurrentReadWriteRemoveAndClearNeverReturns502() {
+        val thumbPayload = "concurrent-thumb-512".toByteArray(StandardCharsets.UTF_8)
+        val writerStore = AndroidLocalCoverStore(
+            rootDir = tempDir,
+            thumbnailGenerator = { _, _ -> LocalCoverThumbnailResult(thumbPayload, "image/webp") },
+        )
+        // 使用非规范路径指向同一目录，验证按规范化目录路径共享同一把读写锁
+        val readerStore = AndroidLocalCoverStore(
+            rootDir = File(tempDir, "."),
+            thumbnailGenerator = { _, _ -> LocalCoverThumbnailResult(thumbPayload, "image/webp") },
+        )
+
+        val digestA = "a".repeat(64)
+        val digestB = "b".repeat(64)
+        val pathA = "/__folia_cover/sha256%3A$digestA"
+        val pathB = "/__folia_cover/sha256%3A$digestB"
+        val payload1 = "cover-v1-payload".toByteArray(StandardCharsets.UTF_8)
+        val payload2 = "cover-v2-longer-payload-bytes".toByteArray(StandardCharsets.UTF_8)
+
+        writerStore.write(validAssetIdA, payload1, "image/png")
+        writerStore.write(validAssetIdB, payload2, "image/jpeg")
+
+        val workerCount = 6
+        val iterations = 80
+        val startLatch = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(workerCount)
+        try {
+            val futures = ArrayList<java.util.concurrent.Future<Unit>>()
+            // 2 个写/删/清并发线程
+            repeat(2) { workerIdx ->
+                futures.add(
+                    executor.submit(
+                        Callable {
+                            assertTrue(startLatch.await(5, TimeUnit.SECONDS))
+                            for (i in 0 until iterations) {
+                                when ((i + workerIdx) % 5) {
+                                    0 -> writerStore.write(validAssetIdA, payload1, "image/png")
+                                    1 -> writerStore.write(validAssetIdB, payload2, "image/jpeg")
+                                    2 -> writerStore.remove(validAssetIdA)
+                                    3 -> writerStore.removeMany(listOf(validAssetIdA, validAssetIdB))
+                                    else -> writerStore.clear()
+                                }
+                            }
+                        },
+                    ),
+                )
+            }
+            // 4 个并发读线程（混合原图 GET、缩略图 GET、HEAD），通过 runLocalInterceptSafely 验证不会产生 502
+            repeat(4) { workerIdx ->
+                futures.add(
+                    executor.submit(
+                        Callable {
+                            assertTrue(startLatch.await(5, TimeUnit.SECONDS))
+                            for (i in 0 until iterations) {
+                                val path = if ((i + workerIdx) % 2 == 0) pathA else pathB
+                                val method = if (i % 7 == 0) "HEAD" else "GET"
+                                val query = if (i % 3 == 0) "size=512" else null
+                                verifyConcurrentCoverRequest(readerStore, path, method, query)
+                            }
+                        },
+                    ),
+                )
+            }
+
+            startLatch.countDown()
+            for (future in futures) {
+                future.get(15, TimeUnit.SECONDS)
+            }
+            assertTrue(writerStore.clear())
+            assertEquals(0, readerStore.activeThumbnailLockCountForTesting())
+            assertEquals(0, writerStore.activeThumbnailLockCountForTesting())
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    private fun verifyConcurrentCoverRequest(
+        readerStore: AndroidLocalCoverStore,
+        path: String,
+        method: String,
+        query: String?,
+    ) {
+        val response = FoliaBridgeWebViewClient.runLocalInterceptSafely("local-cover") {
+            readerStore.handleRequest(path, method, query, null)
+        }
+        assertNotNull(response)
+        val statusCode = response!!.statusCode
+        assertTrue(
+            "Expected 200 or 404 under concurrent mutations, got $statusCode",
+            statusCode == 200 || statusCode == 404,
+        )
+        if (statusCode == 200 && method == "GET") {
+            val expectedLen = response.headers["Content-Length"]?.toInt()
+            val actualBytes = response.stream?.use { it.readBytes() } ?: ByteArray(0)
+            assertEquals(expectedLen, actualBytes.size)
+        } else {
+            response.stream?.close()
+        }
+    }
+
+    @Test
+    fun handleRequestReturns404WhenAssetDisappearsDuringThumbnailGeneration() {
+        val digestA = "a".repeat(64)
+        val encodedPath = "/__folia_cover/sha256%3A$digestA"
+        val removerStore = AndroidLocalCoverStore(rootDir = tempDir)
+        val readerStore = AndroidLocalCoverStore(
+            rootDir = tempDir,
+            thumbnailGenerator = { _, _ ->
+                // 模拟在 readDescriptor 之后、打开响应流之前资产被并发删除
+                removerStore.remove(validAssetIdA)
+                LocalCoverThumbnailResult("orphan-thumb".toByteArray(StandardCharsets.UTF_8), "image/webp")
+            },
+        )
+        removerStore.write(validAssetIdA, sampleBytes, "image/png")
+
+        val response = FoliaBridgeWebViewClient.runLocalInterceptSafely("local-cover") {
+            readerStore.handleRequest(encodedPath, "GET", "size=512", null)
+        }
+        assertNotNull(response)
+        assertEquals(404, response!!.statusCode)
+        assertFalse(File(tempDir, "$digestA.bin.512.webp").exists())
+        assertEquals(0, readerStore.activeThumbnailLockCountForTesting())
+    }
+
+    @Test
+    fun thumbnailLocksAreCleanedOnEarlyReturnFailureRemoveAndClear() {
+        val digestA = "a".repeat(64)
+        val digestB = "b".repeat(64)
+        val pathA = "/__folia_cover/sha256%3A$digestA"
+        val pathB = "/__folia_cover/sha256%3A$digestB"
+        val enteredRemoveLatch = CountDownLatch(1)
+        val releaseRemoveLatch = CountDownLatch(1)
+        val enteredClearLatch = CountDownLatch(1)
+        val releaseClearLatch = CountDownLatch(1)
+
+        val mutatorStore = AndroidLocalCoverStore(rootDir = tempDir)
+        val readerStore = AndroidLocalCoverStore(
+            rootDir = File(tempDir, "."),
+            thumbnailGenerator = { sourceFile, _ ->
+                when {
+                    sourceFile.name.startsWith(digestA) -> {
+                        enteredRemoveLatch.countDown()
+                        assertTrue(releaseRemoveLatch.await(5, TimeUnit.SECONDS))
+                        LocalCoverThumbnailResult("thumb-a".toByteArray(StandardCharsets.UTF_8), "image/webp")
+                    }
+                    sourceFile.name.startsWith(digestB) -> {
+                        enteredClearLatch.countDown()
+                        assertTrue(releaseClearLatch.await(5, TimeUnit.SECONDS))
+                        LocalCoverThumbnailResult("thumb-b".toByteArray(StandardCharsets.UTF_8), "image/webp")
+                    }
+                    else -> error("unexpected digest")
+                }
+            },
+        )
+
+        mutatorStore.write(validAssetIdA, sampleBytes, "image/png")
+        mutatorStore.write(validAssetIdB, sampleBytes, "image/jpeg")
+
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            // 1) 缩略图生成中调用 remove：写锁路径立即清理对应 digest 的锁表项，且恢复后不残留孤立缩略图
+            val futureA = executor.submit(
+                Callable {
+                    readerStore.handleRequest(pathA, "GET", "size=512", null).also { it.stream?.close() }
+                },
+            )
+            assertTrue(enteredRemoveLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(1, readerStore.activeThumbnailLockCountForTesting())
+            assertTrue(mutatorStore.remove(validAssetIdA))
+            assertEquals(0, readerStore.activeThumbnailLockCountForTesting())
+            releaseRemoveLatch.countDown()
+            assertEquals(404, futureA.get(5, TimeUnit.SECONDS).statusCode)
+            assertFalse(File(tempDir, "$digestA.bin.512.webp").exists())
+            assertEquals(0, readerStore.activeThumbnailLockCountForTesting())
+
+            // 2) 缩略图生成中调用 clear：写锁路径按规范化目录前缀清理全部锁表项
+            val futureB = executor.submit(
+                Callable {
+                    readerStore.handleRequest(pathB, "GET", "size=512", null).also { it.stream?.close() }
+                },
+            )
+            assertTrue(enteredClearLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(1, readerStore.activeThumbnailLockCountForTesting())
+            assertTrue(mutatorStore.clear())
+            assertEquals(0, readerStore.activeThumbnailLockCountForTesting())
+            releaseClearLatch.countDown()
+            assertEquals(404, futureB.get(5, TimeUnit.SECONDS).statusCode)
+            assertFalse(File(tempDir, "$digestB.bin.512.webp").exists())
+            assertEquals(0, readerStore.activeThumbnailLockCountForTesting())
+        } finally {
+            releaseRemoveLatch.countDown()
+            releaseClearLatch.countDown()
+            executor.shutdownNow()
+        }
+    }
+
     private fun invokePluginCall(
         data: JSObject,
         onResolved: (() -> Unit)? = null,
