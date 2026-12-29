@@ -40,6 +40,7 @@ export interface UseAndroidMediaStateSyncParams {
     unknownArtistLabel: string;
     isPlaying: boolean;
     isBuffering: boolean;
+    pendingNetworkRecovery?: boolean;
     effectiveIsPlaying: boolean;
     effectiveRepeatMode: AndroidMediaRepeatMode;
     effectiveShuffleMode: AndroidMediaShuffleMode;
@@ -63,6 +64,7 @@ export const useAndroidMediaStateSync = ({
     unknownArtistLabel,
     isPlaying,
     isBuffering,
+    pendingNetworkRecovery = false,
     effectiveIsPlaying,
     effectiveRepeatMode,
     effectiveShuffleMode,
@@ -164,6 +166,7 @@ export const useAndroidMediaStateSync = ({
                 album: getSongAlbumLabel(currentSong) || '',
                 isPlaying,
                 isBuffering,
+                pendingNetworkRecovery: Boolean(pendingNetworkRecovery && !isPlaying && !isBuffering),
                 activeMediaStreamCount,
                 requiresNetwork,
                 mediaId,
@@ -258,5 +261,5 @@ export const useAndroidMediaStateSync = ({
                 refs.stopPositionSyncTimerRef.current = null;
             }
         };
-    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, effectiveRepeatMode, effectiveShuffleMode, getDisplayAudioElement, isBuffering, isPlaybackHydrated, isPlaying, isShowingTail, playQueue, refs, runtime, storeAudioSrc, unknownArtistLabel]);
+    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, effectiveRepeatMode, effectiveShuffleMode, getDisplayAudioElement, isBuffering, isPlaybackHydrated, isPlaying, isShowingTail, pendingNetworkRecovery, playQueue, refs, runtime, storeAudioSrc, unknownArtistLabel]);
 };

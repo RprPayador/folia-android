@@ -11,5 +11,6 @@
         <item quantity="other">%d 首曲目</item>
     </plurals>
     <string name="media_resume_tap_to_play">点击打开 Folia 恢复播放</string>
+    <string name="media_resume_tap_to_resume">点击播放继续听歌</string>
     <string name="media_resume_bal_error">请打开 Folia 恢复播放</string>
 </resources>

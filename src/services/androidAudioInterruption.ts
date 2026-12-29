@@ -6,6 +6,7 @@ const BECOMING_NOISY_RETRY_BLOCK_WINDOW_MS = 10_000;
 const EXTERNAL_MEDIA_CONFLICT_RETRY_BLOCK_WINDOW_MS = 10_000;
 const NON_USER_PAUSE_RETROACTIVE_WINDOW_MS = 1_500;
 const ATTEMPT_CLOCK_SKEW_TOLERANCE_MS = 1_000;
+export const TRANSIENT_INTERRUPTION_MAX_RESUME_WINDOW_MS = 30 * 60 * 1000;
 
 let lastServiceGeneration = 0;
 let lastEventSeq = 0;
@@ -15,6 +16,7 @@ let lastBecomingNoisyAtMs = 0;
 let lastExternalMediaConflictAtMs = 0;
 let lastNonUserPauseAtMs = 0;
 let transientInterruptionResumePending = false;
+let transientInterruptionMarkedAtMs = 0;
 const listeners = new Set<(event: AndroidAudioInterruptionEvent) => void>();
 
 export interface RecordAndroidAudioInterruptionOptions {
@@ -90,6 +92,7 @@ export const recordAndroidAudioInterruption = (
         }
         lastBecomingNoisyAtMs = Math.max(lastBecomingNoisyAtMs, eventAtMs);
         transientInterruptionResumePending = false;
+        transientInterruptionMarkedAtMs = 0;
         lastNonUserPauseAtMs = 0;
     } else if (event.phase === 'conflict' || event.kind === 'external_media_conflict') {
         const eventAtMs = resolvePulseEventTimestampMs(event.timestampMs, nowMs);
@@ -98,6 +101,7 @@ export const recordAndroidAudioInterruption = (
         }
         lastExternalMediaConflictAtMs = Math.max(lastExternalMediaConflictAtMs, eventAtMs);
         transientInterruptionResumePending = false;
+        transientInterruptionMarkedAtMs = 0;
         lastNonUserPauseAtMs = 0;
     } else {
         externalInterruptionActive = event.active;
@@ -113,9 +117,22 @@ export const recordAndroidAudioInterruption = (
                     && elapsedSincePauseMs <= NON_USER_PAUSE_RETROACTIVE_WINDOW_MS
                 ) {
                     transientInterruptionResumePending = true;
+                    transientInterruptionMarkedAtMs = nowMs > 0 ? nowMs : 0;
                 }
                 lastNonUserPauseAtMs = 0;
             }
+        } else if (event.phase === 'ended' && !event.active && transientInterruptionResumePending) {
+            const explicitPauseAtMs = options?.explicitPauseAtMs ?? 0;
+            const explicitlyPausedAfter = explicitPauseAtMs > 0
+                && transientInterruptionMarkedAtMs > 0
+                && explicitPauseAtMs >= transientInterruptionMarkedAtMs;
+            const resumeWindowExpired = transientInterruptionMarkedAtMs > 0
+                && nowMs - transientInterruptionMarkedAtMs > TRANSIENT_INTERRUPTION_MAX_RESUME_WINDOW_MS;
+            if (explicitlyPausedAfter || resumeWindowExpired) {
+                transientInterruptionResumePending = false;
+                transientInterruptionMarkedAtMs = 0;
+            }
+            lastNonUserPauseAtMs = 0;
         }
     }
 
@@ -166,24 +183,43 @@ export const shouldBlockBackgroundAutoRetry = (
     return isNonTransientAutoRetryBlocked(attemptStartedAtMs, nowMs);
 };
 
-export const markTransientInterruptionPause = (): void => {
+export const markTransientInterruptionPause = (nowMs = Date.now()): void => {
     transientInterruptionResumePending = true;
+    transientInterruptionMarkedAtMs = nowMs > 0 ? nowMs : 0;
     lastNonUserPauseAtMs = 0;
 };
 
 export const hasPendingTransientInterruptionResume = (): boolean => transientInterruptionResumePending;
 
-export const consumeTransientInterruptionResume = (): boolean => {
+export const consumeTransientInterruptionResume = (
+    nowMs?: number,
+    options?: RecordAndroidAudioInterruptionOptions,
+): boolean => {
     if (!transientInterruptionResumePending) {
         return false;
     }
+    const markedAtMs = transientInterruptionMarkedAtMs;
     transientInterruptionResumePending = false;
+    transientInterruptionMarkedAtMs = 0;
     lastNonUserPauseAtMs = 0;
+    const explicitPauseAtMs = options?.explicitPauseAtMs ?? 0;
+    if (explicitPauseAtMs > 0 && markedAtMs > 0 && explicitPauseAtMs >= markedAtMs) {
+        return false;
+    }
+    if (
+        typeof nowMs === 'number'
+        && Number.isFinite(nowMs)
+        && markedAtMs > 0
+        && nowMs - markedAtMs > TRANSIENT_INTERRUPTION_MAX_RESUME_WINDOW_MS
+    ) {
+        return false;
+    }
     return true;
 };
 
 export const clearTransientInterruptionResume = (): void => {
     transientInterruptionResumePending = false;
+    transientInterruptionMarkedAtMs = 0;
     lastNonUserPauseAtMs = 0;
 };
 
@@ -205,5 +241,6 @@ export const resetAndroidAudioInterruptionStateForTests = (): void => {
     lastExternalMediaConflictAtMs = 0;
     lastNonUserPauseAtMs = 0;
     transientInterruptionResumePending = false;
+    transientInterruptionMarkedAtMs = 0;
     listeners.clear();
 };

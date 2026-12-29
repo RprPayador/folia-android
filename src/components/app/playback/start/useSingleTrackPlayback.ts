@@ -26,6 +26,7 @@ import { retireBlobUrl } from '../../../../services/playbackBlobUrls';
 import {
     captureTransportIntentMark,
     playbackFade,
+    subscribeExplicitPauseIntent,
     wasExplicitlyPausedSince,
     wasExplicitlyResumedAfterPauseSince,
 } from '../../../../services/playbackFade';
@@ -1381,8 +1382,12 @@ export function useSingleTrackPlayback({
         const unsubscribe = subscribeNetworkRecovery(() => {
             controller.handleNetworkRecovery();
         });
+        const unsubscribePause = subscribeExplicitPauseIntent(() => {
+            controller.clear();
+        });
         return () => {
             unsubscribe();
+            unsubscribePause();
             controller.clear();
         };
     }, [getNetworkResumeController]);

@@ -643,6 +643,7 @@ internal class PluginMediaBridgeHandler(
         val coverUrl = if (coverProvided) call.getString("coverUrl") ?: "" else ""
         val isPlaying = call.getBoolean("isPlaying", false) ?: false
         val isBuffering = call.getBoolean("isBuffering", false) ?: false
+        val pendingNetworkRecovery = call.getBoolean("pendingNetworkRecovery", false) ?: false
         val activeMediaStreamCount = (call.getInt("activeMediaStreamCount") ?: 1).coerceAtLeast(0)
         val requiresNetwork = call.getBoolean("requiresNetwork", true) ?: true
         val mediaId = call.getString("mediaId") ?: ""
@@ -678,6 +679,7 @@ internal class PluginMediaBridgeHandler(
             coverProvided = coverProvided,
             repeatMode = repeatMode,
             shuffleMode = shuffleMode,
+            pendingNetworkRecovery = pendingNetworkRecovery,
         )
 
         val act = runtime.resolveActivity()

@@ -111,6 +111,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         const val EXTRA_ACTIVE_MEDIA_STREAM_COUNT = "activeMediaStreamCount"
         const val EXTRA_REPEAT_MODE = "repeatMode"
         const val EXTRA_SHUFFLE_MODE = "shuffleMode"
+        const val EXTRA_PENDING_NETWORK_RECOVERY = "pendingNetworkRecovery"
 
         const val REPEAT_MODE_OFF = "off"
         const val REPEAT_MODE_ALL = "all"
@@ -183,6 +184,19 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
          * handoffs so Android / OneUI never demotes the media service before the next track starts.
          */
         const val TRANSITION_ONGOING_GRACE_MS = 6_000L
+
+        /**
+         * Bounded transition grace window for asynchronous cross-source voice search resolution
+         * (`onPlayFromSearch`) so screen-off/detached voice requests stay promoted until playback starts.
+         */
+        const val VOICE_SEARCH_TRANSITION_GRACE_MS = 15_000L
+
+        /**
+         * Bounded foreground retention cap while waiting for network recovery after an offline drop.
+         * Power locks still release on `LOCK_RELEASE_GRACE_MS` (15s), while lightweight FGS attachment
+         * remains available up to this cap so passive network restoration can resume without FGS exceptions.
+         */
+        const val NETWORK_RECOVERY_FOREGROUND_GRACE_MS = 10 * 60 * 1000L
 
         const val SUPPORTED_PLAYBACK_ACTIONS: Long =
             PlaybackStateCompat.ACTION_PLAY or
@@ -533,7 +547,14 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             pendingForegroundStart: Boolean,
             force: Boolean,
             isBuffering: Boolean = false,
-        ): Boolean = MediaNotificationBuilder.isForegroundPromotionMandatory(isPlaying, pendingForegroundStart, force, isBuffering)
+            inTransitionGrace: Boolean = false,
+        ): Boolean = MediaNotificationBuilder.isForegroundPromotionMandatory(
+            isPlaying,
+            pendingForegroundStart,
+            force,
+            isBuffering,
+            inTransitionGrace,
+        )
 
         internal fun resolveNotificationActionDeliveryMode(
             intentAction: String,
@@ -617,6 +638,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 putExtra(EXTRA_ACTIVE_MEDIA_STREAM_COUNT, state.activeMediaStreamCount)
                 putExtra(EXTRA_REPEAT_MODE, state.repeatMode)
                 putExtra(EXTRA_SHUFFLE_MODE, state.shuffleMode)
+                putExtra(EXTRA_PENDING_NETWORK_RECOVERY, state.pendingNetworkRecovery)
                 if (queueToken > 0L) {
                     putExtra(EXTRA_COLD_START_QUEUE_TOKEN, queueToken)
                 }
@@ -772,6 +794,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     private var hasRecordedInitialState: Boolean = false
     @Volatile
     internal var balResumeFallbackActive: Boolean = false
+    @Volatile
+    internal var pendingNetworkRecoveryActive: Boolean = false
+    private var networkRecoveryForegroundDeadlineElapsedMs: Long = 0L
+    private var networkRecoveryForegroundTimedOut: Boolean = false
+    private var explicitlyPausedByUser: Boolean = false
+    @Volatile
+    internal var foregroundPromotionFallbackPromptActive: Boolean = false
     internal var currentQueueItems: List<RecentPlaybackTrack> = emptyList()
     internal val queueItemIdToMediaId = LinkedHashMap<Long, String>()
 
@@ -1096,23 +1125,40 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         if (!isPlaybackActive) {
             transitionGraceUntilMs = 0L
             publishNotification()
+            schedulePausedForegroundDetach()
         }
     }
 
     internal val deferredForegroundDetachRunnable = Runnable {
         if (!isAliveForUpdates()) return@Runnable
-        if (!isPlaybackActive && isForeground) {
-            transitionGraceUntilMs = 0L
-            publishNotification()
-            performDetachForeground()
-            isForeground = false
-            try {
-                val detachedKey = currentVisualKey()
-                performNotify(performBuildNotification())
-                lastPublishedVisualKey = detachedKey
-            } catch (err: Exception) {
-                Log.w(TAG, "Failed to refresh detached notification intents (${err.javaClass.simpleName})")
+        if (!isPlaybackActive && isForeground && !shouldHoldForegroundWhilePaused()) {
+            detachForegroundKeepingPausedNotification()
+        }
+    }
+
+    internal val deferredNetworkRecoveryForegroundTimeoutRunnable = Runnable {
+        if (!isAliveForUpdates()) return@Runnable
+        if (!isPlaybackActive && pendingNetworkRecoveryActive) {
+            networkRecoveryForegroundTimedOut = true
+            networkRecoveryForegroundDeadlineElapsedMs = 0L
+            if (isForeground && !shouldHoldForegroundWhilePaused()) {
+                detachForegroundKeepingPausedNotification()
             }
+        }
+    }
+
+    private fun detachForegroundKeepingPausedNotification() {
+        if (!isAliveForUpdates() || isPlaybackActive || !isForeground) return
+        transitionGraceUntilMs = 0L
+        publishNotification()
+        performDetachForeground()
+        isForeground = false
+        try {
+            val detachedKey = currentVisualKey()
+            performNotify(performBuildNotification())
+            lastPublishedVisualKey = detachedKey
+        } catch (err: Exception) {
+            Log.w(TAG, "Failed to refresh detached notification intents (${err.javaClass.simpleName})")
         }
     }
 
@@ -1166,9 +1212,31 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         removeMainCallback(deferredColdStartResumeTimeoutRunnable)
     }
 
+    internal fun isNetworkRecoveryForegroundRetentionActive(
+        nowElapsedMs: Long = currentElapsedRealtimeMs(),
+    ): Boolean =
+        pendingNetworkRecoveryActive &&
+            !networkRecoveryForegroundTimedOut &&
+            networkRecoveryForegroundDeadlineElapsedMs > 0L &&
+            nowElapsedMs < networkRecoveryForegroundDeadlineElapsedMs
+
+    internal fun shouldHoldForegroundWhilePaused(
+        nowElapsedMs: Long = currentElapsedRealtimeMs(),
+    ): Boolean {
+        if (explicitlyPausedByUser) return false
+        return isPausedByExternalInterruption() || isNetworkRecoveryForegroundRetentionActive(nowElapsedMs)
+    }
+
+    internal fun cancelPendingNetworkRecoveryGrace() {
+        pendingNetworkRecoveryActive = false
+        networkRecoveryForegroundDeadlineElapsedMs = 0L
+        networkRecoveryForegroundTimedOut = false
+        removeMainCallback(deferredNetworkRecoveryForegroundTimeoutRunnable)
+    }
+
     private fun schedulePausedForegroundDetach() {
         removeMainCallback(deferredForegroundDetachRunnable)
-        if (!isForeground || isPlaybackActive) return
+        if (!isForeground || isPlaybackActive || shouldHoldForegroundWhilePaused()) return
         val remainingTransitionMs = (transitionGraceUntilMs - currentElapsedRealtimeMs()).coerceAtLeast(0L)
         val graceMs = resolveCurrentLockReleaseGraceMs()
         val detachDelayMs = maxOf(graceMs, remainingTransitionMs)
@@ -1179,9 +1247,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         removeMainCallback(deferredForegroundDetachRunnable)
     }
 
-    private fun scheduleTransitionGraceExpiry() {
+    private fun scheduleTransitionGraceExpiry(delayMs: Long = TRANSITION_ONGOING_GRACE_MS) {
         removeMainCallback(deferredTransitionGraceExpiryRunnable)
-        postDelayedOnMain(deferredTransitionGraceExpiryRunnable, TRANSITION_ONGOING_GRACE_MS)
+        postDelayedOnMain(deferredTransitionGraceExpiryRunnable, delayMs)
     }
 
     private fun cancelTransitionGraceExpiry() {
@@ -1261,6 +1329,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         audioInterruptionObserver?.syncLegacyModePolling()
         if (event.active && !isPlaybackActive) {
             PlaybackPowerLockPolicy.syncWifiLock(wifiLockHandle(), shouldHold = false)
+            if (!explicitlyPausedByUser) {
+                cancelPausedForegroundDetach()
+            }
         }
         // If playback is already paused when a transient interruption ends, collapse to normal grace.
         if (!event.active && !isPlaybackActive) {
@@ -2243,6 +2314,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             } finally {
                 pendingForegroundStart = false
             }
+            if (isForeground && isAliveForUpdates() && !isPlaybackActive) {
+                schedulePausedForegroundDetach()
+            }
         } else {
             pendingForegroundStart = false
         }
@@ -2369,19 +2443,34 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             "playFromSearch" -> {
                 val searchReq = requestedSearch ?: return
                 balResumeFallbackActive = false
+                explicitlyPausedByUser = false
+                foregroundPromotionFallbackPromptActive = false
+                cancelOptimisticPlayConfirmTimeout()
+                val nowMs = currentElapsedRealtimeMs()
                 performSetMediaSessionActive(true)
                 cancelPausedForegroundDetach()
-                cancelTransitionGraceExpiry()
-                if (searchListener != null) {
-                    searchListener.invoke(searchReq)
-                } else {
-                    listener?.invoke("playFromSearch", null, searchReq.query)
+                cancelPendingNetworkRecoveryGrace()
+                resetBufferingLockTimer()
+                transitionGraceUntilMs = nowMs + VOICE_SEARCH_TRANSITION_GRACE_MS
+                dualDeckQuotaUntilElapsedMs = nowMs + DUAL_DECK_TRANSITION_QUOTA_GRACE_MS
+                audioInterruptionObserver?.markStartSyncGrace()
+                scheduleTransitionGraceExpiry(VOICE_SEARCH_TRANSITION_GRACE_MS)
+                holdLocksForTransition(VOICE_SEARCH_TRANSITION_GRACE_MS)
+                if (publishNotification()) {
+                    if (searchListener != null) {
+                        searchListener.invoke(searchReq)
+                    } else {
+                        listener?.invoke("playFromSearch", null, searchReq.query)
+                    }
                 }
             }
             "play", "playFromMediaId" -> {
                 balResumeFallbackActive = false
+                explicitlyPausedByUser = false
+                foregroundPromotionFallbackPromptActive = false
                 performSetMediaSessionActive(true)
                 cancelPausedForegroundDetach()
+                cancelPendingNetworkRecoveryGrace()
                 cancelTransitionGraceExpiry()
                 resetBufferingLockTimer()
                 transitionGraceUntilMs = 0L
@@ -2404,6 +2493,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             }
             "pause", "stop" -> {
                 cancelOptimisticPlayConfirmTimeout()
+                explicitlyPausedByUser = true
+                foregroundPromotionFallbackPromptActive = false
+                cancelPendingNetworkRecoveryGrace()
                 val nowMs = currentElapsedRealtimeMs()
                 positionMs = estimateCurrentPositionMs(
                     basePositionMs = positionMs,
@@ -2428,16 +2520,21 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             }
             "next", "previous" -> {
                 cancelOptimisticPlayConfirmTimeout()
+                explicitlyPausedByUser = false
+                foregroundPromotionFallbackPromptActive = false
                 val nowMs = currentElapsedRealtimeMs()
                 performSetMediaSessionActive(true)
                 cancelPausedForegroundDetach()
+                cancelPendingNetworkRecoveryGrace()
                 resetBufferingLockTimer()
                 transitionGraceUntilMs = nowMs + TRANSITION_ONGOING_GRACE_MS
                 dualDeckQuotaUntilElapsedMs = nowMs + DUAL_DECK_TRANSITION_QUOTA_GRACE_MS
                 audioInterruptionObserver?.markStartSyncGrace()
-                scheduleTransitionGraceExpiry()
+                scheduleTransitionGraceExpiry(TRANSITION_ONGOING_GRACE_MS)
                 holdLocksForTransition()
-                listener?.invoke(rawAction, null, null)
+                if (publishNotification()) {
+                    listener?.invoke(rawAction, null, null)
+                }
             }
             "fastForward", "rewind" -> {
                 val nowMs = currentElapsedRealtimeMs()
@@ -2507,7 +2604,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 cancelOptimisticPlayConfirmTimeout()
                 closeGeneration.incrementAndGet()
                 dismissedByUser = true
+                explicitlyPausedByUser = false
+                foregroundPromotionFallbackPromptActive = false
                 cancelPausedForegroundDetach()
+                cancelPendingNetworkRecoveryGrace()
                 cancelTransitionGraceExpiry()
                 resetBufferingLockTimer()
                 transitionGraceUntilMs = 0L
@@ -2634,9 +2734,33 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
         performSetMediaSessionActive(true)
         if (nextActive) {
+            explicitlyPausedByUser = false
+            foregroundPromotionFallbackPromptActive = false
+            cancelPendingNetworkRecoveryGrace()
             cancelPausedForegroundDetach()
             cancelTransitionGraceExpiry()
             transitionGraceUntilMs = 0L
+        } else {
+            if (trackChanged) {
+                foregroundPromotionFallbackPromptActive = false
+            }
+            if (state.pendingNetworkRecovery && !explicitlyPausedByUser) {
+                if (!pendingNetworkRecoveryActive || trackChanged) {
+                    pendingNetworkRecoveryActive = true
+                    networkRecoveryForegroundTimedOut = false
+                    networkRecoveryForegroundDeadlineElapsedMs = nowMs + NETWORK_RECOVERY_FOREGROUND_GRACE_MS
+                    removeMainCallback(deferredNetworkRecoveryForegroundTimeoutRunnable)
+                    postDelayedOnMain(
+                        deferredNetworkRecoveryForegroundTimeoutRunnable,
+                        NETWORK_RECOVERY_FOREGROUND_GRACE_MS,
+                    )
+                    cancelPausedForegroundDetach()
+                } else if (networkRecoveryForegroundDeadlineElapsedMs in 1L..nowMs) {
+                    networkRecoveryForegroundTimedOut = true
+                }
+            } else {
+                cancelPendingNetworkRecoveryGrace()
+            }
         }
         syncPlaybackLocks(nextActive)
         if (structuralChange || durationChanged) {
@@ -2722,6 +2846,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                     ),
                     repeatMode = intent.getStringExtra(EXTRA_REPEAT_MODE) ?: REPEAT_MODE_OFF,
                     shuffleMode = intent.getStringExtra(EXTRA_SHUFFLE_MODE) ?: SHUFFLE_MODE_NONE,
+                    pendingNetworkRecovery = intent.getBooleanExtra(EXTRA_PENDING_NETWORK_RECOVERY, false),
                 )
                 applyStateUpdate(snapshot)
             }
@@ -2782,11 +2907,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
-    private fun holdLocksForTransition() {
+    private fun holdLocksForTransition(lockGraceMs: Long = LOCK_RELEASE_GRACE_MS) {
         acquireLocks()
         if (!isPlaybackActive) {
             wakeLockController.onPlaybackPaused()
-            postDelayedOnMain(deferredLockReleaseRunnable, LOCK_RELEASE_GRACE_MS)
+            removeMainCallback(deferredLockReleaseRunnable)
+            postDelayedOnMain(deferredLockReleaseRunnable, lockGraceMs)
         }
     }
 
@@ -3016,17 +3142,20 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             durationMs = durationMs,
             nowElapsedMs = nowElapsedMs,
             transitionGraceUntilMs = transitionGraceUntilMs,
+            hasFallbackPrompt = foregroundPromotionFallbackPromptActive && !isPlaybackActive,
         )
 
     private fun rollbackFailedForegroundPromotion() {
         cancelOptimisticPlayConfirmTimeout()
         cancelPausedForegroundDetach()
+        cancelPendingNetworkRecoveryGrace()
         cancelTransitionGraceExpiry()
         resetBufferingLockTimer()
         transitionGraceUntilMs = 0L
         audioInterruptionObserver?.markPauseDrainGrace()
         isPlaying = false
         isBuffering = false
+        foregroundPromotionFallbackPromptActive = true
         audioInterruptionObserver?.onAppPlaybackStateChanged(isActive = false)
         positionUpdatedAtElapsedMs = currentElapsedRealtimeMs()
         unregisterNoisyReceiver()
@@ -3044,7 +3173,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     internal fun publishNotification(force: Boolean = false): Boolean {
         if (!isAliveForUpdates()) return false
-        val nextKey = currentVisualKey()
+        val nowMs = currentElapsedRealtimeMs()
+        val nextKey = currentVisualKey(nowMs)
         if (!shouldRepostNotification(isForeground, lastPublishedVisualKey, nextKey, force)) {
             return true
         }
@@ -3056,6 +3186,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 pendingForegroundStart = pendingForegroundStart,
                 force = force,
                 isBuffering = isBuffering,
+                inTransitionGrace = nowMs < transitionGraceUntilMs,
             )
             if (!foregroundMandatory) {
                 performNotify(notification)
@@ -3111,6 +3242,14 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             isPlaying = isPlaying,
             layout = buildNotificationLayoutSpec(),
             sessionToken = mediaSession.sessionToken,
+            statusPrompt = if (foregroundPromotionFallbackPromptActive && !isPlaybackActive) {
+                resolveActionLabel(
+                    R.string.media_resume_tap_to_resume,
+                    "Tap Play to resume playback",
+                )
+            } else {
+                null
+            },
         )
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
@@ -3184,10 +3323,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         mediaButtonClickStateMachine.cancel()
         cancelOptimisticPlayConfirmTimeout()
         cancelPausedForegroundDetach()
+        cancelPendingNetworkRecoveryGrace()
         cancelTransitionGraceExpiry()
         cancelColdStartResumeTimeout()
         resetBufferingLockTimer()
         transitionGraceUntilMs = 0L
+        explicitlyPausedByUser = false
+        foregroundPromotionFallbackPromptActive = false
         isPlaying = false
         isBuffering = false
         hasSyncedSessionRepeatMode = false
@@ -3234,6 +3376,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         mediaButtonClickStateMachine.cancel()
         cancelOptimisticPlayConfirmTimeout()
         cancelPausedForegroundDetach()
+        cancelPendingNetworkRecoveryGrace()
         cancelTransitionGraceExpiry()
         cancelColdStartResumeTimeout()
         cancelActiveArtworkCall()

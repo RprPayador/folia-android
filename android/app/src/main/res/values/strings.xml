@@ -16,5 +16,6 @@
         <item quantity="other">%d tracks</item>
     </plurals>
     <string name="media_resume_tap_to_play">Tap to open Folia and resume playback</string>
+    <string name="media_resume_tap_to_resume">Tap Play to resume playback</string>
     <string name="media_resume_bal_error">Open Folia to resume playback</string>
 </resources>

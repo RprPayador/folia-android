@@ -17,6 +17,10 @@ import { useLoginWindowStore } from '../components/login/loginWindowStore';
 import { getOpenDialogCount, subscribeOpenDialogCount } from '../components/shared/useDialogA11y';
 import { useAddToPlaylistStore } from '../stores/useAddToPlaylistStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
+import {
+    isPendingNetworkRecoveryActive,
+    subscribePendingNetworkRecovery,
+} from '../services/androidNetworkState';
 import { useCollectionNavigationStore } from '../stores/useCollectionNavigationStore';
 import { useDisplaySleepStore } from '../stores/useDisplaySleepStore';
 import { usePlaybackEntryViewStore } from '../stores/usePlaybackEntryViewStore';
@@ -141,6 +145,11 @@ export const useAndroidNativeBridge = ({
         subscribeAndroidBackHandlerCount,
         getAndroidBackHandlerCount,
         () => 0,
+    );
+    const pendingNetworkRecovery = useSyncExternalStore(
+        subscribePendingNetworkRecovery,
+        isPendingNetworkRecoveryActive,
+        () => false,
     );
     const openDialogCount = useSyncExternalStore(
         subscribeOpenDialogCount,
@@ -346,6 +355,7 @@ export const useAndroidNativeBridge = ({
         unknownArtistLabel,
         isPlaying,
         isBuffering,
+        pendingNetworkRecovery,
         effectiveIsPlaying,
         effectiveRepeatMode,
         effectiveShuffleMode,
