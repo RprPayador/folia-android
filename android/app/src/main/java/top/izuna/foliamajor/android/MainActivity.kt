@@ -2,46 +2,31 @@ package top.izuna.foliamajor.android
 
 import android.Manifest
 import android.app.SearchManager
-import android.app.UiModeManager
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
-import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.media.AudioManager
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
-import android.view.View
+import android.util.Log
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
-import androidx.core.content.edit
 import androidx.core.graphics.Insets
 import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import androidx.core.util.Consumer
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.window.java.layout.WindowInfoTrackerCallbackAdapter
-import androidx.window.layout.FoldingFeature
-import androidx.window.layout.WindowInfoTracker
-import androidx.window.layout.WindowLayoutInfo
 import com.getcapacitor.BridgeActivity
 import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
 import top.izuna.foliamajor.android.local.AndroidLocalMediaProxy
@@ -67,9 +52,8 @@ import java.util.concurrent.atomic.AtomicLong
 class MainActivity : BridgeActivity() {
 
     companion object {
+        internal const val TAG = "FoliaMainActivity"
         internal const val REQUEST_CODE_POST_NOTIFICATIONS = 4102
-        private const val PREFS_NATIVE_THEME = "folia_native_theme"
-        private const val KEY_NATIVE_THEME_MODE = "mode"
 
         internal fun shouldRepostNotificationOnPermissionChange(
             previouslyGranted: Boolean,
@@ -86,19 +70,15 @@ class MainActivity : BridgeActivity() {
     }
 
     private val systemBarsTracker = SystemBarsStateTracker()
-    private val foldablePostureCoordinator = FoldablePostureReprojectionCoordinator()
-    private var windowInfoTrackerAdapter: WindowInfoTrackerCallbackAdapter? = null
-    private var windowLayoutInfoConsumer: Consumer<WindowLayoutInfo>? = null
-    private var foldableLayoutChangeListener: View.OnLayoutChangeListener? = null
-    private var foldableObservedWebView: View? = null
-    private var foldableObservedDecorView: View? = null
-    private var systemThemeTracker = SystemThemeStateTracker()
+    private var foldablePostureDelegate: MainActivityFoldablePostureDelegate? = null
+    private var themeHostDelegate: MainActivityThemeHostDelegate? = null
+    private var networkHostDelegate: MainActivityNetworkHostDelegate? = null
 
     val currentSystemBarsState: SystemBarsState
         get() = systemBarsTracker.snapshot()
 
     val currentFoldablePostureState: FoldablePostureState
-        get() = foldablePostureCoordinator.snapshot()
+        get() = requireFoldablePostureDelegate().currentState()
 
     val currentSafeInsetsDp: SafeInsetsDp
         get() = systemBarsTracker.snapshot().insets
@@ -120,8 +100,6 @@ class MainActivity : BridgeActivity() {
     val currentNetworkSnapshot: NetworkSnapshot
         get() = networkTracker.current()
 
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private var dataSaverReceiver: BroadcastReceiver? = null
     private val appInForeground = AtomicBoolean(false)
 
     private val coverSourceProxyInitialized = AtomicBoolean(false)
@@ -175,21 +153,44 @@ class MainActivity : BridgeActivity() {
     internal var gestureExclusionRectsApplier: ((List<Rect>) -> Unit)? = null
     internal var gestureExclusionResyncDispatcher: (() -> Unit)? = null
     internal var globalSystemUiModeProvider: (() -> Int?)? = null
+    internal var mainLogDebug: ((tag: String, message: String, error: Throwable) -> Unit)? = null
 
     val isBackInterceptionEnabled: Boolean
         get() = backInterceptionController.isEnabled
 
+    private fun logMainDebug(message: String, error: Throwable) {
+        mainLogDebug?.invoke(TAG, message, error) ?: Log.d(TAG, message, error)
+    }
+
+    private fun safeSdkInt(): Int =
+        (sdkIntProvider as SdkIntProvider?)?.invoke() ?: DEFAULT_SDK_INT_PROVIDER()
+
+    private fun requireThemeHostDelegate(): MainActivityThemeHostDelegate =
+        themeHostDelegate ?: MainActivityThemeHostDelegate.createForHost(
+            activity = this,
+            sdkIntProvider = ::safeSdkInt,
+            webViewProvider = { bridge?.webView },
+            onLightSystemBarsChanged = { systemBarsTracker.setLightSystemBars(it) },
+            onApplyWindowAppearance = ::applySystemBarAppearanceToWindow,
+            onNotifyActiveLoginDialog = { notifyActiveLoginDialogOfHostConfigChange(resources.configuration, isInMultiWindowMode) },
+        ).also { themeHostDelegate = it }
+
+    private fun requireFoldablePostureDelegate(): MainActivityFoldablePostureDelegate =
+        foldablePostureDelegate ?: MainActivityFoldablePostureDelegate.createForHost(this) {
+            bridge?.webView
+        }.also { foldablePostureDelegate = it }
+
+    private fun requireNetworkHostDelegate(): MainActivityNetworkHostDelegate =
+        networkHostDelegate ?: MainActivityNetworkHostDelegate.createForHost(
+            context = this,
+            networkTracker = networkTracker,
+            sdkIntProvider = ::safeSdkInt,
+            isCoverSourceProxyInitialized = { coverSourceProxyInitialized.get() },
+            onAbortCoverStreams = { handle, dispatcher -> coverSourceProxy.onNetworkTransition(handle, dispatcher) },
+        ).also { networkHostDelegate = it }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        val initialThemeMode = readPersistedNativeThemeMode()
-        val initialSystemUiMode = readSystemUiMode(
-            runCatching { resources?.configuration?.uiMode }.getOrNull()
-                ?: SystemThemeStateTracker.UI_MODE_NIGHT_UNDEFINED,
-        )
-        systemThemeTracker = SystemThemeStateTracker(
-            initialMode = initialThemeMode,
-            initialUiMode = initialSystemUiMode,
-        )
-        applyApplicationNightMode(initialThemeMode)
+        val initialThemeSnapshot = requireThemeHostDelegate().initializeOnCreate()
         val splashScreen = installSplashScreen()
         splashHoldController.markStarted()
         splashScreen.setKeepOnScreenCondition { splashHoldController.shouldKeepOnScreen() }
@@ -208,15 +209,16 @@ class MainActivity : BridgeActivity() {
         val initialLightBars = if (savedInstanceState != null) {
             intentState.lightSystemBarsRequested
         } else {
-            systemThemeTracker.snapshot().effectiveIsDaylight
+            initialThemeSnapshot.effectiveIsDaylight
         }
         systemBarsTracker.setLightSystemBars(initialLightBars)
 
         configureEdgeToEdge()
         configureWebView()
         installBackHandler()
-        registerNetworkCallback()
-        registerDataSaverReceiver()
+        val networkDelegate = requireNetworkHostDelegate()
+        networkDelegate.registerNetworkCallback()
+        networkDelegate.registerDataSaverReceiver()
         handleIncomingIntent(intent, isRestoredFromSavedState = savedInstanceState != null)
     }
 
@@ -362,16 +364,29 @@ class MainActivity : BridgeActivity() {
             ),
             mimeTypeResolver = { rawUri ->
                 val uri = uriByRaw[rawUri] ?: return@extractCandidateIntent null
-                try {
-                    contentResolver.getType(uri)
-                } catch (_: SecurityException) {
-                    null
-                } catch (_: IllegalArgumentException) {
-                    null
-                }
+                resolveExternalAudioMimeType(uri)
             },
         ) ?: return null
         return extracted to uriByRaw
+    }
+
+    internal fun resolveExternalAudioMimeType(
+        uri: Uri,
+        mimeTypeGetter: (Uri) -> String? = { contentResolver.getType(it) },
+    ): String? = try {
+        mimeTypeGetter(uri)
+    } catch (e: SecurityException) {
+        logMainDebug(
+            "[extractExternalAudioCandidateIntent] Missing read permission while resolving external audio MIME type",
+            e,
+        )
+        null
+    } catch (e: IllegalArgumentException) {
+        logMainDebug(
+            "[extractExternalAudioCandidateIntent] Invalid URI while resolving external audio MIME type",
+            e,
+        )
+        null
     }
 
     private fun handleIncomingExternalAudioIntent(
@@ -427,22 +442,24 @@ class MainActivity : BridgeActivity() {
     internal fun consumePendingColdStartMediaResumeRequest(): ParsedIncomingIntent.ColdStartMediaResume? =
         pendingHandoff.consumePendingColdStartMediaResumeRequest()
 
+    private fun postWebViewScript(script: String) {
+        val webView = bridge?.webView ?: return
+        webView.post { webView.evaluateJavascript(script, null) }
+    }
+
     private fun dispatchExternalIntentToWebView(payload: ExternalIntentPayload) {
         val plugin = FoliaAndroidPlugin.activeInstance
         if (plugin != null) {
             plugin.emitExternalIntent(payload)
             return
         }
-        val webView = bridge?.webView ?: return
-        val js = IncomingIntentParser.buildWebDispatchScript(payload)
-        webView.post { webView.evaluateJavascript(js, null) }
+        postWebViewScript(IncomingIntentParser.buildWebDispatchScript(payload))
     }
 
     private fun flushPendingSharedContentToWebView() {
-        val webView = bridge?.webView ?: return
+        if (bridge?.webView == null) return
         val payload = pendingHandoff.consumePendingSharedContent() ?: return
-        val js = IncomingShareIntentResolver.buildWebDispatchScript(payload)
-        webView.post { webView.evaluateJavascript(js, null) }
+        postWebViewScript(IncomingShareIntentResolver.buildWebDispatchScript(payload))
     }
 
     private fun flushPendingExternalIntentToWebView() {
@@ -454,61 +471,14 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun dispatchSharedContentToWebView(payload: SharedContentPayload) {
-        val webView = bridge?.webView ?: return
-        val js = IncomingShareIntentResolver.buildWebDispatchScript(payload)
-        webView.post { webView.evaluateJavascript(js, null) }
+        postWebViewScript(IncomingShareIntentResolver.buildWebDispatchScript(payload))
     }
 
     internal fun consumePendingVerificationLink(): DetectedVerificationLink? =
         pendingHandoff.consumePendingVerificationLink()
 
-    private fun readPersistedNativeThemeMode(): NativeThemeMode {
-        return try {
-            val prefs = getSharedPreferences(PREFS_NATIVE_THEME, Context.MODE_PRIVATE)
-            NativeThemeMode.fromWireValue(prefs.getString(KEY_NATIVE_THEME_MODE, null))
-        } catch (_: Exception) {
-            NativeThemeMode.SYSTEM
-        }
-    }
-
-    private fun persistNativeThemeMode(mode: NativeThemeMode) {
-        try {
-            getSharedPreferences(PREFS_NATIVE_THEME, Context.MODE_PRIVATE).edit {
-                putString(KEY_NATIVE_THEME_MODE, mode.wireValue)
-            }
-        } catch (_: Exception) {
-            // Ignore preference write failure.
-        }
-    }
-
-    internal fun readResolvedSystemUiMode(fallbackUiMode: Int): ResolvedSystemUiMode {
-        val globalUiMode = runCatching {
-            globalSystemUiModeProvider?.invoke() ?: Resources.getSystem()?.configuration?.uiMode
-        }.getOrNull()
-        val appUiMode = runCatching {
-            applicationContext?.resources?.configuration?.uiMode
-        }.getOrNull()
-        return SystemThemeStateTracker.resolvePreferredSystemUiMode(
-            globalSystemUiMode = globalUiMode,
-            applicationUiMode = appUiMode,
-            fallbackUiMode = fallbackUiMode,
-        )
-    }
-
-    private fun readSystemUiMode(fallbackUiMode: Int): Int =
-        readResolvedSystemUiMode(fallbackUiMode).uiMode
-
-    private fun applyApplicationNightMode(mode: NativeThemeMode) {
-        runCatching {
-            AppCompatDelegate.setDefaultNightMode(SystemThemeStateTracker.resolveAppCompatNightMode(mode))
-        }
-        if (isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider)) {
-            runCatching {
-                val uiModeManager = getSystemService(UiModeManager::class.java)
-                uiModeManager?.setApplicationNightMode(SystemThemeStateTracker.resolveUiModeManagerNightMode(mode))
-            }
-        }
-    }
+    internal fun readResolvedSystemUiMode(fallbackUiMode: Int): ResolvedSystemUiMode =
+        requireThemeHostDelegate().readResolvedSystemUiMode(fallbackUiMode)
 
     private fun notifyActiveLoginDialogOfHostConfigChange(
         newConfig: Configuration? = null,
@@ -525,85 +495,18 @@ class MainActivity : BridgeActivity() {
     }
 
     internal fun syncSystemThemeWithCurrentOsUiMode(
-        fallbackUiMode: Int = runCatching { resources?.configuration?.uiMode }.getOrNull()
-            ?: SystemThemeStateTracker.UI_MODE_NIGHT_UNDEFINED,
+        fallbackUiMode: Int = requireThemeHostDelegate().readActivityUiModeOrUndefined("syncSystemThemeWithCurrentOsUiMode"),
         applyWindowAppearance: Boolean = true,
-    ): SystemThemeSnapshot {
-        val resolved = readResolvedSystemUiMode(fallbackUiMode)
-        val isAppNightModeOverridden = !resolved.fromGlobalSystemResources &&
-            isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider) &&
-            systemThemeTracker.snapshot().mode != NativeThemeMode.SYSTEM
-        val next = systemThemeTracker.updateSystemUiMode(
-            uiMode = resolved.uiMode,
-            isAppNightModeOverridden = isAppNightModeOverridden,
-        ) ?: return systemThemeTracker.snapshot()
-        systemBarsTracker.setLightSystemBars(next.effectiveIsDaylight)
-        if (applyWindowAppearance) {
-            runOnUiThread {
-                if (!isFinishing && !isDestroyed) {
-                    applySystemBarAppearanceToWindow(next.effectiveIsDaylight)
-                }
-            }
-        }
-        dispatchSystemThemeChanged(next)
-        return next
-    }
+    ): SystemThemeSnapshot = requireThemeHostDelegate().syncSystemThemeWithCurrentOsUiMode(
+        fallbackUiMode = fallbackUiMode,
+        applyWindowAppearance = applyWindowAppearance,
+    )
 
     internal fun getSystemThemeSnapshot(): SystemThemeSnapshot =
-        syncSystemThemeWithCurrentOsUiMode()
+        requireThemeHostDelegate().getSystemThemeSnapshot()
 
-    internal fun setNativeThemeMode(rawMode: String?): SystemThemeSnapshot {
-        val mode = NativeThemeMode.fromWireValue(rawMode)
-        persistNativeThemeMode(mode)
-        val refreshedSystemUiMode = if (mode == NativeThemeMode.SYSTEM) {
-            val resolved = readResolvedSystemUiMode(
-                runCatching { resources?.configuration?.uiMode }.getOrNull()
-                    ?: SystemThemeStateTracker.UI_MODE_NIGHT_UNDEFINED,
-            )
-            val isAppNightModeOverridden = isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider) &&
-                systemThemeTracker.snapshot().mode != NativeThemeMode.SYSTEM
-            if (resolved.fromGlobalSystemResources || !isAppNightModeOverridden) {
-                resolved.uiMode
-            } else {
-                null
-            }
-        } else {
-            null
-        }
-        val changed = systemThemeTracker.setThemeMode(
-            mode = mode,
-            refreshedSystemUiMode = refreshedSystemUiMode,
-        )
-        val snapshot = changed ?: systemThemeTracker.snapshot()
-        systemBarsTracker.setLightSystemBars(snapshot.effectiveIsDaylight)
-        runOnUiThread {
-            applySystemBarAppearanceToWindow(snapshot.effectiveIsDaylight)
-            applyApplicationNightMode(mode)
-            notifyActiveLoginDialogOfHostConfigChange(
-                newConfig = resources.configuration,
-                multiWindowMode = isInMultiWindowMode,
-            )
-        }
-        if (changed != null) {
-            dispatchSystemThemeChanged(changed)
-        }
-        return snapshot
-    }
-
-    private fun handleUiModeConfigurationChange(uiMode: Int) {
-        syncSystemThemeWithCurrentOsUiMode(fallbackUiMode = uiMode)
-    }
-
-    private fun dispatchSystemThemeChanged(snapshot: SystemThemeSnapshot) {
-        val plugin = FoliaAndroidPlugin.activeInstance
-        if (plugin != null) {
-            plugin.emitSystemThemeChanged(snapshot)
-            return
-        }
-        val webView = bridge?.webView ?: return
-        val js = SystemThemeStateTracker.buildWebSyncScript(snapshot)
-        webView.post { webView.evaluateJavascript(js, null) }
-    }
+    internal fun setNativeThemeMode(rawMode: String?): SystemThemeSnapshot =
+        requireThemeHostDelegate().setNativeThemeMode(rawMode)
 
     @Suppress("DEPRECATION")
     internal fun applyEdgeToEdgeWindowPolicy(targetWindow: android.view.Window?) {
@@ -728,27 +631,14 @@ class MainActivity : BridgeActivity() {
             isInMultiWindowMode = multiWindowMode,
         )
 
-    private fun resolveNativeSurfaceLight(): Boolean = systemThemeTracker.snapshot().effectiveIsDaylight
+    private fun resolveNativeSurfaceLight(): Boolean =
+        requireThemeHostDelegate().snapshot().effectiveIsDaylight
 
-    private fun resolveNativeSurfaceColorInt(light: Boolean = resolveNativeSurfaceLight()): Int {
-        if (systemThemeTracker.snapshot().mode == NativeThemeMode.SYSTEM) {
-            val activityConfigMatchesPolarity = runCatching {
-                SystemThemeStateTracker.resolveSystemIsDaylight(
-                    uiMode = resources.configuration.uiMode,
-                    defaultDaylight = light,
-                ) == light
-            }.getOrDefault(false)
-            if (activityConfigMatchesPolarity) {
-                val resourceColor = runCatching {
-                    ContextCompat.getColor(this, R.color.folia_window_background)
-                }.getOrNull()
-                if (resourceColor != null && resourceColor != 0) {
-                    return resourceColor
-                }
-            }
-        }
-        return EdgeToEdgeWindowPolicy.resolveSurfaceBackgroundColorInt(light)
-    }
+    private fun resolveNativeSurfaceColorInt(light: Boolean = resolveNativeSurfaceLight()): Int =
+        requireThemeHostDelegate().resolveNativeSurfaceColorInt(
+            light = light,
+            windowBackgroundColorProvider = { ContextCompat.getColor(this, R.color.folia_window_background) },
+        )
 
     private fun applyNativeSurfaceBackground(light: Boolean = resolveNativeSurfaceLight()) {
         val surfaceColor = resolveNativeSurfaceColorInt(light)
@@ -860,137 +750,7 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun pushSystemBarsStateToWebView(state: SystemBarsState) {
-        val webView = bridge?.webView ?: return
-        val js = SystemBarsState.buildWebSyncScript(state)
-        webView.post { webView.evaluateJavascript(js, null) }
-    }
-
-    private fun pushFoldablePostureStateToWebView(state: FoldablePostureState) {
-        val webView = bridge?.webView ?: return
-        val js = FoldablePostureState.buildWebSyncScript(state)
-        webView.post { webView.evaluateJavascript(js, null) }
-    }
-
-    private fun registerFoldablePostureListener() {
-        if (windowLayoutInfoConsumer == null) {
-            val adapter = windowInfoTrackerAdapter
-                ?: WindowInfoTrackerCallbackAdapter(WindowInfoTracker.getOrCreate(this)).also {
-                    windowInfoTrackerAdapter = it
-                }
-            val consumer = Consumer<WindowLayoutInfo> { layoutInfo ->
-                handleWindowLayoutInfo(layoutInfo)
-            }
-            windowLayoutInfoConsumer = consumer
-            adapter.addWindowLayoutInfoListener(this, ContextCompat.getMainExecutor(this), consumer)
-        }
-        if (foldableLayoutChangeListener == null) {
-            val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                reprojectFoldablePosture()
-            }
-            foldableLayoutChangeListener = listener
-            val webView = bridge?.webView
-            if (webView != null) {
-                webView.addOnLayoutChangeListener(listener)
-                foldableObservedWebView = webView
-            }
-            val decorView = window?.decorView
-            if (decorView != null && decorView !== webView) {
-                decorView.addOnLayoutChangeListener(listener)
-                foldableObservedDecorView = decorView
-            }
-        }
-    }
-
-    private fun unregisterFoldablePostureListener() {
-        val consumer = windowLayoutInfoConsumer
-        if (consumer != null) {
-            windowLayoutInfoConsumer = null
-            windowInfoTrackerAdapter?.removeWindowLayoutInfoListener(consumer)
-        }
-        val listener = foldableLayoutChangeListener
-        if (listener != null) {
-            foldableLayoutChangeListener = null
-            foldableObservedWebView?.removeOnLayoutChangeListener(listener)
-            foldableObservedDecorView?.removeOnLayoutChangeListener(listener)
-            foldableObservedWebView = null
-            foldableObservedDecorView = null
-        }
-        foldablePostureCoordinator.onListenerStopped()
-    }
-
-    private fun resolveFoldableTargetView(): View? {
-        val webView = bridge?.webView
-        return if (webView != null && webView.width > 0 && webView.height > 0) {
-            webView
-        } else {
-            window?.decorView
-        }
-    }
-
-    private fun reprojectFoldablePosture() {
-        val targetView = resolveFoldableTargetView()
-        val targetWidth = targetView?.width ?: 0
-        val targetHeight = targetView?.height ?: 0
-        val loc = IntArray(2)
-        targetView?.getLocationInWindow(loc)
-        val density = resources.displayMetrics.density
-        foldablePostureCoordinator.onLayoutMetricsChanged(
-            leftInWindowPx = loc[0],
-            topInWindowPx = loc[1],
-            widthPx = targetWidth,
-            heightPx = targetHeight,
-            density = density,
-        )?.let { next ->
-            pushFoldablePostureStateToWebView(next)
-        }
-    }
-
-    private fun handleWindowLayoutInfo(layoutInfo: WindowLayoutInfo) {
-        val targetView = resolveFoldableTargetView()
-        val targetWidth = targetView?.width ?: 0
-        val targetHeight = targetView?.height ?: 0
-        val loc = IntArray(2)
-        targetView?.getLocationInWindow(loc)
-        val density = resources.displayMetrics.density
-
-        val samples = layoutInfo.displayFeatures
-            .filterIsInstance<FoldingFeature>()
-            .map { feature ->
-                val bounds = feature.bounds
-                FoldFeatureSample(
-                    leftPx = bounds.left,
-                    topPx = bounds.top,
-                    rightPx = bounds.right,
-                    bottomPx = bounds.bottom,
-                    state = if (feature.state == FoldingFeature.State.HALF_OPENED) {
-                        FoldFeatureState.HALF_OPENED
-                    } else {
-                        FoldFeatureState.FLAT
-                    },
-                    orientation = when (feature.orientation) {
-                        FoldingFeature.Orientation.HORIZONTAL -> FoldOrientation.HORIZONTAL
-                        FoldingFeature.Orientation.VERTICAL -> FoldOrientation.VERTICAL
-                        else -> FoldOrientation.NONE
-                    },
-                    isSeparating = feature.isSeparating,
-                    occlusionType = if (feature.occlusionType == FoldingFeature.OcclusionType.FULL) {
-                        FoldOcclusionType.FULL
-                    } else {
-                        FoldOcclusionType.NONE
-                    },
-                )
-            }
-
-        foldablePostureCoordinator.onFeaturesChanged(
-            features = samples,
-            leftInWindowPx = loc[0],
-            topInWindowPx = loc[1],
-            widthPx = targetWidth,
-            heightPx = targetHeight,
-            density = density,
-        )?.let { next ->
-            pushFoldablePostureStateToWebView(next)
-        }
+        postWebViewScript(SystemBarsState.buildWebSyncScript(state))
     }
 
     internal fun applyWebViewRendererPriority(webView: WebView) {
@@ -1039,9 +799,7 @@ class MainActivity : BridgeActivity() {
                 splashHoldController.markWebViewReady()
                 systemBarsTracker.markPageReloaded()
                 systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
-                foldablePostureCoordinator.markPageReloaded()
-                reprojectFoldablePosture()
-                foldablePostureCoordinator.consumePendingSync()?.let { pushFoldablePostureStateToWebView(it) }
+                requireFoldablePostureDelegate().onPageReady()
                 flushPendingSharedContentToWebView()
                 flushPendingExternalIntentToWebView()
             },
@@ -1199,6 +957,19 @@ class MainActivity : BridgeActivity() {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun evaluateNotificationAvailability(operation: String): Boolean {
+        val pkgName = runCatching { packageName }
+            .onFailure { e ->
+                logMainDebug("[$operation] Failed to read packageName; falling back to empty string", e)
+            }
+            .getOrDefault("")
+        val snapshot = AndroidSystemHealthEvaluator(
+            sdkIntProvider = sdkIntProvider,
+            probe = AndroidSystemHealthProbe(this, sdkIntProvider),
+        ).evaluate(pkgName)
+        return snapshot.notificationsEnabled && !snapshot.mediaChannelMuted
+    }
+
     internal fun areNotificationsUsable(
         runtimePermissionGranted: Boolean = hasNotificationPermission(),
     ): Boolean {
@@ -1206,12 +977,7 @@ class MainActivity : BridgeActivity() {
         if (!runtimePermissionGranted) {
             return false
         }
-        val pkgName = runCatching { packageName }.getOrDefault("")
-        val snapshot = AndroidSystemHealthEvaluator(
-            sdkIntProvider = sdkIntProvider,
-            probe = AndroidSystemHealthProbe(this, sdkIntProvider),
-        ).evaluate(pkgName)
-        return snapshot.notificationsEnabled && !snapshot.mediaChannelMuted
+        return evaluateNotificationAvailability("areNotificationsUsable")
     }
 
     internal fun checkAndRepostNotificationOnResume(): Boolean {
@@ -1270,14 +1036,7 @@ class MainActivity : BridgeActivity() {
             lastNotificationPermissionGranted = granted
             if (granted) {
                 val appAndChannelUsable = notificationAvailabilityChecker?.invoke()
-                    ?: run {
-                        val pkgName = runCatching { packageName }.getOrDefault("")
-                        val snapshot = AndroidSystemHealthEvaluator(
-                            sdkIntProvider = sdkIntProvider,
-                            probe = AndroidSystemHealthProbe(this, sdkIntProvider),
-                        ).evaluate(pkgName)
-                        snapshot.notificationsEnabled && !snapshot.mediaChannelMuted
-                    }
+                    ?: evaluateNotificationAvailability("onRequestPermissionsResult")
                 lastNotificationsUsable = appAndChannelUsable
                 if (appAndChannelUsable) {
                     (notificationRepostHandler ?: MediaPlaybackService::repostNotificationAfterPermissionGrant).invoke()
@@ -1288,28 +1047,43 @@ class MainActivity : BridgeActivity() {
         }
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
+    private fun resyncWindowOrConfigChange(
+        newConfig: Configuration,
+        initialMultiWindow: Boolean,
+        syncMultiWindowBars: Boolean,
+    ) {
         MainActivityWindowResyncCoordinator.resyncOnWindowOrConfigChange(
             uiMode = newConfig.uiMode,
-            initialMultiWindow = isInMultiWindowMode,
+            initialMultiWindow = initialMultiWindow,
             latestMultiWindowProvider = { isInMultiWindowMode },
             clearGestureExclusionRects = ::clearGestureExclusionRects,
-            handleUiModeConfigurationChange = ::handleUiModeConfigurationChange,
+            handleUiModeConfigurationChange = { requireThemeHostDelegate().handleUiModeConfigurationChange(it) },
             notifyActiveLoginDialog = {
                 notifyActiveLoginDialogOfHostConfigChange(
                     newConfig = newConfig,
-                    multiWindowMode = isInMultiWindowMode,
+                    multiWindowMode = initialMultiWindow,
                 )
             },
             applyImmersiveForMultiWindow = { multiWindow ->
                 applyImmersiveToWindow(resolveEffectiveImmersive(multiWindow))
+                if (syncMultiWindowBars) {
+                    syncMultiWindowSystemBarsState(multiWindow)
+                }
             },
             applyNativeSurfaceBackground = ::applyNativeSurfaceBackground,
             requestApplyInsets = { ViewCompat.requestApplyInsets(window.decorView) },
             postToNextFrame = { task -> window.decorView.post(task) },
             dispatchGestureExclusionResyncToWebView = ::dispatchGestureExclusionResyncToWebView,
-            reprojectFoldablePosture = ::reprojectFoldablePosture,
+            reprojectFoldablePosture = { requireFoldablePostureDelegate().reproject() },
+        )
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        resyncWindowOrConfigChange(
+            newConfig = newConfig,
+            initialMultiWindow = isInMultiWindowMode,
+            syncMultiWindowBars = false,
         )
     }
 
@@ -1326,27 +1100,10 @@ class MainActivity : BridgeActivity() {
 
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
         super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
-        MainActivityWindowResyncCoordinator.resyncOnWindowOrConfigChange(
-            uiMode = newConfig.uiMode,
+        resyncWindowOrConfigChange(
+            newConfig = newConfig,
             initialMultiWindow = isInMultiWindowMode,
-            latestMultiWindowProvider = { this.isInMultiWindowMode },
-            clearGestureExclusionRects = ::clearGestureExclusionRects,
-            handleUiModeConfigurationChange = ::handleUiModeConfigurationChange,
-            notifyActiveLoginDialog = {
-                notifyActiveLoginDialogOfHostConfigChange(
-                    newConfig = newConfig,
-                    multiWindowMode = isInMultiWindowMode,
-                )
-            },
-            applyImmersiveForMultiWindow = { multiWindow ->
-                applyImmersiveToWindow(resolveEffectiveImmersive(multiWindow))
-                syncMultiWindowSystemBarsState(multiWindow)
-            },
-            applyNativeSurfaceBackground = ::applyNativeSurfaceBackground,
-            requestApplyInsets = { ViewCompat.requestApplyInsets(window.decorView) },
-            postToNextFrame = { task -> window.decorView.post(task) },
-            dispatchGestureExclusionResyncToWebView = ::dispatchGestureExclusionResyncToWebView,
-            reprojectFoldablePosture = ::reprojectFoldablePosture,
+            syncMultiWindowBars = true,
         )
     }
 
@@ -1366,7 +1123,7 @@ class MainActivity : BridgeActivity() {
         syncSystemThemeWithCurrentOsUiMode(applyWindowAppearance = false)
         applySystemBarAppearanceToWindow()
         checkAndRepostNotificationOnResume()
-        refreshNetworkPolicyOnResume()
+        requireNetworkHostDelegate().refreshNetworkPolicyOnResume()
         if (!isFinishing && !isDestroyed) {
             val activeLoginDialog = SourceWebViewLoginDialog.activeDialog
             if (activeLoginDialog != null && activeLoginDialog.isAttachedTo(this)) {
@@ -1402,13 +1159,12 @@ class MainActivity : BridgeActivity() {
             applySystemBarAppearanceToWindow()
         }
         systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
-        registerFoldablePostureListener()
-        foldablePostureCoordinator.consumePendingSync()?.let { pushFoldablePostureStateToWebView(it) }
+        requireFoldablePostureDelegate().onStart()
     }
 
     override fun onStop() {
         appInForeground.set(false)
-        unregisterFoldablePostureListener()
+        foldablePostureDelegate?.unregisterListener()
         MediaPlaybackService.ensureForegroundForBackground()
         FoliaAndroidPlugin.activeInstance?.emitBackgroundState(true)
         super.onStop()
@@ -1424,247 +1180,9 @@ class MainActivity : BridgeActivity() {
         )
     }
 
-    private fun readActiveNetworkMetered(cm: ConnectivityManager): Boolean = try {
-        cm.isActiveNetworkMetered
-    } catch (_: Exception) {
-        false
-    }
-
-    private fun readDataSaverRestricted(cm: ConnectivityManager): Boolean {
-        if (!isAtLeastSdk(Build.VERSION_CODES.N, sdkIntProvider)) {
-            return false
-        }
-        return try {
-            NetworkTransitionTracker.isDataSaverRestricted(cm.restrictBackgroundStatus)
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun refreshNetworkPolicyOnResume() {
-        refreshNetworkPolicy(MainActivityNetworkPolicyCoordinator.REASON_RESUME_POLICY)
-    }
-
-    private fun refreshNetworkPolicy(reason: String) {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        val dataSaver = readDataSaverRestricted(cm)
-        val decision = MainActivityNetworkPolicyCoordinator.refreshPolicy(
-            tracker = networkTracker,
-            dataSaver = dataSaver,
-            resolveConnectedMetered = {
-                val activeNetwork = try {
-                    cm.activeNetwork
-                } catch (_: Exception) {
-                    null
-                }
-                val activeCapabilities = try {
-                    activeNetwork?.let { cm.getNetworkCapabilities(it) }
-                } catch (_: Exception) {
-                    null
-                }
-                NetworkTransitionTracker.resolveMetered(activeCapabilities, readActiveNetworkMetered(cm))
-            },
-            reason = reason,
-        )
-        if (decision != null) {
-            applyNetworkDecision(decision)
-        }
-    }
-
-    private fun registerDataSaverReceiver() {
-        if (dataSaverReceiver != null) return
-        if (!MainActivityNetworkPolicyCoordinator.shouldRegisterDataSaverReceiver(sdkIntProvider)) {
-            return
-        }
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-                val decision = MainActivityNetworkPolicyCoordinator.handleDataSaverBroadcast(
-                    action = intent?.action,
-                    expectedAction = ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED,
-                    tracker = networkTracker,
-                    dataSaver = readDataSaverRestricted(cm),
-                    resolveConnectedMetered = {
-                        val activeNetwork = try {
-                            cm.activeNetwork
-                        } catch (_: Exception) {
-                            null
-                        }
-                        val activeCapabilities = try {
-                            activeNetwork?.let { cm.getNetworkCapabilities(it) }
-                        } catch (_: Exception) {
-                            null
-                        }
-                        NetworkTransitionTracker.resolveMetered(activeCapabilities, readActiveNetworkMetered(cm))
-                    },
-                )
-                if (decision != null) {
-                    applyNetworkDecision(decision)
-                }
-            }
-        }
-        try {
-            ContextCompat.registerReceiver(
-                this,
-                receiver,
-                IntentFilter(ConnectivityManager.ACTION_RESTRICT_BACKGROUND_CHANGED),
-                ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
-            dataSaverReceiver = receiver
-        } catch (_: Exception) {
-            dataSaverReceiver = null
-        }
-    }
-
-    private fun unregisterDataSaverReceiver() {
-        val receiver = dataSaverReceiver ?: return
-        dataSaverReceiver = null
-        try {
-            unregisterReceiver(receiver)
-        } catch (_: Exception) {
-            // Ignore cleanup errors on shutdown.
-        }
-    }
-
-    private fun registerNetworkCallback() {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        val activeNetwork = try {
-            cm.activeNetwork
-        } catch (_: Exception) {
-            null
-        }
-        val activeCapabilities = try {
-            activeNetwork?.let { cm.getNetworkCapabilities(it) }
-        } catch (_: Exception) {
-            null
-        }
-        val (connected, validated, transport) = NetworkTransitionTracker.classifyCapabilities(activeCapabilities)
-        val initialMetered = if (connected) {
-            NetworkTransitionTracker.resolveMetered(activeCapabilities, readActiveNetworkMetered(cm))
-        } else {
-            false
-        }
-        val initialDataSaver = readDataSaverRestricted(cm)
-        val initialHandle = activeNetwork?.networkHandle ?: 0L
-        networkTracker.onNetworkState(
-            connected = connected,
-            validated = validated,
-            transport = transport,
-            networkHandle = initialHandle,
-            reason = "initial",
-            metered = initialMetered,
-            dataSaver = initialDataSaver,
-        )
-
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                val caps = try {
-                    cm.getNetworkCapabilities(network)
-                } catch (_: Exception) {
-                    null
-                }
-                val (isConn, isVal, kind) = NetworkTransitionTracker.classifyCapabilities(caps)
-                val effectiveConnected = isConn || caps == null
-                val metered = if (effectiveConnected) {
-                    NetworkTransitionTracker.resolveMetered(caps, readActiveNetworkMetered(cm))
-                } else {
-                    false
-                }
-                val dataSaver = readDataSaverRestricted(cm)
-                applyNetworkDecision(
-                    networkTracker.onNetworkState(
-                        connected = effectiveConnected,
-                        validated = isVal,
-                        transport = if (isConn) kind else NetworkTransportKind.OTHER,
-                        networkHandle = network.networkHandle,
-                        reason = "available",
-                        metered = metered,
-                        dataSaver = dataSaver,
-                    ),
-                )
-            }
-
-            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                val (isConn, isVal, kind) = NetworkTransitionTracker.classifyCapabilities(networkCapabilities)
-                val metered = if (isConn) {
-                    NetworkTransitionTracker.resolveMetered(networkCapabilities, readActiveNetworkMetered(cm))
-                } else {
-                    false
-                }
-                val dataSaver = readDataSaverRestricted(cm)
-                applyNetworkDecision(
-                    networkTracker.onNetworkState(
-                        connected = isConn,
-                        validated = isVal,
-                        transport = kind,
-                        networkHandle = network.networkHandle,
-                        reason = "capabilities",
-                        metered = metered,
-                        dataSaver = dataSaver,
-                    ),
-                )
-            }
-
-            override fun onLost(network: Network) {
-                applyNetworkDecision(
-                    networkTracker.onNetworkLost(
-                        lostNetworkHandle = network.networkHandle,
-                        reason = "lost",
-                        dataSaver = readDataSaverRestricted(cm),
-                    ),
-                )
-            }
-        }
-
-        try {
-            cm.registerDefaultNetworkCallback(callback)
-            networkCallback = callback
-        } catch (_: Exception) {
-            networkCallback = null
-        }
-    }
-
-    private fun unregisterNetworkCallback() {
-        val callback = networkCallback ?: return
-        networkCallback = null
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        try {
-            cm.unregisterNetworkCallback(callback)
-        } catch (_: Exception) {
-            // Ignore cleanup errors on shutdown.
-        }
-    }
-
-    private fun applyNetworkDecision(decision: NetworkTransitionDecision) {
-        if (decision.shouldAbortActiveStreams && coverSourceProxyInitialized.get()) {
-            coverSourceProxy.onNetworkTransition(
-                activeNetworkHandle = decision.snapshot.networkHandle,
-                abortDispatcher = { abortTask ->
-                    try {
-                        FoliaHttpClients.dispatcher.executorService.execute(abortTask)
-                    } catch (_: Exception) {
-                        abortTask.run()
-                    }
-                },
-            )
-        }
-        if (decision.shouldEvictConnections) {
-            try {
-                FoliaHttpClients.dispatcher.executorService.execute {
-                    FoliaHttpClients.evictIdleConnections()
-                }
-            } catch (_: Exception) {
-                // Ignore if executor is shutting down.
-            }
-        }
-        if (decision.shouldNotifyWeb) {
-            FoliaAndroidPlugin.activeInstance?.emitNetworkState(decision.snapshot)
-        }
-    }
-
     override fun onDestroy() {
-        unregisterDataSaverReceiver()
-        unregisterNetworkCallback()
+        networkHostDelegate?.unregisterDataSaverReceiver()
+        networkHostDelegate?.unregisterNetworkCallback()
         externalAudioStagingExecutor.shutdownNow()
         MainActivityLifecycleCleanup.handleDestroy(
             cancelScopedRequests = { FoliaHttpClients.cancelByTag(httpScopeTag) },

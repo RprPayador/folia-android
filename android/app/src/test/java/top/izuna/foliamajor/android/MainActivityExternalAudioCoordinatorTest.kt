@@ -1,7 +1,9 @@
 package top.izuna.foliamajor.android
 
 // MainActivityExternalAudioCoordinator 候选提取与批量暂存编排的纯 Kotlin JVM 单元测试。
+import android.net.TestUri
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -531,5 +533,39 @@ class MainActivityExternalAudioCoordinatorTest {
         )
         assertEquals(0, explicitCalls.get())
         assertEquals("audio/mpeg", explicitExtracted?.resolvedMimeType)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> allocateJvmStub(clazz: Class<T>): T {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val theUnsafeField = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }
+        val unsafe = theUnsafeField.get(null)
+        val allocateMethod = unsafeClass.getMethod("allocateInstance", Class::class.java)
+        return allocateMethod.invoke(unsafe, clazz) as T
+    }
+
+    @Test
+    fun mainActivityResolveExternalAudioMimeTypeLogsDebugOnExceptionsWithoutLeakingUri() {
+        val activity = allocateJvmStub(MainActivity::class.java)
+        val fakeUri = TestUri("content://media/external/audio/42")
+        val debugLogs = mutableListOf<Triple<String, String, Throwable>>()
+        activity.mainLogDebug = { tag, msg, err -> debugLogs.add(Triple(tag, msg, err)) }
+
+        val securityResult = activity.resolveExternalAudioMimeType(fakeUri) {
+            throw SecurityException("permission denied for /private/user/secret.flac")
+        }
+        assertNull(securityResult)
+
+        val illegalArgResult = activity.resolveExternalAudioMimeType(fakeUri) {
+            throw IllegalArgumentException("bad content uri")
+        }
+        assertNull(illegalArgResult)
+
+        assertEquals(2, debugLogs.size)
+        assertEquals(MainActivity.TAG, debugLogs[0].first)
+        assertTrue(debugLogs[0].second.contains("Missing read permission"))
+        assertFalse(debugLogs[0].second.contains("secret.flac"))
+        assertEquals(MainActivity.TAG, debugLogs[1].first)
+        assertTrue(debugLogs[1].second.contains("Invalid URI"))
     }
 }
