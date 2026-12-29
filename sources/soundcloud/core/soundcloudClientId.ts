@@ -315,6 +315,8 @@ export interface SoundCloudApiRequestOptions {
     includeAuth?: boolean;
     /** When true and an authenticated request returns 401/403 (e.g. expired oauth_token), retry anonymously with client_id only. */
     fallbackAnonymousOnAuthFailure?: boolean;
+    /** Optional hook invoked when an authenticated request falls back to anonymous due to 401/403. */
+    onAnonymousFallback?: () => void;
     /** When true, propagate client_id refresh failures instead of returning the initial ambiguous 401/403 response. */
     throwOnClientIdRefreshError?: boolean;
     headers?: Record<string, string>;
@@ -364,6 +366,7 @@ export const requestSoundCloudApi = async (
     // immediately retry anonymously before throwing away a healthy client_id.
     let retryIncludeAuth = initialIncludeAuth;
     if (initialIncludeAuth && options.fallbackAnonymousOnAuthFailure) {
+        options.onAnonymousFallback?.();
         const anonResponse = await executeWithClientId(firstClientId, false);
         if (anonResponse.status !== 401 && anonResponse.status !== 403) {
             return anonResponse;

@@ -5,6 +5,7 @@ import {
     ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
     type AndroidPluginListenerHandle,
     type AndroidSourceAuthChangedEvent,
+    type AndroidSourceAuthRefreshedEvent,
 } from '../../utils/android/nativePlugin';
 import {
     OUTSIDE_LINK_FAILURE_EVENT,
@@ -39,32 +40,40 @@ export const useAndroidSourceAuthAndLinks = ({
         let pluginHandle: AndroidPluginListenerHandle | null = null;
 
         const handleSourceAuthChanged = (event: AndroidSourceAuthChangedEvent | null | undefined) => {
-            if (disposed || !event?.authenticated || !event.sourceId) return;
+            if (disposed || !event?.sourceId || typeof event.authenticated !== 'boolean') return;
             if (isDuplicateAndroidEventSeq(refs.handledSourceAuthSeqsRef.current, event.seq)) return;
-            void omni.readAccount(event.sourceId, 'sign-in')
+            const isSignOut = event.authenticated === false;
+            void omni.readAccount(event.sourceId, isSignOut ? 'sync' : 'sign-in')
                 .then(outcome => {
                     if (disposed) return;
                     const verified = isAccountReadVerified(outcome);
-                    const detail: AndroidSourceAuthChangedEvent = verified
+                    const detail: AndroidSourceAuthRefreshedEvent = verified
                         ? {
                             ...event,
                             authenticated: true,
                             verified: true,
                             readOutcome: outcome,
                         }
-                        : {
-                            ...event,
-                            authenticated: false,
-                            verified: false,
-                            readOutcome: outcome,
-                        };
-                    if (!verified) {
+                        : isSignOut
+                            ? {
+                                ...event,
+                                authenticated: false,
+                                reason: 'expired',
+                                readOutcome: outcome,
+                            }
+                            : {
+                                ...event,
+                                authenticated: false,
+                                verified: false,
+                                readOutcome: outcome,
+                            };
+                    if (!verified && !isSignOut) {
                         console.warn('[AndroidBridge] Account verification did not succeed after native auth change', {
                             sourceId: event.sourceId,
                             outcome,
                         });
                     }
-                    window.dispatchEvent(new CustomEvent<AndroidSourceAuthChangedEvent>(
+                    window.dispatchEvent(new CustomEvent<AndroidSourceAuthRefreshedEvent>(
                         ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
                         { detail },
                     ));

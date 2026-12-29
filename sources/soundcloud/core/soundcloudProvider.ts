@@ -243,6 +243,12 @@ const isHtmlContentType = (contentType: string | undefined): boolean => (
     typeof contentType === 'string' && /\b(?:text\/html|application\/xhtml\+xml)\b/i.test(contentType)
 );
 
+const isAuthRequiredError = (error: unknown): boolean => (
+    typeof error === 'object'
+    && error !== null
+    && (error as { code?: unknown }).code === 'auth-required'
+);
+
 const fetchAccountProfile = async (
     prefetchedAuth?: { hasCookie: boolean; updatedAt?: number | null },
 ): Promise<SoundCloudAccountProfile | null> => {
@@ -388,6 +394,7 @@ const fetchUserLibrarySnapshot = async (userId: string): Promise<CachedLibrarySn
     });
     if (!res.ok) {
         if (res.status === 401 || res.status === 403) {
+            cachedProfile = null;
             throw soundcloudError('auth-required', 'SoundCloud sign-in expired', { httpStatus: res.status });
         }
         throw soundcloudError('network', res.errorMessage || `SoundCloud library request failed (${res.status})`, {
@@ -436,6 +443,7 @@ const fetchUserLikesPage = async (userId: string, desiredCount: number): Promise
         );
         if (!res.ok) {
             if (res.status === 401 || res.status === 403) {
+                cachedProfile = null;
                 throw soundcloudError('auth-required', 'SoundCloud sign-in expired', { httpStatus: res.status });
             }
             throw soundcloudError('network', res.errorMessage || `SoundCloud likes request failed (${res.status})`, {
@@ -717,9 +725,15 @@ const fetchMixedSelectionSections = async (includeAuth: boolean): Promise<Folium
 
         const res = await requestSoundCloudApi(transport, nextTarget, {
             includeAuth,
-            fallbackAnonymousOnAuthFailure: includeAuth,
+            fallbackAnonymousOnAuthFailure: false,
         });
-        if (!res.ok) break;
+        if (!res.ok) {
+            if (includeAuth && (res.status === 401 || res.status === 403)) {
+                cachedProfile = null;
+                throw soundcloudError('auth-required', 'SoundCloud sign-in expired', { httpStatus: res.status });
+            }
+            break;
+        }
 
         const parsed = parseSoundCloudMixedSelections(res.bodyText);
         rememberSongs(parsed.tracks);
@@ -745,7 +759,15 @@ const fetchMixedSelectionSections = async (includeAuth: boolean): Promise<Folium
 
 const fetchStreamFeedSection = async (cursorUrl?: string) => {
     const res = await requestSoundCloudApi(requireTransport(), cursorUrl ?? '/stream?limit=25&linked_partitioning=1', { includeAuth: true });
-    if (!res.ok) throw soundcloudError('network', `SoundCloud Feed request failed (${res.status})`);
+    if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+            cachedProfile = null;
+            throw soundcloudError('auth-required', 'SoundCloud sign-in expired', { httpStatus: res.status });
+        }
+        throw soundcloudError('network', res.errorMessage || `SoundCloud Feed request failed (${res.status})`, {
+            httpStatus: res.status || undefined,
+        });
+    }
     const parsed = parseSoundCloudStream(res.bodyText, {
         repost: user => soundcloudTranslate('explore.repost', { user }),
         posted: user => soundcloudTranslate('explore.posted', { user }),
@@ -963,6 +985,7 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 let lastAuthFailureStatus: number | null = null;
                 let lastNetworkStatus: number | undefined;
                 let lastNetworkMessage = '';
+                let usedAuthFallback = false;
 
                 for (const candidate of candidates) {
                     const resolveUrl = new URL(candidate.transcoding.url);
@@ -974,6 +997,9 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                     const mediaRes = await requestSoundCloudApi(transport, resolveUrl.toString(), {
                         includeAuth: useAuth,
                         fallbackAnonymousOnAuthFailure: useAuth,
+                        onAnonymousFallback: useAuth ? () => {
+                            usedAuthFallback = true;
+                        } : undefined,
                     });
                     if (!mediaRes.ok) {
                         if (mediaRes.status === 401 || mediaRes.status === 403) {
@@ -988,6 +1014,11 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                     const rawMediaUrl = parseSoundCloudMediaUrlResponse(mediaRes.bodyText);
                     if (!rawMediaUrl) {
                         continue;
+                    }
+
+                    if (usedAuthFallback) {
+                        await transport.getAuthStatus().catch(() => null);
+                        cachedProfile = null;
                     }
 
                     // Append a non-transmitted URL fragment marker if an HLS endpoint omits `.m3u8` in its path
@@ -1011,6 +1042,10 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 }
 
                 if (lastAuthFailureStatus !== null) {
+                    if (auth.hasCookie) {
+                        await transport.getAuthStatus().catch(() => null);
+                        cachedProfile = null;
+                    }
                     throw soundcloudError('auth-required', `SoundCloud stream authorization failed (${lastAuthFailureStatus})`, {
                         httpStatus: lastAuthFailureStatus,
                     });
@@ -1125,10 +1160,20 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 }
                 const transport = requireTransport();
                 await transport.saveCookie(cookie);
-                const profile = await fetchAccountProfile();
-                if (!profile) {
-                    await transport.clearAuth();
-                    throw soundcloudError('auth-required', 'SoundCloud oauth_token cookie could not be verified');
+                let profile: SoundCloudAccountProfile | null;
+                try {
+                    profile = await fetchAccountProfile();
+                    if (!profile) {
+                        throw soundcloudError('auth-required', 'SoundCloud oauth_token cookie could not be verified');
+                    }
+                } catch (error) {
+                    cachedProfile = null;
+                    try {
+                        await transport.clearAuth();
+                    } catch (clearError) {
+                        console.warn('[SoundCloud] Failed to roll back unverified cookie after login check failed', clearError);
+                    }
+                    throw error;
                 }
                 cachedLibrary = null;
                 cachedLikes = null;
@@ -1185,11 +1230,17 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
 
                 const [library, likesSnapshot] = await Promise.all([
                     fetchUserLibrarySnapshot(uid),
-                    fetchUserLikesPage(uid, 24).catch((): CachedLikesSnapshot => ({
-                        userId: uid,
-                        fetchedAt: Date.now(),
-                        tracks: [],
-                    })),
+                    fetchUserLikesPage(uid, 24).catch((error: unknown): CachedLikesSnapshot => {
+                        if (isAuthRequiredError(error)) {
+                            cachedProfile = null;
+                            throw error;
+                        }
+                        return {
+                            userId: uid,
+                            fetchedAt: Date.now(),
+                            tracks: [],
+                        };
+                    }),
                 ]);
 
                 const likesCard = buildLikesCollectionCard(uid, likesSnapshot, profile);
@@ -1358,12 +1409,30 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                     }
                 }
 
-                const profile = cachedProfile ?? await fetchAccountProfile().catch(() => null);
+                const auth = await requireTransport().getAuthStatus().catch(() => ({ hasCookie: false, updatedAt: null }));
+                if (!auth.hasCookie) {
+                    cachedProfile = null;
+                }
+                const profile = cachedProfile ?? (auth.hasCookie ? await fetchAccountProfile(auth).catch(() => null) : null);
                 if (profile) {
+                    let authFailure: unknown = null;
                     const [selections, stream] = await Promise.all([
-                        fetchMixedSelectionSections(true).catch(() => []),
-                        fetchStreamFeedSection().catch(() => null),
+                        fetchMixedSelectionSections(true).catch((error: unknown) => {
+                            if (isAuthRequiredError(error)) authFailure = error;
+                            return [] as FoliumSourceExploreSection[];
+                        }),
+                        fetchStreamFeedSection().catch((error: unknown) => {
+                            if (isAuthRequiredError(error)) authFailure = error;
+                            return null;
+                        }),
                     ]);
+                    if (authFailure) {
+                        cachedProfile = null;
+                        const rechecked = await fetchAccountProfile().catch(() => undefined);
+                        if (rechecked === null) {
+                            throw authFailure;
+                        }
+                    }
                     const curated = curateSoundCloudSelectionSections(selections);
                     if (stream) curated.push(stream.section);
                     if (curated.length > 0) {

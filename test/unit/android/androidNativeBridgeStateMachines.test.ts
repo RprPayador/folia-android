@@ -951,22 +951,38 @@ describe('useAndroidNativeBridge state machines', () => {
                 const harness = mountBridge();
                 await harness.render();
 
-                // 1. Ignore authenticated=false or missing sourceId.
+                // 1. Ignore missing sourceId; authenticated=false triggers sync account re-verification.
                 await act(async () => {
-                    fakeNative!.emitBrowserEvent(ANDROID_SOURCE_AUTH_CHANGED_EVENT, {
-                        sourceId: 'soundcloud',
-                        authenticated: false,
-                        seq: 1,
-                    });
                     fakeNative!.emitBrowserEvent(ANDROID_SOURCE_AUTH_CHANGED_EVENT, {
                         sourceId: '',
                         authenticated: true,
-                        seq: 2,
+                        seq: 901,
                     });
                     await flushMicrotasks();
                 });
                 expect(readAccountSpy).not.toHaveBeenCalled();
                 expect(refreshedEvents).toHaveLength(0);
+
+                readAccountSpy.mockResolvedValueOnce('ran out');
+                await act(async () => {
+                    fakeNative!.emitBrowserEvent(ANDROID_SOURCE_AUTH_CHANGED_EVENT, {
+                        sourceId: 'soundcloud',
+                        authenticated: false,
+                        seq: 902,
+                    });
+                    await flushMicrotasks();
+                });
+                expect(readAccountSpy).toHaveBeenCalledTimes(1);
+                expect(readAccountSpy).toHaveBeenCalledWith('soundcloud', 'sync');
+                expect(refreshedEvents).toEqual([{
+                    sourceId: 'soundcloud',
+                    authenticated: false,
+                    reason: 'expired',
+                    readOutcome: 'ran out',
+                    seq: 902,
+                }]);
+                readAccountSpy.mockClear();
+                refreshedEvents.length = 0;
 
                 // 2. Exceed MAX_TRACKED_MEDIA_ACTION_SEQS (64): seq 1 is evicted after 65 unique seqs (1..65).
                 await act(async () => {

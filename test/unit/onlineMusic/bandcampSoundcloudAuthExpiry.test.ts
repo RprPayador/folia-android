@@ -629,4 +629,41 @@ describe('Bandcamp and SoundCloud auth expiry and offline cold-start integration
         expect(stateAfterRefresh?.collections).toEqual([keptPlaylist]);
         expect(stateAfterRefresh?.freshness).toBe('error');
     });
+
+    it('SoundCloud: clears frontend account state and disk snapshot via signInRanOut when native clears cookie and sync readAccount runs', async () => {
+        let hasCookie = false;
+        const clearAuth = vi.fn(async () => ({ hasCookie: false, updatedAt: null }));
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async () => ({ ok: false, status: 401, statusText: 'Unauthorized', bodyText: '{}' })),
+            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt: null })),
+            saveCookie: vi.fn(async () => {
+                hasCookie = true;
+                return { hasCookie: true, updatedAt: Date.now() };
+            }),
+            clearAuth,
+            openWebLogin: vi.fn(async () => ({ status: 'cancelled' as const, hasCookie: false, updatedAt: null })),
+        };
+
+        const source = createSoundCloudSource(createSoundCloudEnv(transport));
+        registerAuthProvider('soundcloud', source.capabilities['auth@1']!);
+        registeredIds.push('soundcloud');
+
+        seedSnapshot('soundcloud', { id: '7001', nickname: 'SC Listener' });
+        useOnlineProviderAccountStore.getState().updateAccount('soundcloud', {
+            status: 'authenticated',
+            user: { id: '7001', nickname: 'SC Listener' },
+            hydration: 'ready',
+            freshness: 'fresh',
+        });
+
+        const reads = createTestAccountReads();
+        const outcome = await reads.read('soundcloud', 'sync');
+
+        expect(outcome).toBe('ran out');
+        const state = useOnlineProviderAccountStore.getState().accounts.soundcloud;
+        expect(state?.status).toBe('anonymous');
+        expect(state?.user).toBeNull();
+        expect(state?.error).toBe('auth-required');
+        expect(snapshotDisk.has('online_provider_soundcloud_user_home_snapshot')).toBe(false);
+    });
 });

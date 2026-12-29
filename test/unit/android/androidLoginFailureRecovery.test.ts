@@ -530,4 +530,46 @@ describe('AndroidHomeSurface login failure recovery flows', () => {
         expect(document.body.querySelector('[data-testid="android-cookie-login-dialog"]')?.getAttribute('data-provider-id')).toBe('bandcamp');
         expect(document.body.querySelector('[data-testid="android-dialog-oauth-error"]')).not.toBeNull();
     });
+
+    it('refreshes feeds and surfaces login.signInRanOut without opening login dialog on background expiry', async () => {
+        const openSourceWebLogin = vi.fn();
+        await mountNativeHome(openSourceWebLogin);
+
+        // 1) Signed-in user whose token expired in background -> refresh feeds + signInRanOut toast, no dialog.
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, {
+                detail: {
+                    sourceId: 'soundcloud',
+                    authenticated: false,
+                    reason: 'expired',
+                    readOutcome: 'ran out',
+                    seq: 601,
+                },
+            }));
+        });
+        expect(streamingFeedsRefreshMock).toHaveBeenCalledTimes(1);
+        expect(useStatusMessageStore.getState().message).toMatchObject({
+            type: 'error',
+            text: i18n.t('login.signInRanOut'),
+            providerId: 'soundcloud',
+        });
+        expect(document.body.querySelector('[data-testid="android-cookie-login-dialog"]')).toBeNull();
+
+        // 2) Already anonymous user (readOutcome: 'nobody') -> refresh feeds without spurious signInRanOut error.
+        setStatusMessage(null);
+        await act(async () => {
+            window.dispatchEvent(new CustomEvent(ANDROID_SOURCE_AUTH_REFRESHED_EVENT, {
+                detail: {
+                    sourceId: 'soundcloud',
+                    authenticated: false,
+                    reason: 'expired',
+                    readOutcome: 'nobody',
+                    seq: 602,
+                },
+            }));
+        });
+        expect(streamingFeedsRefreshMock).toHaveBeenCalledTimes(2);
+        expect(useStatusMessageStore.getState().message).toBeNull();
+        expect(document.body.querySelector('[data-testid="android-cookie-login-dialog"]')).toBeNull();
+    });
 });

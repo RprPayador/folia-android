@@ -409,6 +409,7 @@ class SoundCloudOAuthManager(
     private val httpClient: OkHttpClient = defaultHttpClient(),
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val requestTag: Any? = null,
+    private val onAuthCleared: (() -> Unit)? = null,
 ) {
     private val pendingSessionLock = Any()
     private val refreshGateLock = Any()
@@ -700,6 +701,7 @@ class SoundCloudOAuthManager(
 
         val activeFlight = leaderFlight!!
         var outcome = AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
+        var didClearAuth = false
         try {
             val form = FormBody.Builder()
                 .add("grant_type", "refresh_token")
@@ -745,6 +747,7 @@ class SoundCloudOAuthManager(
                         val currentRefreshToken = secretStore.readOAuthMetadata(SOURCE_ID)?.refreshToken?.trim()
                         if (credentialGeneration == startGeneration && currentRefreshToken == refreshTokenToUse) {
                             secretStore.clearCookie(SOURCE_ID)
+                            didClearAuth = true
                         }
                         AuthCookieResolution(cookie = secretStore.readCookie(SOURCE_ID), refreshed = false)
                     }
@@ -780,6 +783,13 @@ class SoundCloudOAuthManager(
                 }
             }
             activeFlight.complete(outcome)
+        }
+        if (didClearAuth) {
+            try {
+                onAuthCleared?.invoke()
+            } catch (err: Exception) {
+                warningLogger("[SoundCloudOAuth] onAuthCleared callback failed: ${err.javaClass.simpleName}")
+            }
         }
         return outcome
     }
@@ -852,6 +862,7 @@ class SoundCloudOAuthManager(
             secretStore: AndroidSourceSecretStore,
             httpClient: OkHttpClient = defaultHttpClient(),
             requestTag: Any? = null,
+            onAuthCleared: (() -> Unit)? = null,
         ): SoundCloudOAuthManager {
             val prefs = context.applicationContext.getSharedPreferences(PENDING_PREFS_NAME, Context.MODE_PRIVATE)
             return SoundCloudOAuthManager(
@@ -860,6 +871,7 @@ class SoundCloudOAuthManager(
                 pendingStorage = SharedPrefsKeyValueStorage(prefs),
                 httpClient = httpClient,
                 requestTag = requestTag,
+                onAuthCleared = onAuthCleared,
             )
         }
 
