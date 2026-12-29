@@ -1,5 +1,12 @@
 import type { SongResult, DualTheme } from '../../types';
-import { getCacheEntriesByPrefix, getFromCache, removeCacheEntriesByPrefix, saveToCache } from '../db';
+import {
+    getCacheEntriesByPrefix,
+    getManyFromCache,
+    readCacheKeysByPrefix,
+    removeCacheEntriesByPrefix,
+    saveManyToCache,
+    saveToCache,
+} from '../db';
 import { removeStoredKey } from '../../stores/storagePrimitives';
 import { sanitizeDualTheme } from '../themeSanitizer';
 import { getSyncConfig, isSyncConfigured, setSyncStatus } from './syncConfig';
@@ -13,7 +20,11 @@ import {
     putRemoteSettings,
     putRemoteThemes,
 } from './syncClient';
-import { createSongSyncFingerprint, createSongSyncFingerprintCandidates } from './syncFingerprint';
+import {
+    createNeteaseSongIdFingerprint,
+    createSongSyncFingerprint,
+    createSongSyncFingerprintCandidates,
+} from './syncFingerprint';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
 import { buildThemeBucketSummaries, getThemeBucketId } from './syncMerkle';
 import {
@@ -43,6 +54,56 @@ const THEME_SYNC_WATERMARK_KEY = 'folia_sync_theme_watermark_v1';
 const THEME_BATCH_SIZE = 100;
 const THEME_BUCKET_FETCH_SIZE = 32;
 const LIST_PAGE_SIZE = 500;
+const MAX_SYNC_HTTP_CONCURRENCY = 4;
+
+const chunkItems = <T>(items: readonly T[], chunkSize: number): T[][] => {
+    const chunks: T[][] = [];
+    for (let index = 0; index < items.length; index += chunkSize) {
+        chunks.push(items.slice(index, index + chunkSize));
+    }
+    return chunks;
+};
+
+const runWithBoundedConcurrency = async <T, R>(
+    items: readonly T[],
+    worker: (item: T, index: number) => Promise<R>,
+    concurrency = MAX_SYNC_HTTP_CONCURRENCY,
+): Promise<R[]> => {
+    if (items.length === 0) {
+        return [];
+    }
+
+    const limit = Math.max(1, Math.min(Math.floor(concurrency), items.length));
+    const results = new Array<R>(items.length);
+    let nextIndex = 0;
+    let firstError: unknown = null;
+    let hasError = false;
+
+    const runWorker = async () => {
+        while (!hasError) {
+            const currentIndex = nextIndex;
+            if (currentIndex >= items.length) {
+                return;
+            }
+            nextIndex += 1;
+            try {
+                results[currentIndex] = await worker(items[currentIndex], currentIndex);
+            } catch (error) {
+                if (!hasError) {
+                    hasError = true;
+                    firstError = error;
+                }
+                return;
+            }
+        }
+    };
+
+    await Promise.all(Array.from({ length: limit }, () => runWorker()));
+    if (hasError) {
+        throw firstError;
+    }
+    return results;
+};
 
 type ThemeSyncWatermark = {
     remoteThemesUpdatedAt: string | null;
@@ -193,27 +254,44 @@ export const pushRemoteSettings = async (record: SyncedSettingsRecord) => {
     return true;
 };
 
-const saveRemoteThemeToLocalCache = async (
+const prepareRemoteThemeCacheWrite = (
     record: SyncedThemeRecord,
     preferredCacheKey?: string,
-    skipRegistryUpdate = false,
 ) => {
     const cacheKey = preferredCacheKey ?? getThemeCacheKeyFromFingerprint(record.fingerprint);
     if (!cacheKey) {
         return null;
     }
 
-    await saveToCache(cacheKey, sanitizeDualTheme(record.theme));
-    const registryRecord = {
-        fingerprint: record.fingerprint,
-        cacheKey,
-        updatedAt: record.updatedAt,
-        source: record.source,
+    return {
+        cacheEntry: {
+            key: cacheKey,
+            data: sanitizeDualTheme(record.theme),
+        },
+        registryRecord: {
+            fingerprint: record.fingerprint,
+            cacheKey,
+            updatedAt: record.updatedAt,
+            source: record.source,
+        } satisfies ThemeSyncRegistryRecord,
     };
-    if (!skipRegistryUpdate) {
-        await upsertThemeSyncRecord(registryRecord);
+};
+
+const saveRemoteThemeToLocalCache = async (
+    record: SyncedThemeRecord,
+    preferredCacheKey?: string,
+    skipRegistryUpdate = false,
+) => {
+    const prepared = prepareRemoteThemeCacheWrite(record, preferredCacheKey);
+    if (!prepared) {
+        return null;
     }
-    return registryRecord;
+
+    await saveToCache(prepared.cacheEntry.key, prepared.cacheEntry.data);
+    if (!skipRegistryUpdate) {
+        await upsertThemeSyncRecord(prepared.registryRecord);
+    }
+    return prepared.registryRecord;
 };
 
 export const getSyncedThemeForSong = async (song: SongResult | null): Promise<DualTheme | null> => {
@@ -274,10 +352,29 @@ export const saveSyncedThemeForSong = async (
 };
 
 const hydrateLegacyNeteaseThemeSyncRecords = async () => {
-    const entries = await getCacheEntriesByPrefix<DualTheme>(DUAL_THEME_CACHE_PREFIX);
-    const registry = await readThemeSyncRegistry();
+    const [cacheKeys, registry] = await Promise.all([
+        readCacheKeysByPrefix(DUAL_THEME_CACHE_PREFIX, ['api_cache']),
+        readThemeSyncRegistry(),
+    ]);
+    const missingKeys = cacheKeys.filter((key) => {
+        const match = /^dual_theme_(\d+)$/.exec(key);
+        if (!match) {
+            return false;
+        }
+        const fingerprint = createNeteaseSongIdFingerprint(match[1]);
+        return Boolean(fingerprint && !registry[fingerprint]);
+    });
+    if (missingKeys.length === 0) {
+        return;
+    }
+
+    const entriesByKey = await getManyFromCache<DualTheme>(missingKeys);
     const recordsToUpsert: NonNullable<ReturnType<typeof createLegacyNeteaseThemeSyncRecord>>[] = [];
-    entries.forEach((entry) => {
+    missingKeys.forEach((key) => {
+        const entry = entriesByKey.get(key);
+        if (!entry) {
+            return;
+        }
         const record = createLegacyNeteaseThemeSyncRecord(entry.key, entry.timestamp);
         if (record && !registry[record.fingerprint]) {
             recordsToUpsert.push(record);
@@ -294,19 +391,25 @@ const collectLocalThemeUploadEntries = async (
 ) => {
     const uploadEntries: SyncedThemeRecord[] = [];
     const resolvedLocalRecords = localRecords ?? await getThemeSyncRegistryRecords();
-
-    for (const record of resolvedLocalRecords) {
+    const candidateRecords = resolvedLocalRecords.filter((record) => {
         const remoteRecord = remoteRecords.get(record.fingerprint);
-        if (remoteRecord && !isRemoteNewer(record.updatedAt, remoteRecord.updatedAt)) {
-            continue;
-        }
+        return !remoteRecord || isRemoteNewer(record.updatedAt, remoteRecord.updatedAt);
+    });
+    if (candidateRecords.length === 0) {
+        return uploadEntries;
+    }
 
-        const theme = await getFromCache<DualTheme>(record.cacheKey);
+    const cachedEntries = await getManyFromCache<DualTheme>(candidateRecords.map(record => record.cacheKey));
+    const alignedRegistryRecords: ThemeSyncRegistryRecord[] = [];
+
+    for (const record of candidateRecords) {
+        const theme = cachedEntries.get(record.cacheKey)?.data;
         if (!theme) {
             continue;
         }
+        const remoteRecord = remoteRecords.get(record.fingerprint);
         if (remoteRecord && areDualThemesEqual(theme, remoteRecord.theme)) {
-            await upsertThemeSyncRecord({
+            alignedRegistryRecords.push({
                 ...record,
                 updatedAt: remoteRecord.updatedAt,
                 source: remoteRecord.source,
@@ -322,6 +425,10 @@ const collectLocalThemeUploadEntries = async (
         });
     }
 
+    if (alignedRegistryRecords.length > 0) {
+        await upsertThemeSyncRecords(alignedRegistryRecords);
+    }
+
     return uploadEntries;
 };
 
@@ -331,11 +438,12 @@ const getRemoteThemesForBuckets = async (bucketIds: number[]) => {
         return [];
     }
 
-    const remoteRecords: SyncedThemeRecord[] = [];
-    for (let index = 0; index < bucketIds.length; index += THEME_BUCKET_FETCH_SIZE) {
-        remoteRecords.push(...await getRemoteThemesByBuckets(config, bucketIds.slice(index, index + THEME_BUCKET_FETCH_SIZE)));
-    }
-    return remoteRecords;
+    const batches = chunkItems(bucketIds, THEME_BUCKET_FETCH_SIZE);
+    const batchResults = await runWithBoundedConcurrency(
+        batches,
+        batch => getRemoteThemesByBuckets(config, batch),
+    );
+    return batchResults.flat();
 };
 
 export const pushMissingLocalThemesToRemote = async (
@@ -412,8 +520,8 @@ export const pushMissingLocalThemesToRemote = async (
     const remoteRecords = await getRemoteThemesForBuckets(diffBucketIds);
     const remoteRecordMap = new Map(remoteRecords.map(record => [record.fingerprint, record]));
     const localRecordMap = new Map(localRecords.map(record => [record.fingerprint, record]));
-    let downloadedCount = 0;
-    const downloadedRegistryRecords: NonNullable<Awaited<ReturnType<typeof saveRemoteThemeToLocalCache>>>[] = [];
+    const cacheEntriesToSave: Array<{ key: string; data: DualTheme }> = [];
+    const downloadedRegistryRecords: ThemeSyncRegistryRecord[] = [];
 
     for (const remoteRecord of remoteRecords) {
         const localRecord = localRecordMap.get(remoteRecord.fingerprint);
@@ -421,20 +529,26 @@ export const pushMissingLocalThemesToRemote = async (
             continue;
         }
 
-        const registryRecord = await saveRemoteThemeToLocalCache(remoteRecord, localRecord?.cacheKey, true);
-        if (registryRecord) {
-            downloadedRegistryRecords.push(registryRecord);
-            downloadedCount += 1;
+        const prepared = prepareRemoteThemeCacheWrite(remoteRecord, localRecord?.cacheKey);
+        if (prepared) {
+            cacheEntriesToSave.push(prepared.cacheEntry);
+            downloadedRegistryRecords.push(prepared.registryRecord);
         }
+    }
+    if (cacheEntriesToSave.length > 0) {
+        await saveManyToCache(cacheEntriesToSave);
     }
     if (downloadedRegistryRecords.length > 0) {
         await upsertThemeSyncRecords(downloadedRegistryRecords);
     }
+    const downloadedCount = downloadedRegistryRecords.length;
 
     const uploadEntries = await collectLocalThemeUploadEntries(remoteRecordMap, affectedLocalRecords);
-    for (let index = 0; index < uploadEntries.length; index += THEME_BATCH_SIZE) {
-        await putRemoteThemes(config, uploadEntries.slice(index, index + THEME_BATCH_SIZE));
-    }
+    const uploadBatches = chunkItems(uploadEntries, THEME_BATCH_SIZE);
+    await runWithBoundedConcurrency(
+        uploadBatches,
+        batch => putRemoteThemes(config, batch),
+    );
 
     if (uploadEntries.length === 0) {
         const nextLocalRecords = await getThemeSyncRegistryRecords();
@@ -504,8 +618,8 @@ export const snapshotLocalThemeCache = async (): Promise<LocalThemeCacheSnapshot
 
 export const restoreLocalThemeCache = async (snapshot: LocalThemeCacheSnapshot): Promise<void> => {
     await removeCacheEntriesByPrefix([DUAL_THEME_CACHE_PREFIX]);
-    for (const entry of snapshot.entries) {
-        await saveToCache(entry.key, entry.data);
+    if (snapshot.entries.length > 0) {
+        await saveManyToCache(snapshot.entries.map(entry => ({ key: entry.key, data: entry.data })));
     }
     await replaceThemeSyncRecords(snapshot.registryRecords);
     if (snapshot.watermark) {
@@ -520,12 +634,17 @@ export const saveSyncLibraryBundleToLocalCache = async (bundle: SyncLibraryExpor
     try {
         await removeCacheEntriesByPrefix([DUAL_THEME_CACHE_PREFIX]);
         clearThemeSyncWatermark();
-        const registryRecords: NonNullable<Awaited<ReturnType<typeof saveRemoteThemeToLocalCache>>>[] = [];
+        const cacheEntriesToSave: Array<{ key: string; data: DualTheme }> = [];
+        const registryRecords: ThemeSyncRegistryRecord[] = [];
         for (const record of bundle.themes) {
-            const registryRecord = await saveRemoteThemeToLocalCache(record, undefined, true);
-            if (registryRecord) {
-                registryRecords.push(registryRecord);
+            const prepared = prepareRemoteThemeCacheWrite(record);
+            if (prepared) {
+                cacheEntriesToSave.push(prepared.cacheEntry);
+                registryRecords.push(prepared.registryRecord);
             }
+        }
+        if (cacheEntriesToSave.length > 0) {
+            await saveManyToCache(cacheEntriesToSave);
         }
         await replaceThemeSyncRecords(registryRecords);
     } catch (error) {
@@ -545,9 +664,11 @@ export const pushSyncLibraryBundleToRemote = async (bundle: SyncLibraryExportBun
     if (bundle.settings) {
         await putRemoteSettings(config, bundle.settings);
     }
-    for (let index = 0; index < bundle.themes.length; index += THEME_BATCH_SIZE) {
-        await putRemoteThemes(config, bundle.themes.slice(index, index + THEME_BATCH_SIZE));
-    }
+    const uploadBatches = chunkItems(bundle.themes, THEME_BATCH_SIZE);
+    await runWithBoundedConcurrency(
+        uploadBatches,
+        batch => putRemoteThemes(config, batch),
+    );
     setSyncStatus({ state: 'success', lastSyncAt: new Date().toISOString(), lastError: null });
     return true;
 };
