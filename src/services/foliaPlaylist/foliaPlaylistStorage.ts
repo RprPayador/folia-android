@@ -578,27 +578,74 @@ export const repairLocalEntryRows = async (removedSongIds: readonly string[] = [
 
     await writeFoliaPlaylists(async write => {
         const rows = (await db.entries.where('localSongId').anyOf(stale).toArray()).sort((first, second) => first.pos - second.pos);
-        const removedByPlaylist = new Map<string, number>();
-        for (const row of rows) {
+        if (rows.length === 0) return;
+
+        const pairIdOf = (playlistId: string, key: string): string => `${playlistId.length}:${playlistId}:${key}`;
+        const candidatePairById = new Map<string, [string, string]>();
+        const rowPlans = rows.map(row => {
             const canonicalId = canonicalIdOf(row.localSongId as string);
             const canonicalSong = canonicalId === null ? undefined : validSongById.get(canonicalId);
-            await db.entries.delete([row.playlistId, row.key]);
+            const replacement = canonicalSong ? buildLocalEntry(canonicalSong, row.addedAt) : undefined;
+            const pairId = replacement ? pairIdOf(row.playlistId, replacement.key) : undefined;
+            if (replacement && pairId && !candidatePairById.has(pairId)) {
+                candidatePairById.set(pairId, [row.playlistId, replacement.key]);
+            }
+            return { row, replacement, pairId };
+        });
+
+        const candidatePairs = Array.from(candidatePairById.entries());
+        const existingByPairId = new Map<string, FoliaPlaylistEntryRow>();
+        if (candidatePairs.length > 0) {
+            const existingRows = await db.entries.bulkGet(candidatePairs.map(([, pair]) => pair));
+            existingRows.forEach((existingRow, index) => {
+                if (existingRow) {
+                    existingByPairId.set(candidatePairs[index][0], existingRow);
+                }
+            });
+        }
+
+        const keysToDelete: Array<[string, string]> = [];
+        const rowsToPutByPairId = new Map<string, FoliaPlaylistEntryRow>();
+        const removedByPlaylist = new Map<string, number>();
+
+        for (const { row, replacement, pairId } of rowPlans) {
+            keysToDelete.push([row.playlistId, row.key]);
             let removed = 1;
-            if (canonicalSong) {
-                const replacement = buildLocalEntry(canonicalSong, row.addedAt);
-                const existing = await db.entries.get([row.playlistId, replacement.key]);
+            if (replacement && pairId) {
+                const existing = rowsToPutByPairId.get(pairId) ?? existingByPairId.get(pairId);
                 // 歌单里已经有 canonical 的那条：留排在前面的那个位置。
                 if (!existing || existing.pos > row.pos) {
-                    await db.entries.put(toEntryRow(row.playlistId, existing ? fromEntryRow(existing) : replacement, row.pos));
+                    rowsToPutByPairId.set(pairId, toEntryRow(row.playlistId, existing ? fromEntryRow(existing) : replacement, row.pos));
                     removed = existing ? 1 : 0;
                 }
             }
             removedByPlaylist.set(row.playlistId, (removedByPlaylist.get(row.playlistId) ?? 0) + removed);
         }
-        for (const [playlistId, removed] of removedByPlaylist) {
-            const row = await db.playlists.get(playlistId);
-            if (!row) continue;
-            await putPlaylistRow(write, await withFreshCover({ ...row, entryCount: Math.max(0, row.entryCount - removed) }));
+
+        if (keysToDelete.length > 0) {
+            await db.entries.bulkDelete(keysToDelete);
+        }
+        if (rowsToPutByPairId.size > 0) {
+            await db.entries.bulkPut(Array.from(rowsToPutByPairId.values()));
+        }
+
+        const affectedPlaylistIds = Array.from(removedByPlaylist.keys());
+        if (affectedPlaylistIds.length > 0) {
+            const playlistRows = await db.playlists.bulkGet(affectedPlaylistIds);
+            const updatedPlaylists = await Promise.all(
+                playlistRows
+                    .filter((row): row is FoliaPlaylistRow => row !== undefined)
+                    .map(row => withFreshCover({
+                        ...row,
+                        entryCount: Math.max(0, row.entryCount - (removedByPlaylist.get(row.id) ?? 0)),
+                    })),
+            );
+            if (updatedPlaylists.length > 0) {
+                await db.playlists.bulkPut(updatedPlaylists);
+                updatedPlaylists.forEach(row => {
+                    write.touched.add(row.id);
+                });
+            }
         }
     });
 };
