@@ -1565,5 +1565,399 @@ describe('androidLocalMusicBridge', () => {
             expect(res2.localCoverAssetId).toBe('asset_6');
             expect(songB.localCoverAssetId).toBe('asset_6');
         });
+
+        it('skips saveLocalSongs for unchanged reused tracks and merges concurrent edits onto latest DB records', async () => {
+            const { hooks } = createHooks();
+            const lrc1Uri = `${TREE_URI_A}/document/01.lrc`;
+            const lrc2Uri = `${TREE_URI_A}/document/02.lrc`;
+            dbState.cache.set('android_local_roots', {
+                Music: { treeUri: TREE_URI_A, displayName: 'Music', addedAt: 1 },
+            });
+
+            const unchangedSong = makeSong({
+                id: 'unchanged_reused',
+                fileName: '01.flac',
+                filePath: 'Music/Album/01.flac',
+                folderName: 'Music/Album',
+                androidTreeUri: TREE_URI_A,
+                androidDocumentUri: DOC_URI_1,
+                androidHasEmbeddedCover: false,
+                fileSize: 1024,
+                fileLastModified: 1700000000000,
+                fileSignature: 'Music/Album/01.flac::1024::1700000000000',
+            });
+            const changedSong = makeSong({
+                id: 'disk_changed',
+                fileName: '02.mp3',
+                filePath: 'Music/Album/02.mp3',
+                folderName: 'Music/Album',
+                androidTreeUri: TREE_URI_A,
+                androidDocumentUri: DOC_URI_2,
+                androidHasEmbeddedCover: false,
+                fileSize: 1024,
+                fileLastModified: 1700000000000,
+                fileSignature: 'Music/Album/02.mp3::1024::1700000000000',
+            });
+            dbState.songs.set(unchangedSong.id, unchangedSong);
+            dbState.songs.set(changedSong.id, changedSong);
+
+            globalThis.fetch = vi.fn((url: string | URL | Request) => {
+                const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+                if (rawUrl.includes(encodeURIComponent(lrc1Uri))) {
+                    return Promise.resolve(makeResponse('[00:01]Disk Sidecar 1'));
+                }
+                if (rawUrl.includes(encodeURIComponent(lrc2Uri))) {
+                    return Promise.resolve(makeResponse('[00:01]Disk Sidecar 2'));
+                }
+                return Promise.resolve(makeResponse('', false, 404));
+            }) as unknown as typeof fetch;
+
+            const scanDeferred = createDeferred<AndroidLocalScanResult>();
+            const scanMock = vi.fn<(req: AndroidLocalScanRequest) => Promise<AndroidLocalScanResult>>(
+                () => scanDeferred.promise,
+            );
+            installAndroidPlugin({
+                pickLocalDirectory: vi.fn(),
+                checkLocalDirectoryPermission: vi.fn(() => Promise.resolve({ granted: true, readable: true, displayName: 'Music' })),
+                scanLocalDirectory: scanMock,
+            });
+
+            const rescanPromise = importAndroidLocalFolder('Music', hooks);
+            await vi.waitFor(() => {
+                expect(scanMock).toHaveBeenCalledTimes(1);
+            });
+
+            // Simulate concurrent user edits in IndexedDB while native scan is in flight
+            const matchedLyricsA = {
+                lines: [{ startTime: 1, endTime: 3, words: [], fullText: 'Concurrent Matched A' }],
+            };
+            const matchedLyricsB = {
+                lines: [{ startTime: 2, endTime: 4, words: [], fullText: 'Concurrent Matched B' }],
+            };
+            const onlineMetadataA = {
+                source: 'netease' as const,
+                title: 'Online Title A',
+                artists: [{ name: 'Online Artist A' }],
+                album: { name: 'Online Album A' },
+                matchMode: 'manual' as const,
+                matchedAt: 1700001000000,
+            };
+            const onlineMetadataB = {
+                source: 'qq' as const,
+                title: 'User Selected Title B',
+                artists: [{ name: 'Online Artist B' }],
+                matchMode: 'manual' as const,
+                matchedAt: 1700002000000,
+            };
+            dbState.songs.set(unchangedSong.id, {
+                ...unchangedSong,
+                title: 'Online Title A',
+                titleOrigin: 'manual-match',
+                onlineMetadata: onlineMetadataA,
+                matchedLyrics: matchedLyricsA,
+                hasManualLyricSelection: true,
+                matchedIsPureMusic: false,
+                markedPureMusic: true,
+                matchedLyricsSongId: 'song_a_999',
+                matchedLyricsSource: 'netease',
+                noAutoMatch: true,
+                lyricsSource: 'online',
+                useOnlineCover: true,
+                hasLocalLyrics: true,
+                localLyricsContent: '[00:01]Uploaded Lyric A',
+                localLyricsFormat: 'ttml',
+                localLyricsOrigin: 'upload',
+                hasLocalTranslationLyrics: true,
+                localTranslationLyricsContent: '[00:01]Uploaded Trans A',
+                localTranslationLyricsOrigin: 'upload',
+            });
+            dbState.songs.set(changedSong.id, {
+                ...changedSong,
+                title: 'User Selected Title B',
+                titleOrigin: 'manual-match',
+                onlineMetadata: onlineMetadataB,
+                matchedLyrics: matchedLyricsB,
+                hasManualLyricSelection: true,
+                matchedIsPureMusic: false,
+                markedPureMusic: true,
+                matchedLyricsSongId: 'song_b_888',
+                matchedLyricsSource: 'qq',
+                noAutoMatch: true,
+                lyricsSource: 'local',
+                useOnlineCover: true,
+                hasLocalLyrics: true,
+                localLyricsContent: '[00:02]Uploaded Lyric B',
+                localLyricsFormat: 'vtt',
+                localLyricsOrigin: 'upload',
+            });
+
+            scanDeferred.resolve({
+                treeUri: TREE_URI_A,
+                rootFolderName: 'Music',
+                relevantFileCount: 4,
+                ignoreRuleCount: 0,
+                unreadablePaths: [],
+                files: [
+                    { name: '01.flac', relativePath: 'Music/Album/01.flac', kind: 'audio', size: 1024, lastModified: 1700000000000, documentUri: DOC_URI_1, mimeType: 'audio/flac' },
+                    { name: '02.mp3', relativePath: 'Music/Album/02.mp3', kind: 'audio', size: 2048, lastModified: 1700009999000, documentUri: DOC_URI_2, mimeType: 'audio/mpeg' },
+                    { name: '01.lrc', relativePath: 'Music/Album/01.lrc', kind: 'lyric', size: 20, lastModified: 1700000001000, documentUri: lrc1Uri, mimeType: 'text/plain' },
+                    { name: '02.lrc', relativePath: 'Music/Album/02.lrc', kind: 'lyric', size: 20, lastModified: 1700000001000, documentUri: lrc2Uri, mimeType: 'text/plain' },
+                ],
+                audioTracks: [
+                    {
+                        documentUri: DOC_URI_1,
+                        fileName: '01.flac',
+                        folderName: 'Music/Album',
+                        relativePath: 'Music/Album/01.flac',
+                        size: 1024,
+                        lastModified: 1700000000000,
+                        mimeType: 'audio/flac',
+                        reused: true,
+                        durationMs: 180000,
+                        bitrate: 850000,
+                        hasEmbeddedCover: false,
+                    },
+                    {
+                        documentUri: DOC_URI_2,
+                        fileName: '02.mp3',
+                        folderName: 'Music/Album',
+                        relativePath: 'Music/Album/02.mp3',
+                        size: 2048,
+                        lastModified: 1700009999000,
+                        mimeType: 'audio/mpeg',
+                        reused: false,
+                        durationMs: 220000,
+                        bitrate: 320000,
+                        title: 'Updated Tag Title B',
+                        hasEmbeddedCover: false,
+                    },
+                ],
+                lyrics: [
+                    { name: '01.lrc', relativePath: 'Music/Album/01.lrc', kind: 'lyric', size: 20, lastModified: 1700000001000, documentUri: lrc1Uri },
+                    { name: '02.lrc', relativePath: 'Music/Album/02.lrc', kind: 'lyric', size: 20, lastModified: 1700000001000, documentUri: lrc2Uri },
+                ],
+                covers: [],
+            });
+
+            const finalSongs = await rescanPromise;
+
+            // Unchanged reused song must NOT be passed to saveLocalSongs
+            expect(dbMocks.saveLocalSongs).toHaveBeenCalledTimes(1);
+            const persistedBatch = dbMocks.saveLocalSongs.mock.calls[0]?.[0] ?? [];
+            expect(persistedBatch.map(song => song.id)).toEqual(['disk_changed']);
+
+            // Unchanged reused song keeps all concurrent edits in both DB and returned finalSongs
+            const finalUnchanged = finalSongs.find(song => song.id === 'unchanged_reused');
+            expect(finalUnchanged).toMatchObject({
+                title: 'Online Title A',
+                titleOrigin: 'manual-match',
+                onlineMetadata: onlineMetadataA,
+                matchedLyrics: matchedLyricsA,
+                hasManualLyricSelection: true,
+                markedPureMusic: true,
+                matchedLyricsSongId: 'song_a_999',
+                matchedLyricsSource: 'netease',
+                noAutoMatch: true,
+                lyricsSource: 'online',
+                useOnlineCover: true,
+                hasLocalLyrics: true,
+                localLyricsContent: '[00:01]Uploaded Lyric A',
+                localLyricsFormat: 'ttml',
+                localLyricsOrigin: 'upload',
+                hasLocalTranslationLyrics: true,
+                localTranslationLyricsContent: '[00:01]Uploaded Trans A',
+                localTranslationLyricsOrigin: 'upload',
+            });
+            expect(dbState.songs.get('unchanged_reused')).toEqual(finalUnchanged);
+
+            // Disk-changed song gets new disk fields while preserving all concurrent user edits and uploaded lyrics
+            const finalChanged = finalSongs.find(song => song.id === 'disk_changed');
+            expect(finalChanged).toMatchObject({
+                fileSize: 2048,
+                fileLastModified: 1700009999000,
+                fileSignature: 'Music/Album/02.mp3::2048::1700009999000',
+                title: 'User Selected Title B',
+                titleOrigin: 'manual-match',
+                importedMetadata: expect.objectContaining({ title: 'Updated Tag Title B' }),
+                onlineMetadata: onlineMetadataB,
+                matchedLyrics: matchedLyricsB,
+                hasManualLyricSelection: true,
+                markedPureMusic: true,
+                matchedLyricsSongId: 'song_b_888',
+                matchedLyricsSource: 'qq',
+                noAutoMatch: true,
+                lyricsSource: 'local',
+                useOnlineCover: true,
+                hasLocalLyrics: true,
+                localLyricsContent: '[00:02]Uploaded Lyric B',
+                localLyricsFormat: 'vtt',
+                localLyricsOrigin: 'upload',
+            });
+            expect(dbState.songs.get('disk_changed')).toEqual(finalChanged);
+        });
+
+        it('persists reused tracks when reauthorization updates URIs or sidecar lyrics/folder cover change, while preserving concurrent edits', async () => {
+            const { hooks } = createHooks();
+            const newDocUri1 = `${TREE_URI_B}/document/primary%3AMusic%2FAlbum%2F01.flac`;
+            const newDocUri2 = `${TREE_URI_B}/document/primary%3AMusic%2FAlbum%2F02.mp3`;
+            const newLrcUri = `${TREE_URI_B}/document/02.lrc`;
+            const newCoverUri = `${TREE_URI_B}/document/cover.jpg`;
+
+            dbState.cache.set('android_local_roots', {
+                Music: { treeUri: TREE_URI_A, displayName: 'Music', addedAt: 1 },
+            });
+            const song1 = makeSong({
+                id: 'reauth_song_1',
+                fileName: '01.flac',
+                filePath: 'Music/Album/01.flac',
+                folderName: 'Music/Album',
+                androidTreeUri: TREE_URI_A,
+                androidDocumentUri: DOC_URI_1,
+                androidHasEmbeddedCover: false,
+                fileSize: 1024,
+                fileLastModified: 1700000000000,
+                fileSignature: 'Music/Album/01.flac::1024::1700000000000',
+            });
+            const song2 = makeSong({
+                id: 'reauth_song_2',
+                fileName: '02.mp3',
+                filePath: 'Music/Album/02.mp3',
+                folderName: 'Music/Album',
+                androidTreeUri: TREE_URI_A,
+                androidDocumentUri: DOC_URI_2,
+                androidHasEmbeddedCover: false,
+                fileSize: 1024,
+                fileLastModified: 1700000000000,
+                fileSignature: 'Music/Album/02.mp3::1024::1700000000000',
+                hasLocalLyrics: true,
+                localLyricsContent: '[00:01]Old Sidecar',
+                localLyricsOrigin: 'sidecar',
+            });
+            dbState.songs.set(song1.id, song1);
+            dbState.songs.set(song2.id, song2);
+
+            globalThis.fetch = vi.fn((url: string | URL | Request) => {
+                const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+                if (rawUrl.includes(encodeURIComponent(newLrcUri))) {
+                    return Promise.resolve(makeResponse('[00:01]Updated Sidecar'));
+                }
+                if (rawUrl.includes(encodeURIComponent(newCoverUri))) {
+                    return Promise.resolve(makeResponse(new Uint8Array([1, 2, 3, 4, 5, 6, 7])));
+                }
+                return Promise.resolve(makeResponse('', false, 404));
+            }) as unknown as typeof fetch;
+
+            const scanDeferred = createDeferred<AndroidLocalScanResult>();
+            const scanMock = vi.fn<(req: AndroidLocalScanRequest) => Promise<AndroidLocalScanResult>>(
+                () => scanDeferred.promise,
+            );
+            installAndroidPlugin({
+                pickLocalDirectory: vi.fn(() => Promise.resolve({
+                    status: 'selected' as const,
+                    treeUri: TREE_URI_B,
+                    displayName: 'Music',
+                    persisted: true,
+                })),
+                releaseLocalDirectory: vi.fn(() => Promise.resolve({ released: true })),
+                scanLocalDirectory: scanMock,
+            });
+
+            const reauthPromise = reauthorizeAndroidLocalRoot('Music', hooks);
+            await vi.waitFor(() => {
+                expect(scanMock).toHaveBeenCalledTimes(1);
+            });
+
+            // Concurrent edits while reauthorization scan is pending
+            const onlineMetadata2 = {
+                source: 'netease' as const,
+                title: 'Online Song 2',
+                artists: [{ name: 'Artist 2' }],
+                matchMode: 'manual' as const,
+                matchedAt: 1700003000000,
+            };
+            dbState.songs.set(song1.id, {
+                ...song1,
+                markedPureMusic: true,
+                useOnlineCover: true,
+            });
+            dbState.songs.set(song2.id, {
+                ...song2,
+                hasManualLyricSelection: true,
+                onlineMetadata: onlineMetadata2,
+            });
+
+            scanDeferred.resolve({
+                treeUri: TREE_URI_B,
+                rootFolderName: 'Music',
+                relevantFileCount: 4,
+                ignoreRuleCount: 0,
+                unreadablePaths: [],
+                files: [
+                    { name: '01.flac', relativePath: 'Music/Album/01.flac', kind: 'audio', size: 1024, lastModified: 1700000000000, documentUri: newDocUri1, mimeType: 'audio/flac' },
+                    { name: '02.mp3', relativePath: 'Music/Album/02.mp3', kind: 'audio', size: 1024, lastModified: 1700000000000, documentUri: newDocUri2, mimeType: 'audio/mpeg' },
+                    { name: '02.lrc', relativePath: 'Music/Album/02.lrc', kind: 'lyric', size: 22, lastModified: 1700005000000, documentUri: newLrcUri, mimeType: 'text/plain' },
+                    { name: 'cover.jpg', relativePath: 'Music/Album/cover.jpg', kind: 'cover', size: 7, lastModified: 1700005000000, documentUri: newCoverUri, mimeType: 'image/jpeg' },
+                ],
+                audioTracks: [
+                    {
+                        documentUri: newDocUri1,
+                        fileName: '01.flac',
+                        folderName: 'Music/Album',
+                        relativePath: 'Music/Album/01.flac',
+                        size: 1024,
+                        lastModified: 1700000000000,
+                        mimeType: 'audio/flac',
+                        reused: true,
+                        durationMs: 180000,
+                        bitrate: 850000,
+                        hasEmbeddedCover: false,
+                    },
+                    {
+                        documentUri: newDocUri2,
+                        fileName: '02.mp3',
+                        folderName: 'Music/Album',
+                        relativePath: 'Music/Album/02.mp3',
+                        size: 1024,
+                        lastModified: 1700000000000,
+                        mimeType: 'audio/mpeg',
+                        reused: true,
+                        durationMs: 180000,
+                        bitrate: 850000,
+                        hasEmbeddedCover: false,
+                    },
+                ],
+                lyrics: [
+                    { name: '02.lrc', relativePath: 'Music/Album/02.lrc', kind: 'lyric', size: 22, lastModified: 1700005000000, documentUri: newLrcUri },
+                ],
+                covers: [
+                    { name: 'cover.jpg', relativePath: 'Music/Album/cover.jpg', folderName: 'Music/Album', size: 7, lastModified: 1700005000000, documentUri: newCoverUri, mimeType: 'image/jpeg' },
+                ],
+            });
+
+            expect(await reauthPromise).toBe('restored');
+            expect(dbMocks.saveLocalSongs).toHaveBeenCalledTimes(1);
+            const persisted = dbMocks.saveLocalSongs.mock.calls[0]?.[0] ?? [];
+            expect(persisted.map(song => song.id).sort()).toEqual(['reauth_song_1', 'reauth_song_2']);
+
+            expect(dbState.songs.get('reauth_song_1')).toMatchObject({
+                androidTreeUri: TREE_URI_B,
+                androidDocumentUri: newDocUri1,
+                localCoverSource: 'folder',
+                localCoverAssetId: 'asset_7',
+                markedPureMusic: true,
+                useOnlineCover: true,
+            });
+            expect(dbState.songs.get('reauth_song_2')).toMatchObject({
+                androidTreeUri: TREE_URI_B,
+                androidDocumentUri: newDocUri2,
+                localCoverSource: 'folder',
+                localCoverAssetId: 'asset_7',
+                hasLocalLyrics: true,
+                localLyricsContent: '[00:01]Updated Sidecar',
+                localLyricsOrigin: 'sidecar',
+                hasManualLyricSelection: true,
+                onlineMetadata: onlineMetadata2,
+            });
+        });
     });
 });
