@@ -50,9 +50,14 @@ describe('capsuleClipPath', () => {
 });
 
 describe('capsuleBodyHeight', () => {
-    it('在原来的 min(496px, 50vh) 上再加「胶囊上方放得下」一条，仍交给 CSS 解', () => {
-        expect(capsuleBodyHeight(frame())).toBe('min(496px, 50vh, calc(100vh - 192px))');
-        expect(capsuleBodyHeight(frame({ bottomGap: 300.4 }))).toBe('min(496px, 50vh, calc(100vh - 460px))');
+    it('使用 dvh 与安全区变量约束胶囊上方可用高度，仍交给纯 CSS 解', () => {
+        expect(capsuleBodyHeight(frame())).toBe(
+            'min(496px, 50dvh, max(0px, calc(100dvh - var(--folia-safe-top, 0px) - max(32px, calc(var(--folia-safe-bottom, 0px) + 16px)) - 160px)))',
+        );
+        expect(capsuleBodyHeight(frame({ bottomGap: 300.4 }))).toBe(
+            'min(496px, 50dvh, max(0px, calc(100dvh - var(--folia-safe-top, 0px) - max(300px, calc(var(--folia-safe-bottom, 0px) + 16px)) - 160px)))',
+        );
+        expect(capsuleBodyHeight(frame({ bottomGap: 0 }))).not.toMatch(/\b\d+vh\b/);
     });
 });
 
