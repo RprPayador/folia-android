@@ -215,7 +215,32 @@ class FoliaBridgeWebViewClientTest {
             assertEquals("nosniff", hit.headers["X-Content-Type-Options"])
             assertArrayEquals(originalBytes, hit.stream?.use { it.readBytes() })
 
-            // 2. Thumbnail query parameter (?size=512) serves derived WebP.
+            // 2. Thumbnail query parameter (?size=512) falls back to original with no-store on cold miss,
+            // then serves derived WebP with immutable caching once background generation finishes.
+            val thumbMiss = FoliaBridgeWebViewClient.interceptLocalRequest(
+                host = "localhost",
+                path = "/__folia_cover/$assetId",
+                method = "GET",
+                encodedQuery = "size=512",
+                targetUrlParam = null,
+                requestHeaders = null,
+                neteaseBridge = neteaseBridge,
+                sourceHttpProxy = null,
+                localCoverStore = coverStore,
+            )
+            assertNotNull(thumbMiss)
+            assertEquals(200, thumbMiss!!.statusCode)
+            assertEquals("image/jpeg", thumbMiss.mimeType)
+            assertEquals("no-store", thumbMiss.headers["Cache-Control"])
+            assertArrayEquals(originalBytes, thumbMiss.stream?.use { it.readBytes() })
+
+            val thumbFile = File(tempDir, "${"c".repeat(64)}.bin.512.webp")
+            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+            while (System.nanoTime() < deadline && !(thumbFile.isFile && thumbFile.length() > 0L)) {
+                Thread.sleep(5L)
+            }
+            assertEquals(true, thumbFile.isFile && thumbFile.length() > 0L)
+
             val thumb = FoliaBridgeWebViewClient.interceptLocalRequest(
                 host = "localhost",
                 path = "/__folia_cover/$assetId",
@@ -230,6 +255,7 @@ class FoliaBridgeWebViewClientTest {
             assertNotNull(thumb)
             assertEquals(200, thumb!!.statusCode)
             assertEquals("image/webp", thumb.mimeType)
+            assertEquals("public, max-age=31536000, immutable", thumb.headers["Cache-Control"])
             assertArrayEquals(thumb512Bytes, thumb.stream?.use { it.readBytes() })
 
             // 3. Invalid ID / path traversal returns 400 Bad Request.
@@ -275,6 +301,7 @@ class FoliaBridgeWebViewClientTest {
                 localCoverStore = coverStore,
             )
             assertNull(externalHost)
+            coverStore.close()
         } finally {
             tempDir.deleteRecursively()
         }

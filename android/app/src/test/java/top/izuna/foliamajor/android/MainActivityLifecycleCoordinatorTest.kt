@@ -615,15 +615,16 @@ class MainActivityLifecycleCoordinatorTest {
         asyncTasks.forEach { it.run() }
         assertEquals(5, evictCount.get())
 
-        // onDestroy 严格按顺序清理：取消请求 -> 关闭 neteaseBridge -> 销毁登录弹窗。
+        // onDestroy 严格按顺序清理：取消请求 -> 关闭 neteaseBridge -> 销毁登录弹窗 -> 关闭本地封面缩略图线程池。
         val destroySteps = mutableListOf<String>()
         MainActivityLifecycleCleanup.handleDestroy(
             cancelScopedRequests = { destroySteps.add("cancel_http") },
             closeNeteaseBridge = { destroySteps.add("close_netease_bridge") },
             dismissLoginDialog = { destroySteps.add("dismiss_login_dialog") },
+            closeLocalCoverStore = { destroySteps.add("close_local_cover_store") },
         )
         assertEquals(
-            listOf("cancel_http", "close_netease_bridge", "dismiss_login_dialog"),
+            listOf("cancel_http", "close_netease_bridge", "dismiss_login_dialog", "close_local_cover_store"),
             destroySteps,
         )
     }

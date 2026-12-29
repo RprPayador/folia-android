@@ -468,10 +468,12 @@ internal object MainActivityLifecycleCleanup {
         cancelScopedRequests: () -> Unit,
         closeNeteaseBridge: () -> Unit,
         dismissLoginDialog: () -> Unit,
+        closeLocalCoverStore: () -> Unit = {},
     ) {
         cancelScopedRequests()
         closeNeteaseBridge()
         dismissLoginDialog()
+        closeLocalCoverStore()
     }
 }
 
