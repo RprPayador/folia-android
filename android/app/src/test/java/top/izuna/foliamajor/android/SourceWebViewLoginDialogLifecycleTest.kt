@@ -2387,4 +2387,75 @@ class SourceWebViewLoginDialogLifecycleTest {
             runtime.shutdownExecutors()
         }
     }
+
+    @Test
+    fun clearAuthSessionCookiesAndClearDomainCookiesEmitSanitizedWarningsOnStoreFailures() {
+        val warnings = mutableListOf<String>()
+
+        // 1. SoundCloud clearAuthSessionCookies failure logs sourceId and exception class, never cookie values.
+        val soundcloud = SourceProxyRegistry().get("soundcloud")!!
+        val failingSoundCloudStore = object : LoginCookieStoreAdapter {
+            override fun getCookie(url: String): String? = null
+            override fun setCookie(url: String, value: String) {}
+            override fun flush() {
+                throw IllegalStateException("oauth_token=super_secret_sc_cookie")
+            }
+        }
+        SourceWebLoginPolicy.clearAuthSessionCookies(
+            policy = soundcloud,
+            cookieStore = failingSoundCloudStore,
+            warningLogger = { warnings.add(it) },
+        )
+        assertTrue(
+            "Expected clearAuthSessionCookies warning log, got: $warnings",
+            warnings.any {
+                it.contains("clearAuthSessionCookies failed") &&
+                    it.contains("source=soundcloud") &&
+                    it.contains("IllegalStateException")
+            },
+        )
+        assertFalse(
+            "Warning log must not leak cookie value",
+            warnings.any { it.contains("super_secret_sc_cookie") },
+        )
+
+        // 2. Non-SoundCloud clearAuthSessionCookies delegates warningLogger through clearPolicyCookies -> clearDomainCookies.
+        warnings.clear()
+        val bandcamp = SourceProxyRegistry().get("bandcamp")!!
+        val failingBandcampStore = object : LoginCookieStoreAdapter {
+            override fun getCookie(url: String): String? {
+                throw SecurityException("identity=secret_bandcamp_cookie")
+            }
+
+            override fun setCookie(url: String, value: String) {}
+            override fun flush() {}
+        }
+        SourceWebLoginPolicy.clearAuthSessionCookies(
+            policy = bandcamp,
+            cookieStore = failingBandcampStore,
+            warningLogger = { warnings.add(it) },
+        )
+        assertTrue(
+            "Expected clearDomainCookies warning log with host, got: $warnings",
+            warnings.any {
+                it.contains("clearDomainCookies failed") &&
+                    it.contains("host=bandcamp.com") &&
+                    it.contains("SecurityException")
+            },
+        )
+        assertFalse(
+            "Warning log must not leak cookie value",
+            warnings.any { it.contains("secret_bandcamp_cookie") },
+        )
+
+        // 3. clearDomainCookies strips query parameters and only logs host.
+        warnings.clear()
+        SourceWebLoginPolicy.clearDomainCookies(
+            domainUrl = "https://bandcamp.com/login?token=secret_query_param_123",
+            cookieStore = failingBandcampStore,
+            warningLogger = { warnings.add(it) },
+        )
+        assertTrue(warnings.any { it.contains("host=bandcamp.com") && it.contains("SecurityException") })
+        assertFalse(warnings.any { it.contains("secret_query_param_123") })
+    }
 }

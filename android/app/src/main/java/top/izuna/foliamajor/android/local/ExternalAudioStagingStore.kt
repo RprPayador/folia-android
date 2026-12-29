@@ -6,6 +6,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import top.izuna.foliamajor.android.AndroidFileExportHelper
@@ -140,13 +141,24 @@ class ExternalAudioStagingStore(
     val maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES,
     val maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
     val maxFileCount: Int = DEFAULT_MAX_FILE_COUNT,
-    private val metadataExtractor: (File) -> ExtractedExternalAudioMetadata = ::extractMetadataWithMediaMetadataRetriever,
-    private val coverExtractor: (File) -> ByteArray? = ::extractEmbeddedCoverWithMediaMetadataRetriever,
+    private val metadataExtractor: (File) -> ExtractedExternalAudioMetadata = { file ->
+        extractMetadataWithMediaMetadataRetriever(file)
+    },
+    private val coverExtractor: (File) -> ByteArray? = { file ->
+        extractEmbeddedCoverWithMediaMetadataRetriever(file)
+    },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val idGenerator: () -> String = ::generateStagedId,
     private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
+    private val warningLogger: (String) -> Unit = DEFAULT_WARNING_LOGGER,
 ) {
     companion object {
+        private const val TAG = "FoliaExternalAudioStore"
+        private val DEFAULT_WARNING_LOGGER: (String) -> Unit = { msg -> Log.w(TAG, msg) }
+
+        private fun errorTypeName(err: Throwable): String =
+            err.javaClass.simpleName.ifEmpty { err.javaClass.name }
+
         const val STAGING_CACHE_SUBDIR = "external_audio"
         const val INDEX_FILE_NAME = "index.json"
         const val INDEX_TEMP_FILE_NAME = "index.json.tmp"
@@ -224,8 +236,12 @@ class ExternalAudioStagingStore(
             return !displayName.isNullOrBlank() && AndroidLocalLibraryHelper.isSupportedAudioFileName(displayName)
         }
 
-        internal fun extractMetadataWithMediaMetadataRetriever(file: File): ExtractedExternalAudioMetadata {
-            val retriever = MediaMetadataRetriever()
+        internal fun extractMetadataWithMediaMetadataRetriever(
+            file: File,
+            warningLogger: (String) -> Unit = DEFAULT_WARNING_LOGGER,
+            retrieverFactory: () -> MediaMetadataRetriever = ::MediaMetadataRetriever,
+        ): ExtractedExternalAudioMetadata {
+            val retriever = retrieverFactory()
             return try {
                 retriever.setDataSource(file.path)
                 val durationMs = retriever
@@ -248,7 +264,9 @@ class ExternalAudioStagingStore(
                     ?.takeIf { it.isNotEmpty() }
                 val hasEmbeddedCover = try {
                     retriever.embeddedPicture?.isNotEmpty() == true
-                } catch (_: Throwable) {
+                } catch (err: Throwable) {
+                    if (err is VirtualMachineError) throw err
+                    warningLogger("[ExternalAudioStagingStore] extractMetadata embeddedPicture failed: ${errorTypeName(err)}")
                     false
                 }
                 ExtractedExternalAudioMetadata(
@@ -258,29 +276,39 @@ class ExternalAudioStagingStore(
                     album = album,
                     hasEmbeddedCover = hasEmbeddedCover,
                 )
-            } catch (_: Throwable) {
+            } catch (err: Throwable) {
+                if (err is VirtualMachineError) throw err
+                warningLogger("[ExternalAudioStagingStore] extractMetadata failed: ${errorTypeName(err)}")
                 ExtractedExternalAudioMetadata()
             } finally {
                 try {
                     retriever.release()
-                } catch (_: Throwable) {
-                    // Ignore release errors.
+                } catch (err: Throwable) {
+                    if (err is VirtualMachineError) throw err
+                    warningLogger("[ExternalAudioStagingStore] extractMetadata retriever.release failed: ${errorTypeName(err)}")
                 }
             }
         }
 
-        internal fun extractEmbeddedCoverWithMediaMetadataRetriever(file: File): ByteArray? {
-            val retriever = MediaMetadataRetriever()
+        internal fun extractEmbeddedCoverWithMediaMetadataRetriever(
+            file: File,
+            warningLogger: (String) -> Unit = DEFAULT_WARNING_LOGGER,
+            retrieverFactory: () -> MediaMetadataRetriever = ::MediaMetadataRetriever,
+        ): ByteArray? {
+            val retriever = retrieverFactory()
             return try {
                 retriever.setDataSource(file.path)
                 retriever.embeddedPicture?.takeIf { it.isNotEmpty() }
-            } catch (_: Throwable) {
+            } catch (err: Throwable) {
+                if (err is VirtualMachineError) throw err
+                warningLogger("[ExternalAudioStagingStore] extractEmbeddedCover failed: ${errorTypeName(err)}")
                 null
             } finally {
                 try {
                     retriever.release()
-                } catch (_: Throwable) {
-                    // Ignore release errors.
+                } catch (err: Throwable) {
+                    if (err is VirtualMachineError) throw err
+                    warningLogger("[ExternalAudioStagingStore] extractEmbeddedCover retriever.release failed: ${errorTypeName(err)}")
                 }
             }
         }
@@ -365,7 +393,8 @@ class ExternalAudioStagingStore(
         return try {
             val canonical = dir.canonicalFile.path
             if (canonical.endsWith(File.separator)) canonical else canonical + File.separator
-        } catch (_: IOException) {
+        } catch (err: IOException) {
+            warningLogger("[ExternalAudioStagingStore] resolveCanonicalRootPrefix failed: ${errorTypeName(err)}")
             null
         }
     }
@@ -375,7 +404,8 @@ class ExternalAudioStagingStore(
         val canonicalParent = parent.canonicalFile
         val fileInCanonicalParent = File(canonicalParent, file.name)
         fileInCanonicalParent.canonicalFile != fileInCanonicalParent.absoluteFile
-    } catch (_: Exception) {
+    } catch (err: Exception) {
+        warningLogger("[ExternalAudioStagingStore] isSymbolicLinkLegacy failed: ${errorTypeName(err)}")
         false
     }
 
@@ -383,7 +413,8 @@ class ExternalAudioStagingStore(
         if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
             return try {
                 Files.isSymbolicLink(file.toPath())
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                warningLogger("[ExternalAudioStagingStore] isSymbolicLinkCompat failed: ${errorTypeName(err)}")
                 isSymbolicLinkLegacy(file)
             }
         }
@@ -402,7 +433,8 @@ class ExternalAudioStagingStore(
             }
             source.delete()
             true
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            warningLogger("[ExternalAudioStagingStore] moveFileLegacy failed: ${errorTypeName(err)}")
             false
         }
     }
@@ -422,8 +454,9 @@ class ExternalAudioStagingStore(
                         StandardCopyOption.ATOMIC_MOVE,
                     )
                     return true
-                } catch (_: Exception) {
+                } catch (err: Exception) {
                     // Fall back to standard replace move below.
+                    warningLogger("[ExternalAudioStagingStore] moveFileCompat atomic move failed: ${errorTypeName(err)}")
                 }
             }
             return try {
@@ -433,7 +466,8 @@ class ExternalAudioStagingStore(
                     StandardCopyOption.REPLACE_EXISTING,
                 )
                 true
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                warningLogger("[ExternalAudioStagingStore] moveFileCompat move failed: ${errorTypeName(err)}")
                 moveFileLegacy(source, target)
             }
         }
@@ -448,7 +482,8 @@ class ExternalAudioStagingStore(
             if (!canonical.path.startsWith(rootPrefix)) return null
             if (!canonical.isFile || !canonical.canRead()) return null
             canonical
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            warningLogger("[ExternalAudioStagingStore] verifyConfinedFile failed: ${errorTypeName(err)}")
             null
         }
     }
@@ -466,8 +501,9 @@ class ExternalAudioStagingStore(
                 val parsed = StagedExternalAudioEntry.fromJsonObject(entries.optJSONObject(i)) ?: continue
                 map[parsed.id] = parsed
             }
-        } catch (_: Exception) {
+        } catch (err: Exception) {
             // Corrupt index is treated as empty and overwritten on next write.
+            warningLogger("[ExternalAudioStagingStore] readIndexLocked failed: ${errorTypeName(err)}")
         }
         return map
     }
@@ -489,7 +525,8 @@ class ExternalAudioStagingStore(
             if (!moveFileCompat(tmpFile, targetFile, preferAtomic = true)) {
                 tmpFile.delete()
             }
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            warningLogger("[ExternalAudioStagingStore] writeIndexLocked failed: ${errorTypeName(err)}")
             tmpFile.delete()
         }
     }
@@ -516,55 +553,96 @@ class ExternalAudioStagingStore(
         protectedIds: Set<String> = emptySet(),
     ): ExternalAudioStageResult {
         val uriString = uri.toString()
+        val resolver = context.contentResolver
+        return stageContentUriWithResolvers(
+            uriString = uriString,
+            fallbackMimeType = fallbackMimeType,
+            protectedIds = protectedIds,
+            getType = { resolver.getType(uri) },
+            queryDisplayNameAndSize = {
+                var queriedName: String? = null
+                var queriedSize = -1L
+                resolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                            queriedName = cursor.getString(nameIdx)
+                        }
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                            queriedSize = cursor.getLong(sizeIdx)
+                        }
+                    }
+                }
+                queriedName to queriedSize
+            },
+            openStream = { resolver.openInputStream(uri) },
+        )
+    }
+
+    internal fun stageContentUriWithResolvers(
+        uriString: String,
+        fallbackMimeType: String? = null,
+        protectedIds: Set<String> = emptySet(),
+        getType: () -> String?,
+        queryDisplayNameAndSize: () -> Pair<String?, Long>,
+        openStream: () -> InputStream?,
+    ): ExternalAudioStageResult {
         if (!AndroidLocalLibraryHelper.isValidExternalAudioSourceUri(uriString)) {
             return ExternalAudioStageResult.Failure(REASON_INVALID_AUDIO_URI)
         }
-        val resolver = context.contentResolver
         var displayName: String? = null
         var expectedSize = -1L
         val resolvedMime = try {
-            resolver.getType(uri)
-        } catch (_: Exception) {
+            getType()
+        } catch (err: Exception) {
+            warningLogger("[ExternalAudioStagingStore] stageContentUri getType failed: ${errorTypeName(err)}")
             null
         } ?: fallbackMimeType
 
         try {
-            resolver.query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                null,
-                null,
-                null,
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-                        displayName = cursor.getString(nameIdx)
-                    }
-                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                        expectedSize = cursor.getLong(sizeIdx)
-                    }
-                }
-            }
-        } catch (_: Exception) {
+            val (queriedName, queriedSize) = queryDisplayNameAndSize()
+            displayName = queriedName
+            expectedSize = queriedSize
+        } catch (err: Exception) {
             // Continue with fallback displayName / size check during stream copy.
+            warningLogger("[ExternalAudioStagingStore] stageContentUri query failed: ${errorTypeName(err)}")
         }
 
-        return stageStream(
+        var openStreamErrorDetail: String? = null
+        val result = stageStream(
             sourceUri = uriString,
             displayName = displayName,
             mimeType = resolvedMime,
             expectedSizeBytes = expectedSize,
             openInputStream = {
                 try {
-                    resolver.openInputStream(uri)
-                } catch (_: Exception) {
+                    openStream()
+                } catch (err: Exception) {
+                    val errorType = errorTypeName(err)
+                    openStreamErrorDetail = errorType
+                    warningLogger("[ExternalAudioStagingStore] stageContentUri openInputStream failed: $errorType")
                     null
                 }
             },
             protectedIds = protectedIds,
         )
+        return if (
+            result is ExternalAudioStageResult.Failure &&
+            result.reason == REASON_UNREADABLE_AUDIO &&
+            result.detail == null &&
+            openStreamErrorDetail != null
+        ) {
+            result.copy(detail = openStreamErrorDetail)
+        } else {
+            result
+        }
     }
 
     /**
@@ -684,7 +762,9 @@ class ExternalAudioStagingStore(
             val resolvedMime = AndroidLocalLibraryHelper.guessMimeType(sanitizedDisplayName, mimeType)
             val extracted = try {
                 metadataExtractor(verifiedTempFile)
-            } catch (_: Throwable) {
+            } catch (err: Throwable) {
+                if (err is VirtualMachineError) throw err
+                warningLogger("[ExternalAudioStagingStore] metadataExtractor failed: ${errorTypeName(err)}")
                 ExtractedExternalAudioMetadata()
             }
             val now = clockMs()
@@ -777,7 +857,9 @@ class ExternalAudioStagingStore(
         val resolved = resolveStagedEntry(stagedUriOrId, touchLru = false) ?: return null
         return try {
             coverExtractor(resolved.file)?.takeIf { it.isNotEmpty() }
-        } catch (_: Throwable) {
+        } catch (err: Throwable) {
+            if (err is VirtualMachineError) throw err
+            warningLogger("[ExternalAudioStagingStore] coverExtractor failed: ${errorTypeName(err)}")
             null
         }
     }
