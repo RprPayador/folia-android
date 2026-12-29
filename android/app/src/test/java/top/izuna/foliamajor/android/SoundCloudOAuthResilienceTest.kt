@@ -1221,7 +1221,7 @@ class SoundCloudOAuthResilienceTest {
             // 2) Executor rejection cleans up state and resolves pending call with failed status.
             val rejectedCall = OAuthCapturingPluginCall("cb-exec-rejected")
             plugin.setPendingSoundCloudOAuthCallForTest(rejectedCall, launchedAtMs = nowMs.get() - 400L)
-            plugin.aiExecutor.shutdownNow()
+            plugin.sourceNetworkExecutor.shutdownNow()
             plugin.handleIncomingSoundCloudOAuthCallback("folia://auth/soundcloud/callback?code=x&state=y")
             assertTrue(rejectedCall.resolvedLatch.await(5, TimeUnit.SECONDS))
             assertEquals("failed", rejectedCall.resolvedData.get()?.getString("status"))
@@ -2338,9 +2338,9 @@ class SoundCloudOAuthResilienceTest {
 
             // 2) Late deep link with old state must NOT exchange token, persist cookie, or emit sourceAuthChanged.
             coordinator.handleIncomingSoundCloudOAuthCallback("folia://auth/soundcloud/callback?code=late_code&state=$state1")
-            // Drain network executor via a sentinel task.
+            // Drain source network executor via a sentinel task.
             val drained = CountDownLatch(1)
-            runtime.submitNetworkTask(null) { drained.countDown() }
+            runtime.submitSourceNetworkTask(null) { drained.countDown() }
             assertTrue(drained.await(5, TimeUnit.SECONDS))
             assertEquals(0, tokenCalls.get())
             assertFalse(store.hasCookie("soundcloud"))
