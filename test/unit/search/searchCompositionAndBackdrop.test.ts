@@ -184,6 +184,21 @@ describe('Search, RadioWall, and global focus CSS contracts', () => {
         expect(searchCss).toMatch(/\.search-workspace\.is-daylight\s*\{[^}]*background-color:\s*color-mix\(in srgb,\s*var\(--search-paper\)\s*96%,\s*transparent\);/s);
     });
 
+    it('hides native search clear pseudo-elements, styles 44px custom clear button, raises contrast, and converges .is-slab responsively', () => {
+        expect(searchCss).toContain('::-webkit-search-cancel-button');
+        expect(searchCss).toContain('::-webkit-search-decoration');
+        expect(searchCss).toContain('::-webkit-search-results-button');
+        expect(searchCss).toContain('::-webkit-search-results-decoration');
+        expect(searchCss).toMatch(/\.search-clear-btn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s);
+        expect(searchCss).toContain(":root[data-reduce-motion~='uiMicroMotion'] .search-clear-btn");
+        expect(searchCss).toMatch(/\.search-workspace\s*\{[^}]*--search-ink-soft:\s*rgba\(/s);
+        expect(searchCss).toMatch(/\.search-workspace\.is-daylight\s*\{[^}]*--search-ink-soft:\s*rgba\(/s);
+        expect(searchCss).toContain('--search-ink-soft: color-mix(in srgb, var(--search-ink) 74%, transparent);');
+        expect(searchCss).toMatch(/\.search-kind-number\s*\{[^}]*opacity:\s*0\.9;/s);
+        expect(searchCss).toMatch(/@media \(max-width:\s*640px\)\s*\{[\s\S]*?\.search-figure\.is-slab\s*\{[^}]*opacity:\s*0\.32;/);
+        expect(searchCss).toMatch(/@media \(max-height:\s*500px\)\s*\{[\s\S]*?\.search-figure\.is-slab\s*\{[^}]*opacity:\s*0\.18;/);
+    });
+
     it('removes dead .is-bar, .is-tick, and lattice-radio-bar-in rules from RadioWall.css', () => {
         expect(radioCss).not.toContain('.lattice-radio-figure.is-bar');
         expect(radioCss).not.toContain('.lattice-radio-figure.is-tick');

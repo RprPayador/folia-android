@@ -2139,7 +2139,8 @@ export default {
     "kindPlaylist": "Playlists",
     "resultCount": "{{n}} found",
     "trackCount": "{{n}} tracks",
-    "playCount": "{{n}} plays"
+    "playCount": "{{n}} plays",
+    "clear": "Clear search"
   },
   "personalFmMode": {
     "openPicker": "Switch the Personal FM mode",

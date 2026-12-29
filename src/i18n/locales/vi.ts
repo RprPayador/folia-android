@@ -2139,7 +2139,8 @@ export default {
     "kindPlaylist": "Danh sách phát",
     "resultCount": "Tìm thấy {{n}}",
     "trackCount": "{{n}} bài",
-    "playCount": "{{n}} lượt phát"
+    "playCount": "{{n}} lượt phát",
+    "clear": "Xóa tìm kiếm"
   },
   "personalFmMode": {
     "openPicker": "Chuyển chế độ FM cá nhân",
