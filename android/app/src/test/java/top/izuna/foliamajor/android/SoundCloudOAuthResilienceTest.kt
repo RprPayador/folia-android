@@ -1999,7 +1999,8 @@ class SoundCloudOAuthResilienceTest {
         )
 
         val host = FakeUiHostActivity()
-        val emittedEvents = mutableListOf<Pair<String, JSObject>>()
+        val emittedEvents = java.util.concurrent.CopyOnWriteArrayList<Pair<String, JSObject>>()
+        val eventEmitted = CountDownLatch(1)
         val cookieAtEmit = AtomicReference<String?>(null)
         val oauthMetaAtEmit = AtomicReference<top.izuna.foliamajor.android.source.SourceOAuthMetadata?>(
             top.izuna.foliamajor.android.source.SourceOAuthMetadata("sentinel", 1L),
@@ -2014,6 +2015,7 @@ class SoundCloudOAuthResilienceTest {
                 oauthMetaAtEmit.set(store.readOAuthMetadata("soundcloud"))
                 // Simulate frontend receiving sourceAuthChanged and immediately invoking omni.readAccount.
                 refreshResolutionAtEmit.set(manager.refreshAndGetCookie(failedToken = null))
+                eventEmitted.countDown()
             },
         )
         runtime.isOnMainThreadOverride = { false }
@@ -2051,11 +2053,8 @@ class SoundCloudOAuthResilienceTest {
             }
             assertTrue("Persist flush did not run", persistDone.await(5, TimeUnit.SECONDS))
 
-            // Wait briefly for runtime.pluginIoExecutor to settle dialog finish + emitSourceAuthChanged.
-            val deadlineMs = System.currentTimeMillis() + 5_000L
-            while (emittedEvents.isEmpty() && System.currentTimeMillis() < deadlineMs) {
-                Thread.sleep(10L)
-            }
+            // Wait for runtime.pluginIoExecutor to settle dialog finish + emitSourceAuthChanged.
+            assertTrue("sourceAuthChanged was not emitted in time", eventEmitted.await(5, TimeUnit.SECONDS))
 
             assertEquals("sourceAuthChanged must be emitted exactly once", 1, emittedEvents.size)
             assertEquals("sourceAuthChanged", emittedEvents[0].first)
@@ -2312,6 +2311,7 @@ class SoundCloudOAuthResilienceTest {
             mainThreadPosterOverride = { it.run() }
             mainThreadDelayedPosterOverride = { runnable, delay -> scheduledDelayed.add(runnable to delay) }
             mainThreadRemoveCallbackOverride = { runnable -> scheduledDelayed.removeAll { it.first === runnable } }
+            clockMsOverride = { nowMs.get() }
         }
         val coordinator = PluginSourceAuthCoordinator(
             runtime = runtime,
@@ -2326,7 +2326,7 @@ class SoundCloudOAuthResilienceTest {
             assertTrue(manager.hasActivePendingSession())
 
             val call1 = OAuthCapturingPluginCall("cb-abandoned-pkce")
-            coordinator.setPendingSoundCloudOAuthCallForTest(call1, launchedAtMs = System.currentTimeMillis() - 400L)
+            coordinator.setPendingSoundCloudOAuthCallForTest(call1, launchedAtMs = nowMs.get() - 400L)
             coordinator.onHostResumed()
             assertEquals(1, scheduledDelayed.size)
             assertEquals(650L, scheduledDelayed[0].second)

@@ -304,6 +304,7 @@ describe('Android metered and Data Saver prefetch policy', () => {
     const queue = [prevSong, currentSong, next1, next2];
 
     beforeEach(() => {
+        vi.useFakeTimers();
         clearPrefetchRuntime();
         resetAndroidNetworkStateForTests();
         vi.clearAllMocks();
@@ -339,6 +340,7 @@ describe('Android metered and Data Saver prefetch policy', () => {
     afterEach(() => {
         clearPrefetchRuntime();
         resetAndroidNetworkStateForTests();
+        vi.useRealTimers();
         vi.unstubAllGlobals();
         vi.restoreAllMocks();
         useAutomixSettingsStore.setState({ automixEnabled: false });
@@ -357,7 +359,7 @@ describe('Android metered and Data Saver prefetch policy', () => {
         });
 
         await prefetchNearbySongs(currentSong, queue, 'high');
-        await new Promise(resolve => setTimeout(resolve, 25));
+        await vi.runAllTimersAsync();
 
         expect(mocks.getAudioSource).toHaveBeenCalledTimes(1);
         expect(mocks.getAudioSource).toHaveBeenCalledWith(next1, 'high');
@@ -384,7 +386,7 @@ describe('Android metered and Data Saver prefetch policy', () => {
         updatePrefetchedAudioUrl(next1, 'CACHED_IN_DB', 'high');
 
         await prefetchNearbySongs(localCurrent, [localCurrent, next1, next2], 'high');
-        await new Promise(resolve => setTimeout(resolve, 25));
+        await vi.runAllTimersAsync();
 
         expect(mocks.getAudioSource).not.toHaveBeenCalled();
         expect(mocks.ensureTrackProfile).toHaveBeenCalledTimes(2);
@@ -424,7 +426,7 @@ describe('Android metered and Data Saver prefetch policy', () => {
         });
 
         await prefetchNearbySongs(currentSong, queue, 'high');
-        await new Promise(resolve => setTimeout(resolve, 10));
+        await vi.advanceTimersByTimeAsync(0);
         expect(mocks.getAudioSource).toHaveBeenCalledTimes(1);
         expect(mocks.getAudioSource).toHaveBeenCalledWith(next1, 'high');
 
@@ -440,7 +442,7 @@ describe('Android metered and Data Saver prefetch policy', () => {
         });
 
         releaseFirstFetch();
-        await new Promise(resolve => setTimeout(resolve, 25));
+        await vi.runAllTimersAsync();
 
         expect(mocks.getAudioSource).toHaveBeenCalledTimes(1);
         expect(getPrefetchedData(next1, 'high')?.audioUrl ?? null).toBeNull();
@@ -460,7 +462,7 @@ describe('Android metered and Data Saver prefetch policy', () => {
         });
 
         await prefetchNearbySongs(currentSong, queue, 'high');
-        await new Promise(resolve => setTimeout(resolve, 25));
+        await vi.runAllTimersAsync();
 
         expect(mocks.getAudioSource).not.toHaveBeenCalled();
         expect(mocks.getLyrics).not.toHaveBeenCalled();
@@ -473,7 +475,7 @@ describe('Android metered and Data Saver prefetch policy', () => {
         updatePrefetchedAudioUrl(next1, 'CACHED_IN_DB', 'high');
 
         await prefetchNearbySongs(localCurrent, [localCurrent, next1, next2], 'high');
-        await new Promise(resolve => setTimeout(resolve, 25));
+        await vi.runAllTimersAsync();
 
         expect(mocks.getAudioSource).not.toHaveBeenCalled();
         expect(mocks.ensureTrackProfile).toHaveBeenCalledTimes(2);
@@ -513,7 +515,7 @@ describe('Android metered and Data Saver prefetch policy', () => {
         });
 
         await prefetchNearbySongs(currentSong, queue, 'high');
-        await new Promise(resolve => setTimeout(resolve, 10));
+        await vi.advanceTimersByTimeAsync(0);
         expect(mocks.getAudioSource).toHaveBeenCalledTimes(1);
         expect(mocks.getAudioSource).toHaveBeenCalledWith(next1, 'high');
 
@@ -529,7 +531,7 @@ describe('Android metered and Data Saver prefetch policy', () => {
         });
 
         releaseFirstFetch?.();
-        await new Promise(resolve => setTimeout(resolve, 25));
+        await vi.runAllTimersAsync();
 
         expect(mocks.getAudioSource).toHaveBeenCalledTimes(1);
         expect(getPrefetchedData(next1, 'high')?.audioUrl ?? null).toBeNull();

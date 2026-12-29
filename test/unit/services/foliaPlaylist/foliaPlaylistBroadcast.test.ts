@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     FOLIA_PLAYLISTS_CHANNEL,
+    FOLIA_REMOTE_COALESCE_MS,
     resetFoliaPlaylistsBroadcast,
     type FoliaBroadcastChannelLike,
 } from '@/services/foliaPlaylist/foliaPlaylistBroadcast';
@@ -78,6 +79,7 @@ describe('foliaPlaylistBroadcast', () => {
     let unsubscribe: () => void = () => {};
 
     beforeEach(async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         unsubscribe();
         otherConnection?.close();
         FakeChannel.endpoints.clear();
@@ -90,6 +92,10 @@ describe('foliaPlaylistBroadcast', () => {
         await useFoliaPlaylistsStore.getState().refresh();
         changes.length = 0;
         ownEndpoint().posted.length = 0;
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
     });
 
     afterAll(() => {
@@ -113,7 +119,7 @@ describe('foliaPlaylistBroadcast', () => {
         expect(heard[1]).toMatchObject({ playlistIds: [playlist.id], list: false });
         // 什么都没改的写不发话。
         await addSongsToFoliaPlaylist(playlist.id, [song(2)]);
-        await new Promise(resolve => setTimeout(resolve, 80));
+        await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS * 2);
         expect(heard).toHaveLength(2);
     });
 
@@ -123,6 +129,7 @@ describe('foliaPlaylistBroadcast', () => {
         changes.length = 0;
 
         say(await writeFromOtherWindow(playlist.id, song(2)));
+        await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS);
         await vi.waitFor(() => expect(changes).toHaveLength(1));
         expect(changes[0]).toEqual({ playlistIds: [playlist.id], list: false, remote: true });
         expect((await getFoliaPlaylist(playlist.id))?.entries.map(entry => entry.key)).toEqual(['online:netease:1', 'online:netease:2']);
@@ -136,10 +143,12 @@ describe('foliaPlaylistBroadcast', () => {
         // 只动条目、不动摘要：靠「摘要变了」的兜底看不出来，只有点名才会重读红心。
         await otherConnection.entries.put({ playlistId: favorite.id, key: 'online:netease:7', pos: 1024, song: song(7), addedAt: 5 });
         say({ v: 1, from: 'other-window', playlistIds: [favorite.id], list: false });
+        await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS);
         await vi.waitFor(() => expect(useFoliaPlaylistsStore.getState().favoriteKeys.has('online:netease:7')).toBe(true));
         // 说「都变了」也一样。
         await otherConnection.entries.put({ playlistId: favorite.id, key: 'online:netease:8', pos: 2048, song: song(8), addedAt: 5 });
         say({ v: 1, from: 'other-window', all: true });
+        await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS);
         await vi.waitFor(() => expect(useFoliaPlaylistsStore.getState().favoriteKeys.has('online:netease:8')).toBe(true));
     });
 
@@ -148,18 +157,19 @@ describe('foliaPlaylistBroadcast', () => {
         otherWindow.onmessage = event => heard.push(event.data as { from: string });
         const playlist = await createFoliaPlaylist('Mix');
         await vi.waitFor(() => expect(heard).toHaveLength(1));
-        await new Promise(resolve => setTimeout(resolve, 80));
+        await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS * 2);
         changes.length = 0;
         // 带着这个窗口自己的记号的话（模块被装了两份时会这样收到）。
         say({ v: 1, from: heard[0].from, playlistIds: [playlist.id], list: false });
-        await new Promise(resolve => setTimeout(resolve, 120));
+        await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS * 3);
         expect(changes).toEqual([]);
     });
 
     it('merges a burst into one change', async () => {
         for (const id of ['a', 'b', 'a', 'c']) say({ v: 1, from: 'other-window', playlistIds: [id], list: id === 'b' });
+        await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS);
         await vi.waitFor(() => expect(changes).toHaveLength(1));
-        await new Promise(resolve => setTimeout(resolve, 120));
+        await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS * 3);
         expect(changes).toEqual([{ playlistIds: ['a', 'b', 'c'], list: true, remote: true }]);
     });
 
@@ -167,6 +177,7 @@ describe('foliaPlaylistBroadcast', () => {
         for (let batch = 0; batch < 3; batch += 1) {
             say({ v: 1, from: 'other-window', playlistIds: Array.from({ length: 100 }, (_, index) => `p${batch}-${index}`), list: false });
         }
+        await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS);
         await vi.waitFor(() => expect(changes).toHaveLength(1));
         expect(changes[0]).toEqual({ playlistIds: [], list: true, remote: true, all: true });
     });
@@ -185,6 +196,7 @@ describe('foliaPlaylistBroadcast', () => {
         for (const message of unreadable) {
             changes.length = 0;
             say(message);
+            await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS);
             await vi.waitFor(() => expect(changes).toHaveLength(1));
             expect(changes[0]).toEqual({ playlistIds: [], list: true, remote: true, all: true });
         }
@@ -193,7 +205,7 @@ describe('foliaPlaylistBroadcast', () => {
     it('only reads when it hears a change: nothing goes back onto the channel', async () => {
         const playlist = await createFoliaPlaylist('Mix', [song(1)]);
         await toggleFoliaSongFavorite(song(1));
-        await new Promise(resolve => setTimeout(resolve, 120));
+        await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS * 3);
         const own = ownEndpoint();
         own.posted.length = 0;
         const heard: unknown[] = [];
@@ -201,8 +213,9 @@ describe('foliaPlaylistBroadcast', () => {
 
         say(await writeFromOtherWindow(playlist.id, song(2)));
         say({ v: 1, from: 'other-window', all: true });
+        await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS);
         await vi.waitFor(() => expect(useFoliaPlaylistsStore.getState().playlists.find(item => item.id === playlist.id)?.entryCount).toBe(2));
-        await new Promise(resolve => setTimeout(resolve, 200));
+        await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS * 5);
         expect(own.posted).toEqual([]);
         expect(heard).toEqual([]);
     });
@@ -216,6 +229,7 @@ describe('foliaPlaylistBroadcast', () => {
         say(await writeFromOtherWindow(playlist.id, song(2)));
         say(await writeFromOtherWindow(playlist.id, song(3)));
         await reading;
+        await vi.advanceTimersByTimeAsync(FOLIA_REMOTE_COALESCE_MS);
         await vi.waitFor(() => expect(useFoliaPlaylistsStore.getState().playlists.find(item => item.id === playlist.id)?.entryCount).toBe(3));
     });
 

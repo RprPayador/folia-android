@@ -27,6 +27,9 @@ internal class MainActivityNetworkHostDelegate(
     private val readRestrictBackgroundStatusOverride: ((ConnectivityManager) -> Int)? = null,
     private val readActiveNetworkOverride: ((ConnectivityManager) -> Network?)? = null,
     private val readNetworkCapabilitiesOverride: ((ConnectivityManager, Network) -> NetworkCapabilities?)? = null,
+    private val readNetworkHandleOverride: ((Network) -> Long)? = null,
+    private val classifyCapabilitiesOverride: ((NetworkCapabilities?) -> Triple<Boolean, Boolean, NetworkTransportKind>)? = null,
+    private val resolveMeteredOverride: ((NetworkCapabilities?, Boolean) -> Boolean)? = null,
     private val registerDefaultNetworkCallbackOverride: ((ConnectivityManager, ConnectivityManager.NetworkCallback) -> Unit)? = null,
     private val unregisterNetworkCallbackOverride: ((ConnectivityManager, ConnectivityManager.NetworkCallback) -> Unit)? = null,
     private val logWarn: (tag: String, message: String, error: Throwable) -> Unit = { tag, msg, err ->
@@ -114,10 +117,26 @@ internal class MainActivityNetworkHostDelegate(
         null
     }
 
+    private fun readNetworkHandle(network: Network): Long =
+        readNetworkHandleOverride?.invoke(network) ?: network.networkHandle
+
+    private fun classifyCapabilities(
+        capabilities: NetworkCapabilities?,
+    ): Triple<Boolean, Boolean, NetworkTransportKind> =
+        classifyCapabilitiesOverride?.invoke(capabilities)
+            ?: NetworkTransitionTracker.classifyCapabilities(capabilities)
+
+    private fun resolveMetered(
+        capabilities: NetworkCapabilities?,
+        activeNetworkMetered: Boolean,
+    ): Boolean =
+        resolveMeteredOverride?.invoke(capabilities, activeNetworkMetered)
+            ?: NetworkTransitionTracker.resolveMetered(capabilities, activeNetworkMetered)
+
     private fun resolveConnectedMetered(cm: ConnectivityManager, operation: String): Boolean {
         val activeNetwork = readActiveNetwork(cm, operation)
         val activeCapabilities = readNetworkCapabilities(cm, activeNetwork, operation)
-        return NetworkTransitionTracker.resolveMetered(activeCapabilities, readActiveNetworkMetered(cm))
+        return resolveMetered(activeCapabilities, readActiveNetworkMetered(cm))
     }
 
     fun refreshNetworkPolicyOnResume() {
@@ -184,14 +203,14 @@ internal class MainActivityNetworkHostDelegate(
         val cm = connectivityManagerProvider() ?: return
         val activeNetwork = readActiveNetwork(cm, "registerNetworkCallback")
         val activeCapabilities = readNetworkCapabilities(cm, activeNetwork, "registerNetworkCallback")
-        val (connected, validated, transport) = NetworkTransitionTracker.classifyCapabilities(activeCapabilities)
+        val (connected, validated, transport) = classifyCapabilities(activeCapabilities)
         val initialMetered = if (connected) {
-            NetworkTransitionTracker.resolveMetered(activeCapabilities, readActiveNetworkMetered(cm))
+            resolveMetered(activeCapabilities, readActiveNetworkMetered(cm))
         } else {
             false
         }
         val initialDataSaver = readDataSaverRestricted(cm)
-        val initialHandle = activeNetwork?.networkHandle ?: 0L
+        val initialHandle = activeNetwork?.let(::readNetworkHandle) ?: 0L
         networkTracker.onNetworkState(
             connected = connected,
             validated = validated,
@@ -205,10 +224,10 @@ internal class MainActivityNetworkHostDelegate(
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 val caps = readNetworkCapabilities(cm, network, "networkCallback.onAvailable")
-                val (isConn, isVal, kind) = NetworkTransitionTracker.classifyCapabilities(caps)
+                val (isConn, isVal, kind) = classifyCapabilities(caps)
                 val effectiveConnected = isConn || caps == null
                 val metered = if (effectiveConnected) {
-                    NetworkTransitionTracker.resolveMetered(caps, readActiveNetworkMetered(cm))
+                    resolveMetered(caps, readActiveNetworkMetered(cm))
                 } else {
                     false
                 }
@@ -218,7 +237,7 @@ internal class MainActivityNetworkHostDelegate(
                         connected = effectiveConnected,
                         validated = isVal,
                         transport = if (isConn) kind else NetworkTransportKind.OTHER,
-                        networkHandle = network.networkHandle,
+                        networkHandle = readNetworkHandle(network),
                         reason = "available",
                         metered = metered,
                         dataSaver = dataSaver,
@@ -227,9 +246,9 @@ internal class MainActivityNetworkHostDelegate(
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                val (isConn, isVal, kind) = NetworkTransitionTracker.classifyCapabilities(networkCapabilities)
+                val (isConn, isVal, kind) = classifyCapabilities(networkCapabilities)
                 val metered = if (isConn) {
-                    NetworkTransitionTracker.resolveMetered(networkCapabilities, readActiveNetworkMetered(cm))
+                    resolveMetered(networkCapabilities, readActiveNetworkMetered(cm))
                 } else {
                     false
                 }
@@ -239,7 +258,7 @@ internal class MainActivityNetworkHostDelegate(
                         connected = isConn,
                         validated = isVal,
                         transport = kind,
-                        networkHandle = network.networkHandle,
+                        networkHandle = readNetworkHandle(network),
                         reason = "capabilities",
                         metered = metered,
                         dataSaver = dataSaver,
@@ -250,7 +269,7 @@ internal class MainActivityNetworkHostDelegate(
             override fun onLost(network: Network) {
                 applyNetworkDecision(
                     networkTracker.onNetworkLost(
-                        lostNetworkHandle = network.networkHandle,
+                        lostNetworkHandle = readNetworkHandle(network),
                         reason = "lost",
                         dataSaver = readDataSaverRestricted(cm),
                     ),

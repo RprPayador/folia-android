@@ -1089,4 +1089,107 @@ class AndroidAiBridgeTest {
         assertEquals("keystore-error", keystoreRes.errorCode)
         assertEquals(0, networkHits)
     }
+
+    @Test
+    fun aiHttpProxyHeaderBoundsInvalidMethodAuthHeaderStrippingAndInvalidAuthScheme() {
+        // 1. Direct boundary checks for isValidHeaderName / isValidHeaderValue.
+        assertFalse(AndroidAiHttpProxy.isValidHeaderName(""))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderName("X-Bad:Name"))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderName("X Bad"))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderName("X-\u001f-Ctrl"))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderName("X-\u007f-Del"))
+        assertTrue(AndroidAiHttpProxy.isValidHeaderName("!~X-Valid_Header-1"))
+
+        assertTrue(AndroidAiHttpProxy.isValidHeaderValue(""))
+        assertTrue(AndroidAiHttpProxy.isValidHeaderValue("value\twith\ttabs"))
+        assertTrue(AndroidAiHttpProxy.isValidHeaderValue("\u0020visible-ascii-\u007e"))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderValue("bad\u001fctrl"))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderValue("bad\u007fdel"))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderValue("bad\r\nheader"))
+
+        val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
+        val cipher = InMemoryAesGcmCipher(keyGen.generateKey())
+        val storage = MapStorage()
+        val secretStore = AndroidKeystoreSecretStore(storage, cipher)
+        val capturedRequests = mutableListOf<okhttp3.Request>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                capturedRequests.add(req)
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body("""{"ok":true}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+        val proxy = AndroidAiHttpProxy(secretStore, client)
+
+        // 2. Unsupported HTTP methods return invalid-method with zero network hits.
+        for (badMethod in listOf("PUT", "DELETE", "PATCH")) {
+            val res = proxy.execute(
+                AiProxyRequest(
+                    method = badMethod,
+                    url = "https://api.openai.com/v1/chat/completions",
+                    body = "{}",
+                    authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                    authScheme = "bearer",
+                    endpointUrl = "https://api.openai.com/v1",
+                    draftApiKey = "sk-proxy-placeholder-001",
+                ),
+            )
+            assertFalse(res.ok)
+            assertEquals("invalid-method", res.errorCode)
+        }
+        assertEquals(0, capturedRequests.size)
+
+        // 3. Unsupported auth schemes return invalid-auth-scheme with zero network hits.
+        for (badScheme in listOf("basic", "", "   ")) {
+            val res = proxy.execute(
+                AiProxyRequest(
+                    method = "POST",
+                    url = "https://api.openai.com/v1/chat/completions",
+                    body = "{}",
+                    authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                    authScheme = badScheme,
+                    endpointUrl = "https://api.openai.com/v1",
+                    draftApiKey = "sk-proxy-placeholder-002",
+                ),
+            )
+            assertFalse(res.ok)
+            assertEquals("invalid-auth-scheme", res.errorCode)
+        }
+        assertEquals(0, capturedRequests.size)
+
+        // 4. Caller-supplied auth headers (mixed case) and blank header names are stripped; only proxy-injected credential is sent.
+        val strippedRes = proxy.execute(
+            AiProxyRequest(
+                method = "POST",
+                url = "https://api.openai.com/v1/chat/completions",
+                headers = mapOf(
+                    "Authorization" to "Bearer spoofed-auth-1",
+                    "aUtHoRiZaTiOn" to "Bearer spoofed-auth-2",
+                    "X-Api-Key" to "spoofed-anthropic-key",
+                    "x-goog-api-key" to "spoofed-gemini-key",
+                    "   " to "ignored-blank-name",
+                    "X-Trace-Id" to "trace-tab\t123",
+                ),
+                body = "{}",
+                authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                authScheme = "bearer",
+                endpointUrl = "https://api.openai.com/v1",
+                draftApiKey = "sk-proxy-placeholder-real",
+            ),
+        )
+        assertTrue(strippedRes.ok)
+        assertEquals(1, capturedRequests.size)
+        val sent = capturedRequests.single()
+        assertEquals(listOf("Bearer sk-proxy-placeholder-real"), sent.headers("Authorization"))
+        assertTrue(sent.headers("x-api-key").isEmpty())
+        assertTrue(sent.headers("x-goog-api-key").isEmpty())
+        assertEquals("trace-tab\t123", sent.header("X-Trace-Id"))
+    }
 }

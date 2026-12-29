@@ -10,9 +10,11 @@ import {
     readAndroidAiSettings,
     resetPreviewAndroidAiSecrets,
     saveAndroidAiApiKey,
+    segmentAndroidAiLyrics,
     testAndroidAiConnection,
     writeAndroidAiSettings,
 } from '../../../src/services/androidAiClient';
+import { getAiAdapter } from '../../../shared/ai/providerRegistry.mjs';
 import { openAIEndpointOf } from '../../../src/utils/openAIEndpoint';
 import { isMissingAiApiKeyError } from '../../../src/services/aiText';
 import { buildSettingsNavGroups } from '../../../src/components/modal/settings/navigation/settingsNavModel';
@@ -405,6 +407,276 @@ describe('Android AI client credential isolation & end-to-end execution', () => 
 
         expect(aiHttpRequest).not.toHaveBeenCalled();
         expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('segments lyrics from plain JSON, markdown fences, top-level arrays, and throws on invalid JSON', async () => {
+        const aiHttpRequest = vi.fn()
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                statusText: 'OK',
+                bodyText: JSON.stringify({
+                    choices: [{ message: { content: JSON.stringify({ lines: [['hello', 'world']] }) } }],
+                }),
+                durationMs: 25,
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                statusText: 'OK',
+                bodyText: JSON.stringify({
+                    choices: [{ message: { content: '```json\n{"lines":[["morning","light"]]}\n```' } }],
+                }),
+                durationMs: 25,
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                statusText: 'OK',
+                bodyText: JSON.stringify({
+                    choices: [{ message: { content: '```\n{"lines":[["night","sky"]]}\n```' } }],
+                }),
+                durationMs: 25,
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                statusText: 'OK',
+                bodyText: JSON.stringify({
+                    choices: [{ message: { content: '[["top","level"]]' } }],
+                }),
+                durationMs: 25,
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                statusText: 'OK',
+                bodyText: JSON.stringify({
+                    choices: [{ message: { content: 'not valid json {' } }],
+                }),
+                durationMs: 25,
+            });
+        (window as Window & { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+            Plugins: { FoliaAndroid: { aiHttpRequest } },
+        };
+
+        writeAndroidAiSettings({
+            AI_PROVIDER: 'openai',
+            AI_PROVIDER_PRESET: 'deepseek',
+            OPENAI_API_URL: 'https://api.deepseek.com/v1',
+            OPENAI_API_MODEL: 'deepseek-chat',
+        });
+
+        await expect(segmentAndroidAiLyrics(['hello world'])).resolves.toEqual([['hello', 'world']]);
+        await expect(segmentAndroidAiLyrics(['morning light'])).resolves.toEqual([['morning', 'light']]);
+        await expect(segmentAndroidAiLyrics(['night sky'])).resolves.toEqual([['night', 'sky']]);
+        await expect(segmentAndroidAiLyrics(['top level'])).resolves.toEqual([['top', 'level']]);
+        await expect(segmentAndroidAiLyrics(['broken'])).rejects.toThrow(SyntaxError);
+    });
+
+    it('assembles Gemini native proxy requests, strips models/ prefix, rejects invalid models, and filters thought parts', async () => {
+        const aiHttpRequest = vi.fn().mockResolvedValueOnce({
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            bodyText: JSON.stringify({
+                candidates: [{
+                    content: {
+                        parts: [
+                            { text: 'internal chain of thought', thought: true },
+                            { text: SAMPLE_DUAL_THEME_JSON },
+                        ],
+                    },
+                }],
+            }),
+            durationMs: 42,
+        });
+        (window as Window & { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+            Plugins: { FoliaAndroid: { aiHttpRequest } },
+        };
+
+        writeAndroidAiSettings({
+            AI_PROVIDER: 'gemini',
+            AI_PROVIDER_PRESET: 'gemini',
+            GEMINI_API_MODEL: 'models/gemini-2.5-flash',
+        });
+
+        const dualTheme = await generateAndroidAiTheme('Sunlight through tall pines', { songTitle: 'Pine' });
+        expect(aiHttpRequest).toHaveBeenCalledTimes(1);
+        expect(aiHttpRequest.mock.calls[0][0]).toMatchObject({
+            method: 'POST',
+            url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+            authSlot: 'GEMINI_API_KEY',
+            authScheme: 'x-goog-api-key',
+        });
+        expect(dualTheme.light.name).toBe('Morning Mist');
+        expect(dualTheme.light.provider).toBe('Google Gemini (Android)');
+
+        writeAndroidAiSettings({
+            AI_PROVIDER: 'gemini',
+            AI_PROVIDER_PRESET: 'gemini',
+            GEMINI_API_MODEL: 'models/bad model/../../evil',
+        });
+        await expect(generateAndroidAiTheme('Invalid model test')).rejects.toThrow('Select a valid Gemini model in settings');
+        expect(aiHttpRequest).toHaveBeenCalledTimes(1);
+    });
+
+    it('assembles Anthropic native proxy requests with /messages normalization, version header, and text-only extraction', async () => {
+        const aiHttpRequest = vi.fn().mockResolvedValueOnce({
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            bodyText: JSON.stringify({
+                content: [
+                    { type: 'thinking', text: 'hidden reasoning block' },
+                    { type: 'text', text: SAMPLE_DUAL_THEME_JSON.slice(0, 40) },
+                    { type: 'tool_use', text: 'ignored block' },
+                    { type: 'text', text: SAMPLE_DUAL_THEME_JSON.slice(40) },
+                ],
+            }),
+            durationMs: 55,
+        });
+        (window as Window & { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+            Plugins: { FoliaAndroid: { aiHttpRequest } },
+        };
+
+        writeAndroidAiSettings({
+            AI_PROVIDER: 'openai',
+            AI_PROVIDER_PRESET: 'anthropic',
+            OPENAI_API_URL: 'https://api.anthropic.com',
+            OPENAI_API_MODEL: 'claude-sonnet-4-5',
+        });
+
+        const dualTheme = await generateAndroidAiTheme('Quiet rain on glass', { songTitle: 'Rain' });
+        expect(aiHttpRequest).toHaveBeenCalledTimes(1);
+        expect(aiHttpRequest.mock.calls[0][0]).toMatchObject({
+            method: 'POST',
+            url: 'https://api.anthropic.com/v1/messages',
+            headers: {
+                'Content-Type': 'application/json',
+                'anthropic-version': '2023-06-01',
+            },
+            authSlot: 'OPENAI_API_KEY',
+            authScheme: 'x-api-key',
+            endpointUrl: 'https://api.anthropic.com',
+        });
+        expect(dualTheme.light.name).toBe('Morning Mist');
+        expect(dualTheme.dark.provider).toBe('Anthropic (Android)');
+    });
+
+    it('falls back to plain attempt config when adapter.attempts is empty and defaults invalid temperature to 0.7', async () => {
+        const aiHttpRequest = vi.fn().mockResolvedValueOnce({
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            bodyText: JSON.stringify({
+                choices: [{ message: { content: JSON.stringify({ lines: [['a', 'b']] }) } }],
+            }),
+            durationMs: 18,
+        });
+        (window as Window & { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+            Plugins: { FoliaAndroid: { aiHttpRequest } },
+        };
+
+        const deepseekAdapter = getAiAdapter('deepseek');
+        expect(deepseekAdapter).toBeDefined();
+        const attemptsSpy = vi.spyOn(deepseekAdapter!, 'attempts').mockReturnValueOnce([]);
+
+        writeAndroidAiSettings({
+            AI_PROVIDER: 'openai',
+            AI_PROVIDER_PRESET: 'deepseek',
+            OPENAI_API_URL: 'https://api.deepseek.com/v1',
+            OPENAI_API_MODEL: 'deepseek-chat',
+            OPENAI_API_TEMPERATURE: 'not-a-valid-temp',
+        });
+
+        await expect(segmentAndroidAiLyrics(['a b'])).resolves.toEqual([['a', 'b']]);
+        expect(attemptsSpy).toHaveBeenCalledTimes(1);
+        const sentBody = JSON.parse(aiHttpRequest.mock.calls[0][0].body as string) as Record<string, unknown>;
+        expect(sentBody.temperature).toBe(0.7);
+        expect(sentBody.thinking).toBeUndefined();
+        expect(sentBody.reasoning_effort).toBeUndefined();
+    });
+
+    it('classifies keystore-error, missing-key, and rejected native bridge calls while redacting draftApiKey', async () => {
+        const draftSecret = 'sk-draft-placeholder-secret-987654';
+        const aiHttpRequest = vi.fn()
+            .mockResolvedValueOnce({
+                ok: false,
+                status: 0,
+                statusText: '',
+                bodyText: '',
+                durationMs: 5,
+                errorCode: 'keystore-error',
+                errorMessage: 'Keystore unavailable',
+            })
+            .mockResolvedValueOnce({
+                ok: false,
+                status: 0,
+                statusText: '',
+                bodyText: '',
+                durationMs: 3,
+                errorCode: 'missing-key',
+                errorMessage: 'OPENAI_API_KEY is not configured in settings',
+            })
+            .mockRejectedValueOnce(new Error(`Native bridge exploded with ${draftSecret} in payload`));
+
+        (window as Window & { Capacitor?: unknown }).Capacitor = {
+            isNativePlatform: () => true,
+            getPlatform: () => 'android',
+            Plugins: { FoliaAndroid: { aiHttpRequest } },
+        };
+
+        writeAndroidAiSettings({
+            AI_PROVIDER: 'openai',
+            AI_PROVIDER_PRESET: 'deepseek',
+            OPENAI_API_URL: 'https://api.deepseek.com/v1',
+            OPENAI_API_MODEL: 'deepseek-chat',
+        });
+
+        // 1. keystore-error propagates structured errorCode.
+        await expect(segmentAndroidAiLyrics(['line 1'])).rejects.toMatchObject({
+            message: 'Keystore unavailable',
+            errorCode: 'keystore-error',
+        });
+
+        // 2. missing-key is recognized by isMissingAiApiKeyError.
+        let missingKeyErr: unknown;
+        try {
+            await segmentAndroidAiLyrics(['line 2']);
+        } catch (err) {
+            missingKeyErr = err;
+        }
+        expect(missingKeyErr).toBeInstanceOf(Error);
+        expect(isMissingAiApiKeyError(missingKeyErr)).toBe(true);
+
+        // 3. Direct native bridge rejection becomes native_bridge_error with draftApiKey redacted.
+        const rejectedRes = await testAndroidAiConnection({
+            provider: 'openai',
+            presetId: 'deepseek',
+            apiKey: draftSecret,
+            apiUrl: 'https://api.deepseek.com/v1',
+            model: 'deepseek-chat',
+        });
+        expect(rejectedRes.ok).toBe(false);
+        expect(rejectedRes.errorKind).toBe('network');
+        expect(rejectedRes.error).not.toContain(draftSecret);
+        expect(rejectedRes.error).toContain('[REDACTED]');
+
+        // Direct call to segmentAndroidAiLyrics also surfaces errorCode = 'native_bridge_error' on bridge reject.
+        aiHttpRequest.mockRejectedValueOnce(new Error('Bridge IPC failure'));
+        await expect(segmentAndroidAiLyrics(['line 3'])).rejects.toMatchObject({
+            errorCode: 'native_bridge_error',
+            message: 'Bridge IPC failure',
+        });
     });
 });
 
