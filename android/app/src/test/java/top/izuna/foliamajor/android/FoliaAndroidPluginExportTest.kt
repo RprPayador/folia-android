@@ -2,6 +2,7 @@ package top.izuna.foliamajor.android
 
 import android.content.Intent
 import com.getcapacitor.JSObject
+import com.getcapacitor.PluginCall
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -11,10 +12,13 @@ import org.junit.rules.TemporaryFolder
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class FoliaAndroidPluginExportTest {
 
@@ -337,6 +341,120 @@ class FoliaAndroidPluginExportTest {
         } finally {
             uploadServer.abort()
             plugin.handleOnDestroy()
+        }
+    }
+
+    @Test
+    fun commitStagedExportDeletesTempFileAndSettlesCallWhenDestroyedBeforeSafLaunch() {
+        val cacheDir = tempFolder.newFolder("commit-pre-saf-destroy")
+        val posted = CopyOnWriteArrayList<Runnable>()
+        val runtime = PluginBridgeRuntime().apply {
+            cacheDirOverride = { cacheDir }
+            isOnMainThreadOverride = { false }
+            mainThreadPosterOverride = { posted.add(it) }
+            mainThreadClearOverride = {}
+        }
+        val coordinator = PluginExportCacheCoordinator(runtime = runtime).apply {
+            exportCleanupSubmitOverride = { it.run() }
+        }
+        try {
+            val sessionId = AndroidFileExportHelper.generateExportId(16)
+            val pendingFile = AndroidFileExportHelper.stagePendingExportBytes(
+                cacheDir,
+                sessionId,
+                "staged-payload".toByteArray(StandardCharsets.UTF_8),
+            )
+            assertTrue(coordinator.tryAcquireExportSlot(sessionId))
+
+            val resolvedCount = AtomicInteger(0)
+            val resolvedPayload = AtomicReference<JSObject?>()
+            val call = object : PluginCall(
+                null,
+                "FoliaAndroid",
+                "cb-commit-destroy",
+                "commitStagedExport",
+                JSObject().apply {
+                    put("sessionId", sessionId)
+                    put("fileName", "playlist.json")
+                    put("mimeType", "application/json")
+                },
+            ) {
+                override fun resolve(data: JSObject?) {
+                    resolvedCount.incrementAndGet()
+                    resolvedPayload.set(data)
+                }
+            }
+
+            coordinator.commitStagedExport(call)
+            assertEquals(1, posted.size)
+            assertEquals(PluginExportCacheCoordinator.ExportPhase.PENDING_SAF_LAUNCH, coordinator.activeExportPhaseSnapshot())
+            assertTrue(pendingFile.isFile)
+
+            // Destroy before the posted SAF launch runnable executes on the main thread.
+            runtime.markDestroyed()
+            coordinator.handleOnDestroy()
+            runtime.clearMainHandlerCallbacks()
+
+            assertFalse("Pending file must be removed when destroyed before SAF launch", pendingFile.exists())
+            assertTrue("Export slot must be cleared when destroyed before SAF launch", coordinator.activePendingExportIdsSnapshot().isEmpty())
+            assertEquals(1, resolvedCount.get())
+            assertEquals("failed", resolvedPayload.get()?.getString("status"))
+            assertEquals("picker-failed", resolvedPayload.get()?.getString("reason"))
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun handleOnDestroyPreservesPendingFileOnlyAfterSafIsActuallyLaunched() {
+        val cacheDir = tempFolder.newFolder("post-saf-destroy")
+        val launchedCount = AtomicInteger(0)
+        val runtime = PluginBridgeRuntime().apply {
+            cacheDirOverride = { cacheDir }
+            isOnMainThreadOverride = { true }
+            mainThreadPosterOverride = { it.run() }
+            mainThreadClearOverride = {}
+            startActivityForResultOverride = { _, _, _ -> launchedCount.incrementAndGet() }
+        }
+        val coordinator = PluginExportCacheCoordinator(runtime = runtime).apply {
+            exportCleanupSubmitOverride = { it.run() }
+        }
+        try {
+            val sessionId = AndroidFileExportHelper.generateExportId(16)
+            val pendingFile = AndroidFileExportHelper.stagePendingExportBytes(
+                cacheDir,
+                sessionId,
+                "saf-active-payload".toByteArray(StandardCharsets.UTF_8),
+            )
+            assertTrue(coordinator.tryAcquireExportSlot(sessionId))
+
+            val call = object : PluginCall(
+                null,
+                "FoliaAndroid",
+                "cb-commit-saf",
+                "commitStagedExport",
+                JSObject().apply {
+                    put("sessionId", sessionId)
+                    put("fileName", "backup.zip")
+                    put("mimeType", "application/zip")
+                },
+            ) {
+                override fun resolve(data: JSObject?) {}
+            }
+
+            coordinator.commitStagedExport(call)
+            assertEquals(1, launchedCount.get())
+            assertEquals(PluginExportCacheCoordinator.ExportPhase.SAF_LAUNCHED, coordinator.activeExportPhaseSnapshot())
+
+            // Destroy after SAF picker has launched (e.g. configuration change / Activity recreation).
+            runtime.markDestroyed()
+            coordinator.handleOnDestroy()
+            runtime.clearMainHandlerCallbacks()
+
+            assertTrue("Pending file must be preserved after SAF launch", pendingFile.isFile)
+            assertEquals(setOf(sessionId), coordinator.activePendingExportIdsSnapshot())
+        } finally {
+            runtime.shutdownExecutors()
         }
     }
 }

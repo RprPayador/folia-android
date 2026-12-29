@@ -12,12 +12,14 @@ import androidx.core.content.FileProvider
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
 import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
+import top.izuna.foliamajor.android.media.MediaArtworkCache
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 // 导出与缓存治理协作者：负责直出导出、分段流式导出状态机、过期导出清理、存储统计、缓存清理与 WebView 内存裁剪。
 internal class PluginExportCacheCoordinator(
@@ -28,7 +30,14 @@ internal class PluginExportCacheCoordinator(
     var exportCleanupSubmitOverride: ((Runnable) -> Unit)? = null,
     var evictCoverCacheOverride: (() -> Unit)? = null,
     var webViewMemoryTrimOverride: (() -> Unit)? = null,
+    var shareUriProviderOverride: ((File) -> Uri?)? = null,
 ) {
+    internal enum class ExportPhase {
+        STAGING,
+        PENDING_SAF_LAUNCH,
+        SAF_LAUNCHED,
+        SHARING,
+    }
     companion object {
         private val CHROMIUM_WEBVIEW_CACHE_DIRS = setOf(
             "webview",
@@ -85,6 +94,10 @@ internal class PluginExportCacheCoordinator(
                         cacheDir = cacheDir,
                         protectedIds = activeExternalAudioIds,
                     )
+                } else if (child.isDirectory && child.name == MediaArtworkCache.ARTWORK_CACHE_SUBDIR) {
+                    MediaArtworkCache.cleanArtworkCacheForNativeClear(
+                        cacheDir = cacheDir,
+                    )
                 } else {
                     child.deleteRecursively()
                 }
@@ -139,9 +152,23 @@ internal class PluginExportCacheCoordinator(
     private val exportLock = Any()
     private var activeExportId: String? = null
     private var activeStagedServer: AndroidStagedExportServer? = null
+    private var activeExportPhase: ExportPhase? = null
 
     fun activePendingExportIdsSnapshot(): Set<String> = synchronized(exportLock) {
         activeExportId?.let { setOf(it) } ?: emptySet()
+    }
+
+    internal fun activeExportPhaseSnapshot(): ExportPhase? = synchronized(exportLock) {
+        activeExportPhase
+    }
+
+    internal fun transitionExportPhase(exportId: String, nextPhase: ExportPhase): Boolean = synchronized(exportLock) {
+        if (activeExportId != exportId) {
+            false
+        } else {
+            activeExportPhase = nextPhase
+            true
+        }
     }
 
     fun tryAcquireExportSlot(exportId: String): Boolean = synchronized(exportLock) {
@@ -153,8 +180,10 @@ internal class PluginExportCacheCoordinator(
             }
             activeStagedServer = null
             activeExportId = null
+            activeExportPhase = null
         }
         activeExportId = exportId
+        activeExportPhase = ExportPhase.STAGING
         true
     }
 
@@ -166,6 +195,7 @@ internal class PluginExportCacheCoordinator(
             false
         } else {
             activeStagedServer = server
+            activeExportPhase = ExportPhase.STAGING
             true
         }
     }
@@ -182,6 +212,7 @@ internal class PluginExportCacheCoordinator(
             activeStagedServer = null
             if (activeExportId == server.sessionId) {
                 activeExportId = null
+                activeExportPhase = null
             }
             server
         }
@@ -196,6 +227,7 @@ internal class PluginExportCacheCoordinator(
             val server = activeStagedServer
             activeStagedServer = null
             activeExportId = null
+            activeExportPhase = null
             server
         }
         serverToClose?.close()
@@ -240,26 +272,45 @@ internal class PluginExportCacheCoordinator(
         }
     }
 
-    /** 销毁时中止未完成上传服务、保留活跃 SAF 导出占位并触发后台过期清理。 */
+    /** 销毁时中止未完成上传服务、仅在已拉起 SAF 阶段保留导出占位，其余阶段主动清理临时文件并释放槽位。 */
     fun handleOnDestroy() {
-        val (serverToAbort, preservedActiveIds) = synchronized(exportLock) {
+        val serverToAbort: AndroidStagedExportServer?
+        val exportIdToDelete: String?
+        val preservedActiveIds: Set<String>
+        synchronized(exportLock) {
             val server = activeStagedServer
             activeStagedServer = null
+            val currentExportId = activeExportId
+            val currentPhase = activeExportPhase
             if (server != null) {
                 // Upload was still open before SAF launch: abort its pending file and release slot.
-                if (activeExportId == server.sessionId) {
+                if (currentExportId == server.sessionId) {
                     activeExportId = null
+                    activeExportPhase = null
                 }
-                server to emptySet<String>()
+                serverToAbort = server
+                exportIdToDelete = server.sessionId
+                preservedActiveIds = emptySet()
+            } else if (currentExportId != null && currentPhase == ExportPhase.SAF_LAUNCHED) {
+                // Keep active SAF pending export file on disk in case Activity is recreated.
+                serverToAbort = null
+                exportIdToDelete = null
+                preservedActiveIds = setOf(currentExportId)
             } else {
-                // Keep any active SAF pending export file on disk in case Activity is recreated.
-                val ids = activeExportId?.let { setOf(it) } ?: emptySet()
-                null to ids
+                // STAGING / PENDING_SAF_LAUNCH / SHARING (or idle): release slot and delete temp file.
+                activeExportId = null
+                activeExportPhase = null
+                serverToAbort = null
+                exportIdToDelete = currentExportId
+                preservedActiveIds = emptySet()
             }
         }
         serverToAbort?.abort()
         val safeCacheDir = runtime.resolveCacheDir()
         if (safeCacheDir != null) {
+            if (exportIdToDelete != null) {
+                AndroidFileExportHelper.deletePendingExportFile(safeCacheDir, exportIdToDelete)
+            }
             scheduleExportCacheCleanup(
                 cacheDir = safeCacheDir,
                 activePendingExportIds = preservedActiveIds,
@@ -454,11 +505,13 @@ internal class PluginExportCacheCoordinator(
                 activeStagedServer = null
                 if (activeExportId == server.sessionId) {
                     activeExportId = null
+                    activeExportPhase = null
                 }
                 server
             } else {
                 if (sessionId.isNotEmpty() && activeExportId == sessionId) {
                     activeExportId = null
+                    activeExportPhase = null
                 }
                 null
             }
@@ -613,13 +666,9 @@ internal class PluginExportCacheCoordinator(
         safeFileName: String,
         mimeType: String,
     ) {
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = mimeType
-            putExtra(Intent.EXTRA_TITLE, safeFileName)
-        }
-        runtime.runOnMainThread {
-            if (runtime.isDestroyed.get()) {
+        val settled = AtomicBoolean(false)
+        val cleanupDropped: () -> Unit = {
+            if (settled.compareAndSet(false, true)) {
                 AndroidFileExportHelper.deletePendingExportFile(runtime.resolveCacheDir(), exportId)
                 releaseExportSlot(exportId)
                 runtime.resolveFailedPayload(
@@ -629,24 +678,43 @@ internal class PluginExportCacheCoordinator(
                     message = "Plugin destroyed before opening save picker",
                     respectDestroyed = false,
                 )
+            }
+        }
+        if (runtime.isDestroyed.get() || !transitionExportPhase(exportId, ExportPhase.PENDING_SAF_LAUNCH)) {
+            cleanupDropped()
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType
+            putExtra(Intent.EXTRA_TITLE, safeFileName)
+        }
+        runtime.runOnMainThread(
+            onDestroyed = cleanupDropped,
+        ) {
+            if (!transitionExportPhase(exportId, ExportPhase.SAF_LAUNCHED)) {
+                cleanupDropped()
                 return@runOnMainThread
             }
             try {
                 runtime.launchActivityForResult(call, intent, "handleExportFileResult")
             } catch (err: ActivityNotFoundException) {
                 runtime.logWarn("launchSafOrShareFallback", "ACTION_CREATE_DOCUMENT unavailable; falling back to share sheet", err)
+                transitionExportPhase(exportId, ExportPhase.SHARING)
                 shareStagedExportFile(call, exportId, safeFileName, mimeType)
             } catch (err: Exception) {
-                AndroidFileExportHelper.deletePendingExportFile(runtime.resolveCacheDir(), exportId)
-                releaseExportSlot(exportId)
-                runtime.resolveFailedPayload(
-                    call = call,
-                    operation = "launchSafOrShareFallback",
-                    reason = "picker-failed",
-                    message = err.message ?: "Failed to open Android save picker",
-                    err = err,
-                    respectDestroyed = false,
-                )
+                if (settled.compareAndSet(false, true)) {
+                    AndroidFileExportHelper.deletePendingExportFile(runtime.resolveCacheDir(), exportId)
+                    releaseExportSlot(exportId)
+                    runtime.resolveFailedPayload(
+                        call = call,
+                        operation = "launchSafOrShareFallback",
+                        reason = "picker-failed",
+                        message = err.message ?: "Failed to open Android save picker",
+                        err = err,
+                        respectDestroyed = false,
+                    )
+                }
             }
         }
     }
@@ -771,16 +839,20 @@ internal class PluginExportCacheCoordinator(
         fileName: String,
         mimeType: String,
     ) {
+        val settled = AtomicBoolean(false)
+        transitionExportPhase(exportId, ExportPhase.SHARING)
         val cacheDir = runtime.resolveCacheDir()
         if (cacheDir == null) {
             releaseExportSlot(exportId)
-            runtime.resolveFailedPayload(
-                call = call,
-                operation = "shareStagedExportFile",
-                reason = "write-failed",
-                message = "Android cache directory is unavailable",
-                respectDestroyed = false,
-            )
+            if (settled.compareAndSet(false, true)) {
+                runtime.resolveFailedPayload(
+                    call = call,
+                    operation = "shareStagedExportFile",
+                    reason = "write-failed",
+                    message = "Android cache directory is unavailable",
+                    respectDestroyed = false,
+                )
+            }
             return
         }
 
@@ -788,13 +860,15 @@ internal class PluginExportCacheCoordinator(
             onRejected = {
                 AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
                 releaseExportSlot(exportId)
-                runtime.resolveFailedPayload(
-                    call = call,
-                    operation = "shareStagedExportFile",
-                    reason = "write-failed",
-                    message = "Android export executor is unavailable",
-                    respectDestroyed = false,
-                )
+                if (settled.compareAndSet(false, true)) {
+                    runtime.resolveFailedPayload(
+                        call = call,
+                        operation = "shareStagedExportFile",
+                        reason = "write-failed",
+                        message = "Android export executor is unavailable",
+                        respectDestroyed = false,
+                    )
+                }
             },
         ) {
             try {
@@ -806,48 +880,81 @@ internal class PluginExportCacheCoordinator(
                     exportId = exportId,
                 )
                 val bytesWritten = staged.length()
-                val ctx = runtime.requireContext()
-                val contentUri = FileProvider.getUriForFile(
-                    ctx,
-                    "${ctx.packageName}.fileprovider",
-                    staged,
-                )
-                runtime.runOnMainThread {
+                val uriOverride = shareUriProviderOverride
+                val contentUri: Uri? = if (uriOverride != null) {
+                    uriOverride.invoke(staged)
+                } else {
+                    val ctx = runtime.requireContext()
+                    FileProvider.getUriForFile(
+                        ctx,
+                        "${ctx.packageName}.fileprovider",
+                        staged,
+                    )
+                }
+                val cleanupDropped: () -> Unit = {
+                    if (settled.compareAndSet(false, true)) {
+                        AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
+                        runCatching { staged.delete() }
+                        releaseExportSlot(exportId)
+                        runtime.resolveFailedPayload(
+                            call = call,
+                            operation = "shareStagedExportFile",
+                            reason = "share-failed",
+                            message = "Plugin destroyed before opening share sheet",
+                            respectDestroyed = false,
+                        )
+                    }
+                }
+                runtime.runOnMainThread(
+                    onDestroyed = cleanupDropped,
+                ) {
                     try {
+                        val resolvedUri = contentUri
+                            ?: throw IllegalStateException("Failed to build share content URI")
                         val hostActivity = runtime.resolveActivity()
                         val launchActivity = hostActivity?.takeIf { !it.isFinishing && !it.isDestroyed }
                         val spec = resolveShareExportLaunchSpec(
                             fileName = fileName,
                             mimeType = mimeType,
-                            contentUriString = contentUri.toString(),
+                            contentUriString = resolvedUri.toString(),
                             hasActivity = hostActivity != null,
                             activityIsFinishing = hostActivity?.isFinishing ?: false,
                             activityIsDestroyed = hostActivity?.isDestroyed ?: false,
                         )
-                        val chooser = buildShareExportChooserIntent(contentUri, spec)
-                        val launchContext: Context = if (spec.useHostActivityContext && launchActivity != null) {
-                            launchActivity
+                        val chooser = buildShareExportChooserIntent(resolvedUri, spec)
+                        val startOverride = runtime.startActivityOverride
+                        if (startOverride != null) {
+                            startOverride.invoke(chooser)
                         } else {
-                            ctx
+                            val launchContext: Context = if (spec.useHostActivityContext && launchActivity != null) {
+                                launchActivity
+                            } else {
+                                runtime.requireContext()
+                            }
+                            launchContext.startActivity(chooser)
                         }
-                        launchContext.startActivity(chooser)
-                        runtime.safeResolve(
-                            call,
-                            JSObject().apply {
-                                put("status", "saved")
-                                put("uri", contentUri.toString())
-                                put("bytesWritten", bytesWritten)
-                            },
-                            "shareStagedExportFile",
-                        )
+                        if (settled.compareAndSet(false, true)) {
+                            runtime.safeResolve(
+                                call,
+                                JSObject().apply {
+                                    put("status", "saved")
+                                    put("uri", resolvedUri.toString())
+                                    put("bytesWritten", bytesWritten)
+                                },
+                                "shareStagedExportFile",
+                            )
+                        }
                     } catch (err: Exception) {
-                        runtime.resolveFailedPayload(
-                            call = call,
-                            operation = "shareStagedExportFile",
-                            reason = "share-failed",
-                            message = err.message ?: "Failed to share exported file",
-                            err = err,
-                        )
+                        if (settled.compareAndSet(false, true)) {
+                            runtime.resolveFailedPayload(
+                                call = call,
+                                operation = "shareStagedExportFile",
+                                reason = "share-failed",
+                                message = err.message ?: "Failed to share exported file",
+                                err = err,
+                                respectDestroyed = false,
+                            )
+                        }
                     } finally {
                         releaseExportSlot(exportId)
                     }
@@ -855,24 +962,30 @@ internal class PluginExportCacheCoordinator(
             } catch (err: AndroidFileExportHelper.PayloadTooLargeException) {
                 AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
                 releaseExportSlot(exportId)
-                runtime.resolveFailedPayload(
-                    call = call,
-                    operation = "shareStagedExportFile",
-                    reason = "payload-too-large",
-                    message = err.message ?: "Export payload too large",
-                    err = err,
-                    isWarning = true,
-                )
+                if (settled.compareAndSet(false, true)) {
+                    runtime.resolveFailedPayload(
+                        call = call,
+                        operation = "shareStagedExportFile",
+                        reason = "payload-too-large",
+                        message = err.message ?: "Export payload too large",
+                        err = err,
+                        isWarning = true,
+                        respectDestroyed = false,
+                    )
+                }
             } catch (err: Exception) {
                 AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
                 releaseExportSlot(exportId)
-                runtime.resolveFailedPayload(
-                    call = call,
-                    operation = "shareStagedExportFile",
-                    reason = "write-failed",
-                    message = err.message ?: "Failed to stage exported file",
-                    err = err,
-                )
+                if (settled.compareAndSet(false, true)) {
+                    runtime.resolveFailedPayload(
+                        call = call,
+                        operation = "shareStagedExportFile",
+                        reason = "write-failed",
+                        message = err.message ?: "Failed to stage exported file",
+                        err = err,
+                        respectDestroyed = false,
+                    )
+                }
             }
         }
     }
