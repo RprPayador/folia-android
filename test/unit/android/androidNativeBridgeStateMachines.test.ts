@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
+import React, { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { motionValue } from 'framer-motion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,9 +8,18 @@ import {
     type UseAndroidNativeBridgeOptions,
 } from '@/hooks/useAndroidNativeBridge';
 import { useAndroidUiStore } from '@/components/android/androidUiStore';
+import { useLocalFolderAccessStore } from '@/components/local-folder-access/localFolderAccessCheck';
 import { useLoginWindowStore } from '@/components/login/loginWindowStore';
+import {
+    getOpenDialogCount,
+    subscribeOpenDialogCount,
+    useDialogA11y,
+} from '@/components/shared/useDialogA11y';
+import { useAddToPlaylistStore } from '@/stores/useAddToPlaylistStore';
 import { useDesktopSettingsStore } from '@/stores/useDesktopSettingsStore';
+import { usePlaybackEntryViewStore } from '@/stores/usePlaybackEntryViewStore';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
+import { usePonderStore } from '@/stores/usePonderStore';
 import { useSearchNavigationStore } from '@/stores/useSearchNavigationStore';
 import { useSettingsModalStore } from '@/stores/useSettingsModalStore';
 import { omni } from '@/services/onlineMusic/omni';
@@ -67,7 +76,12 @@ const resetAllStores = () => {
     useLoginWindowStore.setState({ isOpen: false });
     useSettingsModalStore.setState(prev => ({
         settingsModalState: { ...prev.settingsModalState, isOpen: false },
+        isUserGuideModalOpen: false,
     }));
+    useAddToPlaylistStore.setState({ isOpen: false, songs: null, origin: null });
+    usePonderStore.setState({ session: null, isNavigationOpen: false });
+    usePlaybackEntryViewStore.setState({ isPlaybackEntryViewPromptOpen: false, promptPages: [] });
+    useLocalFolderAccessStore.setState({ isOpen: false });
     useSearchNavigationStore.setState({ isSearchOpen: false });
     usePlaybackStore.setState({
         currentSong: null,
@@ -470,6 +484,326 @@ describe('useAndroidNativeBridge state machines', () => {
 
             expect(fakeNative.plugin.setSystemBarAppearance.mock.calls.length).toBe(initialCalls + 1);
             expect(fakeNative.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: true });
+        });
+    });
+
+    describe('global modal overlays and useDialogA11y count integration', () => {
+        const DialogA11yProbe: React.FC<{ isOpen: boolean; label: string }> = ({ isOpen, label }) => {
+            const panelRef = useRef<HTMLDivElement | null>(null);
+            useDialogA11y({
+                isOpen,
+                panelRef,
+                onClose: () => undefined,
+            });
+            return React.createElement('div', {
+                ref: panelRef,
+                tabIndex: -1,
+                role: 'dialog',
+                'aria-modal': isOpen ? 'true' : undefined,
+                'aria-label': label,
+            });
+        };
+
+        const modalStoreCases: Array<{
+            name: string;
+            open: () => void;
+            close: () => void;
+        }> = [
+            {
+                name: 'AddToPlaylistStore',
+                open: () => useAddToPlaylistStore.getState().open([sampleSong]),
+                close: () => useAddToPlaylistStore.getState().close(),
+            },
+            {
+                name: 'UserGuideModal',
+                open: () => useSettingsModalStore.getState().setIsUserGuideModalOpen(true),
+                close: () => useSettingsModalStore.getState().setIsUserGuideModalOpen(false),
+            },
+            {
+                name: 'PonderStore session',
+                open: () => usePonderStore.setState({ session: { targetId: 'player-page', sceneIndex: 0 } }),
+                close: () => usePonderStore.getState().closePonder(),
+            },
+            {
+                name: 'PonderStore navigation',
+                open: () => usePonderStore.getState().openNavigation(),
+                close: () => usePonderStore.getState().closeNavigation(),
+            },
+            {
+                name: 'PlaybackEntryViewPrompt',
+                open: () => usePlaybackEntryViewStore.setState({ isPlaybackEntryViewPromptOpen: true }),
+                close: () => usePlaybackEntryViewStore.setState({ isPlaybackEntryViewPromptOpen: false }),
+            },
+            {
+                name: 'LocalFolderAccessPrompt',
+                open: () => useLocalFolderAccessStore.setState({ isOpen: true }),
+                close: () => useLocalFolderAccessStore.setState({ isOpen: false }),
+            },
+        ];
+
+        for (const view of ['player', 'lattice'] as const) {
+            for (const isDaylight of [true, false]) {
+                const modeLabel = isDaylight ? 'daylight' : 'night';
+
+                it(`exits immersive mode and syncs bar icons for all global modal stores in ${modeLabel} ${view} view`, async () => {
+                    fakeNative = createFakeFoliaAndroidPlugin();
+                    fakeNative.install();
+
+                    const harness = mountBridge({
+                        currentView: view,
+                        isDaylight,
+                    });
+                    await harness.render();
+
+                    // Initial state: immersive enabled; player uses light icons until an overlay opens.
+                    const expectedClosedLightIcons = view === 'player' ? false : isDaylight;
+                    const expectedOpenLightIcons = isDaylight;
+                    expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: true });
+                    expect(fakeNative.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({
+                        light: expectedClosedLightIcons,
+                    });
+
+                    for (const modalCase of modalStoreCases) {
+                        const immersiveCallsBeforeOpen = fakeNative.plugin.setImmersiveMode.mock.calls.length;
+
+                        await act(async () => {
+                            modalCase.open();
+                            await flushMicrotasks();
+                        });
+
+                        expect(
+                            fakeNative.plugin.setImmersiveMode.mock.calls.length,
+                            `${modalCase.name} should exit immersive mode on open`,
+                        ).toBe(immersiveCallsBeforeOpen + 1);
+                        expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: false });
+                        expect(fakeNative.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({
+                            light: expectedOpenLightIcons,
+                        });
+
+                        await act(async () => {
+                            modalCase.close();
+                            await flushMicrotasks();
+                        });
+
+                        expect(
+                            fakeNative.plugin.setImmersiveMode.mock.calls.length,
+                            `${modalCase.name} should restore immersive mode on close`,
+                        ).toBe(immersiveCallsBeforeOpen + 2);
+                        expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: true });
+                        expect(fakeNative.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({
+                            light: expectedClosedLightIcons,
+                        });
+                    }
+                });
+            }
+        }
+
+        it('tracks useDialogA11y dialogs (such as LyricsTimelineModal) across daylight/night player and lattice views', async () => {
+            fakeNative = createFakeFoliaAndroidPlugin();
+            fakeNative.install();
+
+            const observedCounts: number[] = [];
+            const unsubscribe = subscribeOpenDialogCount(count => observedCounts.push(count));
+
+            const BridgeWithDialog: React.FC<{
+                view: 'player' | 'lattice';
+                isDaylight: boolean;
+                timelineOpen: boolean;
+            }> = ({ view, isDaylight, timelineOpen }) => {
+                useAndroidNativeBridge({
+                    currentSong: null,
+                    cachedCoverUrl: null,
+                    playerState: PlayerState.PAUSED,
+                    duration: 0,
+                    currentTime: motionValue(0),
+                    unknownArtistLabel: 'Unknown',
+                    currentView: view,
+                    isDaylight,
+                    onNavigateHome: vi.fn(),
+                    onCloseOverlay: vi.fn(() => false),
+                    onPlay: vi.fn(),
+                    onPause: vi.fn(),
+                    onPrev: vi.fn(),
+                    onNext: vi.fn(),
+                    onSeek: vi.fn(),
+                });
+                return React.createElement(DialogA11yProbe, {
+                    isOpen: timelineOpen,
+                    label: 'LyricsTimelineModal',
+                });
+            };
+
+            try {
+                expect(getOpenDialogCount()).toBe(0);
+
+                // Daylight player view: opening timeline exits immersive and switches to dark bar icons (light: true).
+                await act(async () => {
+                    root.render(React.createElement(BridgeWithDialog, {
+                        view: 'player',
+                        isDaylight: true,
+                        timelineOpen: false,
+                    }));
+                    await flushMicrotasks();
+                });
+                expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: true });
+                expect(fakeNative.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: false });
+
+                await act(async () => {
+                    root.render(React.createElement(BridgeWithDialog, {
+                        view: 'player',
+                        isDaylight: true,
+                        timelineOpen: true,
+                    }));
+                    await flushMicrotasks();
+                });
+                expect(getOpenDialogCount()).toBe(1);
+                expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: false });
+                expect(fakeNative.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: true });
+
+                await act(async () => {
+                    root.render(React.createElement(BridgeWithDialog, {
+                        view: 'player',
+                        isDaylight: true,
+                        timelineOpen: false,
+                    }));
+                    await flushMicrotasks();
+                });
+                expect(getOpenDialogCount()).toBe(0);
+                expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: true });
+                expect(fakeNative.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: false });
+
+                // Night lattice view: opening timeline exits immersive while keeping light bar icons (light: false).
+                await act(async () => {
+                    root.render(React.createElement(BridgeWithDialog, {
+                        view: 'lattice',
+                        isDaylight: false,
+                        timelineOpen: false,
+                    }));
+                    await flushMicrotasks();
+                });
+                expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: true });
+                expect(fakeNative.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: false });
+
+                await act(async () => {
+                    root.render(React.createElement(BridgeWithDialog, {
+                        view: 'lattice',
+                        isDaylight: false,
+                        timelineOpen: true,
+                    }));
+                    await flushMicrotasks();
+                });
+                expect(getOpenDialogCount()).toBe(1);
+                expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: false });
+                expect(fakeNative.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: false });
+
+                await act(async () => {
+                    root.render(React.createElement(BridgeWithDialog, {
+                        view: 'lattice',
+                        isDaylight: false,
+                        timelineOpen: false,
+                    }));
+                    await flushMicrotasks();
+                });
+                expect(getOpenDialogCount()).toBe(0);
+                expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: true });
+                expect(observedCounts).toEqual([1, 0, 1, 0]);
+            } finally {
+                unsubscribe();
+            }
+        });
+
+        it('keeps system bars visible while nested useDialogA11y dialogs remain open and restores immersion only when all close', async () => {
+            fakeNative = createFakeFoliaAndroidPlugin();
+            fakeNative.install();
+
+            const NestedDialogsHarness: React.FC<{
+                firstOpen: boolean;
+                secondOpen: boolean;
+            }> = ({ firstOpen, secondOpen }) => {
+                useAndroidNativeBridge({
+                    currentSong: null,
+                    cachedCoverUrl: null,
+                    playerState: PlayerState.PAUSED,
+                    duration: 0,
+                    currentTime: motionValue(0),
+                    unknownArtistLabel: 'Unknown',
+                    currentView: 'player',
+                    isDaylight: true,
+                    onNavigateHome: vi.fn(),
+                    onCloseOverlay: vi.fn(() => false),
+                    onPlay: vi.fn(),
+                    onPause: vi.fn(),
+                    onPrev: vi.fn(),
+                    onNext: vi.fn(),
+                    onSeek: vi.fn(),
+                });
+                return React.createElement(
+                    React.Fragment,
+                    null,
+                    React.createElement(DialogA11yProbe, { isOpen: firstOpen, label: 'OuterDialog' }),
+                    React.createElement(DialogA11yProbe, { isOpen: secondOpen, label: 'InnerDialog' }),
+                );
+            };
+
+            await act(async () => {
+                root.render(React.createElement(NestedDialogsHarness, {
+                    firstOpen: false,
+                    secondOpen: false,
+                }));
+                await flushMicrotasks();
+            });
+            expect(getOpenDialogCount()).toBe(0);
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: true });
+
+            // Open outer dialog -> exits immersive mode.
+            await act(async () => {
+                root.render(React.createElement(NestedDialogsHarness, {
+                    firstOpen: true,
+                    secondOpen: false,
+                }));
+                await flushMicrotasks();
+            });
+            expect(getOpenDialogCount()).toBe(1);
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: false });
+            expect(fakeNative.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: true });
+
+            const immersiveCallsWithOuterOpen = fakeNative.plugin.setImmersiveMode.mock.calls.length;
+
+            // Open inner nested dialog -> count is 2, stays non-immersive (no extra setImmersiveMode call).
+            await act(async () => {
+                root.render(React.createElement(NestedDialogsHarness, {
+                    firstOpen: true,
+                    secondOpen: true,
+                }));
+                await flushMicrotasks();
+            });
+            expect(getOpenDialogCount()).toBe(2);
+            expect(fakeNative.plugin.setImmersiveMode.mock.calls.length).toBe(immersiveCallsWithOuterOpen);
+
+            // Close topmost (inner) dialog -> count is still 1, system bars MUST remain visible.
+            await act(async () => {
+                root.render(React.createElement(NestedDialogsHarness, {
+                    firstOpen: true,
+                    secondOpen: false,
+                }));
+                await flushMicrotasks();
+            });
+            expect(getOpenDialogCount()).toBe(1);
+            expect(fakeNative.plugin.setImmersiveMode.mock.calls.length).toBe(immersiveCallsWithOuterOpen);
+            expect(fakeNative.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: true });
+
+            // Close outer dialog -> count reaches 0, immersive mode and player bar icons restore.
+            await act(async () => {
+                root.render(React.createElement(NestedDialogsHarness, {
+                    firstOpen: false,
+                    secondOpen: false,
+                }));
+                await flushMicrotasks();
+            });
+            expect(getOpenDialogCount()).toBe(0);
+            expect(fakeNative.plugin.setImmersiveMode.mock.calls.length).toBe(immersiveCallsWithOuterOpen + 1);
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: true });
+            expect(fakeNative.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: false });
         });
     });
 

@@ -8,6 +8,28 @@ import { tabStops } from './useDialogFocusTrap';
 
 /** The open dialogs, the topmost last. The keyboard belongs to the topmost one. */
 const openDialogs: symbol[] = [];
+type OpenDialogCountListener = (count: number) => void;
+const openDialogCountListeners = new Set<OpenDialogCountListener>();
+
+const notifyOpenDialogCountListeners = (): void => {
+    const count = openDialogs.length;
+    for (const listener of Array.from(openDialogCountListeners)) {
+        listener(count);
+    }
+};
+
+/** Returns the number of currently active dialogs managed by useDialogA11y. */
+export const getOpenDialogCount = (): number => openDialogs.length;
+
+/** Subscribes to changes in the active dialog stack depth. */
+export const subscribeOpenDialogCount = (
+    listener: OpenDialogCountListener,
+): (() => void) => {
+    openDialogCountListeners.add(listener);
+    return () => {
+        openDialogCountListeners.delete(listener);
+    };
+};
 
 export type UseDialogA11yOptions = {
     isOpen: boolean;
@@ -71,6 +93,7 @@ export const useDialogA11y = ({
         const opener = openerRef.current;
         const token = Symbol('dialog');
         openDialogs.push(token);
+        notifyOpenDialogCountListeners();
 
         if (autoFocus && !panel.contains(document.activeElement)) {
             (panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel).focus({ preventScroll: true });
@@ -149,6 +172,7 @@ export const useDialogA11y = ({
             const index = openDialogs.lastIndexOf(token);
             if (index >= 0) {
                 openDialogs.splice(index, 1);
+                notifyOpenDialogCountListeners();
             }
             document.removeEventListener('keydown', handleKeyDown);
             if (!restoreFocus) {
