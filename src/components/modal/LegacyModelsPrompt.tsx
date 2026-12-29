@@ -3,6 +3,7 @@ import { FolderOpen, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { SheetButton } from '../shared/Sheet';
 import ThemedDialog from '../shared/ThemedDialog';
+import { getElectronMethod } from '../../platform/runtime';
 
 // src/components/modal/LegacyModelsPrompt.tsx
 // Asks once whether to delete the old automix models in the folder an earlier version (up to 0.7.20)
@@ -31,7 +32,7 @@ const LegacyModelsPrompt: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) =
     const [failed, setFailed] = useState(false);
 
     useEffect(() => {
-        const check = window.electron?.checkLegacyModels;
+        const check = getElectronMethod('checkLegacyModels');
         if (!check) return undefined;
         let left = false;
         const timer = setTimeout(() => {
@@ -49,7 +50,7 @@ const LegacyModelsPrompt: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) =
 
     const resolve = async (action: 'delete' | 'dismiss') => {
         setBusy(true);
-        const answer = await window.electron?.resolveLegacyModels?.(action).catch(() => ({ ok: false }));
+        const answer = await getElectronMethod('resolveLegacyModels')?.(action).catch(() => ({ ok: false }));
         setBusy(false);
         if (answer?.ok) setFound(null);
         else setFailed(true);
@@ -82,7 +83,7 @@ const LegacyModelsPrompt: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) =
                 <>
                     <SheetButton
                         disabled={busy}
-                        onClick={() => void window.electron?.openLegacyModelsFolder?.()}
+                        onClick={() => void getElectronMethod('openLegacyModelsFolder')?.()}
                     >
                         <FolderOpen size={14} />
                         {t('options.legacyModelsOpen')}

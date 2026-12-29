@@ -3,7 +3,7 @@ import {
     ANDROID_FOLD_POSTURE_CHANGED_EVENT,
     ANDROID_INSETS_CHANGED_EVENT,
     type AndroidFoldPostureState,
-} from '../../utils/android/nativePlugin';
+} from '../../platform/runtime';
 import {
     classifyAndroidViewport,
     normalizeAndroidFoldPosture,

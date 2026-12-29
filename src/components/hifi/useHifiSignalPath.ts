@@ -6,6 +6,7 @@ import { buildSignalPath } from '../../services/hifi/signalPath';
 import { useAudioSettingsStore } from '../../stores/useAudioSettingsStore';
 import { useHifiSettingsStore } from '../../stores/useHifiSettingsStore';
 import { usePlaybackStore } from '../../stores/usePlaybackStore';
+import { getElectronBridge } from '../../platform/runtime';
 
 // src/components/hifi/useHifiSignalPath.ts
 // 播放界面读 HiFi 信号链路的 hook：现在是不是 HiFi 路线，当前曲目载入了没有，以及它从源文件到声卡的每一级
@@ -19,7 +20,7 @@ export const useHifiTrackDeferred = () => useHifiTrackStore(state => state.loadS
 
 /** 桌面版所在的系统（'win32'、'darwin'、'linux'），网页版为 null。每次现读，测试可以换。 */
 export const readHifiPlatform = (): string | null => (
-    typeof window !== 'undefined' ? window.electron?.platform ?? null : null
+    getElectronBridge()?.platform ?? null
 );
 
 /**

@@ -402,4 +402,188 @@ describe('syncCoordinator syncNow settings timestamp and push ordering', () => {
         expect(localStorage.getItem(LOCAL_SETTINGS_UPDATED_AT_KEY)).toBe(remoteUpdatedAt);
         expect(repoMocks.pushRemoteSettings).not.toHaveBeenCalled();
     });
+
+    it('dispatches folia-themes-synced only when downloadedThemeCount > 0', async () => {
+        const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+        repoMocks.pushMissingLocalThemesToRemote.mockResolvedValueOnce({
+            uploadedCount: 1,
+            downloadedCount: 2,
+            checkedLocalThemeCount: 3,
+            diffBucketCount: 1,
+            skippedRemoteThemeScan: false,
+        });
+
+        const { syncNow } = await import('@/services/sync/syncCoordinator');
+        const withDownloads = await syncNow({ syncThemes: true });
+
+        expect(withDownloads?.downloadedThemeCount).toBe(2);
+        expect(dispatchEvent).toHaveBeenCalledTimes(1);
+        expect((dispatchEvent.mock.calls[0]?.[0] as Event).type).toBe('folia-themes-synced');
+
+        dispatchEvent.mockClear();
+        repoMocks.pushMissingLocalThemesToRemote.mockResolvedValueOnce({
+            uploadedCount: 1,
+            downloadedCount: 0,
+            checkedLocalThemeCount: 3,
+            diffBucketCount: 0,
+            skippedRemoteThemeScan: true,
+        });
+
+        const withoutDownloads = await syncNow({ syncThemes: true });
+        expect(withoutDownloads?.downloadedThemeCount).toBe(0);
+        expect(dispatchEvent).not.toHaveBeenCalled();
+        infoSpy.mockRestore();
+    });
+
+    it('returns null without updating status when sync is not configured', async () => {
+        syncConfigMocks.isSyncConfigured.mockReturnValue(false);
+
+        const { syncNow } = await import('@/services/sync/syncCoordinator');
+        await expect(syncNow({ syncThemes: true })).resolves.toBeNull();
+
+        expect(syncConfigMocks.setSyncStatus).not.toHaveBeenCalled();
+        expect(repoMocks.fetchRemoteSyncState).not.toHaveBeenCalled();
+        expect(dispatchEvent).not.toHaveBeenCalled();
+    });
+
+    it('records error status and releases the sync mutex when syncNow throws', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+        repoMocks.fetchRemoteSyncState
+            .mockRejectedValueOnce(new Error('Sync server unreachable'))
+            .mockResolvedValueOnce({
+                schemaVersion: SYNC_SCHEMA_VERSION,
+                settingsUpdatedAt: null,
+                themesUpdatedAt: null,
+                themeCount: 0,
+            });
+        repoMocks.pushMissingLocalThemesToRemote.mockResolvedValueOnce({
+            uploadedCount: 0,
+            downloadedCount: 0,
+            checkedLocalThemeCount: 0,
+            diffBucketCount: 0,
+            skippedRemoteThemeScan: true,
+        });
+
+        const { syncNow } = await import('@/services/sync/syncCoordinator');
+        await expect(syncNow({ syncThemes: true })).resolves.toBeNull();
+        expect(syncConfigMocks.setSyncStatus).toHaveBeenLastCalledWith({
+            state: 'error',
+            lastError: 'Sync server unreachable',
+        });
+
+        const retryResult = await syncNow({ syncThemes: true });
+        expect(retryResult).not.toBeNull();
+        expect(syncConfigMocks.setSyncStatus).toHaveBeenLastCalledWith(expect.objectContaining({
+            state: 'success',
+            lastError: null,
+        }));
+        errorSpy.mockRestore();
+        infoSpy.mockRestore();
+    });
+});
+
+describe('syncCoordinator testSyncProviderConnection and exportSyncLibraryBundle', () => {
+    let localStorage: ReturnType<typeof createLocalStorageMock>;
+    let dispatchEvent: ReturnType<typeof vi.fn>;
+
+    const providerConfig = {
+        provider: 'sync-server' as const,
+        enabled: true,
+        workerBaseUrl: 'https://sync.example.com',
+        authToken: 'secret-token',
+    };
+
+    beforeEach(() => {
+        vi.resetModules();
+        vi.clearAllMocks();
+        localStorage = createLocalStorageMock();
+        dispatchEvent = vi.fn();
+        vi.stubGlobal('window', { localStorage, dispatchEvent });
+        vi.stubGlobal('localStorage', localStorage);
+    });
+
+    it('returns true in testSyncProviderConnection when health is ok and remote state exists', async () => {
+        syncClientMocks.testSyncConnection.mockResolvedValueOnce({ ok: true, schemaVersion: SYNC_SCHEMA_VERSION });
+        syncClientMocks.getRemoteState.mockResolvedValueOnce({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            settingsUpdatedAt: null,
+            themesUpdatedAt: null,
+            themeCount: 0,
+        });
+
+        const { testSyncProviderConnection } = await import('@/services/sync/syncCoordinator');
+        await expect(testSyncProviderConnection(providerConfig)).resolves.toBe(true);
+        expect(syncClientMocks.getRemoteState).toHaveBeenCalledWith(providerConfig);
+    });
+
+    it('returns false in testSyncProviderConnection when health is not ok or null, or when remote state is null', async () => {
+        const { testSyncProviderConnection } = await import('@/services/sync/syncCoordinator');
+
+        syncClientMocks.testSyncConnection.mockResolvedValueOnce({ ok: false });
+        await expect(testSyncProviderConnection(providerConfig)).resolves.toBe(false);
+        expect(syncClientMocks.getRemoteState).not.toHaveBeenCalled();
+
+        syncClientMocks.testSyncConnection.mockResolvedValueOnce(null);
+        await expect(testSyncProviderConnection(providerConfig)).resolves.toBe(false);
+        expect(syncClientMocks.getRemoteState).not.toHaveBeenCalled();
+
+        syncClientMocks.testSyncConnection.mockResolvedValueOnce({ ok: true });
+        syncClientMocks.getRemoteState.mockResolvedValueOnce(null);
+        await expect(testSyncProviderConnection(providerConfig)).resolves.toBe(false);
+        expect(syncClientMocks.getRemoteState).toHaveBeenCalledTimes(1);
+    });
+
+    it('exports merged library bundle and transitions sync status from syncing to success', async () => {
+        const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+        const sampleBundle = createBundle(true);
+        const remoteThemes = sampleBundle.themes;
+        settingsMocks.buildSyncedSettingsRecord.mockImplementation((_state: unknown, updatedAt: string) => ({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            updatedAt,
+            data: { visualizerMode: 'monet' },
+        }));
+        repoMocks.listAllRemoteThemeRecords.mockResolvedValueOnce(remoteThemes);
+        repoMocks.mergeLocalThemesIntoRecords.mockResolvedValueOnce(remoteThemes);
+
+        const { exportSyncLibraryBundle } = await import('@/services/sync/syncCoordinator');
+        const exported = await exportSyncLibraryBundle();
+
+        expect(exported.kind).toBe('folia-sync-export');
+        expect(exported.schemaVersion).toBe(SYNC_SCHEMA_VERSION);
+        expect(exported.settings?.data).toEqual({ visualizerMode: 'monet' });
+        expect(exported.themes).toEqual(remoteThemes);
+        expect(repoMocks.mergeLocalThemesIntoRecords).toHaveBeenCalledWith(remoteThemes);
+        expect(syncConfigMocks.setSyncStatus).toHaveBeenNthCalledWith(1, {
+            state: 'syncing',
+            lastError: null,
+        });
+        expect(syncConfigMocks.setSyncStatus).toHaveBeenNthCalledWith(2, {
+            state: 'success',
+            lastSyncAt: exported.exportedAt,
+            lastError: null,
+        });
+        infoSpy.mockRestore();
+    });
+
+    it('writes error status and rethrows when exportSyncLibraryBundle fails', async () => {
+        settingsMocks.buildSyncedSettingsRecord.mockImplementation((_state: unknown, updatedAt: string) => ({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            updatedAt,
+            data: { visualizerMode: 'classic' },
+        }));
+        repoMocks.listAllRemoteThemeRecords.mockRejectedValueOnce(new Error('Export read failed'));
+
+        const { exportSyncLibraryBundle } = await import('@/services/sync/syncCoordinator');
+        await expect(exportSyncLibraryBundle()).rejects.toThrow('Export read failed');
+
+        expect(syncConfigMocks.setSyncStatus).toHaveBeenNthCalledWith(1, {
+            state: 'syncing',
+            lastError: null,
+        });
+        expect(syncConfigMocks.setSyncStatus).toHaveBeenNthCalledWith(2, {
+            state: 'error',
+            lastError: 'Export read failed',
+        });
+    });
 });

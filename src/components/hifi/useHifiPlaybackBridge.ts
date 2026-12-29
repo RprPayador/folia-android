@@ -10,6 +10,7 @@ import { useAudioSettingsStore } from '../../stores/useAudioSettingsStore';
 import { selectHifiEngineConfig, useHifiSettingsStore } from '../../stores/useHifiSettingsStore';
 import { setDuration, setPlayerState, usePlaybackStore } from '../../stores/usePlaybackStore';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
+import { getElectronBridge } from '../../platform/runtime';
 import { hifiEngine, useHifiEngineStore } from '../../services/hifi/hifiEngine';
 import {
     hifiPlaybackClock,
@@ -65,7 +66,7 @@ const isValidDuration = (durationSec: number | null): durationSec is number => (
 
 /** 设备忙时停住等重试的系统：别的程序在那里能独占设备，Web 引擎在同一台设备上也出不了声。不知道平台时照旧回落。 */
 const holdsForBusyDevice = () => {
-    const platform = typeof window !== 'undefined' ? window.electron?.platform ?? null : null;
+    const platform = getElectronBridge()?.platform ?? null;
     return platform === 'win32' || platform === 'darwin';
 };
 

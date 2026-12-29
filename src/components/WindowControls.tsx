@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Copy, Maximize, Minimize, Minus, Radio, Square, X } from 'lucide-react';
 import { usePlayerChromeSettingsStore } from '../stores/usePlayerChromeSettingsStore';
 import { useNativeTrafficLights } from '../hooks/useNativeTrafficLights';
+import { getElectronBridge } from '../platform/runtime';
 import { IconButton } from './shared/IconButton';
 
 export default function WindowControls({
@@ -24,7 +25,7 @@ export default function WindowControls({
     const useNativeMacFullscreenButton = usePlayerChromeSettingsStore(state => state.useNativeMacFullscreenButton);
     // 窗口带系统红绿灯时，最小化/最大化/关闭由系统接管，这里只剩遥控和全屏。
     const nativeTrafficLights = useNativeTrafficLights();
-    const electron = window.electron;
+    const electron = getElectronBridge();
     const isMac = electron?.platform === 'darwin';
     const usesNativeFullscreen = isMac && (useNativeMacFullscreenButton || isFullscreen);
     const isExpanded = usesNativeFullscreen ? isFullscreen : isMaximized;

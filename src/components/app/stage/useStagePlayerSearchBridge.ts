@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { omni } from '../../../services/onlineMusic/omni';
 import { getProviderSongMetadata } from '../../../services/onlineMusic/songMetadata';
 import { errorMessage } from '../../../utils/errorText';
+import { getElectronMethod } from '../../../platform/runtime';
 import type { StagePlayerSearchRequest, StageSearchResult, UnifiedSong } from '../../../types';
 
 // src/components/app/stage/useStagePlayerSearchBridge.ts
@@ -33,14 +34,14 @@ export const answerStageSearch = async (request: StagePlayerSearchRequest): Prom
             { limit: request.limit, offset: 0 },
             STAGE_SEARCH_CONTEXT,
         );
-        await window.electron?.completeStagePlayerSearchRequest?.({
+        await getElectronMethod('completeStagePlayerSearchRequest')?.({
             requestId: request.requestId,
             ok: true,
             songs: page.items.map(song => toStageSearchResult(request.providerId, song)),
         });
     } catch (error) {
         console.warn(`[Stage] Failed to search ${request.providerId} for the Stage API`, error);
-        await window.electron?.completeStagePlayerSearchRequest?.({
+        await getElectronMethod('completeStagePlayerSearchRequest')?.({
             requestId: request.requestId,
             ok: false,
             error: errorMessage(error),
@@ -51,11 +52,12 @@ export const answerStageSearch = async (request: StagePlayerSearchRequest): Prom
 // Listens for the Stage API's provider searches for as long as the app is mounted.
 export const useStagePlayerSearchBridge = (): void => {
     useEffect(() => {
-        if (!window.electron?.onStagePlayerSearchRequest) {
+        const onStagePlayerSearchRequest = getElectronMethod('onStagePlayerSearchRequest');
+        if (!onStagePlayerSearchRequest) {
             return;
         }
 
-        return window.electron.onStagePlayerSearchRequest((request) => {
+        return onStagePlayerSearchRequest((request) => {
             void answerStageSearch(request).catch((error) => {
                 console.warn('[Stage] Failed to hand a search result back to the Stage API', error);
             });

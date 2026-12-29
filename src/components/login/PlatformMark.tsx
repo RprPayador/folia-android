@@ -1,5 +1,6 @@
 import React from 'react';
 import { omni } from '../../services/onlineMusic/omni';
+import { isElectronRuntime } from '../../platform/runtime';
 import type { OnlineProviderId, ProviderUser } from '../../types/onlineMusic';
 import { onAccentColor } from '../modal/settings/kit/kitTheme';
 import { resolvePlatformMark } from './resolvePlatformMark';
@@ -66,7 +67,7 @@ export const AccountPicture: React.FC<AccountPictureProps> = ({ user, size, prov
         <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>
             {user.avatarUrl ? (
                 <img
-                    src={accountPictureSrc(user.avatarUrl, typeof window !== 'undefined' && Boolean(window.electron))}
+                    src={accountPictureSrc(user.avatarUrl, isElectronRuntime())}
                     alt=""
                     draggable={false}
                     className="h-full w-full rounded-full bg-[var(--st-fill)] object-cover"

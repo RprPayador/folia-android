@@ -7,6 +7,7 @@ import { useDesktopSettingsStore } from '../../../../stores/useDesktopSettingsSt
 import { usePlayerChromeSettingsStore } from '../../../../stores/usePlayerChromeSettingsStore';
 import { useThemeSettingsStore } from '../../../../stores/useThemeSettingsStore';
 import { useVisualizerSettingsStore } from '../../../../stores/useVisualizerSettingsStore';
+import { getElectronBridge } from '../../../../platform/runtime';
 import type { LyricAntialias } from '../../../../types';
 import { VISUALIZER_FRAME_RATE_OPTIONS } from '../../../../utils/frameRateLimiter';
 import { LYRIC_RENDER_SCALES } from '../../../../utils/lyricRenderQuality';
@@ -33,7 +34,7 @@ const FRAME_RATE_WHEN_SWITCHED_ON = 120;
 const IS_LINUX = typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('linux');
 
 /** The render GPU choice only does something in the Windows desktop app (electron/gpuPreference.cjs). */
-const IS_WINDOWS_DESKTOP = typeof window !== 'undefined' && window.electron?.platform === 'win32';
+const IS_WINDOWS_DESKTOP = getElectronBridge()?.platform === 'win32';
 
 const PERFORMANCE: SettingsGroupDef = { id: 'graphicsPerformance', titleKey: 'options.labPerformanceSection' };
 const MOTION: SettingsGroupDef = { id: 'graphicsMotion', titleKey: 'options.reduceMotionSection' };

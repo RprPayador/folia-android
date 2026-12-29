@@ -10,7 +10,7 @@ import type {
     AndroidMediaRepeatMode,
     AndroidSystemBarsState,
     FoliaAndroidNativePlugin,
-} from '../../utils/android/nativePlugin';
+} from '../../platform/runtime';
 import type { AndroidDismissalController } from './mediaResolution';
 
 // Shared options, runtime capability contract, mutable ref container, and system-bar DOM sync helpers for Android bridge subdomains.

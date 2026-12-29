@@ -15,6 +15,7 @@ import { chooseCpuThreads, chooseExecutor, cpuThreads, EWMA, type Executor } fro
 import { forgetStemRange, segmentsOver, separateStemRange, stemRangeSpan, wantStemRange } from '../analysis/stemRange';
 // The one edge back the other way is `import type`, so it is erased and this is not a cycle.
 import { envelopeOf, lastVocalMoment } from './stemGesture';
+import { getElectronMethod, hasElectronMethod } from '../../platform/runtime';
 
 // src/services/automix/stems.ts
 // Separated audio for the two ends of a transition: the outgoing track's tail and the incoming
@@ -207,8 +208,7 @@ export const canSeparateStems = (): boolean => canSeparateStemsOnCpu() || canSep
 
 /** The analysis worker's MNN htdemucs. */
 const canSeparateStemsOnCpu = (): boolean =>
-    typeof window !== 'undefined'
-    && typeof window.electron?.separateStems === 'function'
+    hasElectronMethod('separateStems')
     && modelCanRun('htdemucs');
 
 /** The renderer's WebGPU htdemucs (analysis/beatThisGpu.ts), the drum hits' (analysis/drumHits.ts canRunDrumStem). */
@@ -216,8 +216,7 @@ const canSeparateStemsOnCpu = (): boolean =>
 // went to a dead GPU first, and with the CPU model failed too, automix decoded and asked forever.
 const canSeparateStemsOnGpu = (): boolean =>
     gpuStemsUsable()
-    && typeof window !== 'undefined'
-    && typeof window.electron?.getHtdemucsGpuWeights === 'function'
+    && hasElectronMethod('getHtdemucsGpuWeights')
     && typeof navigator !== 'undefined' && 'gpu' in navigator
     && modelCanRun('htdemucs_gpu');
 
@@ -817,7 +816,7 @@ export const ensureStems = async (request: StemRequest): Promise<void> => {
         // Why the CPU model declined, when it says (the worker's reason, e53569f5).
         let declined: string | null = null;
         if (!parts && canSeparateStemsOnCpu() && (executor === 'cpu' || ranOn.includes('after the GPU'))) {
-            const separate = window.electron?.separateStems;
+            const separate = getElectronMethod('separateStems');
             if (!separate) return;
             triedCpu = true;
             // Copies of the window alone: a view would carry its whole span across the IPC.
@@ -981,6 +980,6 @@ export const transitionCapabilities = (): TransitionCapabilities => {
     const stems = canSeparateStems();
     // The bridge rather than the weights: this is the question the weights check was standing in
     // for, and it is the only one of the two that a listener cannot change.
-    const desktop = typeof window !== 'undefined' && typeof window.electron?.separateStems === 'function';
+    const desktop = hasElectronMethod('separateStems');
     return { beatGrid, stems, full: beatGrid && stems, desktop };
 };

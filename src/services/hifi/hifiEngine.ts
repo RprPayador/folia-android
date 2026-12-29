@@ -25,6 +25,7 @@ import {
     type HifiEngine,
 } from './hifiEngineRules';
 import { createHifiSourceResponder } from './hifiSourceResponder';
+import { getElectronBridge } from '../../platform/runtime';
 
 // src/services/hifi/hifiEngine.ts
 // 渲染端的 HiFi 引擎客户端：包住 window.electron.hifi，把主进程推来的状态写进 useHifiEngineStore，把时钟、错误和状态
@@ -35,9 +36,7 @@ export type { HifiEngineStore, HifiEngineStoreState } from './hifiEngineStore';
 export { isHifiLoadCancelled };
 export type { HifiApi, HifiEngine } from './hifiEngineRules';
 
-const getWindowHifiApi = (): HifiApi | undefined => (
-    typeof window === 'undefined' ? undefined : window.electron?.hifi
-);
+const getWindowHifiApi = (): HifiApi | undefined => getElectronBridge()?.hifi;
 
 /** store 默认是新建的一份，测试互不干扰；单例传入 useHifiEngineStore。 */
 export const createHifiEngine = (

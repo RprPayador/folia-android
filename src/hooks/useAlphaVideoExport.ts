@@ -5,6 +5,7 @@ import type { AlphaVideoFormatId, VideoExportPreset, VideoExportStartMode, Video
 import { idleVideoExportState } from '../types/videoExport';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { currentTime } from '../stores/motionSignals';
+import { getElectronBridge, getElectronMethod } from '../platform/runtime';
 
 // src/hooks/useAlphaVideoExport.ts
 // The transparent branch of the player's video export: the main process renders the lyrics off-screen
@@ -30,7 +31,7 @@ export const useAlphaVideoExport = ({ setExportState, runningRef }: UseAlphaVide
     ), [t]);
 
     const startAlphaExport = useCallback(async (preset: VideoExportPreset, startMode: VideoExportStartMode, format: AlphaVideoFormatId) => {
-        const electron = window.electron;
+        const electron = getElectronBridge();
         if (runningRef.current) {
             return;
         }
@@ -104,7 +105,7 @@ export const useAlphaVideoExport = ({ setExportState, runningRef }: UseAlphaVide
     /** Ends a running transparent export without a file. Returns whether one was running. */
     const cancelAlphaExport = useCallback(() => {
         if (!activeRef.current) return false;
-        void window.electron?.cancelAlphaVideoExport?.();
+        void getElectronMethod('cancelAlphaVideoExport')?.();
         return true;
     }, []);
 

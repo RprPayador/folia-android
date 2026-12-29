@@ -6,6 +6,7 @@ import type { SongResult } from '../types';
 import type { RemoteControlCommand } from '../types/remoteControl';
 import type { VideoExportPreset, VideoExportState } from '../types/videoExport';
 import { idleVideoExportState } from '../types/videoExport';
+import { getElectronBridge } from '../platform/runtime';
 import {
     buildDefaultVideoExportFileName,
     getAudioElementCaptureStream,
@@ -107,7 +108,7 @@ export const useElectronVideoExportController = ({
             return;
         }
 
-        const electron = window.electron;
+        const electron = getElectronBridge();
         if (!electron?.chooseVideoExportPath || !navigator.mediaDevices?.getDisplayMedia || !isVideoExportFramePipelineSupported() || !electron.prepareVideoExportWindow || !electron.restoreVideoExportWindow || !electron.openVideoExportFile || !electron.appendVideoExportChunk || !electron.finishVideoExportFile || !electron.abortVideoExportFile) {
             setExportState({
                 ...idleVideoExportState(),

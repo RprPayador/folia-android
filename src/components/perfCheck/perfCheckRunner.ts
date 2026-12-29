@@ -1,5 +1,6 @@
 import { HTDEMUCS_GPU_SEGMENT, SEGMENT_ADVANCE_MS, gpuModelBytes, runBeatThisGpu, runHtdemucsGpu } from '../../services/analysis/beatThisGpu';
 import { requestUncappedAnimationFrame } from '../../utils/frameRateLimiter';
+import { getElectronMethod } from '../../platform/runtime';
 import { buildFixtureMel, buildFixtureSegment } from './perfCheckFixture';
 import {
     buildPerfCheckLadder, frameStats, medianOf, recommendStep, stepSmooth, targetIntervalMs,
@@ -102,7 +103,7 @@ const shortestFrameMs = () => new Promise<number>((resolve) => {
  * refresh reporting its top rate) - then the shortest interval seen.
  */
 const measureRefreshMs = async (): Promise<number> => {
-    const said = await window.electron?.getPerfCheckMetrics?.().catch(() => null);
+    const said = await getElectronMethod('getPerfCheckMetrics')?.().catch(() => null);
     const seen = await shortestFrameMs();
     if (!said || said.refreshHz <= 0) return seen;
     const system = 1000 / said.refreshHz;
@@ -147,7 +148,7 @@ export const runPerfCheck = async ({ current, apply, onProgress, signal }: PerfC
 
     const memory: PerfCheckMemory = { appMb: null, gpuProcessMb: null, heapMb: null, modelsMb: 0 };
     const readMemory = async () => {
-        const processes = await window.electron?.getPerfCheckMetrics?.().catch(() => null);
+        const processes = await getElectronMethod('getPerfCheckMetrics')?.().catch(() => null);
         if (processes) {
             memory.appMb = Math.max(memory.appMb ?? 0, processes.totalMb);
             memory.gpuProcessMb = Math.max(memory.gpuProcessMb ?? 0, processes.byType.GPU ?? 0);

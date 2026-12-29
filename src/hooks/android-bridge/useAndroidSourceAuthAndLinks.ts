@@ -6,7 +6,7 @@ import {
     type AndroidPluginListenerHandle,
     type AndroidSourceAuthChangedEvent,
     type AndroidSourceAuthRefreshedEvent,
-} from '../../utils/android/nativePlugin';
+} from '../../platform/runtime';
 import {
     OUTSIDE_LINK_FAILURE_EVENT,
     type OutsideLinkFailureDetail,

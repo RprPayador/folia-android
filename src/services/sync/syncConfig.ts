@@ -1,3 +1,4 @@
+import { readStoredString, setStoredString } from '../../stores/storagePrimitives';
 import { SYNC_PROVIDER, type SyncProviderConfig, type SyncRuntimeStatus } from './syncTypes';
 
 // src/services/sync/syncConfig.ts
@@ -24,17 +25,16 @@ const DEFAULT_STATUS: SyncRuntimeStatus = {
 const isBrowser = () => typeof window !== 'undefined';
 
 const readJson = <T,>(key: string, fallback: T): T => {
-    if (!isBrowser()) {
-        return fallback;
-    }
-
-    const stored = window.localStorage.getItem(key);
+    const stored = readStoredString(key);
     if (!stored) {
         return fallback;
     }
 
     try {
-        return JSON.parse(stored) as T;
+        const parsed: unknown = JSON.parse(stored);
+        return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? parsed as T
+            : fallback;
     } catch {
         return fallback;
     }
@@ -63,7 +63,7 @@ export const saveSyncConfig = (config: SyncProviderConfig) => {
         return;
     }
 
-    window.localStorage.setItem(SYNC_CONFIG_STORAGE_KEY, JSON.stringify({
+    setStoredString(SYNC_CONFIG_STORAGE_KEY, JSON.stringify({
         provider: SYNC_PROVIDER,
         enabled: config.enabled,
         workerBaseUrl: config.workerBaseUrl.trim().replace(/\/+$/, ''),
@@ -87,7 +87,7 @@ export const setSyncStatus = (patch: Partial<SyncRuntimeStatus>) => {
         ...getSyncStatus(),
         ...patch,
     };
-    window.localStorage.setItem(SYNC_STATUS_STORAGE_KEY, JSON.stringify(next));
+    setStoredString(SYNC_STATUS_STORAGE_KEY, JSON.stringify(next));
     emitEvent(SYNC_STATUS_EVENT);
 };
 

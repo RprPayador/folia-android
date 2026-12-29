@@ -136,7 +136,13 @@ const pageStoreSourceOf = (raw, file, resolve) => (
     (raw ? keyOf(raw, file, resolve) : null) ?? /^sources\/([^/]+)\//.exec(file)?.[1] ?? null
 );
 
-const MAIN_FROM_RENDERER_CALL = /\bsaveSettings\??\.?\(\s*([^,)]+)/g;
+const MAIN_FROM_RENDERER_CALLS = [
+    /\bsaveSettings\??\.?\(\s*([^,)]+)/g,
+    /\bgetElectronMethod\(\s*(?:'saveSettings'|"saveSettings")\s*\)\s*(?:\?\.|!)?\(\s*([^,)]+)/g,
+];
+const SAVE_SETTINGS_BINDING = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*getElectronMethod\(\s*(?:'saveSettings'|"saveSettings")\s*\)/g;
+/** `name(键, …)` / `name?.(键, …)` for a variable that holds `getElectronMethod('saveSettings')`. */
+const saveSettingsUses = name => new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}\\s*(?:\\?\\.|!)?\\(\\s*([^,)]+)`, 'g');
 const MAIN_CALL = /\bstore\.(?:get|set|delete|has)\(\s*([^,)]+)/g;
 /** 键的读写本身就在这些文件里（参数是变量），不当成键的出处。 */
 const HELPER_FILES = new Set(['src/stores/storagePrimitives.ts', 'src/services/onlineMusic/providerStorage.ts', 'src/hooks/useOneTimeHint.ts']);
@@ -175,9 +181,17 @@ export function scanStorageKeys(root) {
                 if (key) keys.add(`provider:${source}:${key}`);
             }
         }
-        for (const match of text.matchAll(MAIN_FROM_RENDERER_CALL)) {
-            const key = keyOf(match[1], file, resolve);
-            if (key) keys.add(`main:${key}`);
+        for (const pattern of MAIN_FROM_RENDERER_CALLS) {
+            for (const match of text.matchAll(pattern)) {
+                const key = keyOf(match[1], file, resolve);
+                if (key) keys.add(`main:${key}`);
+            }
+        }
+        for (const binding of text.matchAll(SAVE_SETTINGS_BINDING)) {
+            for (const match of text.matchAll(saveSettingsUses(binding[1]))) {
+                const key = keyOf(match[1], file, resolve);
+                if (key) keys.add(`main:${key}`);
+            }
         }
     }
     for (const file of mainFiles) {

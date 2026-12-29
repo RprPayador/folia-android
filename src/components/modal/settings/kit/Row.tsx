@@ -3,6 +3,7 @@ import { ChevronRight, Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { SettingsOptionDef } from './options';
 import { Unfold } from './Reveal';
+import { isElectronRuntime } from '../../../../platform/runtime';
 
 // src/components/modal/settings/kit/Row.tsx
 // The one row every option is drawn as: label at the left, the control at the right, a hairline
@@ -20,7 +21,7 @@ type RowNaming = {
 const RowNamingContext = createContext<RowNaming>({});
 
 /** Whether this is the desktop app: the test the settings window and the views before the kit use. */
-const isDesktopApp = () => typeof window !== 'undefined' && Boolean(window.electron);
+const isDesktopApp = () => isElectronRuntime();
 
 /** What names a control: the label of the row it sits in, wherever in the row it sits. */
 export const useRowNaming = (): RowNaming => useContext(RowNamingContext);

@@ -3,6 +3,7 @@ import { ChevronDown, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, Menu, Progress, Reveal, Row } from '../kit';
 import { openOutsideLink } from '../../../../utils/system/outsideLink';
+import { getElectronMethod } from '../../../../platform/runtime';
 import { useSettingsPage } from './settingsPageContext';
 import { offersChinaDrives } from './ChinaDrivesRow';
 
@@ -55,7 +56,7 @@ export const FoundUpdateRow: React.FC<FoundUpdateRowProps> = ({ sub }) => {
         {
             id: 'github',
             label: t(autoUpdateSupported ? 'options.githubRelease' : 'options.fullInstallerGithub'),
-            onSelect: () => void window.electron?.openUpdateReleasePage(version),
+            onSelect: () => void getElectronMethod('openUpdateReleasePage')?.(version),
         },
         ...(isLinuxBuild && isStableChannel ? [
             { id: 'aur', label: t('options.aurPackage'), onSelect: () => openOutsideLink(AUR_PACKAGE_URL) },

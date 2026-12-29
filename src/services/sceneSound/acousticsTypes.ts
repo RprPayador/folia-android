@@ -2,6 +2,8 @@
 // 房间声的两半之间唯一的约定：渲染进程（src/services/sceneSound/）把房间交过去，后台的声学进程
 // （electron/acoustics/，Steam Audio）算好一枚 IR 交回来。单位：米，Y 朝上，右手系（和 glTF 一样）。
 
+import { getElectronBridge } from '../../platform/runtime';
+
 export type Vec3 = [number, number, number];
 
 /** 一种声学材质。三个频段是 Steam Audio 的低、中、高（约 400 Hz、2.5 kHz、15 kHz）。 */
@@ -55,4 +57,4 @@ export const ROOM_FORMAT = 1;
 
 /** 网页版、预览和测试里没有这个接口，返回 null。 */
 export const getSceneAcousticsApi = (): SceneAcousticsApi | null =>
-    (globalThis as { electron?: { sceneAcoustics?: SceneAcousticsApi } }).electron?.sceneAcoustics ?? null;
+    (getElectronBridge() as { sceneAcoustics?: SceneAcousticsApi } | null)?.sceneAcoustics ?? null;

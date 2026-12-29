@@ -1,5 +1,6 @@
 import { DESKTOP_FEATURES_GEOMETRY as D } from '../../surfaces/basics/desktopFeatures.geometry';
 import type { PonderAnchorSource, PonderRelativeRect, PonderSceneScript, PonderTargetDefinition } from '../../../../types/ponder';
+import { isElectronRuntime } from '../../../../platform/runtime';
 
 // src/components/ponder/targets/basics/foliaDesktop.target.ts
 // 桌面端独有的三样：壁纸模式、系统托盘、遥控窗口。
@@ -130,6 +131,6 @@ export default {
     summaryKey: 'ponder.summaries.folia_desktop',
     hoverSelector: null,
     // 浏览器里这三样一个都打不开，讲一遍纯属噪声。
-    isAvailable: () => typeof window !== 'undefined' && Boolean(window.electron),
+    isAvailable: () => isElectronRuntime(),
     scenes: [wallpaper, tray, remote],
 } satisfies PonderTargetDefinition;

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import AiProviderSettings from '../../../src/components/modal/settings/pages/ai/AiProviderSettings';
 import { SettingsPageContext, type ElectronSettingsState, type SettingsPageContextValue } from '../../../src/components/modal/settings/pages/settingsPageContext';
+import { clearElectronBridge, stubElectronBridge } from '../helpers/electronBridge';
 
 // Exercises the actual form guards so custom credentials cannot reach a default endpoint.
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -57,11 +58,11 @@ afterEach(async () => {
     host?.remove();
     root = null;
     vi.clearAllMocks();
-    delete (window as any).electron;
+    clearElectronBridge();
 });
 describe('AI provider form connection guards', () => {
     it.each(['', '   '])('disables test and save for an empty custom URL %j even with a key and model', async apiUrl => {
-        (window as any).electron = { testAiConnection };
+        stubElectronBridge({ testAiConnection });
         await render({ OPENAI_API_URL: apiUrl });
         expect(button('options.aiTestConnection').disabled).toBe(true);
         expect(button('options.save').disabled).toBe(true);
@@ -70,7 +71,7 @@ describe('AI provider form connection guards', () => {
         expect(save).not.toHaveBeenCalled();
     });
     it('enables both actions for a filled custom URL and passes its URL requirement to IPC', async () => {
-        (window as any).electron = { testAiConnection };
+        stubElectronBridge({ testAiConnection });
         await render({ OPENAI_API_URL: 'https://custom.example/v1' });
         expect(button('options.aiTestConnection').disabled).toBe(false);
         expect(button('options.save').disabled).toBe(false);
@@ -81,7 +82,7 @@ describe('AI provider form connection guards', () => {
         expect(save).toHaveBeenCalledTimes(1);
     });
     it('allows a custom public http:// URL with port without rewriting scheme or port', async () => {
-        (window as any).electron = { testAiConnection };
+        stubElectronBridge({ testAiConnection });
         await render({ OPENAI_API_URL: 'http://203.0.113.10:7863/v1' });
         expect(button('options.aiTestConnection').disabled).toBe(false);
         expect(button('options.save').disabled).toBe(false);
@@ -92,7 +93,7 @@ describe('AI provider form connection guards', () => {
         }));
     });
     it('requires an explicit model for a custom endpoint instead of assuming an OpenAI default', async () => {
-        (window as any).electron = { testAiConnection };
+        stubElectronBridge({ testAiConnection });
         await render({ OPENAI_API_URL: 'https://custom.example/v1', OPENAI_API_MODEL: '' });
         expect(button('options.aiTestConnection').disabled).toBe(true);
         expect(button('options.save').disabled).toBe(true);
@@ -101,14 +102,14 @@ describe('AI provider form connection guards', () => {
         expect(host.querySelector<HTMLInputElement>('input[placeholder="options.aiModelPlaceholder"]')).not.toBeNull();
     });
     it('keeps built-in provider defaults usable without a custom URL', async () => {
-        (window as any).electron = { testAiConnection };
+        stubElectronBridge({ testAiConnection });
         await render({ AI_PROVIDER_PRESET: 'openai' });
         expect(button('options.aiTestConnection').disabled).toBe(false);
         await act(async () => { button('options.aiTestConnection').click(); });
         expect(testAiConnection).toHaveBeenCalledWith(expect.objectContaining({ presetId: 'openai', apiUrl: 'https://api.openai.com/v1' }));
     });
     it('keeps test and save usable for a blank model where the provider has a default, and shows that default', async () => {
-        (window as any).electron = { testAiConnection };
+        stubElectronBridge({ testAiConnection });
         // An old OpenAI setting: no preset, no address, no model; requests use DEFAULT_OPENAI_MODEL.
         await render({ AI_PROVIDER_PRESET: '', OPENAI_API_MODEL: '' });
         expect(button('options.aiTestConnection').disabled).toBe(false);
@@ -118,7 +119,7 @@ describe('AI provider form connection guards', () => {
         expect(testAiConnection).toHaveBeenCalledWith(expect.objectContaining({ presetId: 'openai', model: '' }));
     });
     it('leaves a blank Gemini model blank, standing for the default, instead of filling the default in', async () => {
-        (window as any).electron = { testAiConnection };
+        stubElectronBridge({ testAiConnection });
         await render({ AI_PROVIDER: 'gemini', AI_PROVIDER_PRESET: 'gemini', GEMINI_API_MODEL: '' });
         expect(combobox('options.aiModel').textContent).toBe('options.aiModelDefault');
         expect(button('options.save').disabled).toBe(false);
@@ -126,7 +127,7 @@ describe('AI provider form connection guards', () => {
         expect(testAiConnection).toHaveBeenCalledWith(expect.objectContaining({ provider: 'gemini', presetId: 'gemini', model: '' }));
     });
     it('still needs a model where the provider has no default', async () => {
-        (window as any).electron = { testAiConnection };
+        stubElectronBridge({ testAiConnection });
         await render({ AI_PROVIDER_PRESET: 'anthropic', OPENAI_API_URL: 'https://api.anthropic.com/v1', OPENAI_API_MODEL: '' });
         expect(button('options.aiTestConnection').disabled).toBe(true);
         expect(button('options.save').disabled).toBe(true);
@@ -160,7 +161,7 @@ describe('AI provider form per provider', () => {
         expect(host.textContent).toContain(expected[1]);
     });
     it('offers the sites of a provider that has more than one, and writes the picked site’s address', async () => {
-        (window as any).electron = { testAiConnection };
+        stubElectronBridge({ testAiConnection });
         await render({ AI_PROVIDER_PRESET: 'kimi', OPENAI_API_URL: 'https://api.moonshot.cn/v1', OPENAI_API_MODEL: 'kimi-k2.6' });
         expect(combobox('options.aiEndpoint').textContent).toBe('options.aiEndpoint_cn');
         expect(await optionsOf('options.aiEndpoint')).toEqual(['options.aiEndpoint_cn', 'options.aiEndpoint_global']);
@@ -168,7 +169,7 @@ describe('AI provider form per provider', () => {
         expect(changed({}).OPENAI_API_URL).toBe('https://api.moonshot.ai/v1');
     });
     it('tests the stored site rather than the default one, and shows an unlisted host as it is', async () => {
-        (window as any).electron = { testAiConnection };
+        stubElectronBridge({ testAiConnection });
         await render({ AI_PROVIDER_PRESET: 'kimi', OPENAI_API_URL: 'https://api.moonshot.ai/v1', OPENAI_API_MODEL: 'kimi-k2.6' });
         expect(combobox('options.aiEndpoint').textContent).toBe('options.aiEndpoint_global');
         await act(async () => { button('options.aiTestConnection').click(); });
@@ -236,7 +237,7 @@ describe('AI provider form per provider', () => {
 describe('AI model picker', () => {
     it('offers a provider without a listing its suggested models and manual entry, and never fetches', async () => {
         const listAiModels = vi.fn();
-        (window as any).electron = { testAiConnection, listAiModels };
+        stubElectronBridge({ testAiConnection, listAiModels });
         await render({ AI_PROVIDER_PRESET: 'glm', OPENAI_API_URL: 'https://open.bigmodel.cn/api/paas/v4', OPENAI_API_MODEL: 'glm-5.2' });
         expect(button('options.aiModelsFetch')).toBeUndefined();
         expect(await optionsOf('options.aiModel')).toEqual(['glm-5.3-flash', 'glm-5.3', 'glm-5.2', 'glm-4.7-flash', 'options.aiModelManual']);
@@ -244,7 +245,7 @@ describe('AI model picker', () => {
     });
     it('falls back to the suggestions the main process sends with a failed listing', async () => {
         const listAiModels = vi.fn().mockResolvedValue({ ok: false, status: 401, errorKind: 'auth', suggestedModels: ['qwen3.8-flash', 'qwen3.7-plus'] });
-        (window as any).electron = { testAiConnection, listAiModels };
+        stubElectronBridge({ testAiConnection, listAiModels });
         await render({ AI_PROVIDER_PRESET: 'qwen', OPENAI_API_URL: 'https://dashscope.aliyuncs.com/compatible-mode/v1', OPENAI_API_MODEL: 'qwen3.8-flash' });
         await act(async () => { button('options.aiModelsFetch').click(); });
         expect(listAiModels).toHaveBeenCalledTimes(1);

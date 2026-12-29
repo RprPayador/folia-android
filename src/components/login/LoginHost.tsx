@@ -9,6 +9,7 @@ import {
 } from '../../library/core/account/useLibraryAccount';
 import { omni } from '../../services/onlineMusic/omni';
 import { openSettings } from '../../stores/useSettingsModalStore';
+import { getElectronBridge } from '../../platform/runtime';
 import { useKitReducedMotion } from '../modal/settings/kit/motion';
 import { loginDoneLanding, loginDonePlays } from './done/loginDoneFrame';
 import { createLoginHostState } from './loginHostState';
@@ -139,7 +140,7 @@ const LoginHost: React.FC<LoginHostProps> = ({ account }) => {
             onReopenBrowser={() => void account.openLoginPage()}
             onRestartService={() => void account.restartLocalService()}
             // 「安装音源模组」：关掉窗口，打开「设置 → 音源」的安装那一组。只有桌面版能装（网页版没有 preload 的模组桥）。
-            onInstallSourceMod={window.electron?.mods ? () => {
+            onInstallSourceMod={getElectronBridge()?.mods ? () => {
                 host.doneEnded();
                 closeLoginWindow();
                 openSettings('options', 'sources', null, 'sourceInstall');

@@ -4,6 +4,7 @@ import { useHifiSettingsStore } from '../../stores/useHifiSettingsStore';
 import { usePlaybackStore } from '../../stores/usePlaybackStore';
 import { hifiMediaShim } from '../../services/hifi/hifiMediaShim';
 import { useHifiTrackStore } from '../../services/hifi/hifiTrackStore';
+import { getElectronBridge } from '../../platform/runtime';
 import { useMainProcessMediaControls } from './useHifiMpris';
 
 // src/components/hifi/useHifiMediaSessionKeepAlive.ts
@@ -140,7 +141,7 @@ export type MediaSessionKeepAlive = ReturnType<typeof createMediaSessionKeepAliv
 // shim 的这几个事件说的是 mpv 放着还是停着；beginTrack / reset 不派发事件，换曲目和离开路线另外看。
 const ENGINE_PLAYBACK_EVENTS = ['play', 'playing', 'pause', 'ended'] as const;
 
-const currentPlatform = (): string | null => (typeof window !== 'undefined' ? window.electron?.platform ?? null : null);
+const currentPlatform = (): string | null => (getElectronBridge()?.platform ?? null);
 
 // 挂在 App 里一次，挨着 useMediaSessionBridge。
 export function useHifiMediaSessionKeepAlive() {

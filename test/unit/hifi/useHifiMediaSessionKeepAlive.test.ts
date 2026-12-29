@@ -2,6 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearElectronBridge, stubElectronBridge } from '../helpers/electronBridge';
 
 // test/unit/hifi/useHifiMediaSessionKeepAlive.test.ts
 // HiFi 路线上的媒体会话保活（findings #9 / #30）：静音 WAV 的格式，什么时候算独占输出、什么时候放 / 停 / 拿掉，
@@ -57,7 +58,7 @@ beforeEach(() => {
     revokeObjectURL = vi.fn();
     URL.createObjectURL = createObjectURL as unknown as typeof URL.createObjectURL;
     URL.revokeObjectURL = revokeObjectURL as unknown as typeof URL.revokeObjectURL;
-    (window as unknown as { electron?: unknown }).electron = { platform: 'linux' };
+    stubElectronBridge({ platform: 'linux' });
     usePlaybackStore.setState({ playbackRoute: 'web' });
     useHifiSettingsStore.setState({ exclusive: true, audioDevice: 'auto' });
     useHifiTrackStore.setState({ current: null });
@@ -70,7 +71,7 @@ afterEach(() => {
     root = null;
     hifiMediaShim.reset();
     document.body.innerHTML = '';
-    delete (window as unknown as { electron?: unknown }).electron;
+    clearElectronBridge();
     vi.restoreAllMocks();
 });
 
@@ -252,7 +253,7 @@ describe('useHifiMediaSessionKeepAlive', () => {
     });
 
     it('never opens a Chromium stream next to an exclusive output (Windows, macOS, ALSA hw:)', () => {
-        (window as unknown as { electron?: unknown }).electron = { platform: 'win32' };
+        stubElectronBridge({ platform: 'win32' });
         useHifiSettingsStore.setState({ exclusive: true });
         mount();
         showHifiTrack('t1');
@@ -265,16 +266,16 @@ describe('useHifiMediaSessionKeepAlive', () => {
         expect(keepAliveElement()?.paused).toBe(false);
 
         // A direct ALSA device on Linux, whatever the switch says.
-        (window as unknown as { electron?: unknown }).electron = { platform: 'linux' };
+        stubElectronBridge({ platform: 'linux' });
         act(() => useHifiSettingsStore.setState({ audioDevice: 'alsa/hw:CARD=D10,DEV=0' }));
         expect(keepAliveElement()).toBeNull();
     });
 
     it('never opens a Chromium stream on Linux once main registers MPRIS: it would hold the PipeWire rate (#835)', () => {
-        (window as unknown as { electron?: unknown }).electron = {
+        stubElectronBridge({
             platform: 'linux',
             hifi: { setMprisState: vi.fn(), setMprisArtwork: vi.fn(), onMprisCommand: vi.fn(() => () => {}) },
-        };
+        });
         useHifiSettingsStore.setState({ exclusive: false, audioDevice: 'auto' });
         mount();
         showHifiTrack('t1');
@@ -284,10 +285,10 @@ describe('useHifiMediaSessionKeepAlive', () => {
     });
 
     it('falls back to the keep-alive on Linux when main reports it could not register MPRIS, and drops it once main can', () => {
-        (window as unknown as { electron?: unknown }).electron = {
+        stubElectronBridge({
             platform: 'linux',
             hifi: { setMprisState: vi.fn(), setMprisArtwork: vi.fn(), onMprisCommand: vi.fn(() => () => {}) },
-        };
+        });
         useHifiSettingsStore.setState({ exclusive: false, audioDevice: 'auto' });
         mount();
         showHifiTrack('t1');

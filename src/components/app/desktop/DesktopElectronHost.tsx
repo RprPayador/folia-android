@@ -14,6 +14,7 @@ import { useRemoteQueueCommands } from '../playback/bridges/useRemoteQueueComman
 import { useObsBrowserSourcePublisher } from '../../../hooks/useObsBrowserSourcePublisher';
 import { useLyricApiPublisher } from '../../../hooks/useLyricApiPublisher';
 import LegacyModelsPrompt from '../../modal/LegacyModelsPrompt';
+import { getElectronMethod } from '../../../platform/runtime';
 import {
     createEmptyLyricApiStatus,
     createEmptyObsBrowserSourceStatus,
@@ -101,7 +102,7 @@ const DesktopElectronHost: React.FC<DesktopElectronHostProps> = ({
     setLyricApiEnabledRef,
 }) => {
     useEffect(() => {
-        window.electron?.setAutomixEnabled?.(automixEnabled && transitionMode === 'automix');
+        getElectronMethod('setAutomixEnabled')?.(automixEnabled && transitionMode === 'automix');
     }, [automixEnabled, transitionMode]);
 
     useMacWallpaperHitRegions(wallpaperMode);

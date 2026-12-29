@@ -23,6 +23,7 @@ import { useAppChromeStore } from '../../../../stores/useAppChromeStore';
 import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
 import { usePlayerChromeSettingsStore } from '../../../../stores/usePlayerChromeSettingsStore';
 import { currentTime } from '../../../../stores/motionSignals';
+import { getElectronBridgeWithMethods, getElectronMethod, hasElectronMethod } from '../../../../platform/runtime';
 import { untransformedLyrics } from '../../../../services/hostExtensionHooks';
 import { lyricsBeforeRules } from '../../../../utils/lyrics/lyricLineRules';
 import { reportYieldedQueue, wholeQueueWritesSoFar } from '../../../../services/wholeQueueWrites';
@@ -180,7 +181,7 @@ export function useElectronWindowPlaybackHandoff({
     const transparentPlayerBackground = usePlayerChromeSettingsStore(state => state.transparentPlayerBackground);
 
     const [restoreStatus, setRestoreStatus] = useState<WindowPlaybackHandoffRestoreStatus>(() => (
-        isElectronWindow && window.electron?.consumeWindowPlaybackHandoff ? 'checking' : 'none'
+        isElectronWindow && hasElectronMethod('consumeWindowPlaybackHandoff') ? 'checking' : 'none'
     ));
     const consumeHandoffPromiseRef = useRef<Promise<WindowPlaybackHandoff | null> | null>(null);
     const hasCompletedRestoreCheckRef = useRef(false);
@@ -515,11 +516,12 @@ export function useElectronWindowPlaybackHandoff({
     }, []);
 
     const toggleTransparentModeWithHandoff = useCallback(async (enabled: boolean) => {
-        if (isElectronWindow && window.electron?.setWindowTransparentMode) {
+        const setWindowTransparentMode = isElectronWindow ? getElectronMethod('setWindowTransparentMode') : null;
+        if (setWindowTransparentMode) {
             const handoff = await captureWindowPlaybackHandoffForRebuild();
             let applied: boolean;
             try {
-                applied = await window.electron.setWindowTransparentMode(enabled, handoff);
+                applied = await setWindowTransparentMode(enabled, handoff);
             } catch (error) {
                 // No rebuild: this window keeps the player it handed over.
                 reclaimExternalPlayback('the rebuild failed');
@@ -536,17 +538,21 @@ export function useElectronWindowPlaybackHandoff({
     }, [applyTransparentPlayerBackground, captureWindowPlaybackHandoffForRebuild, isElectronWindow]);
 
     useEffect(() => {
-        if (!isElectronWindow || !window.electron?.onWindowPlaybackHandoffRequested || !window.electron?.submitWindowPlaybackHandoff) {
+        const electron = isElectronWindow
+            ? getElectronBridgeWithMethods('onWindowPlaybackHandoffRequested', 'submitWindowPlaybackHandoff')
+            : null;
+        if (!electron) {
             return;
         }
 
-        return window.electron.onWindowPlaybackHandoffRequested(({ requestId }) => {
-            void captureWindowPlaybackHandoffForRebuild().then(handoff => window.electron?.submitWindowPlaybackHandoff(requestId, handoff));
+        return electron.onWindowPlaybackHandoffRequested(({ requestId }) => {
+            void captureWindowPlaybackHandoffForRebuild().then(handoff => electron.submitWindowPlaybackHandoff(requestId, handoff));
         });
     }, [captureWindowPlaybackHandoffForRebuild, isElectronWindow]);
 
     useEffect(() => {
-        if (!isElectronWindow || !window.electron?.consumeWindowPlaybackHandoff) {
+        const consumeWindowPlaybackHandoff = isElectronWindow ? getElectronMethod('consumeWindowPlaybackHandoff') : null;
+        if (!consumeWindowPlaybackHandoff) {
             setRestoreStatus('none');
             return;
         }
@@ -559,7 +565,7 @@ export function useElectronWindowPlaybackHandoff({
 
         if (!consumeHandoffPromiseRef.current) {
             handoffQueueWritesRef.current = wholeQueueWritesSoFar();
-            consumeHandoffPromiseRef.current = window.electron.consumeWindowPlaybackHandoff();
+            consumeHandoffPromiseRef.current = consumeWindowPlaybackHandoff();
         }
 
         const consumeHandoff = async () => {

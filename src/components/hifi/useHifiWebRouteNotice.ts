@@ -8,6 +8,7 @@ import { usePlaybackStore } from '../../stores/usePlaybackStore';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { useHifiEngineStore } from '../../services/hifi/hifiEngine';
 import { playbackKindOfSong } from '../../services/hifi/hifiEligibility';
+import { getElectronBridge } from '../../platform/runtime';
 
 // src/components/hifi/useHifiWebRouteNotice.ts
 // 开着 HiFi 时在线歌曲不归 mpv：它照旧从 Web 引擎、播放设置里的输出设备出声，独占也管不到它。听的人多半以为也走独占，
@@ -27,7 +28,7 @@ export const maybeShowHifiWebRouteNotice = (song: SongResult | null, playerState
     const engine = useHifiEngineStore.getState();
     if (!useHifiSettingsStore.getState().enabled || !engine.supported || engine.runtime?.available !== true) return;
     shown = true;
-    const exclusive = useHifiSettingsStore.getState().exclusive && typeof window !== 'undefined' && window.electron?.platform !== 'linux';
+    const exclusive = useHifiSettingsStore.getState().exclusive && typeof window !== 'undefined' && getElectronBridge()?.platform !== 'linux';
     setStatusMessage({
         type: 'info',
         text: t('hifi.notice.onlineNotHifi'),
