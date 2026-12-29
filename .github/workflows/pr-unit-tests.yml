@@ -236,13 +236,16 @@ jobs:
   test-android-native:
     name: Android native unit tests & lint
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
-    # 与其余门禁并行运行，覆盖 android/ 下全部 Kotlin JVM 单元测试与严格 Android Lint 静态检查（不依赖模拟器或签名证书）。
+    # 与其余门禁并行运行，覆盖 android/ 下全部 Kotlin JVM 单元测试、detekt、严格 Android Lint 与基线棘轮检查（不依赖模拟器或签名证书）。
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:
       - name: Check out Git repository
         uses: actions/checkout@v6
+        with:
+          # PR 上检出合并提交：多取一层以支持 Android Lint 基线相对目标分支防净增长对比。
+          fetch-depth: 2
 
       - name: Install Node.js
         uses: actions/setup-node@v6
@@ -287,8 +290,14 @@ jobs:
           printf '<!doctype html><html></html>\n' > dist/index.html
           npx cap update android
 
+      - name: Check Android Lint baseline ratchet
+        run: npm run lint:android:baseline -- ${{ github.event_name == 'pull_request' && '--base HEAD^1 --require-base' || '--no-base' }}
+
       - name: Run Android native unit tests
         run: npm run test:android:native
+
+      - name: Run Android Detekt
+        run: npm run lint:android:detekt
 
       - name: Run Android Lint
         run: npm run lint:android
@@ -301,6 +310,16 @@ jobs:
           path: |
             android/app/build/test-results/testDebugUnitTest
             android/app/build/reports/tests/testDebugUnitTest
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload Android Detekt reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-native-detekt-reports
+          path: |
+            android/app/build/reports/detekt/
           retention-days: 7
           if-no-files-found: ignore
 

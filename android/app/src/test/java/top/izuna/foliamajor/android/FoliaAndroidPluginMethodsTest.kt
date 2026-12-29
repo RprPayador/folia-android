@@ -956,6 +956,7 @@ class FoliaAndroidPluginMethodsTest {
 
             // openOfficialSourceApp: not installed -> launched=false, installed=false.
             val launchIntentRef = AtomicReference<Intent?>(null)
+            @Suppress("DEPRECATION")
             plugin.packageManagerOverride = object : PackageManager() {
                 override fun getLaunchIntentForPackage(packageName: String): Intent? = launchIntentRef.get()
                 override fun getPackageInfo(packageName: String, flags: Int): PackageInfo = throw UnsupportedOperationException()

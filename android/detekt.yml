@@ -1,0 +1,80 @@
+# Folia Android Detekt configuration.
+# Built upon Detekt default config; existing findings are tracked in app/detekt-baseline.xml
+# so CI blocks newly introduced static-analysis regressions without forcing bulk rewrites.
+
+build:
+  maxIssues: 0
+  excludeCorrectable: false
+
+config:
+  validation: true
+  warningsAsErrors: false
+
+complexity:
+  LongMethod:
+    active: true
+    threshold: 80
+  LongParameterList:
+    active: true
+    functionThreshold: 8
+    constructorThreshold: 8
+  CyclomaticComplexMethod:
+    active: true
+    threshold: 20
+  NestedBlockDepth:
+    active: true
+    threshold: 5
+  TooManyFunctions:
+    active: false
+
+exceptions:
+  TooGenericExceptionCaught:
+    active: false
+  SwallowedException:
+    active: true
+    ignoredExceptionTypes:
+      - 'InterruptedException'
+      - 'MalformedURLException'
+      - 'NumberFormatException'
+      - 'ParseException'
+      - 'SecurityException'
+      - 'IllegalArgumentException'
+      - 'IllegalStateException'
+
+naming:
+  FunctionNaming:
+    active: true
+    ignoreAnnotated:
+      - 'Composable'
+
+performance:
+  SpreadOperator:
+    active: false
+
+potential-bugs:
+  ImplicitDefaultLocale:
+    active: true
+  UnsafeCallOnNullableType:
+    active: true
+
+style:
+  MagicNumber:
+    active: false
+  MaxLineLength:
+    active: true
+    maxLineLength: 160
+    excludeCommentStatements: true
+    excludeImportStatements: true
+  ReturnCount:
+    active: true
+    max: 6
+    excludeGuardClauses: true
+  WildcardImport:
+    active: false
+  UnusedPrivateMember:
+    active: true
+    ignoreAnnotated:
+      - 'PluginMethod'
+      - 'ActivityCallback'
+      - 'PermissionCallback'
+      - 'JavascriptInterface'
