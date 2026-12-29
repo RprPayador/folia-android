@@ -18,7 +18,9 @@ import top.izuna.foliamajor.android.local.LocalCoverThumbnailResult
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -137,6 +139,248 @@ class AndroidLocalCoverStoreTest {
         // Removing the asset must also delete derived thumbnails.
         assertTrue(store.remove(validAssetIdA))
         assertFalse(File(tempDir, "${"a".repeat(64)}.bin.512.webp").exists())
+    }
+
+    @Test
+    fun writeRejectsEmptyAndOversizedPayloadsAndCleansDerivedThumbnailsOnOverwrite() {
+        val generationCalls = AtomicInteger(0)
+        val generatedVersion = AtomicReference("v1")
+        val store = AndroidLocalCoverStore(
+            rootDir = tempDir,
+            thumbnailGenerator = { _, size ->
+                generationCalls.incrementAndGet()
+                LocalCoverThumbnailResult(
+                    bytes = "thumb-${generatedVersion.get()}-$size".toByteArray(StandardCharsets.UTF_8),
+                    mimeType = "image/webp",
+                )
+            },
+        )
+
+        // 空字节数组写入应抛出 IllegalArgumentException
+        var threwEmpty = false
+        try {
+            store.write(validAssetIdA, ByteArray(0), "image/png")
+        } catch (_: IllegalArgumentException) {
+            threwEmpty = true
+        }
+        assertTrue("Expected IllegalArgumentException for empty payload", threwEmpty)
+
+        // 超过 MAX_COVER_BYTES（25 MiB + 1）应抛出 IllegalArgumentException
+        var threwOversized = false
+        try {
+            store.write(validAssetIdA, ByteArray(AndroidLocalCoverStore.MAX_COVER_BYTES + 1), "image/png")
+        } catch (_: IllegalArgumentException) {
+            threwOversized = true
+        }
+        assertTrue("Expected IllegalArgumentException for oversized payload", threwOversized)
+
+        // 先写入并派生 512 与 1024 缩略图
+        val digestA = "a".repeat(64)
+        val encodedPath = "/__folia_cover/sha256%3A$digestA"
+        store.write(validAssetIdA, sampleBytes, "image/jpeg")
+
+        val thumb512V1 = store.handleRequest(encodedPath, "GET", "size=512", null)
+        assertEquals(200, thumb512V1.statusCode)
+        assertArrayEquals("thumb-v1-512".toByteArray(StandardCharsets.UTF_8), thumb512V1.stream?.use { it.readBytes() })
+
+        val thumb1024V1 = store.handleRequest(encodedPath, "GET", "size=1024", null)
+        assertEquals(200, thumb1024V1.statusCode)
+        assertArrayEquals("thumb-v1-1024".toByteArray(StandardCharsets.UTF_8), thumb1024V1.stream?.use { it.readBytes() })
+        assertEquals(2, generationCalls.get())
+
+        val thumb512File = File(tempDir, "$digestA.bin.512.webp")
+        val thumb1024File = File(tempDir, "$digestA.bin.1024.webp")
+        assertTrue(thumb512File.isFile)
+        assertTrue(thumb1024File.isFile)
+
+        // 覆盖写入同一 assetId 后，旧缩略图应立即被清理，且后续请求重新触发生成器
+        generatedVersion.set("v2")
+        store.write(validAssetIdA, "updated-cover-payload".toByteArray(StandardCharsets.UTF_8), "image/png")
+        assertFalse(thumb512File.exists())
+        assertFalse(thumb1024File.exists())
+
+        val thumb512V2 = store.handleRequest(encodedPath, "GET", "size=512", null)
+        assertEquals(200, thumb512V2.statusCode)
+        assertArrayEquals("thumb-v2-512".toByteArray(StandardCharsets.UTF_8), thumb512V2.stream?.use { it.readBytes() })
+        assertEquals(3, generationCalls.get())
+    }
+
+    @Test
+    fun concurrentThumbnailRequestsDeduplicateSingleFlightDeterministically() {
+        val generationCalls = AtomicInteger(0)
+        val enteredLatch = CountDownLatch(1)
+        val releaseLatch = CountDownLatch(1)
+        val thumbPayload = "single-flight-webp-512".toByteArray(StandardCharsets.UTF_8)
+        val store = AndroidLocalCoverStore(
+            rootDir = tempDir,
+            thumbnailGenerator = { _, _ ->
+                generationCalls.incrementAndGet()
+                enteredLatch.countDown()
+                assertTrue("Timed out waiting for releaseLatch", releaseLatch.await(5, TimeUnit.SECONDS))
+                LocalCoverThumbnailResult(thumbPayload, "image/webp")
+            },
+        )
+        store.write(validAssetIdA, sampleBytes, "image/jpeg")
+
+        val encodedPath = "/__folia_cover/sha256%3A${"a".repeat(64)}"
+        val workerCount = 4
+        val readyLatch = CountDownLatch(workerCount)
+        val startLatch = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(workerCount)
+        try {
+            val futures = (0 until workerCount).map {
+                executor.submit(
+                    Callable {
+                        readyLatch.countDown()
+                        assertTrue("Timed out waiting for startLatch", startLatch.await(5, TimeUnit.SECONDS))
+                        val response = store.handleRequest(encodedPath, "GET", "size=512", null)
+                        val bytes = response.stream?.use { it.readBytes() } ?: ByteArray(0)
+                        Triple(response.statusCode, response.mimeType, bytes)
+                    },
+                )
+            }
+
+            assertTrue("Workers did not become ready", readyLatch.await(5, TimeUnit.SECONDS))
+            startLatch.countDown()
+            assertTrue("Generator did not enter", enteredLatch.await(5, TimeUnit.SECONDS))
+            releaseLatch.countDown()
+
+            for (future in futures) {
+                val (statusCode, mimeType, bytes) = future.get(5, TimeUnit.SECONDS)
+                assertEquals(200, statusCode)
+                assertEquals("image/webp", mimeType)
+                assertArrayEquals(thumbPayload, bytes)
+            }
+            assertEquals(1, generationCalls.get())
+        } finally {
+            releaseLatch.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun thumbnailGeneratorExceptionsReleaseSemaphoreAndFallbackToOriginal() {
+        val assetId1 = "sha256:${"1".repeat(64)}"
+        val assetId2 = "sha256:${"2".repeat(64)}"
+        val assetId3 = "sha256:${"3".repeat(64)}"
+        val assetIdOk = "sha256:${"4".repeat(64)}"
+        val okDigest = "4".repeat(64)
+        val okThumbPayload = "recovered-webp-512".toByteArray(StandardCharsets.UTF_8)
+
+        val store = AndroidLocalCoverStore(
+            rootDir = tempDir,
+            thumbnailGenerator = { sourceFile, _ ->
+                if (sourceFile.name.startsWith(okDigest)) {
+                    LocalCoverThumbnailResult(okThumbPayload, "image/webp")
+                } else {
+                    throw RuntimeException("simulated decoder failure")
+                }
+            },
+        )
+        for (assetId in listOf(assetId1, assetId2, assetId3, assetIdOk)) {
+            store.write(assetId, sampleBytes, "image/jpeg")
+        }
+
+        // 连续 3 个不同 assetId 抛出异常（超过 MAX_CONCURRENT_THUMBNAIL_JOBS = 2），均回退原图且释放信号量
+        for (hex in listOf("1", "2", "3")) {
+            val response = store.handleRequest("/__folia_cover/sha256%3A${hex.repeat(64)}", "GET", "size=512", null)
+            assertEquals(200, response.statusCode)
+            assertEquals("image/jpeg", response.mimeType)
+            assertArrayEquals(sampleBytes, response.stream?.use { it.readBytes() })
+        }
+
+        // 后续正常缩略图请求必须在限定超时内获取 thumbnailSemaphore 并成功派生
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future = executor.submit(
+                Callable {
+                    val response = store.handleRequest("/__folia_cover/sha256%3A$okDigest", "GET", "size=512", null)
+                    val bytes = response.stream?.use { it.readBytes() } ?: ByteArray(0)
+                    Triple(response.statusCode, response.mimeType, bytes)
+                },
+            )
+            val (statusCode, mimeType, bytes) = future.get(5, TimeUnit.SECONDS)
+            assertEquals(200, statusCode)
+            assertEquals("image/webp", mimeType)
+            assertArrayEquals(okThumbPayload, bytes)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun handleRequestEnforcesHttpMethodsAndCorsOriginAllowlist() {
+        val thumbPayload = "head-thumb-512".toByteArray(StandardCharsets.UTF_8)
+        val store = AndroidLocalCoverStore(
+            rootDir = tempDir,
+            thumbnailGenerator = { _, _ -> LocalCoverThumbnailResult(thumbPayload, "image/webp") },
+        )
+        store.write(validAssetIdA, sampleBytes, "image/png")
+        val encodedPath = "/__folia_cover/sha256%3A${"a".repeat(64)}"
+
+        // OPTIONS 预检返回 204、空响应体及完整 CORS 响应头
+        val optionsResponse = store.handleRequest(
+            encodedPath,
+            "OPTIONS",
+            null,
+            mapOf("Origin" to "http://localhost"),
+        )
+        assertEquals(204, optionsResponse.statusCode)
+        assertEquals(0, optionsResponse.body.size)
+        assertNull(optionsResponse.stream)
+        assertEquals("http://localhost", optionsResponse.headers["Access-Control-Allow-Origin"])
+        assertEquals("true", optionsResponse.headers["Access-Control-Allow-Credentials"])
+        assertEquals("GET, HEAD, OPTIONS", optionsResponse.headers["Access-Control-Allow-Methods"])
+        assertEquals("Accept, Content-Type", optionsResponse.headers["Access-Control-Allow-Headers"])
+        assertEquals("3600", optionsResponse.headers["Access-Control-Max-Age"])
+        assertEquals("Origin", optionsResponse.headers["Vary"])
+
+        // HEAD 返回 200、空流空响应体、Content-Type 与 Content-Length 匹配原图与缩略图
+        val headOriginal = store.handleRequest(encodedPath, "HEAD", null, null)
+        assertEquals(200, headOriginal.statusCode)
+        assertEquals("image/png", headOriginal.mimeType)
+        assertEquals("image/png", headOriginal.headers["Content-Type"])
+        assertEquals(sampleBytes.size.toString(), headOriginal.headers["Content-Length"])
+        assertNull(headOriginal.stream)
+        assertEquals(0, headOriginal.body.size)
+
+        val headThumb = store.handleRequest(encodedPath, "HEAD", "size=512", null)
+        assertEquals(200, headThumb.statusCode)
+        assertEquals("image/webp", headThumb.mimeType)
+        assertEquals("image/webp", headThumb.headers["Content-Type"])
+        assertEquals(thumbPayload.size.toString(), headThumb.headers["Content-Length"])
+        assertNull(headThumb.stream)
+        assertEquals(0, headThumb.body.size)
+
+        // POST / DELETE 等非法方法返回 405 及 Allow / Cache-Control / X-Content-Type-Options
+        for (disallowedMethod in listOf("POST", "DELETE", "PUT")) {
+            val methodNotAllowed = store.handleRequest(encodedPath, disallowedMethod, null, null)
+            assertEquals("Expected 405 for $disallowedMethod", 405, methodNotAllowed.statusCode)
+            assertEquals("GET, HEAD, OPTIONS", methodNotAllowed.headers["Allow"])
+            assertEquals("no-store", methodNotAllowed.headers["Cache-Control"])
+            assertEquals("nosniff", methodNotAllowed.headers["X-Content-Type-Options"])
+            assertEquals(0, methodNotAllowed.body.size)
+            assertNull(methodNotAllowed.stream)
+        }
+
+        // Origin 白名单（含大小写不敏感请求头 origin）原样回显，非法来源或缺失回退 https://localhost
+        val allowedOrigins = listOf(
+            mapOf("Origin" to "https://localhost") to "https://localhost",
+            mapOf("Origin" to "http://localhost") to "http://localhost",
+            mapOf("origin" to "https://127.0.0.1") to "https://127.0.0.1",
+            mapOf("Origin" to "https://evil.example") to "https://localhost",
+            emptyMap<String, String>() to "https://localhost",
+            null to "https://localhost",
+        )
+        for ((headers, expectedOrigin) in allowedOrigins) {
+            val resp = store.handleRequest(encodedPath, "HEAD", null, headers)
+            assertEquals(200, resp.statusCode)
+            assertEquals(
+                "Unexpected Access-Control-Allow-Origin for headers=$headers",
+                expectedOrigin,
+                resp.headers["Access-Control-Allow-Origin"],
+            )
+        }
     }
 
     @Test
