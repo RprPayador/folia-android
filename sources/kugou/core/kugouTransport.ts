@@ -1,5 +1,5 @@
 import type { FoliumSourceAvailability, FoliumSourceError, FoliumSourceErrorCode, FoliumSourceErrorDetails, FoliumSourcePageStore } from '@folia/folium';
-import { withLoginRequestLimit } from '@folia/folium-source-kit';
+import { asRecord, readText, withLoginRequestLimit, type JsonRecord } from '@folia/folium-source-kit';
 import { buildKugouAnonymousSearch, buildKugouLegacyPlayInfo, type KugouPlainAnswer } from './kugouRequests';
 
 // sources/kugou/core/kugouTransport.ts
@@ -72,9 +72,10 @@ const ENDPOINTS: Record<KugouOperation, string> = {
     playlist_tracks_del: '/playlist/tracks/del',
 };
 
-const isDeviceVerificationRequired = (body: any): boolean => {
-    const errorCode = Number(body?.errcode ?? body?.error_code);
-    const message = String(body?.error ?? body?.error_msg ?? body?.msg ?? '');
+const isDeviceVerificationRequired = (body: unknown): boolean => {
+    const record = asRecord(body);
+    const errorCode = Number(record?.errcode ?? record?.error_code);
+    const message = readText(record?.error ?? record?.error_msg ?? record?.msg);
     return errorCode === 20028 || message.includes('本次请求需要验证');
 };
 
@@ -213,19 +214,23 @@ export interface KugouTransport {
     getAvailability(): FoliumSourceAvailability;
 }
 
-const responsePayload = (response: any): any => response?.data || response?.body?.data || response?.body || response;
+const responsePayload = (response: unknown): JsonRecord | null => {
+    const record = asRecord(response);
+    return asRecord(record?.data) ?? asRecord(asRecord(record?.body)?.data) ?? asRecord(record?.body) ?? record;
+};
 
 /**
  * The account a confirmed QR sign-in (status 4) brings, as a whole pair, or null. Other answers
  * carry the userid of whoever owns what was read (a public playlist's creator), not of who is
  * signed in, so they never change the account (#1101).
  */
-const confirmedSignIn = (operation: KugouOperation, response: any): { token?: string; userId: string } | null => {
+const confirmedSignIn = (operation: KugouOperation, response: unknown): { token?: string; userId: string } | null => {
     if (operation !== 'login_qr_check') return null;
     const payload = responsePayload(response);
     if (Number(payload?.status) !== 4) return null;
-    const userId = payload?.userid ?? payload?.user_id;
-    return userId ? { token: payload?.token ? String(payload.token) : undefined, userId: String(userId) } : null;
+    const userId = readText(payload?.userid ?? payload?.user_id);
+    const token = readText(payload?.token);
+    return userId ? { token: token || undefined, userId } : null;
 };
 
 /** What the transports need of the host: the main entry, the host's errors and the page store. */
@@ -391,13 +396,14 @@ export const createWebKugouTransport = (env: KugouTransportEnv, web: KugouWebEnv
         if (KUGOU_AUTH_FAILURE_STATUSES.has(response.status)) {
             return env.error('auth-required', message);
         }
-        let responseBody: any;
+        let responseBody: unknown;
         try {
             responseBody = await response.json();
         } catch {
             responseBody = undefined;
         }
-        const body = responseBody?.body ?? responseBody;
+        const responseRecord = asRecord(responseBody);
+        const body = asRecord(responseRecord?.body) ?? responseRecord;
         const errorCode = toFiniteNumber(body?.error_code ?? body?.errcode);
         const retryAfterMs = response.status === 429 ? readRetryAfterMs(response) : undefined;
         return env.error('network', message, {
@@ -467,22 +473,23 @@ export const createWebKugouTransport = (env: KugouTransportEnv, web: KugouWebEnv
         store.set('dfid', null);
     };
 
-    const persistWebSession = (operation: KugouOperation, response: any): void => {
+    const persistWebSession = (operation: KugouOperation, response: unknown): void => {
         const signIn = confirmedSignIn(operation, response);
-        const cookies = response?.cookie || response?.data?.cookie;
+        const record = asRecord(response);
+        const cookies = record?.cookie || asRecord(record?.data)?.cookie;
         const cookieEntries = (typeof cookies === 'string' ? cookies.split(';')
-            : Array.isArray(cookies) ? cookies.map(String) : [])
+            : Array.isArray(cookies) ? cookies.map(readText) : [])
             .map(entry => entry.trim())
             .filter(Boolean);
         // Half of a pair is not taken: the other half would be the previous account's. Account cookies of
         // any other answer are left out, like its account fields.
         if (signIn?.token) rememberConfirmedSignIn({ token: signIn.token, userId: signIn.userId }, cookieEntries);
         else rememberSessionCookies(cookieEntries);
-        const dfid = responsePayload(response)?.dfid;
-        if (dfid) store.set('dfid', String(dfid));
+        const dfid = readText(responsePayload(response)?.dfid);
+        if (dfid) store.set('dfid', dfid);
     };
 
-    const execute = async (targetOperation: KugouOperation, targetParams: KugouParams): Promise<any> => {
+    const execute = async (targetOperation: KugouOperation, targetParams: KugouParams): Promise<unknown> => {
         const query = new URLSearchParams();
         Object.entries(targetParams).forEach(([key, value]) => {
             if (value !== undefined) query.set(key, String(value));
@@ -504,7 +511,7 @@ export const createWebKugouTransport = (env: KugouTransportEnv, web: KugouWebEnv
         const responseBody: unknown = await (LOGIN_REQUESTS.has(targetOperation) ? withLoginRequestLimit(send) : send());
         // What a sign-out is answered with is the session that just left: it is not written back.
         if (targetOperation !== 'logout') persistWebSession(targetOperation, responseBody);
-        return (responseBody as { body?: unknown } | null | undefined)?.body ?? responseBody;
+        return asRecord(responseBody)?.body ?? responseBody;
     };
 
     return {

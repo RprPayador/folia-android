@@ -1,4 +1,5 @@
 import type { FoliumSourceLoginFailure, FoliumSourceLoginStep } from '@folia/folium';
+import { asRecord, readText } from '@folia/folium-source-kit';
 import { isQqError } from './qqEnv';
 import { QQ_API_NOT_RUNNING } from './qqTransport';
 import { qqStatusFailure } from './qqFailure';
@@ -24,14 +25,16 @@ export const describeQqLoginFailure = (_step: FoliumSourceLoginStep, error: unkn
  * login_qr_check 回了 801 到 803 之外的状态码。800 带着 upstreamCode 时是上游要求稍后再试（`wait`），
  * 不是二维码过期；`upstreamCode` 是上游的风控编号，照旧不解释它的意思。
  */
-export const qqCheckFailure = (response: any, wait = false): FoliumSourceLoginFailure => {
-    const code = Number(response?.code);
+export const qqCheckFailure = (response: unknown, wait = false): FoliumSourceLoginFailure => {
+    const record = asRecord(response);
+    const code = Number(record?.code);
+    const upstreamCode = record?.upstreamCode;
     return {
         ...(wait ? { case: 'retry-later' as const } : {}),
         ...(Number.isFinite(code) ? { code: String(code) } : {}),
-        ...(typeof response?.message === 'string' && response.message ? { message: response.message } : {}),
-        ...(response?.upstreamCode === undefined ? {} : { upstreamCode: String(response.upstreamCode) }),
-        ...(typeof response?.retryAfterMs === 'number' ? { retryAfterMs: response.retryAfterMs } : {}),
+        ...(typeof record?.message === 'string' && record.message ? { message: record.message } : {}),
+        ...(upstreamCode === undefined ? {} : { upstreamCode: readText(upstreamCode) }),
+        ...(typeof record?.retryAfterMs === 'number' ? { retryAfterMs: record.retryAfterMs } : {}),
     };
 };
 
@@ -58,8 +61,8 @@ export const qqAccountHintNote = (key: string | null | undefined): string | unde
  * 回 null 照一般的拒绝处理。不知道通道时照旧。
  * 后端给的 `retryAfterMs` 都留着：失败之后后端在那之前不给新码（qrService 的 backoff），重来要先等。
  */
-export const qqHintFailure = (response: any, channel?: string): FoliumSourceLoginFailure | null => {
-    const hint = response?.failureHint;
+export const qqHintFailure = (response: unknown, channel?: string): FoliumSourceLoginFailure | null => {
+    const hint = asRecord(asRecord(response)?.failureHint);
     const key = typeof hint?.key === 'string' ? hint.key : '';
     if (key === 'login.rate-limited') return qqCheckFailure(response, true);
     if (key === 'login.wrong-scan-app') return channel === 'qqmusic' ? null : { ...qqCheckFailure(response), case: 'wrong-scan-app' };

@@ -1,4 +1,4 @@
-import { withLoginRequestLimit } from '@folia/folium-source-kit';
+import { asRecord, readPath, withLoginRequestLimit } from '@folia/folium-source-kit';
 import {
     isQqDesktop, isQqError, qqEnv, qqError, readQqStoredSession,
 } from './qqEnv';
@@ -297,7 +297,7 @@ const readRetryAfterMs = (body: unknown, response: Response): number | undefined
     return Number.isSafeInteger(seconds * 1000) ? seconds * 1000 : undefined;
 };
 
-const readJsonBody = async (response: Response): Promise<any> => {
+const readJsonBody = async (response: Response): Promise<unknown> => {
     try {
         return await response.json();
     } catch {
@@ -308,16 +308,19 @@ const readJsonBody = async (response: Response): Promise<any> => {
 // 后端失败正文的原文：多数路由写在 `message`，播放等路由的 500 只给 `{ error }`（observability.js），两处都认。
 // 3.2.0 起的新路由另带固定的 `errorKey`（如 `playlist.already-applied`）与可选的上游数字码，`message` 只是通用英文，
 // 所以把这两样一起写进原文，诊断里才看得出是哪一类失败。
-export const readBackendMessage = (failure: any): string => {
+export const readBackendMessage = (failure: unknown): string => {
+    const record = asRecord(failure);
     let text = '';
-    for (const candidate of [failure?.message, failure?.error]) {
+    for (const candidate of [record?.message, record?.error]) {
         if (typeof candidate === 'string' && candidate.trim()) {
             text = candidate.trim();
             break;
         }
     }
-    const errorKey = typeof failure?.errorKey === 'string' ? failure.errorKey.trim() : '';
-    const upstreamCode = Number.isSafeInteger(failure?.upstreamCode) ? ` upstream ${failure.upstreamCode}` : '';
+    const errorKey = typeof record?.errorKey === 'string' ? record.errorKey.trim() : '';
+    const upstreamCode = typeof record?.upstreamCode === 'number' && Number.isSafeInteger(record.upstreamCode)
+        ? ` upstream ${record.upstreamCode}`
+        : '';
     if (!errorKey) return text;
     return `${errorKey}${upstreamCode}${text ? `: ${text}` : ''}`;
 };
@@ -351,13 +354,9 @@ const CATALOG_STATUS_NODES: Partial<Record<QqOperation, string[][]>> = {
     artist_albums: [['response'], ['response', 'singer']],
 };
 
-const readNode = (body: any, path: string[]): any => (
-    path.reduce((node, key) => (node === null || node === undefined ? node : node[key]), body)
-);
-
-const assertUpstreamAccepted = (operation: QqOperation, body: any): void => {
+const assertUpstreamAccepted = (operation: QqOperation, body: unknown): void => {
     for (const path of CATALOG_STATUS_NODES[operation] ?? []) {
-        const node = readNode(body, path);
+        const node = asRecord(readPath(body, path));
         const code = Number(node?.code);
         if (!Number.isFinite(code) || code === 0) continue;
 
@@ -371,9 +370,10 @@ const assertUpstreamAccepted = (operation: QqOperation, body: any): void => {
     }
 };
 
-const persistConfirmedSession = (operation: QqOperation, body: any): void => {
-    if (operation !== 'login_qr_check' || Number(body?.code) !== QR_CONFIRMED_CODE) return;
-    const cookie = body?.cookie;
+const persistConfirmedSession = (operation: QqOperation, body: unknown): void => {
+    const record = asRecord(body);
+    if (operation !== 'login_qr_check' || Number(record?.code) !== QR_CONFIRMED_CODE) return;
+    const cookie = record?.cookie;
     if (typeof cookie === 'string' && cookie) qqEnv().pageStore('qq').set('cookie', cookie);
 };
 
@@ -428,9 +428,9 @@ const dropSessionSent = (sent: string): void => {
 let sessionCheck: Promise<void> | null = null;
 const checkSessionAfterRefusal = (sent: string): void => {
     if (sessionCheck || getWebSessionCookie() !== sent) return;
-    sessionCheck = requestQq<any>('login_status').then(
-        body => !body?.data?.profile,
-        error => isQqError(error, 'auth-required'),
+    sessionCheck = requestQq('login_status').then(
+        body => !readPath(body, ['data', 'profile']),
+        (error: unknown) => isQqError(error, 'auth-required'),
     ).then(ended => {
         console.info(`[QQ] A request was refused with 401; login_status ${ended ? 'no longer names the account, the session goes' : 'did not say the sign-in ended, the session stays'}`);
         if (ended) dropSessionSent(sent);
@@ -498,9 +498,10 @@ export const requestQq = async <T = unknown>(
             throw qqError('auth-required', 'QQMusicApi login required', body, response.status);
         }
         // 旧后端缺路由会回 404；旧版 Serverless 则回带固定文案的 501。其他 501 仍是配置错误。
-        const missingServerlessRoute = response.status === 501 && typeof body?.message === 'string' && (
-            body.message.endsWith(' is not implemented by the serverless runtime.')
-            || body.message.endsWith(' is not implemented by the serverless runtime. See /login/channels for what this deployment serves.')
+        const bodyMessage = asRecord(body)?.message;
+        const missingServerlessRoute = response.status === 501 && typeof bodyMessage === 'string' && (
+            bodyMessage.endsWith(' is not implemented by the serverless runtime.')
+            || bodyMessage.endsWith(' is not implemented by the serverless runtime. See /login/channels for what this deployment serves.')
         );
         if (response.status === 404 || missingServerlessRoute) {
             throw qqError('unsupported', `QQMusicApi has no ${operation} route`,
@@ -632,15 +633,16 @@ export const requestQqMusicu = async (
         throw qqError('network', `QQ musicu request failed: ${status}`, undefined, httpStatus, readRetryAfterHeader(answer.retryAfter));
     }
 
-    let body: any;
+    let rawBody: unknown;
     try {
-        body = JSON.parse(text);
+        rawBody = JSON.parse(text);
     } catch (error) {
         // 例如只托管静态文件的站点把 POST 回成 index.html。
         throw qqError('invalid-response', 'QQ musicu returned an unreadable body', error);
     }
-    if (!body || typeof body !== 'object') {
-        throw qqError('invalid-response', 'QQ musicu returned an unreadable body', body);
+    const body = asRecord(rawBody);
+    if (!body) {
+        throw qqError('invalid-response', 'QQ musicu returned an unreadable body', rawBody);
     }
     const code = readMusicuCode(body.code);
     if (code !== 0) {
@@ -650,7 +652,7 @@ export const requestQqMusicu = async (
 
     const answers: Record<string, QqMusicuAnswer> = {};
     for (const key of Object.keys(requests)) {
-        const node = body[key];
+        const node = asRecord(body[key]);
         answers[key] = { code: readMusicuCode(node?.code), data: node?.data };
     }
     return answers;

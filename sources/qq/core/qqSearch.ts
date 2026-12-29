@@ -1,4 +1,5 @@
 import type { FoliumSourceCollection, FoliumSourcePage, FoliumSourceSong } from '@folia/folium';
+import { asRecord } from '@folia/folium-source-kit';
 import { isQqError, qqError } from './qqEnv';
 import { searchQQSongs } from './qqLyricProvider';
 import { normalizeQqCollection, normalizeQqSong } from './qqNormalize';
@@ -137,22 +138,28 @@ export const searchQqSongs = async (query: string, limit: number, offset: number
 // 2026-10-31 不带会话实测两种都有结果：专辑给 albummid / name / pic / publish_date，歌手只有一个名字（singer）；
 // song_num 一律是 0，不当曲目数。歌单给 dissid / dissname / logo / songnum / listennum / nickname / uin，
 // 条目自带的数字 `type` 不是集合种类，不交下去；description 是「99首 某某 4.2亿次播放」这样拼出来的一句，不是简介。
-const searchedQqAlbum = (raw: any): FoliumSourceCollection => normalizeQqCollection({
-    albummid: raw?.albummid,
-    name: raw?.name,
-    pic: raw?.pic,
-    publishDate: raw?.publish_date,
-    singerName: raw?.singer,
-}, 'album');
+const searchedQqAlbum = (raw: unknown): FoliumSourceCollection => {
+    const item = asRecord(raw);
+    return normalizeQqCollection({
+        albummid: item?.albummid,
+        name: item?.name,
+        pic: item?.pic,
+        publishDate: item?.publish_date,
+        singerName: item?.singer,
+    }, 'album');
+};
 
-const searchedQqPlaylist = (raw: any): FoliumSourceCollection => normalizeQqCollection({
-    dissid: raw?.dissid,
-    dissname: raw?.dissname,
-    picUrl: raw?.logo,
-    songnum: raw?.songnum,
-    listennum: raw?.listennum,
-    ...(raw?.nickname ? { creator: { nick: raw.nickname, uin: raw?.uin } } : {}),
-}, 'playlist');
+const searchedQqPlaylist = (raw: unknown): FoliumSourceCollection => {
+    const item = asRecord(raw);
+    return normalizeQqCollection({
+        dissid: item?.dissid,
+        dissname: item?.dissname,
+        picUrl: item?.logo,
+        songnum: item?.songnum,
+        listennum: item?.listennum,
+        ...(item?.nickname ? { creator: { nick: item.nickname, uin: item.uin } } : {}),
+    }, 'playlist');
+};
 
 /** 按 offset 翻页搜专辑或歌单，只走后端 `/search`：有会话带会话，没有时后端用匿名身份。 */
 export const searchQqCollections = async (

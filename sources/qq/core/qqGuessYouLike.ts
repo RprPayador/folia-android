@@ -1,5 +1,5 @@
 import type { FoliumSourceCollection, FoliumSourceFmCatalog, FoliumSourceSong } from '@folia/folium';
-import { personalFmModes } from '@folia/folium-source-kit';
+import { asRecord, asRecords, personalFmModes, type JsonRecord } from '@folia/folium-source-kit';
 import { isQqError, qqText, qqTextKey } from './qqEnv';
 import { normalizeQqSong } from './qqNormalize';
 import { hasUsableQqSession, requestQq } from './qqTransport';
@@ -40,7 +40,7 @@ const modesOf = (ids: readonly QqFmMode[]) => personalFmModes(ids, id => qqTextK
 const sceneKey = (name: string): string => name.toLowerCase().replace(/\s+/g, '');
 const ROW_OF_SCENE = new Map(SCENE_ROWS.flatMap(row => row.names.map(name => [sceneKey(name), row.id] as const)));
 // 目录里的名字可能带「模式」（「探索模式」），比对时去掉。
-const modeNameOf = (entry: any): string => (typeof entry?.name === 'string' ? entry.name.trim().replace(/模式$/, '') : '');
+const modeNameOf = (entry: JsonRecord): string => (typeof entry.name === 'string' ? entry.name.trim().replace(/模式$/, '') : '');
 const CATALOG_TTL_MS = 10 * 60_000;
 
 interface QqStationPools { familiar?: string; explore?: string }
@@ -72,14 +72,14 @@ export const clearQqGuessYouLikeCatalog = (): void => {
     coverBatch = null;
 };
 
-const listOf = (value: unknown): any[] => (Array.isArray(value) ? value : []);
-const poolOf = (entry: any): string | null => {
-    const pool = Number(entry?.poolId);
+const listOf = (value: unknown): JsonRecord[] => asRecords(value);
+const poolOf = (entry: JsonRecord): string | null => {
+    const pool = Number(entry.poolId);
     return Number.isSafeInteger(pool) && pool > 0 ? String(pool) : null;
 };
 
 const readCatalog = async (): Promise<QqStationCatalog> => {
-    const answer = await requestQq<any>('user_guess_you_like_modes');
+    const answer = asRecord(await requestQq('user_guess_you_like_modes'));
     const pools: QqStationPools = {};
     let cover: string | undefined;
     let defaultCover: string | undefined;
@@ -88,8 +88,8 @@ const readCatalog = async (): Promise<QqStationCatalog> => {
     for (const entry of listOf(answer?.primaryModes)) {
         const name = modeNameOf(entry);
         const pool = poolOf(entry);
-        if (!cover && typeof entry?.cover === 'string' && entry.cover) cover = entry.cover;
-        if (!defaultCover && name === '默认' && typeof entry?.cover === 'string' && entry.cover) defaultCover = entry.cover;
+        if (!cover && typeof entry.cover === 'string' && entry.cover) cover = entry.cover;
+        if (!defaultCover && name === '默认' && typeof entry.cover === 'string' && entry.cover) defaultCover = entry.cover;
         if (!pool) continue;
         if (name === FAMILIAR_NAME && !pools.familiar) { pools.familiar = pool; seen.add(pool); }
         else if (name === EXPLORE_NAME && !pools.explore) { pools.explore = pool; seen.add(pool); }
@@ -97,7 +97,7 @@ const readCatalog = async (): Promise<QqStationCatalog> => {
     const others = listOf(answer?.primaryModes).filter(entry => ![FAMILIAR_NAME, EXPLORE_NAME, '默认'].includes(modeNameOf(entry)));
     // 场景按名字分行（上排其余的模式也算场景）；手机给的建议另排一行，和场景重复的不再出现，去完是空的就没有这一行。
     const scenes: FoliumSourceFmCatalog['scenes'] = [];
-    const add = (entries: any[], categoryOf: (name: string) => string) => {
+    const add = (entries: JsonRecord[], categoryOf: (name: string) => string) => {
         for (const entry of entries) {
             const pool = poolOf(entry);
             const name = modeNameOf(entry);
@@ -134,7 +134,7 @@ const readCatalog = async (): Promise<QqStationCatalog> => {
 const stationCatalog = (): Promise<QqStationCatalog> => {
     if (!catalogTask || Date.now() - catalogAt > CATALOG_TTL_MS) {
         catalogAt = Date.now();
-        const task = readCatalog().catch(error => {
+        const task = readCatalog().catch((error: unknown) => {
             if (!isQqError(error, 'unsupported')) {
                 console.warn('[QQProvider] guess-you-like-modes:failed', error);
             }
@@ -167,9 +167,12 @@ const poolOfSelection = async (selected: QqFmRequest): Promise<string | null> =>
     return (selected.mode === 'FAMILIAR' ? pools.familiar : pools.explore) ?? null;
 };
 
-const songsOf = (response: any): FoliumSourceSong[] => (Array.isArray(response?.songs) ? response.songs : [])
-    .map(normalizeQqSong)
-    .filter((song: FoliumSourceSong) => Boolean(song.lyricIds?.qq));
+const songsOf = (response: unknown): FoliumSourceSong[] => {
+    const songs = asRecord(response)?.songs;
+    return (Array.isArray(songs) ? songs : [])
+        .map(normalizeQqSong)
+        .filter((song: FoliumSourceSong) => Boolean(song.lyricIds?.qq));
+};
 
 /**
  * 这个电台的一批：选了模式按 poolId 取。按模式取不到（后端没有这条路由、这个 pool 没给歌、请求失败）都退回默认的
@@ -186,7 +189,7 @@ export const getQqGuessYouLikeBatch = async (selected: QqFmRequest): Promise<Fol
     }
     if (pool) {
         try {
-            const songs = songsOf(await requestQq<any>('user_guess_you_like_tracks', { pool }));
+            const songs = songsOf(await requestQq('user_guess_you_like_tracks', { pool }));
             if (songs.length > 0) return songs;
             console.info('[QQProvider] guess-you-like-pool:empty, default batch');
         } catch (error) {
@@ -195,7 +198,7 @@ export const getQqGuessYouLikeBatch = async (selected: QqFmRequest): Promise<Fol
             }
         }
     }
-    return songsOf(await requestQq<any>('user_guess_you_like'));
+    return songsOf(await requestQq('user_guess_you_like'));
 };
 
 /**
@@ -205,7 +208,7 @@ export const getQqGuessYouLikeBatch = async (selected: QqFmRequest): Promise<Fol
 export const getQqGuessYouLikeCard = async (): Promise<FoliumSourceCollection | null> => {
     if (!hasUsableQqSession()) return null;
     const mine = generation;
-    const songs = await requestQq<any>('user_guess_you_like').then(songsOf).catch(error => {
+    const songs = await requestQq('user_guess_you_like').then(songsOf).catch((error: unknown) => {
         console.warn('[QQProvider] guess-you-like-cover:failed', error);
         return [] as FoliumSourceSong[];
     });

@@ -1,3 +1,4 @@
+import { asRecord } from '@folia/folium-source-kit';
 import { isQqError, qqEnv, readQqStoredSession } from './qqEnv';
 import { hasQqSession, requestQq } from './qqTransport';
 
@@ -25,8 +26,8 @@ const refreshOnce = async (): Promise<void> => {
     const sent = storedSession();
     lastAttemptAt = Date.now();
     try {
-        const response = await requestQq<any>('login_refresh', {}, {});
-        const data = response?.data;
+        const response = asRecord(await requestQq('login_refresh', {}, {}));
+        const data = asRecord(response?.data);
         if (data?.rotated !== true) return;
         const token = typeof data.token === 'string' ? data.token.trim() : '';
         // 等回答的这段时间里退出了或换了账号：新 token 是刚才那个会话的，不能盖掉现在存的。

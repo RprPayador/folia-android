@@ -1,4 +1,5 @@
 import type { FoliumSourceAudio } from '@folia/folium';
+import { asRecord, readPath, readText } from '@folia/folium-source-kit';
 import { requestQq } from './qqTransport';
 
 // sources/qq/core/qqPreview.ts
@@ -20,15 +21,14 @@ export const qqPlaybackUrl = (value: string): string => {
  */
 export const requestQqPreviewSource = async (songmid: string, mediaId: string): Promise<FoliumSourceAudio | null> => {
     try {
-        const response = await requestQq<any>('music_play', { songmid, ...(mediaId ? { mediaId } : {}), preview: 1 });
-        const playUrl = response?.data?.playUrl;
-        const playUrlMap = playUrl && typeof playUrl === 'object' ? playUrl : {};
+        const response = await requestQq('music_play', { songmid, ...(mediaId ? { mediaId } : {}), preview: 1 });
+        const playUrlMap = asRecord(readPath(response, ['data', 'playUrl']));
         // 只认这首自己的条目，别的条目是别首歌。
-        const entry = playUrlMap[songmid] as any;
-        const url = qqPlaybackUrl(String(entry?.url || ''));
+        const entry = asRecord(playUrlMap?.[songmid]);
+        const url = qqPlaybackUrl(readText(entry?.url));
         const preview = entry?.preview === true;
         console.info('[QQProvider] playback:preview', { gotUrl: Boolean(url), preview });
-        return url ? { url, quality: 'standard' as const, ...(preview ? { preview: true } : {}) } : null;
+        return url ? { url, quality: 'standard', ...(preview ? { preview: true } : {}) } : null;
     } catch (error) {
         console.warn('[QQProvider] playback:preview-failed', error);
         return null;

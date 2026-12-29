@@ -7,6 +7,17 @@ export { codeText, errorFields, errorMessage } from './errorText.ts';
 export { MAX_KEPT, createHandedOut, cursorWords, stampCursor } from './exploreReads.ts';
 export { PERSONAL_FM_MODE_INFO, personalFmModes, type PersonalFmModeId, type PersonalFmModeInfo } from './fmModes.ts';
 export { buildByteRangeHeaders, buildUnsatisfiableRangeHeaders, parseByteRange, type ByteRangeHeadersOptions, type ByteRangeResult } from './httpRange.ts';
+export {
+    asRecord,
+    asRecords,
+    readBoolean,
+    readNumber,
+    readPath,
+    readString,
+    readText,
+    toError,
+    type JsonRecord,
+} from './jsonRecord.ts';
 export { krcDecrypt } from './krcDecrypt.ts';
 export { LOGIN_REQUEST_LIMIT_MS, LoginRequestTimeout, dropLoginRequestLimits, isLoginRequestTimeout, withLoginRequestLimit } from './loginRequestLimit.ts';
 export { isConnectionResetMessage, isNetworkFailureMessage } from './networkErrorText.ts';
