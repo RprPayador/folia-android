@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { ArrowDownToLine, ArrowUpToLine, Check, CornerDownRight, GripVertical, Layers, Minus, Music } from 'lucide-react';
 import { List, type RowComponentProps } from 'react-window';
 import { Tooltip } from '../modal/settings/kit';
@@ -11,6 +11,74 @@ import { useOrderText } from './orderText';
 const DRAG_TYPE = 'application/x-folia-playlist-order';
 type DragSource = ReadonlySet<string> | 'staged';
 type StartDrag = (event: DragEvent<HTMLElement>, source: DragSource, count: number) => void;
+type StartPointerDrag = (event: PointerEvent<HTMLElement>, source: DragSource, count: number) => void;
+
+export interface PointerRectLike {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+}
+
+export interface PointerRowRectLike {
+    index: number;
+    top: number;
+    height: number;
+}
+
+const AUTO_SCROLL_EDGE_PX = 48;
+const AUTO_SCROLL_MAX_PX_PER_FRAME = 12;
+
+const pointInRect = (x: number, y: number, rect: PointerRectLike | null): boolean => (
+    rect !== null && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+);
+
+/**
+ * Pure hit-test for touch/pen Pointer dragging: resolves whether `(clientX, clientY)` targets
+ * the staging container or a specific insertion gap in the virtualized song list.
+ */
+export const resolvePlaylistOrderPointerTarget = ({
+    clientX,
+    clientY,
+    source,
+    listRect,
+    stageRect,
+    rows,
+    listLength,
+}: {
+    clientX: number;
+    clientY: number;
+    source: DragSource;
+    listRect: PointerRectLike | null;
+    stageRect: PointerRectLike | null;
+    rows: readonly PointerRowRectLike[];
+    listLength: number;
+}): number | 'stage' | null => {
+    if (source !== 'staged' && pointInRect(clientX, clientY, stageRect)) {
+        return 'stage';
+    }
+    if (!pointInRect(clientX, clientY, listRect)) {
+        return null;
+    }
+    if (listLength === 0) {
+        return 0;
+    }
+    if (rows.length === 0) {
+        return listLength;
+    }
+    const sorted = rows.length <= 1 ? rows : [...rows].sort((a, b) => a.index - b.index);
+    const first = sorted[0];
+    if (clientY < first.top) {
+        return first.index;
+    }
+    for (const row of sorted) {
+        if (clientY <= row.top + row.height) {
+            return row.index + Number(clientY >= row.top + row.height / 2);
+        }
+    }
+    const last = sorted[sorted.length - 1];
+    return Math.min(listLength, last.index + 1);
+};
 
 const ROW_HEIGHT = 48;
 const STAGED_ROW_HEIGHT = 40;
@@ -55,9 +123,28 @@ type RowProps = Pick<ListsProps, 'draft' | 'selected' | 'onToggle' | 'onInsert'>
     gap: number | null;
     dragging: ReadonlySet<string> | null;
     startDrag: StartDrag;
+    startPointerDrag: StartPointerDrag;
+    onHandlePointerMove: (event: PointerEvent<HTMLElement>) => void;
+    onHandlePointerUp: (event: PointerEvent<HTMLElement>) => void;
+    onHandlePointerCancel: (event: PointerEvent<HTMLElement>) => void;
 };
 
-const SongRow = ({ index, style, ariaAttributes, draft, selected, onToggle, onInsert, gap, dragging, startDrag }: RowComponentProps<RowProps>) => {
+const SongRow = ({
+    index,
+    style,
+    ariaAttributes,
+    draft,
+    selected,
+    onToggle,
+    onInsert,
+    gap,
+    dragging,
+    startDrag,
+    startPointerDrag,
+    onHandlePointerMove,
+    onHandlePointerUp,
+    onHandlePointerCancel,
+}: RowComponentProps<RowProps>) => {
     const ot = useOrderText();
     const song = draft.list[index];
     const title = orderSongTitle(song);
@@ -84,9 +171,15 @@ const SongRow = ({ index, style, ariaAttributes, draft, selected, onToggle, onIn
                 <Tooltip text={ot('dragSong')} className="inline-flex">
                     <span
                         draggable
+                        data-order-drag-handle="song"
                         onDragStart={event => startDrag(event, checked ? selected : new Set([song.id]), checked ? selected.size : 1)}
+                        onPointerDown={event => startPointerDrag(event, checked ? selected : new Set([song.id]), checked ? selected.size : 1)}
+                        onPointerMove={onHandlePointerMove}
+                        onPointerUp={onHandlePointerUp}
+                        onPointerCancel={onHandlePointerCancel}
+                        onLostPointerCapture={onHandlePointerCancel}
                         onClick={event => event.stopPropagation()}
-                        className={`grid h-7 w-5 cursor-grab place-items-center text-[color:var(--st-t3)] transition-opacity active:cursor-grabbing ${checked ? '' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'}`}
+                        className={`grid h-7 w-5 cursor-grab touch-none place-items-center text-[color:var(--st-t3)] transition-opacity active:cursor-grabbing ${checked ? '' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100'}`}
                     >
                         <GripVertical size={15} />
                     </span>
@@ -152,13 +245,179 @@ export default function PlaylistOrderLists({ draft, selected, onToggle, onMove, 
     const ot = useOrderText();
     const source = useRef<DragSource | null>(null);
     const ghost = useRef<HTMLDivElement>(null);
+    const listContainerRef = useRef<HTMLDivElement>(null);
+    const stageContainerRef = useRef<HTMLDivElement>(null);
+    const pointerSessionRef = useRef<{
+        pointerId: number;
+        source: DragSource;
+        count: number;
+        clientX: number;
+        clientY: number;
+        target: number | 'stage' | null;
+    } | null>(null);
+    const autoScrollFrameRef = useRef<number | null>(null);
+    const draftLengthRef = useRef(draft.list.length);
+    draftLengthRef.current = draft.list.length;
     const [dragging, setDragging] = useState<ReadonlySet<string> | null>(null);
     const [target, setTarget] = useState<number | 'stage' | null>(null);
-    const finishDrag = () => {
+    const [pointerBadge, setPointerBadge] = useState<{ count: number; x: number; y: number } | null>(null);
+
+    const stopAutoScroll = useCallback(() => {
+        if (autoScrollFrameRef.current !== null) {
+            cancelAnimationFrame(autoScrollFrameRef.current);
+            autoScrollFrameRef.current = null;
+        }
+    }, []);
+
+    const finishDrag = useCallback(() => {
+        stopAutoScroll();
         source.current = null;
+        pointerSessionRef.current = null;
         setDragging(null);
         setTarget(null);
-    };
+        setPointerBadge(null);
+    }, [stopAutoScroll]);
+
+    useEffect(() => () => stopAutoScroll(), [stopAutoScroll]);
+
+    const computePointerTarget = useCallback((clientX: number, clientY: number, picked: DragSource): number | 'stage' | null => {
+        const listEl = listContainerRef.current;
+        const stageEl = stageContainerRef.current;
+        const listRect = listEl ? listEl.getBoundingClientRect() : null;
+        const stageRect = stageEl ? stageEl.getBoundingClientRect() : null;
+        const rows: PointerRowRectLike[] = [];
+        if (listEl) {
+            for (const rowEl of listEl.querySelectorAll<HTMLElement>('[data-order-index]')) {
+                const idx = Number(rowEl.dataset.orderIndex);
+                if (!Number.isFinite(idx)) continue;
+                const rect = rowEl.getBoundingClientRect();
+                rows.push({ index: idx, top: rect.top, height: rect.height });
+            }
+        }
+        return resolvePlaylistOrderPointerTarget({
+            clientX,
+            clientY,
+            source: picked,
+            listRect,
+            stageRect,
+            rows,
+            listLength: draftLengthRef.current,
+        });
+    }, []);
+
+    const computeAutoScrollDelta = useCallback((clientX: number, clientY: number): number => {
+        const listEl = listContainerRef.current;
+        if (!listEl) return 0;
+        const rect = listEl.getBoundingClientRect();
+        if (!pointInRect(clientX, clientY, rect)) return 0;
+        const distTop = clientY - rect.top;
+        if (distTop < AUTO_SCROLL_EDGE_PX) {
+            return -Math.ceil(((AUTO_SCROLL_EDGE_PX - distTop) / AUTO_SCROLL_EDGE_PX) * AUTO_SCROLL_MAX_PX_PER_FRAME);
+        }
+        const distBottom = rect.bottom - clientY;
+        if (distBottom < AUTO_SCROLL_EDGE_PX) {
+            return Math.ceil(((AUTO_SCROLL_EDGE_PX - distBottom) / AUTO_SCROLL_EDGE_PX) * AUTO_SCROLL_MAX_PX_PER_FRAME);
+        }
+        return 0;
+    }, []);
+
+    const syncAutoScroll = useCallback(() => {
+        const session = pointerSessionRef.current;
+        if (!session) {
+            stopAutoScroll();
+            return;
+        }
+        const delta = computeAutoScrollDelta(session.clientX, session.clientY);
+        if (delta === 0) {
+            stopAutoScroll();
+            return;
+        }
+        if (autoScrollFrameRef.current !== null) return;
+        const step = () => {
+            autoScrollFrameRef.current = null;
+            const live = pointerSessionRef.current;
+            if (!live) return;
+            const stepDelta = computeAutoScrollDelta(live.clientX, live.clientY);
+            if (stepDelta === 0) return;
+            const scrollEl = listContainerRef.current?.querySelector<HTMLElement>('.st-scroll');
+            if (scrollEl) {
+                const before = scrollEl.scrollTop;
+                scrollEl.scrollTop = before + stepDelta;
+                if (scrollEl.scrollTop !== before) {
+                    const nextTarget = computePointerTarget(live.clientX, live.clientY, live.source);
+                    live.target = nextTarget;
+                    setTarget(nextTarget);
+                }
+            }
+            autoScrollFrameRef.current = requestAnimationFrame(step);
+        };
+        autoScrollFrameRef.current = requestAnimationFrame(step);
+    }, [computeAutoScrollDelta, computePointerTarget, stopAutoScroll]);
+
+    const startPointerDrag: StartPointerDrag = useCallback((event, picked, count) => {
+        if (event.pointerType === 'mouse' || !event.isPrimary) return;
+        event.stopPropagation();
+        event.preventDefault();
+        try {
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+        } catch {
+            // Synthetic or detached pointer events may not support capture.
+        }
+        source.current = picked;
+        pointerSessionRef.current = {
+            pointerId: event.pointerId,
+            source: picked,
+            count,
+            clientX: event.clientX,
+            clientY: event.clientY,
+            target: null,
+        };
+        setDragging(picked === 'staged' ? null : picked);
+        setTarget(null);
+        setPointerBadge({ count, x: event.clientX, y: event.clientY });
+    }, []);
+
+    const onHandlePointerMove = useCallback((event: PointerEvent<HTMLElement>) => {
+        const session = pointerSessionRef.current;
+        if (!session || session.pointerId !== event.pointerId) return;
+        event.preventDefault();
+        session.clientX = event.clientX;
+        session.clientY = event.clientY;
+        const nextTarget = computePointerTarget(event.clientX, event.clientY, session.source);
+        session.target = nextTarget;
+        setTarget(nextTarget);
+        setPointerBadge({ count: session.count, x: event.clientX, y: event.clientY });
+        syncAutoScroll();
+    }, [computePointerTarget, syncAutoScroll]);
+
+    const onHandlePointerUp = useCallback((event: PointerEvent<HTMLElement>) => {
+        const session = pointerSessionRef.current;
+        if (!session || session.pointerId !== event.pointerId) return;
+        event.preventDefault();
+        try {
+            if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+                event.currentTarget.releasePointerCapture?.(event.pointerId);
+            }
+        } catch {
+            // Ignore release errors when pointer capture was already cleared.
+        }
+        const finalTarget = session.target ?? computePointerTarget(event.clientX, event.clientY, session.source);
+        const picked = session.source;
+        finishDrag();
+        if (finalTarget === null) return;
+        if (picked === 'staged') {
+            if (typeof finalTarget === 'number') onInsert(finalTarget);
+        } else {
+            onMove(picked, finalTarget);
+        }
+    }, [computePointerTarget, finishDrag, onInsert, onMove]);
+
+    const onHandlePointerCancel = useCallback((event: PointerEvent<HTMLElement>) => {
+        const session = pointerSessionRef.current;
+        if (!session || session.pointerId !== event.pointerId) return;
+        finishDrag();
+    }, [finishDrag]);
+
     const startDrag: StartDrag = (event, picked, count) => {
         event.dataTransfer.setData(DRAG_TYPE, 'move');
         event.dataTransfer.effectAllowed = 'move';
@@ -201,14 +460,36 @@ export default function PlaylistOrderLists({ draft, selected, onToggle, onMove, 
                 ref={ghost}
                 className="pointer-events-none fixed -left-[9999px] top-0 rounded-lg bg-[var(--st-accent)] px-2.5 py-1 text-xs font-medium text-[color:var(--st-on-accent)] shadow-[0_6px_16px_rgba(0,0,0,0.28)]"
             />
-            <div className="st-card flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-[var(--st-card)] shadow-[0_0_0_1px_var(--st-line)]"
+            {pointerBadge && (
+                <div
+                    aria-hidden
+                    data-testid="playlist-order-pointer-badge"
+                    style={{ left: pointerBadge.x, top: pointerBadge.y, transform: 'translate(-50%, -140%)' }}
+                    className="pointer-events-none fixed z-50 rounded-lg bg-[var(--st-accent)] px-2.5 py-1 text-xs font-medium text-[color:var(--st-on-accent)] shadow-[0_6px_16px_rgba(0,0,0,0.28)]"
+                >
+                    {ot('dragCount', { count: pointerBadge.count })}
+                </div>
+            )}
+            <div ref={listContainerRef} data-testid="playlist-order-list-container" className="st-card flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-[var(--st-card)] shadow-[0_0_0_1px_var(--st-line)]"
                 onDragOver={event => accept(event, listGapAtPointer(event, draft.list.length))}
                 onDrop={event => accept(event, listGapAtPointer(event, draft.list.length), true)}
             >
                 {draft.list.length > 0 ? (
                     <List aria-label={ot('list')} style={{ height: '100%', width: '100%' }} className="st-scroll min-h-0 flex-1 py-1.5"
                         rowCount={draft.list.length} rowHeight={ROW_HEIGHT} rowComponent={SongRow}
-                        rowProps={{ draft, selected, onToggle, onInsert, gap: typeof target === 'number' ? target : null, dragging, startDrag }} />
+                        rowProps={{
+                            draft,
+                            selected,
+                            onToggle,
+                            onInsert,
+                            gap: typeof target === 'number' ? target : null,
+                            dragging,
+                            startDrag,
+                            startPointerDrag,
+                            onHandlePointerMove,
+                            onHandlePointerUp,
+                            onHandlePointerCancel,
+                        }} />
                 ) : (
                     <div className={`m-3 grid flex-1 place-items-center rounded-lg border border-dashed text-center text-xs text-[color:var(--st-t3)] ${target === 0 ? 'border-[var(--st-accent)]' : 'border-[var(--st-line2)]'}`}>
                         {ot('listEmpty')}
@@ -216,6 +497,8 @@ export default function PlaylistOrderLists({ draft, selected, onToggle, onMove, 
                 )}
             </div>
             <div
+                ref={stageContainerRef}
+                data-testid="playlist-order-stage-container"
                 className={`st-card st-t-fast flex min-h-0 flex-col overflow-hidden rounded-xl bg-[var(--st-card)] transition-shadow sm:w-[248px] ${hasStaged ? 'h-[34%] sm:h-auto' : ''} ${stageTargeted
                     ? 'shadow-[0_0_0_1.5px_var(--st-accent)]'
                     : 'shadow-[0_0_0_1px_var(--st-line)]'}`}
@@ -223,8 +506,14 @@ export default function PlaylistOrderLists({ draft, selected, onToggle, onMove, 
             >
                 <div
                     draggable={hasStaged}
+                    data-order-drag-handle={hasStaged ? 'stage' : undefined}
                     onDragStart={event => startDrag(event, 'staged', draft.staged.length)}
-                    className={`flex shrink-0 items-center gap-2 px-3.5 pb-2 pt-3 ${hasStaged ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                    onPointerDown={hasStaged ? event => startPointerDrag(event, 'staged', draft.staged.length) : undefined}
+                    onPointerMove={hasStaged ? onHandlePointerMove : undefined}
+                    onPointerUp={hasStaged ? onHandlePointerUp : undefined}
+                    onPointerCancel={hasStaged ? onHandlePointerCancel : undefined}
+                    onLostPointerCapture={hasStaged ? onHandlePointerCancel : undefined}
+                    className={`flex shrink-0 items-center gap-2 px-3.5 pb-2 pt-3 ${hasStaged ? 'cursor-grab touch-none active:cursor-grabbing' : ''}`}
                 >
                     <Layers size={15} className="text-[color:var(--st-t2)]" />
                     <span className="text-[13px] font-semibold">{ot('stageTitle')}</span>

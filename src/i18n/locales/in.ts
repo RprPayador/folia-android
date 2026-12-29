@@ -5682,6 +5682,8 @@ export default {
     "unsaved": "Urutan diubah, belum disimpan",
     "selectAll": "Pilih semua",
     "selectedCount": "{{count}} dipilih",
+    "moveUp": "Pindah ke atas",
+    "moveDown": "Pindah ke bawah",
     "stageSelected": "Tampung",
     "sort": "Urutkan menurut judul",
     "sortTitle": "Urutkan seluruh playlist berdasarkan judul?",

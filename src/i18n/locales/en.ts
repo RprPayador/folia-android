@@ -5684,6 +5684,8 @@ export default {
     "unsaved": "Order changed, not saved yet",
     "selectAll": "Select all",
     "selectedCount": "{{count}} selected",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
     "stageSelected": "Stage",
     "sort": "Sort by title",
     "sortTitle": "Sort the entire playlist by title?",

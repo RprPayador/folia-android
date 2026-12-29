@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useAndroidBackDismiss } from '../../../hooks/useAndroidBackDismiss';
+import { hasBlockingAndroidBackOverlay } from '../../shared/androidBackGuards';
 import { summaryOfSection } from './exploreWall';
 import type { WallSection } from './wallLayout';
 import './LatticeSections.css';
@@ -38,6 +40,13 @@ export default function LatticeSectionFinder({ sections, current, onChoose }: La
     }, [isOpen]);
 
     const section = sections[current];
+
+    useAndroidBackDismiss(isOpen && Boolean(section), () => {
+        if (hasBlockingAndroidBackOverlay()) return false;
+        setIsOpen(false);
+        return true;
+    });
+
     if (!section) return null;
 
     // Escape, with the focus on the pill or in the list, closes the list and nothing else.
