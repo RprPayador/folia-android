@@ -22,6 +22,7 @@ import java.io.InputStream
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -32,11 +33,13 @@ class AndroidSafLocalLibraryTest {
         private val picture: ByteArray? = null,
         private val pictureError: Throwable? = null,
         private val closeError: Throwable? = null,
+        private val onExtractEmbeddedPicture: () -> Unit = {},
         private val onClose: () -> Unit = {},
     ) : SafAudioMetadataSession {
         override fun extractMetadata(keyCode: Int): String? = tags[keyCode]
 
         override fun extractEmbeddedPicture(): ByteArray? {
+            onExtractEmbeddedPicture()
             pictureError?.let { throw it }
             return picture
         }
@@ -65,7 +68,7 @@ class AndroidSafLocalLibraryTest {
 
         val takenUris = mutableListOf<String>()
         val releasedUris = mutableListOf<String>()
-        val metadataOpenCalls = mutableListOf<String>()
+        val metadataOpenCalls = CopyOnWriteArrayList<String>()
 
         override fun parseUri(uriString: String): Uri {
             val trimmed = uriString.trim()
@@ -270,6 +273,7 @@ class AndroidSafLocalLibraryTest {
         )
 
         val closedCount = AtomicInteger(0)
+        val pictureExtractCalls = AtomicInteger(0)
         val trackAUri = backend.buildDocumentUriUsingTree(treeUri, "doc_a_track").toString()
         val trackBUri = backend.buildDocumentUriUsingTree(treeUri, "doc_b_track").toString()
 
@@ -286,6 +290,7 @@ class AndroidSafLocalLibraryTest {
                     MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER to "2/2",
                 ),
                 picture = byteArrayOf(1, 2, 3),
+                onExtractEmbeddedPicture = { pictureExtractCalls.incrementAndGet() },
                 onClose = { closedCount.incrementAndGet() },
             )
         }
@@ -299,6 +304,7 @@ class AndroidSafLocalLibraryTest {
                 ),
                 pictureError = IllegalStateException("corrupt art"),
                 closeError = RuntimeException("ignore close failure"),
+                onExtractEmbeddedPicture = { pictureExtractCalls.incrementAndGet() },
                 onClose = { closedCount.incrementAndGet() },
             )
         }
@@ -332,14 +338,15 @@ class AndroidSafLocalLibraryTest {
         assertEquals("Midnight", trackA.album)
         assertEquals(1, trackA.trackNumber)
         assertEquals(2, trackA.discNumber)
-        assertTrue(trackA.hasEmbeddedCover)
+        assertNull(trackA.hasEmbeddedCover)
 
         val trackB = result.audioTracks[1]
         assertEquals(0L, trackB.durationMs)
         assertEquals(0, trackB.bitrate)
         assertNull(trackB.title)
         assertNull(trackB.trackNumber)
-        assertFalse(trackB.hasEmbeddedCover)
+        assertNull(trackB.hasEmbeddedCover)
+        assertEquals(0, pictureExtractCalls.get())
         assertEquals(2, closedCount.get())
     }
 
@@ -417,7 +424,7 @@ class AndroidSafLocalLibraryTest {
         assertFalse(track.reused)
         assertEquals(0L, track.durationMs)
         assertNull(track.title)
-        assertFalse(track.hasEmbeddedCover)
+        assertNull(track.hasEmbeddedCover)
     }
 
     @Test
@@ -515,9 +522,7 @@ class AndroidSafLocalLibraryTest {
             SafRawChildDocument("doc_2", "02.mp3", "audio/mpeg", 100L, 1L),
         )
 
-        val library = AndroidSafLocalLibrary(backend)
-
-        // Immediate cancellation before scan starts
+        val library = AndroidSafLocalLibrary(backend, metadataConcurrency = 1)
         try {
             library.scanTree(treeUriString, isCancelled = { true })
             fail("Expected CancellationException")

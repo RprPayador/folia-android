@@ -160,6 +160,15 @@ class FoliaAndroidPluginLifecycleTest {
             assertTrue(plugin.stagedExportExecutor.allowsCoreThreadTimeOut())
             assertTrue(plugin.stagedExportExecutor.queue is LinkedBlockingQueue)
             assertEquals(8, plugin.stagedExportExecutor.queue.remainingCapacity() + plugin.stagedExportExecutor.queue.size)
+
+            assertNotSame(plugin.aiExecutor, plugin.safScanExecutor)
+            assertNotSame(plugin.pluginIoExecutor, plugin.safScanExecutor)
+            assertNotSame(plugin.stagedExportExecutor, plugin.safScanExecutor)
+            assertEquals(1, plugin.safScanExecutor.corePoolSize)
+            assertEquals(2, plugin.safScanExecutor.maximumPoolSize)
+            assertTrue(plugin.safScanExecutor.allowsCoreThreadTimeOut())
+            assertTrue(plugin.safScanExecutor.queue is LinkedBlockingQueue)
+            assertEquals(16, plugin.safScanExecutor.queue.remainingCapacity() + plugin.safScanExecutor.queue.size)
         } finally {
             invokeHandleOnDestroy(plugin)
         }
@@ -494,7 +503,7 @@ class FoliaAndroidPluginLifecycleTest {
             )
             plugin.scanLocalDirectory(scanCall)
             assertTrue(scanCall.resolvedLatch.await(5, TimeUnit.SECONDS))
-            assertTrue(scanCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-io-"))
+            assertTrue(scanCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-saf-scan-"))
             val lyricsArr = scanCall.resolvedData.get()?.getJSONArray("lyrics")
             assertEquals(1, lyricsArr?.length())
             val lyricObj = lyricsArr?.getJSONObject(0)
@@ -956,6 +965,101 @@ class FoliaAndroidPluginLifecycleTest {
             }
             MediaPlaybackService.pendingResumeCommand = previousPending
             MediaPlaybackService.frontendBridgeReady = previousReady
+        }
+    }
+
+    @Test
+    fun safScanRunsOnDedicatedExecutorWithoutStarvingPluginIoAndCancelsOnDestroy() {
+        val plugin = FoliaAndroidPlugin().apply {
+            mainThreadPosterOverride = { it.run() }
+            mainThreadClearOverride = {}
+        }
+        val scanStarted = CountDownLatch(1)
+        val scanCancelled = CountDownLatch(1)
+        val releaseScan = CountDownLatch(1)
+        val scanThreadName = AtomicReference<String?>()
+        val ioTasksStarted = CountDownLatch(2)
+        val releaseIoTasks = CountDownLatch(1)
+
+        plugin.safLocalLibraryOverride = object : SafLocalLibraryClient {
+            override fun persistTreePermission(treeUri: Uri): Boolean = true
+            override fun releaseTreePermission(treeUriString: String): Boolean = true
+            override fun resolveTreeDisplayName(treeUri: Uri): String = "Music"
+            override fun listAuthorizedDirectories(): List<SafDirectoryInfo> = emptyList()
+            override fun checkTreePermission(treeUriString: String): SafDirectoryInfo {
+                ioTasksStarted.countDown()
+                assertTrue("IO gate was not released in time", releaseIoTasks.await(5, TimeUnit.SECONDS))
+                return SafDirectoryInfo(treeUriString, "Music", true)
+            }
+
+            override fun scanTree(
+                treeUriString: String,
+                rootFolderNameOverride: String?,
+                ignoredFolderPaths: Set<String>,
+                knownSignatures: Map<String, String>,
+                isCancelled: () -> Boolean,
+                onProgress: (completed: Int, total: Int, folderName: String) -> Unit,
+            ): SafScanResult {
+                scanThreadName.set(Thread.currentThread().name)
+                scanStarted.countDown()
+                try {
+                    releaseScan.await(5, TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                    scanCancelled.countDown()
+                    throw CancellationException("Interrupted by destroy")
+                }
+                if (isCancelled()) {
+                    scanCancelled.countDown()
+                    throw CancellationException("Cancelled by destroy")
+                }
+                throw AssertionError("Expected scanTree to observe cancellation on destroy")
+            }
+        }
+
+        try {
+            val scanCall = CapturingPluginCall(
+                "scanLocalDirectory",
+                JSObject().apply { put("treeUri", "content://com.android.externalstorage.documents/tree/primary%3AMusic") },
+            )
+            plugin.scanLocalDirectory(scanCall)
+            assertTrue("scanLocalDirectory must start on safScanExecutor", scanStarted.await(5, TimeUnit.SECONDS))
+            assertTrue(
+                "Expected safScanExecutor thread, got ${scanThreadName.get()}",
+                scanThreadName.get().orEmpty().startsWith("folia-plugin-saf-scan-"),
+            )
+
+            // Both core threads of pluginIoExecutor must remain completely free while SAF scan is blocked.
+            val checkCall1 = CapturingPluginCall(
+                "checkLocalDirectoryPermission",
+                JSObject().apply { put("treeUri", "content://com.android.externalstorage.documents/tree/primary%3AMusic") },
+            )
+            val checkCall2 = CapturingPluginCall(
+                "checkLocalDirectoryPermission",
+                JSObject().apply { put("treeUri", "content://com.android.externalstorage.documents/tree/primary%3AAlbums") },
+            )
+            plugin.checkLocalDirectoryPermission(checkCall1)
+            plugin.checkLocalDirectoryPermission(checkCall2)
+            assertTrue(
+                "Both pluginIoExecutor core threads must run concurrently while SAF scan is active",
+                ioTasksStarted.await(2, TimeUnit.SECONDS),
+            )
+            releaseIoTasks.countDown()
+            assertTrue(checkCall1.resolvedLatch.await(2, TimeUnit.SECONDS))
+            assertTrue(checkCall2.resolvedLatch.await(2, TimeUnit.SECONDS))
+            assertTrue(checkCall1.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-io-"))
+            assertTrue(checkCall2.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-io-"))
+
+            // handleOnDestroy shuts down safScanExecutor and cancels the running scan immediately.
+            invokeHandleOnDestroy(plugin)
+            assertTrue(plugin.safScanExecutor.isShutdown)
+            assertTrue(scanCancelled.await(3, TimeUnit.SECONDS))
+            assertEquals(0, scanCall.resolveCount.get())
+        } finally {
+            releaseIoTasks.countDown()
+            releaseScan.countDown()
+            if (!plugin.isDestroyed.get()) {
+                invokeHandleOnDestroy(plugin)
+            }
         }
     }
 }

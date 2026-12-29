@@ -9,7 +9,18 @@ import android.util.Log
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Future
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReferenceArray
 
 private const val TAG = "FoliaSafLocalLibrary"
 
@@ -46,7 +57,7 @@ data class SafAudioTrackEntry(
     val album: String?,
     val trackNumber: Int?,
     val discNumber: Int?,
-    val hasEmbeddedCover: Boolean,
+    val hasEmbeddedCover: Boolean? = null,
 )
 
 data class SafLyricFileEntry(
@@ -265,14 +276,20 @@ private class AndroidContentResolverSafBackend(
  */
 class AndroidSafLocalLibrary internal constructor(
     private val backend: SafDocumentBackend,
+    metadataConcurrency: Int = DEFAULT_METADATA_CONCURRENCY,
     private val warnLogger: (String, String) -> Unit = { tag, message -> Log.w(tag, message) },
 ) : SafLocalLibraryClient {
 
     constructor(context: Context) : this(AndroidContentResolverSafBackend(context.applicationContext))
 
+    private val effectiveMetadataConcurrency: Int = metadataConcurrency.coerceIn(1, MAX_METADATA_CONCURRENCY)
+
     companion object {
         internal const val MAX_IGNORE_FILE_BYTES = 256 * 1024
         internal const val MAX_SCAN_DEPTH = 32
+        internal const val MAX_METADATA_CONCURRENCY = 4
+        internal const val DEFAULT_METADATA_CONCURRENCY = 4
+        private const val WORKER_TERMINATION_WAIT_MS = 500L
     }
 
     private fun logWarn(operation: String, err: Exception) {
@@ -404,6 +421,33 @@ class AndroidSafLocalLibrary internal constructor(
         val lastModified: Long,
         val mimeType: String,
     )
+
+    private data class IndexedPendingAudio(
+        val index: Int,
+        val audio: PendingAudioFile,
+    )
+
+    private class MetadataProgressTracker(
+        private val totalAudio: Int,
+        private val rootFolderName: String,
+        private val isCancelled: () -> Boolean,
+        private val onProgress: (completed: Int, total: Int, folderName: String) -> Unit,
+    ) {
+        private val completedCount = AtomicInteger(0)
+        private val lock = Any()
+
+        fun markOneCompleted() {
+            synchronized(lock) {
+                if (isCancelled() || Thread.currentThread().isInterrupted) {
+                    throw CancellationException("SAF local library scan cancelled")
+                }
+                val completed = completedCount.incrementAndGet()
+                if (completed == totalAudio || completed % 5 == 0) {
+                    onProgress(completed, totalAudio, rootFolderName)
+                }
+            }
+        }
+    }
 
     private fun checkCancelled(isCancelled: () -> Boolean) {
         if (isCancelled() || Thread.currentThread().isInterrupted) {
@@ -598,41 +642,13 @@ class AndroidSafLocalLibrary internal constructor(
             onProgress(0, totalAudio, rootFolderName)
         }
 
-        val audioTracks = ArrayList<SafAudioTrackEntry>(totalAudio)
-        for ((index, audio) in pendingAudios.withIndex()) {
-            checkCancelled(isCancelled)
-            val signature = "${audio.relativePath}::${audio.size}::${audio.lastModified}"
-            val isReused = knownSignatures[audio.relativePath] == signature
-            val track = if (isReused) {
-                SafAudioTrackEntry(
-                    documentUri = audio.documentUri.toString(),
-                    fileName = audio.fileName,
-                    folderName = audio.folderName,
-                    relativePath = audio.relativePath,
-                    size = audio.size,
-                    lastModified = audio.lastModified,
-                    mimeType = audio.mimeType,
-                    reused = true,
-                    durationMs = 0L,
-                    bitrate = 0,
-                    title = null,
-                    artist = null,
-                    albumArtist = null,
-                    album = null,
-                    trackNumber = null,
-                    discNumber = null,
-                    hasEmbeddedCover = false,
-                )
-            } else {
-                extractAudioMetadata(audio, isCancelled)
-            }
-            audioTracks.add(track)
-            val completed = index + 1
-            if (completed == totalAudio || completed % 5 == 0) {
-                checkCancelled(isCancelled)
-                onProgress(completed, totalAudio, rootFolderName)
-            }
-        }
+        val audioTracks = resolveAudioTracks(
+            pendingAudios = pendingAudios,
+            knownSignatures = knownSignatures,
+            rootFolderName = rootFolderName,
+            isCancelled = isCancelled,
+            onProgress = onProgress,
+        )
 
         return SafScanResult(
             treeUri = treeUriString,
@@ -645,6 +661,179 @@ class AndroidSafLocalLibrary internal constructor(
             lyrics = lyrics,
             covers = covers,
         )
+    }
+
+    private fun buildReusedTrackEntry(audio: PendingAudioFile): SafAudioTrackEntry =
+        SafAudioTrackEntry(
+            documentUri = audio.documentUri.toString(),
+            fileName = audio.fileName,
+            folderName = audio.folderName,
+            relativePath = audio.relativePath,
+            size = audio.size,
+            lastModified = audio.lastModified,
+            mimeType = audio.mimeType,
+            reused = true,
+            durationMs = 0L,
+            bitrate = 0,
+            title = null,
+            artist = null,
+            albumArtist = null,
+            album = null,
+            trackNumber = null,
+            discNumber = null,
+            hasEmbeddedCover = null,
+        )
+
+    private fun resolveAudioTracks(
+        pendingAudios: List<PendingAudioFile>,
+        knownSignatures: Map<String, String>,
+        rootFolderName: String,
+        isCancelled: () -> Boolean,
+        onProgress: (completed: Int, total: Int, folderName: String) -> Unit,
+    ): List<SafAudioTrackEntry> {
+        val totalAudio = pendingAudios.size
+        if (totalAudio == 0) return emptyList()
+
+        val cancelledFlag = AtomicBoolean(false)
+        val effectiveIsCancelled = { cancelledFlag.get() || isCancelled() || Thread.currentThread().isInterrupted }
+        val progressTracker = MetadataProgressTracker(totalAudio, rootFolderName, effectiveIsCancelled, onProgress)
+        val orderedResults = AtomicReferenceArray<SafAudioTrackEntry>(totalAudio)
+        val uncachedEntries = ArrayList<IndexedPendingAudio>()
+
+        for ((index, audio) in pendingAudios.withIndex()) {
+            checkCancelled(effectiveIsCancelled)
+            val signature = "${audio.relativePath}::${audio.size}::${audio.lastModified}"
+            if (knownSignatures[audio.relativePath] == signature) {
+                orderedResults.set(index, buildReusedTrackEntry(audio))
+                progressTracker.markOneCompleted()
+            } else {
+                uncachedEntries.add(IndexedPendingAudio(index, audio))
+            }
+        }
+
+        if (uncachedEntries.isNotEmpty()) {
+            if (effectiveMetadataConcurrency <= 1 || uncachedEntries.size == 1) {
+                for (item in uncachedEntries) {
+                    checkCancelled(effectiveIsCancelled)
+                    orderedResults.set(item.index, extractAudioMetadata(item.audio, effectiveIsCancelled))
+                    progressTracker.markOneCompleted()
+                }
+            } else {
+                extractUncachedMetadataConcurrently(
+                    uncachedEntries = uncachedEntries,
+                    orderedResults = orderedResults,
+                    cancelledFlag = cancelledFlag,
+                    effectiveIsCancelled = effectiveIsCancelled,
+                    progressTracker = progressTracker,
+                )
+            }
+        }
+
+        checkCancelled(effectiveIsCancelled)
+        val resultList = ArrayList<SafAudioTrackEntry>(totalAudio)
+        for (i in 0 until totalAudio) {
+            resultList.add(orderedResults.get(i))
+        }
+        return resultList
+    }
+
+    private fun createMetadataWorkerPool(workerCount: Int): ThreadPoolExecutor {
+        val threadSeq = AtomicInteger(0)
+        return ThreadPoolExecutor(
+            workerCount,
+            workerCount,
+            0L,
+            TimeUnit.MILLISECONDS,
+            LinkedBlockingQueue(workerCount),
+            ThreadFactory { runnable ->
+                Thread(runnable, "folia-saf-meta-${threadSeq.incrementAndGet()}").apply {
+                    isDaemon = true
+                }
+            },
+        )
+    }
+
+    private fun extractUncachedMetadataConcurrently(
+        uncachedEntries: List<IndexedPendingAudio>,
+        orderedResults: AtomicReferenceArray<SafAudioTrackEntry>,
+        cancelledFlag: AtomicBoolean,
+        effectiveIsCancelled: () -> Boolean,
+        progressTracker: MetadataProgressTracker,
+    ) {
+        val workerCount = minOf(effectiveMetadataConcurrency, uncachedEntries.size)
+        val workerPool = createMetadataWorkerPool(workerCount)
+        val completionService = ExecutorCompletionService<Unit>(workerPool)
+        val nextWorkIndex = AtomicInteger(0)
+        val futures = ArrayList<Future<Unit>>(workerCount)
+
+        try {
+            repeat(workerCount) {
+                futures.add(
+                    completionService.submit(
+                        Callable {
+                            while (true) {
+                                checkCancelled(effectiveIsCancelled)
+                                val workPos = nextWorkIndex.getAndIncrement()
+                                if (workPos >= uncachedEntries.size) break
+                                val item = uncachedEntries[workPos]
+                                try {
+                                    val track = extractAudioMetadata(item.audio, effectiveIsCancelled)
+                                    orderedResults.set(item.index, track)
+                                    progressTracker.markOneCompleted()
+                                } catch (err: CancellationException) {
+                                    cancelledFlag.set(true)
+                                    throw err
+                                }
+                            }
+                        },
+                    ),
+                )
+            }
+            repeat(workerCount) {
+                completionService.take().get()
+            }
+        } catch (err: InterruptedException) {
+            cancelledFlag.set(true)
+            cancelFutures(futures)
+            Thread.currentThread().interrupt()
+            throw CancellationException("SAF local library scan cancelled").apply { initCause(err) }
+        } catch (err: ExecutionException) {
+            cancelledFlag.set(true)
+            cancelFutures(futures)
+            rethrowWorkerCause(err.cause)
+        } finally {
+            shutdownWorkerPoolGracefully(workerPool)
+        }
+    }
+
+    private fun cancelFutures(futures: List<Future<Unit>>) {
+        for (future in futures) {
+            future.cancel(true)
+        }
+    }
+
+    private fun rethrowWorkerCause(cause: Throwable?): Nothing {
+        if (cause is CancellationException || cause is Error || cause is RuntimeException) {
+            throw cause
+        }
+        error(
+            cause?.let { "SAF metadata worker failed (${it.javaClass.simpleName})" }
+                ?: "SAF metadata worker failed without cause",
+        )
+    }
+
+    private fun shutdownWorkerPoolGracefully(workerPool: ThreadPoolExecutor) {
+        workerPool.shutdownNow()
+        val wasInterrupted = Thread.interrupted()
+        try {
+            workerPool.awaitTermination(WORKER_TERMINATION_WAIT_MS, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            if (wasInterrupted) {
+                Thread.currentThread().interrupt()
+            }
+        }
     }
 
     private fun extractAudioMetadata(
@@ -661,7 +850,6 @@ class AndroidSafLocalLibrary internal constructor(
         var album: String? = null
         var trackNumber: Int? = null
         var discNumber: Int? = null
-        var hasEmbeddedCover = false
 
         try {
             checkCancelled(isCancelled)
@@ -686,13 +874,6 @@ class AndroidSafLocalLibrary internal constructor(
                 session.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER),
             )
             checkCancelled(isCancelled)
-            hasEmbeddedCover = try {
-                val picture = session.extractEmbeddedPicture()
-                picture != null && picture.isNotEmpty()
-            } catch (err: Exception) {
-                logWarn("extractAudioMetadata extractEmbeddedPicture", err)
-                false
-            }
         } catch (err: CancellationException) {
             throw err
         } catch (err: Exception) {
@@ -723,7 +904,7 @@ class AndroidSafLocalLibrary internal constructor(
             album = album,
             trackNumber = trackNumber,
             discNumber = discNumber,
-            hasEmbeddedCover = hasEmbeddedCover,
+            hasEmbeddedCover = null,
         )
     }
 

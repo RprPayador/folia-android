@@ -473,23 +473,41 @@ const dropDeletedSongsFromPlaylists = async (songIds: string[]): Promise<void> =
     }
 };
 
+interface AndroidCoverFetchResult {
+    prepared?: PreparedLocalCoverBlob;
+    confirmedMissing: boolean;
+}
+
+const fetchAndPrepareAndroidCoverWithStatus = async (
+    treeUri: string,
+    documentUri: string,
+    kind: 'cover' | 'embeddedCover',
+): Promise<AndroidCoverFetchResult> => {
+    try {
+        const url = buildAndroidLocalMediaUrl(treeUri, documentUri, kind);
+        const response = await fetch(url);
+        if (!response.ok) {
+            return { confirmedMissing: response.status === 404 };
+        }
+        const blob = await response.blob();
+        if (blob.size === 0) {
+            return { confirmedMissing: true };
+        }
+        const prepared = (await prepareLocalCoverBlob(blob)) || undefined;
+        return { prepared, confirmedMissing: false };
+    } catch (error) {
+        console.warn(`[AndroidLocalMusic] Failed to fetch ${kind} artwork:`, error);
+        return { confirmedMissing: false };
+    }
+};
+
 const fetchAndPrepareAndroidCover = async (
     treeUri: string,
     documentUri: string,
     kind: 'cover' | 'embeddedCover',
-): Promise<PreparedLocalCoverBlob | undefined> => {
-    try {
-        const url = buildAndroidLocalMediaUrl(treeUri, documentUri, kind);
-        const response = await fetch(url);
-        if (!response.ok) return undefined;
-        const blob = await response.blob();
-        if (blob.size === 0) return undefined;
-        return (await prepareLocalCoverBlob(blob)) || undefined;
-    } catch (error) {
-        console.warn(`[AndroidLocalMusic] Failed to fetch ${kind} artwork:`, error);
-        return undefined;
-    }
-};
+): Promise<PreparedLocalCoverBlob | undefined> => (
+    (await fetchAndPrepareAndroidCoverWithStatus(treeUri, documentUri, kind)).prepared
+);
 
 interface ScanAndPersistResult {
     songs: LocalSong[];
@@ -501,7 +519,7 @@ interface PreparedReusedTrack {
     existingSong: LocalSong;
     treeUri: string;
     documentUri: string;
-    hasEmbeddedCover: boolean;
+    hasEmbeddedCover?: boolean;
     fileSize: number;
     fileLastModified: number;
     fileSignature: string;
@@ -532,7 +550,7 @@ interface PreparedUpdatedTrack {
         bitrate?: number;
         trackNumber?: number;
         discNumber?: number;
-        hasEmbeddedCover: boolean;
+        hasEmbeddedCover?: boolean | null;
     };
     treeUri: string;
     fileSignature: string;
@@ -673,7 +691,9 @@ const mergeUpdatedTrackWithLatest = (
         filePath: prepared.track.relativePath,
         androidTreeUri: prepared.treeUri,
         androidDocumentUri: prepared.track.documentUri,
-        androidHasEmbeddedCover: prepared.track.hasEmbeddedCover,
+        androidHasEmbeddedCover: typeof prepared.track.hasEmbeddedCover === 'boolean'
+            ? prepared.track.hasEmbeddedCover
+            : undefined,
         duration: prepared.track.durationMs || latestSong?.duration || 0,
         fileSize: prepared.track.size,
         fileLastModified: prepared.track.lastModified,
@@ -917,7 +937,7 @@ const executeScanAndPersistAndroidRoot = async (
                 existingSong,
                 treeUri,
                 documentUri: track.documentUri,
-                hasEmbeddedCover: track.hasEmbeddedCover,
+                hasEmbeddedCover: typeof track.hasEmbeddedCover === 'boolean' ? track.hasEmbeddedCover : undefined,
                 fileSize: track.size,
                 fileLastModified: track.lastModified,
                 fileSignature: signature,
@@ -1213,7 +1233,7 @@ export const ensureAndroidLocalSongCoverAsset = async (song: LocalSong): Promise
     if (
         !song.androidTreeUri
         || !song.androidDocumentUri
-        || !song.androidHasEmbeddedCover
+        || song.androidHasEmbeddedCover === false
     ) {
         return song;
     }
@@ -1225,16 +1245,50 @@ export const ensureAndroidLocalSongCoverAsset = async (song: LocalSong): Promise
     const existingRequest = inFlightEmbeddedCoverRequests.get(song.id);
     if (existingRequest) {
         const resolved = await existingRequest;
-        if (resolved !== song && resolved.localCoverSource === 'embedded' && resolved.localCoverAssetId) {
+        if (
+            resolved !== song
+            && (
+                (resolved.localCoverSource === 'embedded' && resolved.localCoverAssetId)
+                || resolved.androidHasEmbeddedCover === false
+            )
+        ) {
             Object.assign(song, resolved);
         }
         return resolved;
     }
 
     const request = (async (): Promise<LocalSong> => {
-        const prepared = await fetchAndPrepareAndroidCover(song.androidTreeUri!, song.androidDocumentUri!, 'embeddedCover');
+        const { prepared, confirmedMissing } = await fetchAndPrepareAndroidCoverWithStatus(
+            song.androidTreeUri!,
+            song.androidDocumentUri!,
+            'embeddedCover',
+        );
         if (!prepared?.assetId) {
             embeddedCoverMissingCache.set(song.id, revision);
+            if (confirmedMissing && song.androidHasEmbeddedCover === undefined && !isExternalAudio) {
+                return await runLocalFolderMutation(async () => {
+                    const latestSong = await getLocalSong(song.id);
+                    if (!latestSong) {
+                        const updatedSong: LocalSong = {
+                            ...song,
+                            androidHasEmbeddedCover: false,
+                        };
+                        Object.assign(song, updatedSong);
+                        return updatedSong;
+                    }
+                    const latestRevision = `${latestSong.fileSize}:${latestSong.fileLastModified ?? 0}`;
+                    if (latestRevision !== revision) {
+                        return latestSong;
+                    }
+                    const updatedSong: LocalSong = {
+                        ...latestSong,
+                        androidHasEmbeddedCover: false,
+                    };
+                    await saveLocalSong(updatedSong);
+                    Object.assign(song, updatedSong);
+                    return updatedSong;
+                });
+            }
             return song;
         }
         embeddedCoverMissingCache.delete(song.id);
@@ -1242,6 +1296,7 @@ export const ensureAndroidLocalSongCoverAsset = async (song: LocalSong): Promise
         if (isExternalAudio) {
             const updatedSong: LocalSong = {
                 ...song,
+                androidHasEmbeddedCover: true,
                 localCoverAssetId: prepared.assetId,
                 localCoverSource: 'embedded',
             };
@@ -1256,6 +1311,7 @@ export const ensureAndroidLocalSongCoverAsset = async (song: LocalSong): Promise
             }
             const updatedSong: LocalSong = {
                 ...latestSong,
+                androidHasEmbeddedCover: true,
                 localCoverAssetId: prepared.assetId,
                 localCoverSource: 'embedded',
             };
