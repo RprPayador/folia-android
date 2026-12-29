@@ -8,6 +8,7 @@ import { useSceneViewpoints } from '../engine/sceneViewpoints';
 import SeatMap from './SeatMap';
 import { useSceneSettingsStore } from './useSceneSettingsStore';
 import { useSoundTracingStore, type SoundTracingOutput } from './useSoundTracingStore';
+import { isElectronRuntime } from '../../../platform/runtime';
 
 // src/components/scenes/settings/SceneSettingsPanel.tsx
 // The layer the scene row's 「场景设置」 chip opens: the quality preset, for a scene that plays the music through
@@ -49,7 +50,7 @@ const SceneSettingsPanel: React.FC<SceneSettingsPanelProps> = ({ manifest, ancho
     const setOutput = useSoundTracingStore(state => state.setOutput);
     const outputs = OUTPUTS.map(value => ({ value, label: t(`ui.soundTracingOutput_${value}`) }));
     // Sound tracing runs in the desktop app's acoustics process; the web build has none.
-    const tracesSound = manifest.sound?.music === 'speakers' && typeof window !== 'undefined' && Boolean(window.electron);
+    const tracesSound = manifest.sound?.music === 'speakers' && isElectronRuntime();
 
     return (
         <Popover anchorRef={anchorRef} open={open} onClose={onClose} fill aria-label={t('ui.sceneSettings')} className="flex flex-col gap-3 rounded-[14px] px-4 pb-3 pt-2">

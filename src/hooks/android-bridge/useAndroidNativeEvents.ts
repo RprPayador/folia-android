@@ -12,7 +12,7 @@ import {
     type AndroidNetworkStateEvent,
     type AndroidPluginListenerHandle,
     type AndroidSystemBarsState,
-} from '../../utils/android/nativePlugin';
+} from '../../platform/runtime';
 import {
     consumeTransientInterruptionResume,
     recordAndroidAudioInterruption,

@@ -25,6 +25,7 @@ import { setStatusMessage } from './useStatusMessageStore';
 import { nextLoopMode } from '../utils/loopMode';
 import i18n from '../i18n/config';
 import { pruneAudioCacheToLimit } from '../services/repositories/cacheRepository';
+import { getElectronBridge, getElectronMethod } from '../platform/runtime';
 
 export const CACHE_SIZE_KEY = 'folia_cache_size';
 
@@ -336,7 +337,7 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     autoPlayOnLaunch: getStoredBoolean(AUTO_PLAY_ON_LAUNCH_KEY, false),
     enableTranscodeFallback: getStoredBoolean(
         ENABLE_TRANSCODE_FALLBACK_KEY,
-        typeof window !== 'undefined' && Boolean(window.electron?.requestTranscodeFallback),
+        Boolean(getElectronBridge()?.requestTranscodeFallback),
     ),
     // Off unless asked for: it writes to the listener's music account, so it is never a default.
     // The source with an old key (LEGACY_PLAYBACK_REPORT_KEYS) is read at start; any other when first asked for.
@@ -367,8 +368,9 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
         setStoredString(MEDIA_CACHE_LIMIT_GB_KEY, String(next));
         set({ mediaCacheLimitGb: next });
         const limitBytes = next * 1024 * 1024 * 1024;
-        if (typeof window !== 'undefined' && typeof window.electron?.setMediaCacheLimit === 'function') {
-            void window.electron.setMediaCacheLimit(limitBytes).catch(() => {
+        const setMediaCacheLimit = getElectronMethod('setMediaCacheLimit');
+        if (setMediaCacheLimit) {
+            void setMediaCacheLimit(limitBytes).catch(() => {
                 // An older main process without the channel prunes nothing.
             });
             return;

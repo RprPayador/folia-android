@@ -10,6 +10,7 @@ import type { TransportButtonAction } from '../playback/bridges/useTransportComm
 import { usePlayerChromeSettingsStore } from '../../../stores/usePlayerChromeSettingsStore';
 import { useNativeTrafficLights } from '../../../hooks/useNativeTrafficLights';
 import { useDesktopSettingsStore } from '../../../stores/useDesktopSettingsStore';
+import { getElectronBridge, getElectronMethod, hasElectronMethod } from '../../../platform/runtime';
 import { resolveUiZoomFactor } from '../../../utils/uiZoom';
 import {
     CLICK_THROUGH_MEDIA_CONTROLS_GAP,
@@ -72,7 +73,8 @@ const DesktopTitlebarShell: React.FC<DesktopTitlebarShellProps> = ({
     const clickThroughLockOffset = windowControlsExtent + CLICK_THROUGH_UNLOCK_BUTTON_GAP;
     // 置顶键紧挨着锁的左边；原生 Wayland 下置顶无效，不画它，切歌按钮顶上来。
     const showsClickThroughPin = useDesktopSettingsStore(state => state.windowAlwaysOnTopSupported)
-        && typeof window.electron?.setMainWindowAlwaysOnTop === 'function';
+        && hasElectronMethod('setMainWindowAlwaysOnTop');
+    const isDarwin = getElectronBridge()?.platform === 'darwin';
     const clickThroughPinOffset = clickThroughLockOffset + CLICK_THROUGH_UNLOCK_BUTTON_WIDTH + CLICK_THROUGH_MEDIA_CONTROLS_GAP;
     const clickThroughMediaOffset = showsClickThroughPin
         ? clickThroughPinOffset + CLICK_THROUGH_PIN_BUTTON_WIDTH + CLICK_THROUGH_MEDIA_CONTROLS_GAP
@@ -111,7 +113,7 @@ const DesktopTitlebarShell: React.FC<DesktopTitlebarShellProps> = ({
     // 全屏由系统自动隐藏/唤出，这里照常联动不会打架。不画自绘标题栏时（壁纸模式）一律藏着。
     useEffect(() => {
         if (!nativeTrafficLights) return;
-        void window.electron?.setTrafficLightsVisible(usesCustomWindowChrome && areTitlebarControlsVisible && !isMainWindowClickThroughEnabled);
+        void getElectronMethod('setTrafficLightsVisible')?.(usesCustomWindowChrome && areTitlebarControlsVisible && !isMainWindowClickThroughEnabled);
     }, [nativeTrafficLights, usesCustomWindowChrome, areTitlebarControlsVisible, isMainWindowClickThroughEnabled]);
 
     if (!usesCustomWindowChrome) {
@@ -133,7 +135,7 @@ const DesktopTitlebarShell: React.FC<DesktopTitlebarShellProps> = ({
             <div className="relative h-full">
                 <TitlebarDragZone active={usesCustomWindowChrome} />
                 <div
-                    className={`pointer-events-auto absolute ${window.electron?.platform === 'darwin' ? 'top-1' : 'top-0'} z-20 h-full flex items-center`}
+                    className={`pointer-events-auto absolute ${isDarwin ? 'top-1' : 'top-0'} z-20 h-full flex items-center`}
                     style={{ WebkitAppRegion: 'no-drag', [titlebarEdge]: clickThroughLockOffset } as React.CSSProperties}
                 >
                     <button
@@ -161,7 +163,7 @@ const DesktopTitlebarShell: React.FC<DesktopTitlebarShellProps> = ({
                 {/* 点击穿透时窗口置顶键跟锁一起出现，在锁和切歌按钮之间；平时置顶走托盘和命令面板。 */}
                 {showsClickThroughPin && (
                     <div
-                        className={`pointer-events-none absolute ${window.electron?.platform === 'darwin' ? 'top-1' : 'top-0'} z-20 h-full flex items-center`}
+                        className={`pointer-events-none absolute ${isDarwin ? 'top-1' : 'top-0'} z-20 h-full flex items-center`}
                         style={{
                             [titlebarEdge]: clickThroughPinOffset,
                             ...(isMainWindowClickThroughEnabled ? { WebkitAppRegion: 'no-drag' } : null),
@@ -177,7 +179,7 @@ const DesktopTitlebarShell: React.FC<DesktopTitlebarShellProps> = ({
                     右缘离置顶键 6px：锁离右边 180px/224px、宽 28px，置顶键同宽，这组宽 86px（位置由 resolveWindowControlsExtent 算）。
                     不放锁右边：那样热区要伸到离右边 84px，压住下面窗口的最小化/最大化按钮。 */}
                 <div
-                    className={`pointer-events-none absolute ${window.electron?.platform === 'darwin' ? 'top-1' : 'top-0'} z-20 h-full flex items-center`}
+                    className={`pointer-events-none absolute ${isDarwin ? 'top-1' : 'top-0'} z-20 h-full flex items-center`}
                     // 只在点击穿透时扣出不可拖的区域：平时这组按钮不出现，标题栏这一段照常能拖窗口。
                     style={{
                         [titlebarEdge]: clickThroughMediaOffset,

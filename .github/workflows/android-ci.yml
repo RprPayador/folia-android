@@ -34,6 +34,9 @@ jobs:
     steps:
       - name: Check out Git repository
         uses: actions/checkout@v6
+        with:
+          # PR 上检出合并提交：多取一层以支持 Android Lint 基线相对目标分支防净增长对比。
+          fetch-depth: 2
 
       - name: Install Node.js
         uses: actions/setup-node@v6
@@ -73,6 +76,9 @@ jobs:
         if: steps.node-modules.outputs.cache-hit != 'true'
         run: npm ci
 
+      - name: Check Android Lint baseline ratchet
+        run: npm run lint:android:baseline -- ${{ github.event_name == 'pull_request' && '--base HEAD^1 --require-base' || '--no-base' }}
+
       - name: Build Android offline web bundle
         run: npm run build:android:web
 
@@ -90,7 +96,7 @@ jobs:
           FOLIA_ANDROID_SIGN_RELEASE_WITH_DEBUG: 'true'
         run: node dev/android/gradle.mjs assembleRelease :app:lintVitalRelease
 
-      - name: Verify Release APK web assets
+      - name: Verify Release APK web assets & R8 bridge symbols
         run: node dev/android/verifyReleaseApk.mjs
 
       - name: Upload Release Lint reports & R8 mapping on failure

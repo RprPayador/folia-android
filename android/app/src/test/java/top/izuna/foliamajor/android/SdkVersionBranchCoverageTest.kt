@@ -103,6 +103,7 @@ class SdkVersionBranchCoverageTest {
         }
     }
 
+    @Suppress("DEPRECATION")
     private class RecordingRenderProcessGoneDetail(
         private val crashed: Boolean,
         private val priority: Int,
@@ -121,7 +122,7 @@ class SdkVersionBranchCoverageTest {
         }
     }
 
-    @Suppress("DEPRECATION")
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     private class RecordingPackageManager(
         private val installedPackages: Map<String, PackageInfo> = emptyMap(),
         private val resolvedActivities: List<ResolveInfo> = emptyList(),

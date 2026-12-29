@@ -19,15 +19,16 @@ import type {
     ModsListPayload,
     ModExportProgress,
 } from './types';
+import { getElectronBridge } from '../platform/runtime';
 
 // src/mods/ipc.ts
 // Typed access to the preload bridge under window.electron.mods. Every call
 // degrades to a safe fallback on the web build so the panel stays renderable
 // even when no Electron bridge exists (the UI then shows a desktop-only hint).
 
-const bridge = (): NonNullable<typeof window.electron>['mods'] => window.electron?.mods;
+const bridge = (): NonNullable<typeof window.electron>['mods'] => getElectronBridge()?.mods;
 
-export const isModsBridgeAvailable = (): boolean => Boolean(window.electron?.mods);
+export const isModsBridgeAvailable = (): boolean => Boolean(getElectronBridge()?.mods);
 
 const EMPTY_PAYLOAD: ModsListPayload = {
     mods: [],

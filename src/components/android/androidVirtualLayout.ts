@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState } from 'react';
-import { ANDROID_INSETS_CHANGED_EVENT } from '../../utils/android/nativePlugin';
+import { ANDROID_INSETS_CHANGED_EVENT } from '../../platform/runtime';
 
 // src/components/android/androidVirtualLayout.ts
 // Shared width measurement and row height helpers for virtualized Android library lists.

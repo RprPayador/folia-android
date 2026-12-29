@@ -10,6 +10,7 @@ import { sleepTimerCommand } from './sleepTimerCommand';
 import { providerSetupCommand } from './providerSetupCommand';
 import { subtitleSettingsCommand } from './subtitleSettingsCommand';
 import { lyricExportCommands } from './lyricExportCommands';
+import { getElectronBridgeWithMethods } from '../../../platform/runtime';
 import { Gauge, Images, Languages, Layers3, Library } from 'lucide-react';
 import { latticePosterTintSurface } from '../surfaces/latticePosterTintSurface';
 import { gridViewCardsSurface } from '../surfaces/gridViewCardsSurface';
@@ -312,11 +313,12 @@ export const settingsCommands: CommandPaletteCommand[] = [
         description: 'Toggle the local unauthenticated lyrics endpoint',
         keywords: ['lyric endpoint', 'local api', '歌词接口', '本地接口'],
         execute: async (_input, context) => {
-            if (!window.electron?.getLyricApiStatus || !window.electron?.setLyricApiEnabled) {
+            const electron = getElectronBridgeWithMethods('getLyricApiStatus', 'setLyricApiEnabled');
+            if (!electron) {
                 return false;
             }
-            const currentStatus = await window.electron.getLyricApiStatus();
-            const nextStatus = await window.electron.setLyricApiEnabled(!currentStatus.enabled);
+            const currentStatus = await electron.getLyricApiStatus();
+            const nextStatus = await electron.setLyricApiEnabled(!currentStatus.enabled);
             context.shared.setStatusMsg({
                 type: nextStatus.enabled && !nextStatus.running ? 'error' : 'success',
                 text: nextStatus.enabled

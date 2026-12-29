@@ -3,6 +3,7 @@ import type { SongResult } from '../../../../types';
 import type { WallToolsHost } from '../../../wall/wallToolsHost';
 import { selectDisplaySong, usePlaybackStore } from '../../../../stores/usePlaybackStore';
 import { getPlaybackSongKey } from '../../../../utils/appPlaybackGuards';
+import { getElectronMethod } from '../../../../platform/runtime';
 import { isRemoteQueueCommand, planRemoteQueueCommand } from './remoteQueueFeed';
 
 // src/components/app/playback/bridges/useRemoteQueueCommands.ts
@@ -23,11 +24,12 @@ export const useRemoteQueueCommands = (
     latest.current = { actions, playQueue };
 
     useEffect(() => {
-        if (!window.electron?.onRemoteControlCommand) {
+        const onRemoteControlCommand = getElectronMethod('onRemoteControlCommand');
+        if (!onRemoteControlCommand) {
             return;
         }
 
-        return window.electron.onRemoteControlCommand(command => {
+        return onRemoteControlCommand(command => {
             if (!isRemoteQueueCommand(command) || isNowPlayingControlDisabledRef.current) {
                 return;
             }

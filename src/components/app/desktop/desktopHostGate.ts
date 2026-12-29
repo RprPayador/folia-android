@@ -10,6 +10,7 @@ import type { RemoteQueueActions } from '../playback/bridges/useRemoteQueueComma
 import type { WindowPlaybackHandoffRestoreStatus } from '../playback/restore/useElectronWindowPlaybackHandoff';
 import type { NextTrackOptions } from '../../../types/appPlayback';
 import type { HifiPlaySong } from '../../hifi/hifiRouteTransport';
+import { hasElectronMethod } from '../../../platform/runtime';
 
 // src/components/app/desktop/desktopHostGate.ts
 // 桌面端 Electron / OBS 宿主条件加载门控与非桌面运行时安全默认值。
@@ -49,7 +50,7 @@ export const resolveInitialWindowPlaybackHandoffStatus = (
     if (!shouldMountDesktopHost) {
         return 'none';
     }
-    if (typeof window !== 'undefined' && Boolean(window.electron?.consumeWindowPlaybackHandoff)) {
+    if (hasElectronMethod('consumeWindowPlaybackHandoff')) {
         return 'checking';
     }
     return 'none';

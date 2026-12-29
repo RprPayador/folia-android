@@ -1,4 +1,5 @@
 import { option, type SettingsGroupDef, type SettingsOptionDef } from '../kit/options';
+import { getElectronBridge } from '../../../../platform/runtime';
 import { hasWallpaperDisplayChoice } from './desktop/wallpaperDisplays';
 
 // src/components/modal/settings/pages/electronOnlyPageOptions.ts
@@ -29,7 +30,7 @@ export const DESKTOP_OPTION_MAP = {
     wallpaperDock: option(DESKTOP_WINDOW_GROUP, 'wallpaperMacAutohideDock', 'options.wallpaperMacAutohideDock'),
 };
 
-const DESKTOP_PLATFORM = typeof window === 'undefined' ? undefined : window.electron?.platform;
+const DESKTOP_PLATFORM = getElectronBridge()?.platform;
 const IS_DESKTOP_MAC = DESKTOP_PLATFORM === 'darwin';
 const DESKTOP_MAC_ONLY: SettingsOptionDef[] = [
     DESKTOP_OPTION_MAP.nativeMacFullscreen,

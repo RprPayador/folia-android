@@ -8,6 +8,7 @@ import { SongResult, LocalSong, LocalLibraryGroup, Theme, type HomeViewTab, type
 import type { FoliaPlaylistSummary } from '../../../../types/foliaPlaylist';
 import LocalGrid3DView from './LocalGrid3DView';
 import NavidromeGrid3DView from './NavidromeGrid3DView';
+import { isElectronRuntime } from '../../../../platform/runtime';
 import { useGrid3DTabKeys } from './useGrid3DTabKeys';
 import DesktopGrid3DSurface from './DesktopGrid3DSurface';
 import OnlineProviderAccountlessPanel from '../account/OnlineProviderAccountlessPanel';
@@ -451,7 +452,7 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
         if (group.target) selectHomeTab(group.target);
     };
     // 「设置 → 音源」只在桌面版有。
-    const openSourceSettings = window.electron ? () => openSettings('options', 'sources', null, 'sourceList') : undefined;
+    const openSourceSettings = isElectronRuntime() ? () => openSettings('options', 'sources', null, 'sourceList') : undefined;
     // 一个音源都没启用时没有二级页签可言（页都是空的），只留「去启用音源」那块提示。
     const onlineTabs = noOnlineSources ? [] : buildOnlineGridTabs(onlineGroup, homeViewTab, selectHomeTab);
     const onlineTabsLabel = t('home.onlineTabsLabel', { source: onlineGroup?.label ?? '' });

@@ -70,7 +70,7 @@ export const initializeSyncCoordinator = () => {
 
 export const testSyncProviderConnection = async (config: SyncProviderConfig) => {
     const response = await testSyncConnection(config);
-    if (!response.ok) {
+    if (!response?.ok) {
         return false;
     }
 

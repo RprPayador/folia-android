@@ -5,7 +5,7 @@ import {
     ANDROID_EXTERNAL_AUDIO_TREE_URI,
     type AndroidExternalAudioItem,
     type AndroidExternalIntentEvent,
-} from '../../utils/android/nativePlugin';
+} from '../../platform/runtime';
 import { buildImportedMetadataSnapshot } from '../../utils/localSongMetadata';
 import { warnAndroidBridge } from './bridgeLogging';
 import { resolveSongByMediaId, resolveSongMediaId } from './mediaResolution';

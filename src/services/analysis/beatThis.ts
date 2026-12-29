@@ -4,6 +4,7 @@ import type { Urgency } from './scheduler';
 import { modelCanRun, noteModelFailed } from './modelAvailability';
 import { fft } from '../automix/signalAnalysis';
 import { YIELD_BUDGET_MS, yieldToUi } from '../automix/uiYield';
+import { getElectronMethod, hasElectronMethod } from '../../platform/runtime';
 
 // src/services/analysis/beatThis.ts
 // The two halves of the Beat This! contract that are plain arithmetic: the mel spectrogram it
@@ -461,8 +462,7 @@ export const gridFromBeats = (
  * `modelCanRun` answers.
  */
 export const canRunBeatThis = (): boolean => {
-    if (typeof window === 'undefined') return false;
-    return typeof window.electron?.runBeatThis === 'function' && modelCanRun('beat_this');
+    return hasElectronMethod('runBeatThis') && modelCanRun('beat_this');
 };
 
 /**
@@ -499,7 +499,7 @@ export const analyseBeatGrid = async (
     } = {},
 ): Promise<AnalysedBeatGrid | null> => {
     if (!canRunBeatThis()) return null;
-    const run = cpuFallback && typeof window !== 'undefined' ? window.electron?.runBeatThis : undefined;
+    const run = cpuFallback ? getElectronMethod('runBeatThis') : undefined;
     if (cpuFallback && typeof run !== 'function') return null;
 
     const chunks = splitForModel(mel);

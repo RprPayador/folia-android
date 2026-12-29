@@ -42,6 +42,7 @@ import { likesGoToFolia } from '../../../../utils/foliaHeart';
 import { getObservedMedia } from '../../../../services/hifi/hifiMediaShim';
 import { seekHifiRoute } from '../../../hifi/hifiRouteTransport';
 import { seekExternalPlayback } from '../../../../services/onlineMusic/externalPlayback';
+import { getElectronBridge, getElectronBridgeWithMethods, getElectronMethod, hasElectronMethod } from '../../../../platform/runtime';
 
 // Bridges Electron-specific shell features without coupling to UI components.
 const DISCORD_PRESENCE_SNAPSHOT_INTERVAL_MS = 1000;
@@ -389,11 +390,12 @@ export const useElectronPlaybackBridge = ({
     };
 
     const publishDiscordPresenceSnapshot = () => {
-        if (!window.electron?.publishDiscordPresenceSnapshot) {
+        const publish = getElectronMethod('publishDiscordPresenceSnapshot');
+        if (!publish) {
             return;
         }
 
-        void window.electron.publishDiscordPresenceSnapshot(buildDiscordPresenceSnapshot()).catch((error) => {
+        void publish(buildDiscordPresenceSnapshot()).catch((error) => {
             console.warn('[Discord] Failed to publish presence snapshot', error);
         });
     };
@@ -403,7 +405,7 @@ export const useElectronPlaybackBridge = ({
             return Promise.resolve(null);
         }
 
-        const publishStageSnapshot = window.electron?.publishStagePlayerSnapshot;
+        const publishStageSnapshot = getElectronMethod('publishStagePlayerSnapshot');
         if (!publishStageSnapshot) {
             return Promise.resolve(null);
         }
@@ -436,11 +438,12 @@ export const useElectronPlaybackBridge = ({
     }, [isElectronWindow, mainWindowClickThroughEnabled, setIsTitlebarRevealed]);
 
     useEffect(() => {
-        if (!window.electron?.onTaskbarControl) {
+        const onTaskbarControl = getElectronMethod('onTaskbarControl');
+        if (!onTaskbarControl) {
             return;
         }
 
-        return window.electron.onTaskbarControl((action) => {
+        return onTaskbarControl((action) => {
             runTransportButtonAction({
                 mediaSessionPlayRef,
                 mediaSessionPauseRef,
@@ -455,12 +458,13 @@ export const useElectronPlaybackBridge = ({
     }, [audioRef, isNowPlayingControlDisabledRef, mediaSessionNextRef, mediaSessionPauseRef, mediaSessionPlayRef, mediaSessionPrevRef, taskbarHasTrackRef, taskbarPlayerStateRef]);
 
     useEffect(() => {
-        if (!window.electron?.updateTaskbarControls) {
+        const updateTaskbarControls = getElectronMethod('updateTaskbarControls');
+        if (!updateTaskbarControls) {
             return;
         }
 
         const model = buildPlaybackSyncBridgeModelFromCurrentState();
-        void window.electron.updateTaskbarControls({
+        void updateTaskbarControls({
             ...buildTaskbarControlsFromPlaybackSyncBridge(model),
             title: isNowPlayingStageActive ? externalTrackTitle : model.hasTrack ? model.title : null,
             artist: isNowPlayingStageActive ? externalTrackArtist : model.hasTrack ? model.artist : null,
@@ -476,11 +480,12 @@ export const useElectronPlaybackBridge = ({
     // fires when this bridge caused the pause and the track is still paused, so a
     // manual user pause during dictation is never overridden.
     useEffect(() => {
-        if (!isElectronWindow || !window.electron?.onVoiceInputStateChanged) {
+        const onVoiceInputStateChanged = isElectronWindow ? getElectronMethod('onVoiceInputStateChanged') : null;
+        if (!onVoiceInputStateChanged) {
             return;
         }
 
-        return window.electron.onVoiceInputStateChanged((state) => {
+        return onVoiceInputStateChanged((state) => {
             if (state?.active) {
                 pausedByVoiceInputRef.current = false;
                 if (
@@ -511,13 +516,14 @@ export const useElectronPlaybackBridge = ({
             return;
         }
 
-        void window.electron?.getPlaybackSyncBridgeStatus?.().then(status => {
+        const electron = getElectronBridge();
+        void electron?.getPlaybackSyncBridgeStatus?.().then(status => {
             setPlaybackSyncBridgeStatus(status);
         }).catch((error) => {
             console.warn('[Electron] Failed to read playback sync bridge status', error);
         });
 
-        return window.electron?.onPlaybackSyncBridgeStatusChanged?.(status => {
+        return electron?.onPlaybackSyncBridgeStatusChanged?.(status => {
             setPlaybackSyncBridgeStatus(status);
         });
     }, [isElectronWindow]);
@@ -528,7 +534,8 @@ export const useElectronPlaybackBridge = ({
             return;
         }
 
-        if (!window.electron?.publishRemoteControlSnapshot) {
+        const electron = getElectronBridgeWithMethods('publishRemoteControlSnapshot');
+        if (!electron) {
             return;
         }
 
@@ -539,7 +546,7 @@ export const useElectronPlaybackBridge = ({
             if (includeQueue) {
                 remoteQueueSentRef.current = { queue: playQueue, language: i18n.language };
             }
-            void window.electron?.publishRemoteControlSnapshot(buildRemoteSnapshot({ ...options, includeQueue })).catch((error) => {
+            void electron.publishRemoteControlSnapshot(buildRemoteSnapshot({ ...options, includeQueue })).catch((error) => {
                 if (includeQueue) {
                     remoteQueueSentRef.current = null;
                 }
@@ -558,12 +565,12 @@ export const useElectronPlaybackBridge = ({
             const currentDpr = window.devicePixelRatio || 1;
             if (currentDpr !== lastReportedDpr) {
                 lastReportedDpr = currentDpr;
-                window.electron?.reportDevicePixelRatio(currentDpr);
+                electron.reportDevicePixelRatio(currentDpr);
             }
         };
         window.addEventListener('resize', handleResize);
         // Report once on mount in case the window is never resized before exporting.
-        window.electron?.reportDevicePixelRatio(lastReportedDpr);
+        electron.reportDevicePixelRatio(lastReportedDpr);
 
         return () => {
             window.clearInterval(intervalId);
@@ -574,7 +581,7 @@ export const useElectronPlaybackBridge = ({
     }, [cachedCoverUrl, coverUrl, currentSong, duration, effectiveLoopMode, exportState, isDaylight, isFmMode, isNowPlayingStageActive, isPlayerChromeHidden, playerChromeVisibilityMode, lyrics, lyricTimelineOffsetMs, mainWindowClickThroughEnabled, playbackRoute, playbackSyncBridgeStatus, playQueue, playerState, showTransparentWindowBorder, subtitleContentMode, remoteLyricLayout, transparentPlayerBackground, isLiked]);
 
     useEffect(() => {
-        if (!playbackSyncBridgeStatus.discordPresenceEnabled || !window.electron?.publishDiscordPresenceSnapshot) {
+        if (!playbackSyncBridgeStatus.discordPresenceEnabled || !hasElectronMethod('publishDiscordPresenceSnapshot')) {
             return;
         }
 
@@ -585,12 +592,15 @@ export const useElectronPlaybackBridge = ({
     }, [cachedCoverUrl, coverUrl, currentSong, duration, isNowPlayingStageActive, playbackRoute, playbackSyncBridgeStatus.discordPresenceEnabled, playerState]);
 
     useEffect(() => {
-        if (!isStagePlayerSnapshotEnabled || !window.electron?.publishStagePlayerSnapshot) {
+        const publishStagePlayerSnapshot = isStagePlayerSnapshotEnabled
+            ? getElectronMethod('publishStagePlayerSnapshot')
+            : null;
+        if (!publishStagePlayerSnapshot) {
             return;
         }
 
         const publish = () => {
-            void window.electron?.publishStagePlayerSnapshot(buildCurrentStagePlayerSnapshot()).catch((error) => {
+            void publishStagePlayerSnapshot(buildCurrentStagePlayerSnapshot()).catch((error) => {
                 console.warn('[Stage] Failed to publish player snapshot', error);
             });
         };
@@ -605,7 +615,8 @@ export const useElectronPlaybackBridge = ({
     }, [activePlaybackContext, audioSrc, cachedCoverUrl, coverUrl, currentSong, duration, effectiveLoopMode, getSyntheticStageLyricsTime, isFmMode, isNowPlayingStageActive, isStagePlayerSnapshotEnabled, playbackRoute, playQueue, playerState]);
 
     useEffect(() => {
-        if (!window.electron?.onRemoteControlCommand) {
+        const electron = getElectronBridgeWithMethods('onRemoteControlCommand');
+        if (!electron) {
             return;
         }
 
@@ -708,7 +719,7 @@ export const useElectronPlaybackBridge = ({
                     syncStageLyricsClock?.(nextTime, duration, taskbarPlayerStateRef.current);
                 }
                 currentTime.set(nextTime);
-                void window.electron?.publishRemoteControlSnapshot(buildRemoteSnapshot());
+                void electron.publishRemoteControlSnapshot(buildRemoteSnapshot());
                 publishDiscordPresenceSnapshot();
                 void publishStagePlayerPlaybackUpdate();
                 return;
@@ -721,24 +732,25 @@ export const useElectronPlaybackBridge = ({
             }
         };
 
-        return window.electron.onRemoteControlCommand(runCommand);
+        return electron.onRemoteControlCommand(runCommand);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activePlaybackContext, audioRef, canLikeCurrentSong, currentTime, duration, isNowPlayingControlDisabledRef, mediaSessionNextRef, mediaSessionPauseRef, mediaSessionPlayRef, mediaSessionPrevRef, onRemoteCycleLoopMode, onRemoteExportCommand, onRemotePlayerChromeVisibilityModeCycle, onRemotePlayerChromeVisibilityModeSet, onRemoteTransitionSeek, setShowTransparentWindowBorder, syncStageLyricsClock, taskbarHasTrackRef, taskbarPlayerStateRef, onLike]);
 
     useEffect(() => {
-        if (!window.electron?.onStagePlayerControlRequest) {
+        const electron = getElectronBridgeWithMethods('onStagePlayerControlRequest');
+        if (!electron) {
             return;
         }
 
         const complete = (requestId: string, ok: boolean, error?: unknown) => {
-            void window.electron?.completeStagePlayerControlRequest?.({
+            void electron.completeStagePlayerControlRequest?.({
                 requestId,
                 ok,
                 error: ok ? null : errorMessage(error),
             });
         };
 
-        return window.electron.onStagePlayerControlRequest((request) => {
+        return electron.onStagePlayerControlRequest((request) => {
             try {
                 if (isNowPlayingControlDisabledRef.current || !taskbarHasTrackRef.current) {
                     throw new Error('Player controls are disabled in the current context.');
@@ -799,11 +811,12 @@ export const useElectronPlaybackBridge = ({
     }, [activePlaybackContext, audioRef, currentTime, duration, isNowPlayingControlDisabledRef, mediaSessionNextRef, mediaSessionPauseRef, mediaSessionPlayRef, mediaSessionPrevRef, onRemoteTransitionSeek, syncStageLyricsClock, taskbarHasTrackRef, taskbarPlayerStateRef]);
 
     useEffect(() => {
-        if (!window.electron?.onStageExternalPlayRequest || !onExternalPlayRequest) {
+        const onStageExternalPlayRequest = onExternalPlayRequest ? getElectronMethod('onStageExternalPlayRequest') : null;
+        if (!onStageExternalPlayRequest || !onExternalPlayRequest) {
             return;
         }
 
-        return window.electron.onStageExternalPlayRequest((request) => {
+        return onStageExternalPlayRequest((request) => {
             void onExternalPlayRequest(request);
         });
     }, [onExternalPlayRequest]);

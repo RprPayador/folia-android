@@ -4,10 +4,13 @@
 // player background. The desktop app's preload answers from the OS build; in a browser only Linux
 // is ruled out, as before.
 
+import { getElectronBridge } from '../platform/runtime';
+
 /** Whether the native blur switch can take effect on this system. */
 export const NATIVE_BLUR_SUPPORTED: boolean = (() => {
-    if (typeof window !== 'undefined' && typeof window.electron?.nativeBlurSupported === 'boolean') {
-        return window.electron.nativeBlurSupported;
+    const nativeBlurSupported = getElectronBridge()?.nativeBlurSupported;
+    if (typeof nativeBlurSupported === 'boolean') {
+        return nativeBlurSupported;
     }
     return !(typeof navigator !== 'undefined' && navigator.userAgent.toLowerCase().includes('linux'));
 })();

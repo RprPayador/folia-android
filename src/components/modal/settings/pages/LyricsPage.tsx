@@ -8,6 +8,7 @@ import { LocalFolderUnavailableError, resyncAllFolders } from '../../../../servi
 import { getSourceStates } from '../../../../services/onlineMusic/sourceStates';
 import { useLyricSettingsStore } from '../../../../stores/useLyricSettingsStore';
 import { openSettings } from '../../../../stores/useSettingsModalStore';
+import { isElectronRuntime } from '../../../../platform/runtime';
 import { setStatusMessage } from '../../../../stores/useStatusMessageStore';
 import { DEFAULT_LOCAL_LYRIC_FORMAT_ORDER, isSameLocalLyricFormatOrder, type LocalLyricFileFormat } from '../../../../utils/lyrics/localLyricFormatOrder';
 import { getLyricProviderPreferenceLabel } from '../../../../utils/lyrics/lyricSourceLabels';
@@ -86,7 +87,7 @@ const LyricsPage: React.FC = () => {
                     next: getLyricProviderPreferenceLabel(shownSource),
                 })}
                 {(preferredSkip.reason === 'not-enabled' || preferredSkip.reason === 'matching-only')
-                    && window.electron && Object.hasOwn(getSourceStates(), preferredSkip.sourceId) && (
+                    && isElectronRuntime() && Object.hasOwn(getSourceStates(), preferredSkip.sourceId) && (
                     <>
                         {' '}
                         <button

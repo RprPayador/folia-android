@@ -1,4 +1,4 @@
-import { isAndroidRuntime } from '../../platform/runtime';
+import { getElectronBridge, isAndroidRuntime } from '../../platform/runtime';
 import type { CommandPaletteContext, CommandScope } from './types';
 
 // src/components/command-palette/availability.ts
@@ -28,7 +28,7 @@ const detectRuntimePlatform = (): RuntimePlatform | null => {
         return null;
     }
 
-    const electron = (window as any).electron;
+    const electron = getElectronBridge();
     if (electron) {
         return {
             isElectron: true,

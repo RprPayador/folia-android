@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { PlayerState } from '../../types';
-import { ANDROID_BACK_EVENT } from '../../utils/android/nativePlugin';
+import { ANDROID_BACK_EVENT } from '../../platform/runtime';
 import { getContrastRatio } from '../../utils/themeColorMath';
 import { useAndroidGestureExclusion } from '../useAndroidGestureExclusion';
 import {

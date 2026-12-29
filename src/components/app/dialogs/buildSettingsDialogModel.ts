@@ -16,6 +16,7 @@ import type { ObsBrowserSourceStatus } from '../../../types/obsBrowserSource';
 import type { PlayerCapConnectionStatus } from '../../../types/playerCap';
 import type { LyricApiStatus } from '../../../types/lyricApi';
 import { closeSettings } from '../../../stores/useSettingsModalStore';
+import { getElectronBridge } from '../../../platform/runtime';
 
 // src/components/app/dialogs/buildSettingsDialogModel.ts
 
@@ -137,13 +138,13 @@ export const buildSettingsDialogModel = ({
             }
             : undefined,
         onToggleObsBrowserSource: async (enabled) => {
-            const nextStatus = await window.electron?.setObsBrowserSourceEnabled?.(enabled);
+            const nextStatus = await getElectronBridge()?.setObsBrowserSourceEnabled?.(enabled);
             if (!nextStatus) {
                 await refreshObsBrowserSourceStatus?.();
             }
         },
         onRegenerateObsBrowserSourceToken: async () => {
-            const nextStatus = await window.electron?.regenerateObsBrowserSourceToken?.();
+            const nextStatus = await getElectronBridge()?.regenerateObsBrowserSourceToken?.();
             if (!nextStatus) {
                 await refreshObsBrowserSourceStatus?.();
             }
@@ -160,7 +161,7 @@ export const buildSettingsDialogModel = ({
         onClose: closeSettings,
         onToggleStageMode: async (enabled) => {
             try {
-                const nextStatus = await window.electron?.setStageEnabled(enabled);
+                const nextStatus = await getElectronBridge()?.setStageEnabled(enabled);
                 if (nextStatus) {
                     setStageStatus(nextStatus);
                     if (!enabled && activePlaybackContext === 'stage') {
@@ -176,10 +177,10 @@ export const buildSettingsDialogModel = ({
             }
         },
         onStageSourceChange: async (source) => {
-            await window.electron?.saveSettings?.('STAGE_MODE_SOURCE', source);
+            await getElectronBridge()?.saveSettings?.('STAGE_MODE_SOURCE', source);
         },
         onRegenerateStageToken: async () => {
-            const nextStatus = await window.electron?.regenerateStageToken();
+            const nextStatus = await getElectronBridge()?.regenerateStageToken();
             if (nextStatus) {
                 setStageStatus(nextStatus);
                 if (activePlaybackContext === 'stage') {

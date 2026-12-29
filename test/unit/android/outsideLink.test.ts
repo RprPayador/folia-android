@@ -17,6 +17,7 @@ import {
     opensThroughDesktopApp,
     opensThroughNativeHost,
 } from '@/utils/system/outsideLink';
+import { stubElectronBridge } from '../helpers/electronBridge';
 
 // Verifies cross-host outside link interception on native Android, URL trimming & error propagation,
 // and unified native Promise rejection normalization across Android bridge modules.
@@ -24,7 +25,6 @@ import {
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const originalCapacitor = (window as unknown as { Capacitor?: unknown }).Capacitor;
-const originalElectron = (window as unknown as { electron?: unknown }).electron;
 
 const installAndroidPlugin = (plugin: Record<string, unknown>, isNative = true) => {
     (window as unknown as { Capacitor?: unknown }).Capacitor = {
@@ -39,13 +39,14 @@ const installAndroidPlugin = (plugin: Record<string, unknown>, isNative = true) 
 describe('Android outsideLink cross-host routing & UI link interception', () => {
     let container: HTMLDivElement;
     let root: Root;
+    let restoreElectronBridge: (() => void) | null = null;
 
     beforeEach(() => {
         container = document.createElement('div');
         document.body.appendChild(container);
         root = createRoot(container);
         (window as unknown as { Capacitor?: unknown }).Capacitor = undefined;
-        (window as unknown as { electron?: unknown }).electron = undefined;
+        restoreElectronBridge = stubElectronBridge(undefined);
     });
 
     afterEach(() => {
@@ -54,7 +55,8 @@ describe('Android outsideLink cross-host routing & UI link interception', () => 
         });
         container.remove();
         (window as unknown as { Capacitor?: unknown }).Capacitor = originalCapacitor;
-        (window as unknown as { electron?: unknown }).electron = originalElectron;
+        restoreElectronBridge?.();
+        restoreElectronBridge = null;
         vi.restoreAllMocks();
     });
 
@@ -81,13 +83,13 @@ describe('Android outsideLink cross-host routing & UI link interception', () => 
         expect(opensThroughDesktopApp()).toBe(false);
         expect(opensThroughNativeHost()).toBe(false);
 
-        (window as unknown as { electron?: unknown }).electron = {
+        stubElectronBridge({
             openExternalUrl: vi.fn(async () => true),
-        };
+        });
         expect(opensThroughDesktopApp()).toBe(true);
         expect(opensThroughNativeHost()).toBe(true);
 
-        (window as unknown as { electron?: unknown }).electron = undefined;
+        stubElectronBridge(undefined);
         installAndroidPlugin({ openExternalUrl: vi.fn() }, true);
         expect(opensThroughDesktopApp()).toBe(false);
         expect(opensThroughNativeHost()).toBe(true);

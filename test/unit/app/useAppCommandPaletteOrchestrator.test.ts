@@ -4,7 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LyricSegmentationActions } from '@/components/app/playback/createLyricSegmentationActions';
 import type { CommandPaletteContext } from '@/components/command-palette/types';
+import type { AppView } from '@/stores/useAppViewStore';
 import { useSearchNavigationStore } from '@/stores/useSearchNavigationStore';
+import { useAndroidUiStore } from '@/components/android/androidUiStore';
 
 // test/unit/app/useAppCommandPaletteOrchestrator.test.ts
 // 验证命令面板跨子域编排 Hook 的上下文装配、播放控制动作绑定、
@@ -19,6 +21,7 @@ const mocks = vi.hoisted(() => ({
     invokeCommandById: vi.fn<(id: string) => boolean>(),
     canInvokeCommandById: vi.fn<(id: string) => boolean>(),
     getElectronBridge: vi.fn(),
+    isAndroidRuntime: vi.fn<() => boolean>(),
     toggleFullscreenWindow: vi.fn<() => Promise<boolean>>(),
     getMainWindowAlwaysOnTop: vi.fn<() => Promise<boolean>>(),
     setMainWindowAlwaysOnTop: vi.fn<(enabled: boolean) => Promise<void>>(),
@@ -35,7 +38,7 @@ vi.mock('@/platform/runtime', async (importOriginal) => {
     return {
         ...actual,
         getElectronBridge: mocks.getElectronBridge,
-        isAndroidRuntime: () => false,
+        isAndroidRuntime: mocks.isAndroidRuntime,
     };
 });
 
@@ -56,16 +59,18 @@ describe('useAppCommandPaletteOrchestrator', () => {
     };
 
     const Probe = ({
+        currentView = 'home',
         isSettingsModalOpen = false,
         isPersonalFmModeSupported = false,
         mountFoliumMainWindowHost = false,
     }: {
+        currentView?: AppView;
         isSettingsModalOpen?: boolean;
         isPersonalFmModeSupported?: boolean;
         mountFoliumMainWindowHost?: boolean;
     }) => {
         latest = useAppCommandPaletteOrchestrator({
-            currentView: 'home',
+            currentView,
             isSettingsModalOpen,
             isLyricMatchOpen: false,
             hasPendingUnavailableReplacement: false,
@@ -146,6 +151,7 @@ describe('useAppCommandPaletteOrchestrator', () => {
             getMainWindowAlwaysOnTop: mocks.getMainWindowAlwaysOnTop,
             setMainWindowAlwaysOnTop: mocks.setMainWindowAlwaysOnTop,
         });
+        mocks.isAndroidRuntime.mockReset().mockReturnValue(false);
         mocks.useCommandPalette.mockReset().mockReturnValue({
             isOpen: false,
             open: vi.fn(),
@@ -180,6 +186,10 @@ describe('useAppCommandPaletteOrchestrator', () => {
             isSearchOpen: false,
             searchSourceTab: 'online',
         });
+        useAndroidUiStore.setState({
+            useClassicGrid: false,
+            manualImmersiveOverride: null,
+        });
 
         container = document.createElement('div');
         document.body.appendChild(container);
@@ -191,6 +201,11 @@ describe('useAppCommandPaletteOrchestrator', () => {
             root.unmount();
         });
         container.remove();
+        useAndroidUiStore.setState({
+            useClassicGrid: false,
+            manualImmersiveOverride: null,
+        });
+        Object.defineProperty(document, 'fullscreenElement', { value: null, configurable: true });
         vi.restoreAllMocks();
     });
 
@@ -246,5 +261,83 @@ describe('useAppCommandPaletteOrchestrator', () => {
         expect(mocks.getMainWindowAlwaysOnTop).toHaveBeenCalledTimes(1);
         expect(mocks.setMainWindowAlwaysOnTop).toHaveBeenCalledWith(true);
         expect(mocks.toggleFullscreenWindow).toHaveBeenCalledTimes(1);
+    });
+
+    it('toggles Android manualImmersiveOverride when Electron bridge is absent on Android runtime', async () => {
+        mocks.getElectronBridge.mockReturnValue(null);
+        mocks.isAndroidRuntime.mockReturnValue(true);
+
+        act(() => {
+            root.render(createElement(Probe, { currentView: 'home' }));
+        });
+
+        let firstResult = false;
+        await act(async () => {
+            firstResult = await latest?.commandPaletteContext.navigation.toggleBrowserFullscreen() ?? false;
+        });
+        expect(firstResult).toBe(true);
+        const afterFirst = useAndroidUiStore.getState().manualImmersiveOverride;
+        expect(afterFirst).toBe(true);
+
+        let secondResult = false;
+        await act(async () => {
+            secondResult = await latest?.commandPaletteContext.navigation.toggleBrowserFullscreen() ?? false;
+        });
+        expect(secondResult).toBe(true);
+        expect(useAndroidUiStore.getState().manualImmersiveOverride).toBeNull();
+    });
+
+    it('uses browser Fullscreen API to enter, exit, and return false on failure when Electron bridge is absent', async () => {
+        mocks.getElectronBridge.mockReturnValue(null);
+        mocks.isAndroidRuntime.mockReturnValue(false);
+
+        const requestFullscreen = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+        const exitFullscreen = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+        Object.defineProperty(document.documentElement, 'requestFullscreen', {
+            value: requestFullscreen,
+            configurable: true,
+        });
+        Object.defineProperty(document, 'exitFullscreen', {
+            value: exitFullscreen,
+            configurable: true,
+        });
+        Object.defineProperty(document, 'fullscreenElement', {
+            value: null,
+            configurable: true,
+        });
+
+        act(() => {
+            root.render(createElement(Probe));
+        });
+
+        // Enter fullscreen when document.fullscreenElement is null
+        let entered = false;
+        await act(async () => {
+            entered = await latest?.commandPaletteContext.navigation.toggleBrowserFullscreen() ?? false;
+        });
+        expect(entered).toBe(true);
+        expect(requestFullscreen).toHaveBeenCalledTimes(1);
+        expect(exitFullscreen).not.toHaveBeenCalled();
+
+        // Exit fullscreen when document.fullscreenElement is present
+        Object.defineProperty(document, 'fullscreenElement', {
+            value: document.documentElement,
+            configurable: true,
+        });
+        let exited = false;
+        await act(async () => {
+            exited = await latest?.commandPaletteContext.navigation.toggleBrowserFullscreen() ?? false;
+        });
+        expect(exited).toBe(true);
+        expect(exitFullscreen).toHaveBeenCalledTimes(1);
+
+        // Return false when fullscreen API rejects
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        exitFullscreen.mockRejectedValueOnce(new Error('fullscreen rejected'));
+        let failedResult = true;
+        await act(async () => {
+            failedResult = await latest?.commandPaletteContext.navigation.toggleBrowserFullscreen() ?? true;
+        });
+        expect(failedResult).toBe(false);
     });
 });

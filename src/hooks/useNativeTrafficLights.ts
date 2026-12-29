@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { getElectronMethod } from '../platform/runtime';
 
 // Whether this window was built with the macOS traffic lights (`titleBarStyle: 'hidden'`).
 // The setting is read when the window is created, so until the next start the window and the
@@ -8,7 +9,7 @@ let known: boolean | null = null;
 let pending: Promise<boolean> | null = null;
 
 const askWindow = (): Promise<boolean> => {
-    pending ??= (window.electron?.hasNativeTrafficLights() ?? Promise.resolve(false))
+    pending ??= (getElectronMethod('hasNativeTrafficLights')?.() ?? Promise.resolve(false))
         .then(value => value, () => false)
         .then((value) => {
             known = value;

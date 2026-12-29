@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import type { FoliumPlayerLayout } from '../mods/folium/contract';
 import { playerOverlayLayout } from '../services/playerOverlayLayout';
+import { getElectronBridge } from '../platform/runtime';
 
 // src/hooks/useMacWallpaperHitRegions.ts
 // macOS wallpaper mode: tells the main process where the player's controls are on screen (the
@@ -29,7 +30,7 @@ export const wallpaperHitRects = (layout: FoliumPlayerLayout | null): WallpaperH
 
 export const useMacWallpaperHitRegions = (wallpaperMode: boolean) => {
     useEffect(() => {
-        const electron = window.electron;
+        const electron = getElectronBridge();
         const send = electron?.setWallpaperHitRegions;
         if (!wallpaperMode || !send || electron?.platform !== 'darwin') return undefined;
         let last = '';
