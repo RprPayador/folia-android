@@ -21,10 +21,11 @@ import { createOnlineRecoveryController, type OnlineRecovery } from '@/component
 import {
     BUFFERED_NETWORK_RESUME_DELAY_MS,
     createNetworkResumeController,
+    NETWORK_RECOVERY_MAX_WAIT_WINDOW_MS,
     RECENT_NETWORK_TRANSITION_WINDOW_MS,
 } from '@/components/app/playback/start/networkResumeBuffer';
 import { askForSong, askedSongKeyRef, startOfAskedSong } from '@/components/app/playback/currentSong';
-import { captureTransportIntentMark, noteExplicitPauseIntent } from '@/services/playbackFade';
+import { captureTransportIntentMark, noteExplicitPauseIntent, subscribeExplicitPauseIntent } from '@/services/playbackFade';
 import {
     mediaFailureOf,
     onlineFailureOf,
@@ -33,9 +34,11 @@ import {
 } from '@/services/onlineMusic/failure/onlineFailureCase';
 import {
     isNetworkDefinitelyOffline,
+    isPendingNetworkRecoveryActive,
     recordAndroidNetworkState,
     resetAndroidNetworkStateForTests,
     subscribeNetworkRecovery,
+    subscribePendingNetworkRecovery,
 } from '@/services/androidNetworkState';
 import type { SongResult } from '@/types';
 
@@ -850,6 +853,97 @@ describe('network recovery policy & state machine', () => {
                 });
                 expect(registeredOffline).toBe(true);
             } finally {
+                controller.clear();
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('publishes pendingNetworkRecovery state, enforces bounded wait window, and clears on explicit pause', () => {
+        vi.useFakeTimers();
+        try {
+            let currentNow = 50_000;
+            let offline = true;
+            askForSong(song);
+            const failedStart = startOfAskedSong();
+            const songKey = askedSongKeyRef.current;
+
+            const transitions: boolean[] = [];
+            const unsubPending = subscribePendingNetworkRecovery(() => {
+                transitions.push(isPendingNetworkRecoveryActive());
+            });
+
+            const resume = vi.fn();
+            const controller = createNetworkResumeController({
+                getAskedSongKey: () => askedSongKeyRef.current,
+                getStartOfAskedSong: () => startOfAskedSong(),
+                onBeforeResume: vi.fn(),
+                now: () => currentNow,
+                getLastRecovery: () => null,
+                isOffline: () => offline,
+            });
+            const unsubExplicitPause = subscribeExplicitPauseIntent(() => {
+                controller.clear();
+            });
+
+            try {
+                expect(isPendingNetworkRecoveryActive()).toBe(false);
+
+                // 1) Offline pending registration publishes pendingNetworkRecovery=true.
+                expect(controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume,
+                    failedAtMs: currentNow,
+                })).toBe(true);
+                expect(isPendingNetworkRecoveryActive()).toBe(true);
+                expect(transitions).toEqual([true]);
+
+                // 2) Recovery within NETWORK_RECOVERY_MAX_WAIT_WINDOW_MS resumes and clears pending flag.
+                currentNow += 3 * 60 * 1000;
+                offline = false;
+                controller.handleNetworkRecovery();
+                expect(resume).toHaveBeenCalledTimes(1);
+                expect(isPendingNetworkRecoveryActive()).toBe(false);
+                expect(transitions).toEqual([true, false]);
+
+                // 3) Pending recovery older than NETWORK_RECOVERY_MAX_WAIT_WINDOW_MS expires without auto-resuming.
+                offline = true;
+                controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume,
+                    failedAtMs: currentNow,
+                });
+                expect(isPendingNetworkRecoveryActive()).toBe(true);
+
+                currentNow += NETWORK_RECOVERY_MAX_WAIT_WINDOW_MS + 1;
+                offline = false;
+                controller.handleNetworkRecovery();
+                expect(resume).toHaveBeenCalledTimes(1);
+                expect(controller.hasPending()).toBe(false);
+                expect(isPendingNetworkRecoveryActive()).toBe(false);
+
+                // 4) Explicit user pause immediately clears pending recovery and publishes false.
+                offline = true;
+                controller.registerPending({
+                    songKey,
+                    failedStart,
+                    transportIntent: captureTransportIntentMark(),
+                    resume,
+                    failedAtMs: currentNow,
+                });
+                expect(isPendingNetworkRecoveryActive()).toBe(true);
+
+                noteExplicitPauseIntent(currentNow + 100);
+                expect(controller.hasPending()).toBe(false);
+                expect(isPendingNetworkRecoveryActive()).toBe(false);
+            } finally {
+                unsubExplicitPause();
+                unsubPending();
                 controller.clear();
             }
         } finally {

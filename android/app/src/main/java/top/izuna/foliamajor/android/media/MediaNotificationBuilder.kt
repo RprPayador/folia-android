@@ -48,7 +48,8 @@ internal class MediaNotificationBuilder(
             pendingForegroundStart: Boolean,
             force: Boolean,
             isBuffering: Boolean = false,
-        ): Boolean = pendingForegroundStart || isPlaying || isBuffering
+            inTransitionGrace: Boolean = false,
+        ): Boolean = pendingForegroundStart || isPlaying || isBuffering || inTransitionGrace
 
         internal fun resolveNotificationActionDeliveryMode(
             intentAction: String,
@@ -399,6 +400,7 @@ internal class MediaNotificationBuilder(
             durationMs: Long,
             nowElapsedMs: Long,
             transitionGraceUntilMs: Long,
+            hasFallbackPrompt: Boolean = false,
         ): MediaNotificationVisualKey =
             MediaNotificationVisualKey(
                 title = title,
@@ -409,6 +411,7 @@ internal class MediaNotificationBuilder(
                 isPlaying = isPlaying || isBuffering,
                 hasDuration = durationMs > 0L,
                 ongoing = resolveEffectiveOngoing(isPlaying, nowElapsedMs, transitionGraceUntilMs, isBuffering),
+                hasFallbackPrompt = hasFallbackPrompt,
             )
     }
 
@@ -471,6 +474,7 @@ internal class MediaNotificationBuilder(
         isPlaying: Boolean,
         layout: MediaNotificationLayoutSpec,
         sessionToken: MediaSessionCompat.Token,
+        statusPrompt: String? = null,
     ): Notification {
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -484,12 +488,18 @@ internal class MediaNotificationBuilder(
 
         val deleteIntent = broadcastActionIntent(layout.deleteIntentAction, 4)
         val cancelIntent = broadcastActionIntent(layout.cancelIntentAction, 5)
+        val primaryText = statusPrompt?.takeIf { it.isNotBlank() } ?: artist.ifBlank { album }
+        val secondarySubText = if (!statusPrompt.isNullOrBlank()) {
+            artist.ifBlank { album }.takeIf { it.isNotBlank() }
+        } else {
+            album.takeIf { it.isNotBlank() && it != artist }
+        }
 
         val builder = NotificationCompat.Builder(context, MediaPlaybackService.CHANNEL_ID)
             .setSmallIcon(resolveNotificationSmallIcon(isPlaying))
             .setContentTitle(title)
-            .setContentText(artist.ifBlank { album })
-            .setSubText(album.takeIf { it.isNotBlank() && it != artist })
+            .setContentText(primaryText)
+            .setSubText(secondarySubText)
             .setLargeIcon(artwork)
             .setContentIntent(contentPending)
             .setDeleteIntent(deleteIntent)

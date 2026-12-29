@@ -1,6 +1,7 @@
 import {
     getLastAndroidNetworkRecovery,
     isNetworkDefinitelyOffline,
+    setPendingNetworkRecoveryActive,
     type AndroidNetworkRecoveryRecord,
 } from '../../../../services/androidNetworkState';
 import { wasExplicitlyPausedSince, type TransportIntentMark } from '../../../../services/playbackFade';
@@ -9,6 +10,8 @@ import { wasExplicitlyPausedSince, type TransportIntentMark } from '../../../../
 
 export const RECENT_NETWORK_TRANSITION_WINDOW_MS = 3_000;
 export const BUFFERED_NETWORK_RESUME_DELAY_MS = 250;
+/** Bounded wait window matching native MediaPlaybackService.NETWORK_RECOVERY_FOREGROUND_GRACE_MS (10 minutes). */
+export const NETWORK_RECOVERY_MAX_WAIT_WINDOW_MS = 10 * 60 * 1000;
 
 export interface PendingNetworkResume {
     songKey: string | null;
@@ -26,8 +29,10 @@ export interface NetworkResumeControllerDeps {
     getLastRecovery?: () => AndroidNetworkRecoveryRecord | null;
     isOffline?: () => boolean;
     wasPausedSince?: (mark: TransportIntentMark) => boolean;
+    onPendingStateChange?: (active: boolean) => void;
     recentWindowMs?: number;
     bufferedDelayMs?: number;
+    maxWaitWindowMs?: number;
 }
 
 export interface NetworkResumeController {
@@ -41,7 +46,7 @@ export interface NetworkResumeController {
  * Manages pending network-recovery playback resumes, bridging the race where native
  * `networkStateChanged` arrives slightly before `<audio>` emits `MEDIA_ERR_NETWORK`.
  * Ensures each network generation triggers at most one auto-resume per song and
- * immediately aborts if the user explicitly paused or switched tracks.
+ * immediately aborts if the user explicitly paused, switched tracks, or exceeded the bounded wait window.
  */
 export const createNetworkResumeController = (
     deps: NetworkResumeControllerDeps,
@@ -50,10 +55,13 @@ export const createNetworkResumeController = (
     const getLastRecovery = deps.getLastRecovery ?? getLastAndroidNetworkRecovery;
     const isOffline = deps.isOffline ?? isNetworkDefinitelyOffline;
     const wasPausedSince = deps.wasPausedSince ?? wasExplicitlyPausedSince;
+    const onPendingStateChange = deps.onPendingStateChange ?? setPendingNetworkRecoveryActive;
     const recentWindowMs = deps.recentWindowMs ?? RECENT_NETWORK_TRANSITION_WINDOW_MS;
     const bufferedDelayMs = deps.bufferedDelayMs ?? BUFFERED_NETWORK_RESUME_DELAY_MS;
+    const maxWaitWindowMs = deps.maxWaitWindowMs ?? NETWORK_RECOVERY_MAX_WAIT_WINDOW_MS;
 
     let pending: PendingNetworkResume | null = null;
+    let pendingRegisteredAtMs = 0;
     let bufferedTimer: ReturnType<typeof setTimeout> | null = null;
     const consumedGenerationBySong = new Map<string, number>();
 
@@ -74,6 +82,9 @@ export const createNetworkResumeController = (
             return false;
         }
         if (wasPausedSince(candidate.transportIntent)) {
+            return false;
+        }
+        if (maxWaitWindowMs > 0 && pendingRegisteredAtMs > 0 && now() - pendingRegisteredAtMs > maxWaitWindowMs) {
             return false;
         }
         return true;
@@ -97,6 +108,8 @@ export const createNetworkResumeController = (
         if (!current) return;
         if (!isPendingStillValid(current)) {
             pending = null;
+            pendingRegisteredAtMs = 0;
+            onPendingStateChange(false);
             return;
         }
         if (generation !== null && generation > 0) {
@@ -106,6 +119,8 @@ export const createNetworkResumeController = (
             markGenerationConsumed(current.songKey, generation);
         }
         pending = null;
+        pendingRegisteredAtMs = 0;
+        onPendingStateChange(false);
         deps.onBeforeResume();
         current.resume();
     };
@@ -113,21 +128,27 @@ export const createNetworkResumeController = (
     const clear = (): void => {
         cancelBufferedTimer();
         pending = null;
+        pendingRegisteredAtMs = 0;
+        onPendingStateChange(false);
     };
 
     const registerPending = (nextPending: PendingNetworkResume): boolean => {
         cancelBufferedTimer();
         pending = nextPending;
+        const currentNowMs = now();
+        pendingRegisteredAtMs = currentNowMs;
 
         if (isOffline()) {
+            onPendingStateChange(true);
             return true;
         }
         const recent = getLastRecovery();
         if (!recent || recent.generation <= 0) {
+            onPendingStateChange(false);
             return false;
         }
-        const currentNowMs = now();
         if (recent.timestampMs > currentNowMs) {
+            onPendingStateChange(false);
             return false;
         }
         const referenceTimeMs = nextPending.failedAtMs !== undefined && Number.isFinite(nextPending.failedAtMs)
@@ -140,12 +161,15 @@ export const createNetworkResumeController = (
             recent.timestampMs >= referenceTimeMs
             && recent.timestampMs <= currentNowMs;
         if (!occurredBeforeFailureWithinWindow && !occurredDuringRecovery) {
+            onPendingStateChange(false);
             return false;
         }
         if (isGenerationConsumed(nextPending.songKey, recent.generation)) {
+            onPendingStateChange(false);
             return false;
         }
 
+        onPendingStateChange(true);
         const targetGeneration = recent.generation;
         bufferedTimer = setTimeout(() => {
             bufferedTimer = null;

@@ -268,6 +268,7 @@ let lastExplicitPauseIntentAtMs = 0;
 let transportIntentSeq = 0;
 let lastExplicitPauseIntentSeq = 0;
 let lastExplicitResumeIntentSeq = 0;
+const explicitPauseIntentListeners = new Set<() => void>();
 
 export type TransportIntentMark = {
     readonly pauseSeq: number;
@@ -280,11 +281,22 @@ export const captureTransportIntentMark = (): TransportIntentMark => ({
     resumeSeq: lastExplicitResumeIntentSeq,
 });
 
+/** Subscribes to explicit user/notification/rollback pause requests so pending auto-resume buffers can clear immediately. */
+export const subscribeExplicitPauseIntent = (listener: () => void): (() => void) => {
+    explicitPauseIntentListeners.add(listener);
+    return () => {
+        explicitPauseIntentListeners.delete(listener);
+    };
+};
+
 /** Records an intentional user/notification/noisy pause so background transition recovery or in-flight loads never override it. */
 export const noteExplicitPauseIntent = (atMs = Date.now()) => {
     lastExplicitPauseIntentAtMs = atMs;
     if (atMs > 0) {
         lastExplicitPauseIntentSeq = ++transportIntentSeq;
+        for (const listener of explicitPauseIntentListeners) {
+            listener();
+        }
     }
 };
 

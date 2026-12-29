@@ -112,6 +112,7 @@ export interface AndroidMediaStatePayload {
     coverUrl?: string;
     isPlaying: boolean;
     isBuffering?: boolean;
+    pendingNetworkRecovery?: boolean;
     activeMediaStreamCount?: number;
     requiresNetwork?: boolean;
     mediaId?: string;

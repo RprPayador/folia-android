@@ -379,6 +379,7 @@ export function usePlaybackTransportController({
             return;
         }
         noteExplicitPauseIntent();
+        clearTransientInterruptionResume();
         transportRevision.current++;
         wantsPlayback.current = false;
         if (shouldAutoPlayRef) {

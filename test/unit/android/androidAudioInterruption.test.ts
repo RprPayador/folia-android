@@ -13,6 +13,7 @@ import {
     recordAndroidAudioInterruption,
     resetAndroidAudioInterruptionStateForTests,
     shouldBlockBackgroundAutoRetry,
+    TRANSIENT_INTERRUPTION_MAX_RESUME_WINDOW_MS,
 } from '@/services/androidAudioInterruption';
 
 // test/unit/android/androidAudioInterruption.test.ts
@@ -315,5 +316,77 @@ describe('androidAudioInterruption service', () => {
         expect(isNonTransientAutoRetryBlocked(22_500, 27_500)).toBe(true);
         // At 28_500ms, 10.5s have elapsed since original timestampMs=18_000 (even though only 6.5s since nowMs=22_000).
         expect(isNonTransientAutoRetryBlocked(28_200, 28_500)).toBe(false);
+    });
+
+    it('supports long transient interruptions within max resume window and expires stale ones or explicit pauses', () => {
+        // 1. Long call (> 120s, e.g., 5 minutes) within TRANSIENT_INTERRUPTION_MAX_RESUME_WINDOW_MS still resumes.
+        const startMs = 10_000;
+        recordAndroidAudioInterruption({
+            seq: 1,
+            serviceGeneration: 1,
+            active: true,
+            phase: 'began',
+            kind: 'call',
+        }, startMs);
+        markTransientInterruptionPause(startMs + 50);
+        expect(hasPendingTransientInterruptionResume()).toBe(true);
+
+        const fiveMinutesLater = startMs + 5 * 60 * 1000;
+        recordAndroidAudioInterruption({
+            seq: 2,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'ended',
+            kind: 'call',
+        }, fiveMinutesLater);
+        expect(hasPendingTransientInterruptionResume()).toBe(true);
+        expect(consumeTransientInterruptionResume(fiveMinutesLater + 100)).toBe(true);
+        expect(consumeTransientInterruptionResume(fiveMinutesLater + 200)).toBe(false);
+
+        // 2. Interruption exceeding TRANSIENT_INTERRUPTION_MAX_RESUME_WINDOW_MS expires on ended and does not resume.
+        const longStartMs = 1_000_000;
+        recordAndroidAudioInterruption({
+            seq: 3,
+            serviceGeneration: 1,
+            active: true,
+            phase: 'began',
+            kind: 'call',
+        }, longStartMs);
+        markTransientInterruptionPause(longStartMs + 50);
+
+        const pastWindowMs = longStartMs + TRANSIENT_INTERRUPTION_MAX_RESUME_WINDOW_MS + 1_000;
+        recordAndroidAudioInterruption({
+            seq: 4,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'ended',
+            kind: 'call',
+        }, pastWindowMs);
+        expect(hasPendingTransientInterruptionResume()).toBe(false);
+        expect(consumeTransientInterruptionResume(pastWindowMs)).toBe(false);
+
+        // 3. Direct consumeTransientInterruptionResume(nowMs) also rejects expired marks.
+        markTransientInterruptionPause(2_000_000);
+        expect(consumeTransientInterruptionResume(2_000_000 + TRANSIENT_INTERRUPTION_MAX_RESUME_WINDOW_MS + 1)).toBe(false);
+
+        // 4. Explicit pause after mark suppresses resume on ended.
+        const pauseTestStart = 3_000_000;
+        recordAndroidAudioInterruption({
+            seq: 5,
+            serviceGeneration: 1,
+            active: true,
+            phase: 'began',
+            kind: 'call',
+        }, pauseTestStart);
+        markTransientInterruptionPause(pauseTestStart + 50);
+        recordAndroidAudioInterruption({
+            seq: 6,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'ended',
+            kind: 'call',
+        }, pauseTestStart + 30_000, { explicitPauseAtMs: pauseTestStart + 10_000 });
+        expect(hasPendingTransientInterruptionResume()).toBe(false);
+        expect(consumeTransientInterruptionResume(pauseTestStart + 30_000)).toBe(false);
     });
 });

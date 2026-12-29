@@ -22,8 +22,10 @@ let hasAuthoritativeNativeState = false;
 let stateGeneration = 0;
 let recoveryGeneration = 0;
 let lastNetworkRecovery: AndroidNetworkRecoveryRecord | null = null;
+let pendingNetworkRecoveryActive = false;
 const recoveryListeners = new Set<(state: AndroidNetworkStateEvent) => void>();
 const changeListeners = new Set<(state: AndroidNetworkStateEvent) => void>();
+const pendingNetworkRecoveryListeners = new Set<(active: boolean) => void>();
 let browserEventsBound = false;
 
 const normalizeNetworkHandle = (raw: unknown): string | undefined => {
@@ -163,6 +165,27 @@ export const getAndroidNetworkState = (): AndroidNetworkStateEvent | null => nat
 
 export const getLastAndroidNetworkRecovery = (): AndroidNetworkRecoveryRecord | null => lastNetworkRecovery;
 
+export const isPendingNetworkRecoveryActive = (): boolean => pendingNetworkRecoveryActive;
+
+export const setPendingNetworkRecoveryActive = (active: boolean): void => {
+    if (pendingNetworkRecoveryActive === active) {
+        return;
+    }
+    pendingNetworkRecoveryActive = active;
+    for (const listener of pendingNetworkRecoveryListeners) {
+        listener(active);
+    }
+};
+
+export const subscribePendingNetworkRecovery = (
+    listener: (active: boolean) => void,
+): (() => void) => {
+    pendingNetworkRecoveryListeners.add(listener);
+    return () => {
+        pendingNetworkRecoveryListeners.delete(listener);
+    };
+};
+
 export const recordAndroidNetworkState = (event: AndroidNetworkStateEvent): boolean => {
     hasAuthoritativeNativeState = true;
     const seq = typeof event.seq === 'number' && Number.isFinite(event.seq) ? event.seq : 0;
@@ -257,10 +280,12 @@ export const resetAndroidNetworkStateForTests = (): void => {
     lastNetworkSeq = 0;
     recoveryGeneration = 0;
     lastNetworkRecovery = null;
+    pendingNetworkRecoveryActive = false;
     nativeNetworkState = null;
     hasAuthoritativeNativeState = false;
     recoveryListeners.clear();
     changeListeners.clear();
+    pendingNetworkRecoveryListeners.clear();
     if (browserEventsBound && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener('online', handleBrowserOnline);
         window.removeEventListener('offline', handleBrowserOffline);

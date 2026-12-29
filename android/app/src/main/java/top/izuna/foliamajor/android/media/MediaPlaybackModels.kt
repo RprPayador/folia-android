@@ -38,6 +38,7 @@ data class MediaPlaybackStateSnapshot(
     val coverProvided: Boolean = true,
     val repeatMode: String = MediaPlaybackService.REPEAT_MODE_OFF,
     val shuffleMode: String = MediaPlaybackService.SHUFFLE_MODE_NONE,
+    val pendingNetworkRecovery: Boolean = false,
 )
 
 internal data class PendingColdStartQueueHandoff(
@@ -148,6 +149,7 @@ internal data class MediaNotificationVisualKey(
     val isPlaying: Boolean,
     val hasDuration: Boolean,
     val ongoing: Boolean = isPlaying,
+    val hasFallbackPrompt: Boolean = false,
 )
 
 internal data class MediaKeyPress(

@@ -14,6 +14,10 @@ import {
 import { useAndroidUiStore } from '../components/android/androidUiStore';
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
+import {
+    isPendingNetworkRecoveryActive,
+    subscribePendingNetworkRecovery,
+} from '../services/androidNetworkState';
 import { useCollectionNavigationStore } from '../stores/useCollectionNavigationStore';
 import { useDisplaySleepStore } from '../stores/useDisplaySleepStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
@@ -131,6 +135,11 @@ export const useAndroidNativeBridge = ({
         subscribeAndroidBackHandlerCount,
         getAndroidBackHandlerCount,
         () => 0,
+    );
+    const pendingNetworkRecovery = useSyncExternalStore(
+        subscribePendingNetworkRecovery,
+        isPendingNetworkRecoveryActive,
+        () => false,
     );
     // Split buffering (`isLoadingToPlay` while not yet PLAYING) from active playback so native
     // PlaybackStateCompat reports STATE_BUFFERING at 0.0x speed while still keeping foreground/lock protection.
@@ -329,6 +338,7 @@ export const useAndroidNativeBridge = ({
         unknownArtistLabel,
         isPlaying,
         isBuffering,
+        pendingNetworkRecovery,
         effectiveIsPlaying,
         effectiveRepeatMode,
         effectiveShuffleMode,
