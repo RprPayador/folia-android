@@ -1,6 +1,6 @@
 import { useWindowButtonsAtTopLeft } from '../../../../hooks/useWindowButtonsAtTopLeft';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion, useMotionValue, animate, AnimatePresence, useDragControls, useIsPresent } from 'framer-motion';
+import { motion, useMotionValue, AnimatePresence, useDragControls, useIsPresent } from 'framer-motion';
 import { ChevronLeft, ListMusic, ListPlus, RefreshCw } from 'lucide-react';
 import GridPanelToggleIndicator from '../shared/GridPanelToggleIndicator';
 import { useTranslation } from 'react-i18next';
@@ -27,7 +27,7 @@ import {
 import { artistAlbumEntryKey, artistSongEntryKey } from '../../../core/artist/artistSurface';
 import { PolaroidCard } from '../shared/PolaroidCard';
 import { useGridStayPlayback } from '../shared/useGridStayPlayback';
-import { HEX_CARD_CENTER_SCALE } from '../shared/hexCardTransform';
+import { computeHexCardFrame, createHexCardFrameStyleCache } from '../shared/hexCardTransform';
 import { squareGridCardBox } from '../shared/gridCardLayout';
 import {
     ARTIST_INTRO_ATTR,
@@ -48,12 +48,14 @@ import { useCollectionMorphStore, useMorphPageExit } from '../transitions/collec
 import { useGridViewSettingsStore } from '../../../../stores/useGridViewSettingsStore';
 import { HexGridCoord, CubeCoord, getHexCubicSpiral } from '../shared/hexViewport';
 import { useFoliaHexViewport } from '../shared/useFoliaHexViewport';
+import { useHexContainerSize } from '../shared/useHexContainerSize';
+import { useHexViewportMotion } from '../shared/useHexViewportMotion';
+import { useHexKeyboardNavigation } from '../shared/useHexKeyboardNavigation';
 import { CollectionListItem, SidePanelList } from '../../../../components/shared/SidePanelList';
 import { IconButton } from '../../../../components/shared/IconButton';
 import { GridListSearchButton } from '../../../../components/shared/GridListSearchButton';
 import { useGridCommandFilter } from '../../../../hooks/useGridCommandFilter';
 import { useReducedMotionFor } from '../../../../hooks/useReducedMotionFor';
-import { hasBlockingWindow } from '../../../../utils/keyboardTargets';
 import { closeCommandFilter } from '../../../../stores/useAppViewStore';
 import { deriveProgressiveLoadingState } from '../shared/progressiveGrid';
 import { useProgressiveItemEntrance } from '../shared/useProgressiveItemEntrance';
@@ -357,12 +359,25 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
 
     // Viewport Size Observer
     const containerRef = useRef<HTMLDivElement>(null);
+    // Layout values for different container size breakpoints
+    const resolveLayout = useCallback((width: number) => {
+        const box = resolveArtistGridCardBox(width);
+        return squareCards ? squareGridCardBox(box) : box;
+    }, [squareCards]);
     // The page fills the window, so until the canvas has been measured its size is the window's:
     // the round picture stands at its place from the first render, and that place follows the size.
-    const [containerSize, setContainerSize] = useState(() => ({
-        width: Math.max(100, window.innerWidth),
-        height: Math.max(100, window.innerHeight),
-    }));
+    const {
+        containerSize,
+        layoutConfig,
+        clipRadius,
+        renderRadius,
+        renderRing,
+    } = useHexContainerSize({
+        containerRef,
+        resolveLayout,
+        minWidth: 100,
+        minHeight: 100,
+    });
     const pageExit = useMorphPageExit();
     // 退场动画期间旧歌手页仍挂着：只有在场的那一个接筛选框与命令面板。
     const isPresent = useIsPresent();
@@ -404,31 +419,6 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
     // 已经移过去的那张卡上拽回介绍卡。判据见 shouldApplyInitialGridFocus。
     const hasAppliedInitialFocusRef = useRef(false);
 
-    useEffect(() => {
-        const el = containerRef.current;
-        if (!el) return;
-
-        const handleResize = (entries: ResizeObserverEntry[]) => {
-            const entry = entries[0];
-            if (entry) {
-                setContainerSize({
-                    width: Math.max(100, entry.contentRect.width),
-                    height: Math.max(100, entry.contentRect.height),
-                });
-            }
-        };
-
-        const observer = new ResizeObserver(handleResize);
-        observer.observe(el);
-        return () => observer.disconnect();
-    }, []);
-
-    // Layout values for different container size breakpoints
-    const layoutConfig = useMemo(() => {
-        const box = resolveArtistGridCardBox(containerSize.width);
-        return squareCards ? squareGridCardBox(box) : box;
-    }, [containerSize.width, squareCards]);
-
     // Coordinate motion values mapping grid drags. The camera is where the page's first render
     // needs it: where it was left when an album was opened from the page, else on the biography
     // card's place. Moved there after the cards are drawn, the round picture is seen in one place
@@ -442,22 +432,21 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
     const dragX = useMotionValue(cameraAtOpen.x);
     const dragY = useMotionValue(cameraAtOpen.y);
 
-    // Dynamically calculate visible clipping radius centered on (0,0) viewport coordinates
-    const clipRadius = useMemo(() => {
-        const { width, height } = containerSize;
-        const { cardWidth, cardHeight } = layoutConfig;
-        const viewportRadius = Math.sqrt((width / 2) ** 2 + (height / 2) ** 2);
-        const cardRadius = Math.sqrt(cardWidth ** 2 + cardHeight ** 2) / 2;
-        return viewportRadius + cardRadius + 200; // 200px buffer to prevent visual pop-in during fast drags
-    }, [containerSize, layoutConfig]);
-
-    const renderRadius = useMemo(() => (
-        clipRadius + Math.max(layoutConfig.spacingX, layoutConfig.spacingY) * 1.5
-    ), [clipRadius, layoutConfig.spacingX, layoutConfig.spacingY]);
-
-    const renderRing = useMemo(() => (
-        Math.ceil(renderRadius / Math.min(layoutConfig.spacingX, layoutConfig.spacingY)) + 1
-    ), [layoutConfig.spacingX, layoutConfig.spacingY, renderRadius]);
+    const cardFrameOptions = useMemo(() => ({
+        clipRadius,
+        maxDistance: layoutConfig.maxDistance,
+        lodStart: layoutConfig.lodStart,
+        lodEnd: layoutConfig.lodEnd,
+        minScale: minCardScale,
+        minOpacity: minCardOpacity,
+    }), [
+        clipRadius,
+        layoutConfig.lodEnd,
+        layoutConfig.lodStart,
+        layoutConfig.maxDistance,
+        minCardOpacity,
+        minCardScale,
+    ]);
 
     const [showFullBio, setShowFullBio] = useState(false);
     const [showSidePanel, setShowSidePanel] = useState(false);
@@ -492,44 +481,7 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
         || (albumSync?.state === 'interrupted' && albumSync.reason === 'paused');
     const backgroundLoadFailed = albumSync?.state === 'interrupted' && albumSync.reason === 'failed';
     const loadError = status === 'error' ? snapshot?.error ?? 'load-failed' : null;
-    const wheelTargetRef = useRef({ x: cameraAtOpen.x, y: cameraAtOpen.y });
     const focusedIndexRef = useRef(0);
-    const [focusedIndex, setFocusedIndex] = useState(0);
-    const lastUpdateRef = useRef(0);
-    const pendingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-    useEffect(() => {
-        if (!isInteractive) return;
-
-        // Typing itself is the palette's now; what stays here is the Escape ladder, which is about
-        // this grid's own panels and has nothing to do with the filter box.
-        const handleEscape = (event: KeyboardEvent) => {
-            const target = event.target;
-            if (
-                target instanceof HTMLInputElement ||
-                target instanceof HTMLTextAreaElement ||
-                (target instanceof HTMLElement && target.isContentEditable)
-            ) return;
-
-            // Same as GridView: a window above owns Escape, and auto-repeat must not leave the grid.
-            if (event.key !== 'Escape' || event.repeat || hasBlockingWindow()) return;
-
-            event.preventDefault();
-            // A filter still applied is the first thing Escape undoes, as it always was.
-            if (searchQuery) {
-                setSearchQuery('');
-            } else if (showSidePanel) {
-                setShowSidePanel(false);
-            } else if (showCutInPanel) {
-                setShowCutInPanel(false);
-            } else {
-                onBack();
-            }
-        };
-
-        window.addEventListener('keydown', handleEscape);
-        return () => window.removeEventListener('keydown', handleEscape);
-    }, [isInteractive, onBack, searchQuery, showCutInPanel, showSidePanel]);
 
     // The page is coming up from its first render until a little after `loading` has ended. For
     // an online artist that is when the artist and the top songs are in (the albums still come in
@@ -636,29 +588,32 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
         coords: baseCoords,
     });
 
-    const dragBounds = useMemo(() => {
-        if (baseCoords.length === 0) return { left: 0, right: 0, top: 0, bottom: 0 };
-
-        let minX = Infinity;
-        let maxX = -Infinity;
-        let minY = Infinity;
-        let maxY = -Infinity;
-        baseCoords.forEach((coord) => {
-            minX = Math.min(minX, coord.baseX);
-            maxX = Math.max(maxX, coord.baseX);
-            minY = Math.min(minY, coord.baseY);
-            maxY = Math.max(maxY, coord.baseY);
-        });
-
-        const bufferX = Math.max(0, containerSize.width / 2 - 2 * layoutConfig.spacingX);
-        const bufferY = Math.max(0, containerSize.height / 2 - 2 * layoutConfig.spacingY);
-        return {
-            left: -maxX - bufferX,
-            right: -minX + bufferX,
-            top: -maxY - bufferY,
-            bottom: -minY + bufferY,
-        };
-    }, [baseCoords, containerSize, layoutConfig.spacingX, layoutConfig.spacingY]);
+    const {
+        dragBounds,
+        wheelTargetRef,
+        focusedIndex,
+        cancelPendingFocusCommit,
+        commitFocusedIndex,
+        scheduleFocusedIndexCommit,
+        centerOnIndex,
+        cardWrapperRefs,
+        cardFrameStyleCachesRef,
+    } = useHexViewportMotion({
+        containerRef,
+        containerSize,
+        spacingX: layoutConfig.spacingX,
+        spacingY: layoutConfig.spacingY,
+        baseCoords,
+        itemCount: gridItems.length,
+        dragX,
+        dragY,
+        renderedIndexesRef,
+        updateRenderedIndexesForViewport,
+        cardFrameOptions,
+        focusedIndexRef,
+        canWheel: hasArtist,
+        syncRenderedIndexesImmediately: true,
+    });
 
     // 「看到哪一项」以条目键写进浏览会话（TUI 也认），网格自己的布局另存一份。
     const persistNavigationState = useCallback((index: number) => {
@@ -672,29 +627,6 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
         useLibraryBrowseSessionStore.getState().setFocusedEntry(sessionKey, gridItemEntryKey(gridItems[safeIndex]));
     }, [dragX, dragY, gridItems, navigationStorageKey, sessionKey]);
 
-    const centerOnIndex = (index: number, snap = true) => {
-        if (index < 0 || index >= baseCoords.length) return;
-        const targetX = -baseCoords[index].baseX;
-        const targetY = -baseCoords[index].baseY;
-
-        if (pendingTimeoutRef.current) {
-            clearTimeout(pendingTimeoutRef.current);
-            pendingTimeoutRef.current = null;
-        }
-        setFocusedIndex(index);
-        focusedIndexRef.current = index;
-        lastUpdateRef.current = performance.now();
-        updateRenderedIndexesForViewport(targetX, targetY, true);
-
-        if (snap) {
-            animate(dragX, targetX, { type: 'spring', stiffness: 220, damping: 28 });
-            animate(dragY, targetY, { type: 'spring', stiffness: 220, damping: 28 });
-        } else {
-            dragX.set(targetX);
-            dragY.set(targetY);
-        }
-    };
-
     useEffect(() => {
         if (!shouldApplyInitialGridFocus({
             itemCount: gridItems.length,
@@ -707,7 +639,7 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
         hasAppliedInitialFocusRef.current = true;
         // Focus on Bio Card (Index 1) initially to give a balanced newspaper view
         centerOnIndex(1, false);
-    }, [gridItems.length]);
+    }, [centerOnIndex, gridItems.length]);
 
     useEffect(() => {
         if (hasRestoredNavigationRef.current) return;
@@ -728,256 +660,74 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
         const restoredX = keepsStoredCamera && Number.isFinite(stored.dragX) ? stored.dragX : -baseCoords[restoredIndex].baseX;
         const restoredY = keepsStoredCamera && Number.isFinite(stored.dragY) ? stored.dragY : -baseCoords[restoredIndex].baseY;
 
-        focusedIndexRef.current = restoredIndex;
-        setFocusedIndex(restoredIndex);
+        commitFocusedIndex(restoredIndex);
         dragX.set(restoredX);
         dragY.set(restoredY);
         wheelTargetRef.current = { x: restoredX, y: restoredY };
         updateRenderedIndexesForViewport(restoredX, restoredY, true);
         hasRestoredNavigationRef.current = true;
         pendingRestoreStateRef.current = null;
-    }, [artistInfo, baseCoords, dragX, dragY, gridItems, updateRenderedIndexesForViewport]);
+    }, [artistInfo, baseCoords, commitFocusedIndex, dragX, dragY, gridItems, updateRenderedIndexesForViewport, wheelTargetRef]);
 
-    useEffect(() => {
-        const syncWheelTarget = () => {
-            wheelTargetRef.current = { x: dragX.get(), y: dragY.get() };
-        };
-        const unsubX = dragX.on('change', syncWheelTarget);
-        const unsubY = dragY.on('change', syncWheelTarget);
-        return () => {
-            unsubX();
-            unsubY();
-        };
-    }, [dragX, dragY]);
+    // Typing itself is the palette's now; what stays here is the Escape ladder, which is about
+    // this grid's own panels and has nothing to do with the filter box.
+    const handleKeyboardEscape = useCallback(() => {
+        // A filter still applied is the first thing Escape undoes, as it always was.
+        if (searchQuery) {
+            setSearchQuery('');
+        } else if (showSidePanel) {
+            setShowSidePanel(false);
+        } else if (showCutInPanel) {
+            setShowCutInPanel(false);
+        } else {
+            onBack();
+        }
+    }, [onBack, searchQuery, setSearchQuery, showCutInPanel, showSidePanel]);
 
-    const handleViewportWheel = useCallback((event: WheelEvent) => {
-        if (!hasArtist || event.ctrlKey) return;
+    const handleKeyboardEnter = useCallback((event: KeyboardEvent, currentFocusedIndex: number) => {
+        if (isFiltering || showSidePanel || showCutInPanel || showFullBio) return;
 
-        event.preventDefault();
-        const deltaScale = (event.deltaMode === 1
-            ? 32
-            : event.deltaMode === 2
-                ? Math.max(containerSize.height, 1)
-                : 1) * 2.8;
-
-        const targetX = wheelTargetRef.current.x - event.deltaX * deltaScale;
-        const targetY = wheelTargetRef.current.y - event.deltaY * deltaScale;
-        const clampedX = Math.max(dragBounds.left, Math.min(dragBounds.right, targetX));
-        const clampedY = Math.max(dragBounds.top, Math.min(dragBounds.bottom, targetY));
-        wheelTargetRef.current = { x: clampedX, y: clampedY };
-
-        animate(dragX, clampedX, { type: 'spring', stiffness: 560, damping: 48, mass: 0.65 });
-        animate(dragY, clampedY, { type: 'spring', stiffness: 560, damping: 48, mass: 0.65 });
-    }, [containerSize.height, dragX, dragY, hasArtist, dragBounds]);
-
-    useEffect(() => {
-        const element = containerRef.current;
-        if (!element) return;
-
-        element.addEventListener('wheel', handleViewportWheel, { passive: false });
-        return () => element.removeEventListener('wheel', handleViewportWheel);
-    }, [handleViewportWheel]);
-
-    // direct style manipulation using single centralized rAF loop
-    const cardWrapperRefs = useRef<(HTMLDivElement | null)[]>([]);
-
-    useEffect(() => {
-        let rafId: number | null = null;
-
-        const updateFocusedIndexThrottled = (newIndex: number) => {
-            if (pendingTimeoutRef.current) {
-                clearTimeout(pendingTimeoutRef.current);
-                pendingTimeoutRef.current = null;
-            }
-
-            const now = performance.now();
-            const timeSinceLast = now - lastUpdateRef.current;
-
-            if (timeSinceLast >= 200) {
-                setFocusedIndex(newIndex);
-                focusedIndexRef.current = newIndex;
-                lastUpdateRef.current = now;
-            } else {
-                const remaining = 200 - timeSinceLast;
-                pendingTimeoutRef.current = setTimeout(() => {
-                    setFocusedIndex(newIndex);
-                    focusedIndexRef.current = newIndex;
-                    lastUpdateRef.current = performance.now();
-                }, remaining);
-            }
-        };
-
-        const update = () => {
-            if (rafId !== null) return;
-            rafId = requestAnimationFrame(() => {
-                rafId = null;
-                const dx = dragX.get();
-                const dy = dragY.get();
-                updateRenderedIndexesForViewport(dx, dy);
-
-                let closestIdx = focusedIndexRef.current;
-                let minDistSq = Infinity;
-                const activeIndexes = renderedIndexesRef.current;
-
-                for (let activeIndex = 0; activeIndex < activeIndexes.length; activeIndex++) {
-                    const i = activeIndexes[activeIndex];
-                    const coord = baseCoords[i];
-                    if (!coord) continue;
-                    const cx = coord.baseX + dx;
-                    const cy = coord.baseY + dy;
-                    const distSq = cx * cx + cy * cy;
-
-                    if (distSq < minDistSq) {
-                        minDistSq = distSq;
-                        closestIdx = i;
-                    }
-
-                    const el = cardWrapperRefs.current[i];
-                    if (!el) continue;
-
-                    const dist = Math.sqrt(distSq);
-
-                    if (dist > clipRadius) {
-                        el.style.display = 'none';
-                        continue;
-                    }
-
-                    el.style.display = '';
-                    const tVal = Math.min(dist / layoutConfig.maxDistance, 1);
-                    const scale = HEX_CARD_CENTER_SCALE - (HEX_CARD_CENTER_SCALE - minCardScale) * tVal;
-                    const opac = 1.0 - (1.0 - minCardOpacity) * tVal;
-                    const z = Math.round(50 - 49 * tVal);
-
-                    el.style.transform = `translate(${coord.baseX}px, ${coord.baseY}px) scale(${scale})`;
-                    el.style.opacity = String(opac);
-                    el.style.zIndex = String(z);
-
-                    if (dist > layoutConfig.lodEnd) {
-                        el.style.setProperty('--queue-opacity', '0');
-                        el.style.setProperty('--queue-pe', 'none');
-                    } else if (dist < layoutConfig.lodStart) {
-                        el.style.setProperty('--queue-opacity', '1');
-                        el.style.setProperty('--queue-pe', 'auto');
-                    } else {
-                        const qt = (dist - layoutConfig.lodStart) / (layoutConfig.lodEnd - layoutConfig.lodStart);
-                        el.style.setProperty('--queue-opacity', String(1 - qt));
-                        el.style.setProperty('--queue-pe', 'auto');
-                    }
-
-                    if (dist < 40) {
-                        const pt = dist / 40;
-                        el.style.setProperty('--play-opacity', String(1 - pt));
-                        el.style.setProperty('--play-scale', String(1 - 0.2 * pt));
-                        el.style.setProperty('--play-pe', 'auto');
-                    } else {
-                        el.style.setProperty('--play-opacity', '0');
-                        el.style.setProperty('--play-scale', '0.8');
-                        el.style.setProperty('--play-pe', 'none');
-                    }
-                }
-
-                updateFocusedIndexThrottled(closestIdx);
-            });
-        };
-
-        // The cards of a list that has just changed (the artist's, then each page of albums) are
-        // asked for now, not at the next frame.
-        updateRenderedIndexesForViewport(dragX.get(), dragY.get());
-        update();
-
-        const unsubX = dragX.on('change', update);
-        const unsubY = dragY.on('change', update);
-        return () => {
-            unsubX();
-            unsubY();
-            if (rafId !== null) cancelAnimationFrame(rafId);
-        };
-    }, [dragX, dragY, baseCoords, layoutConfig, clipRadius, minCardOpacity, minCardScale, updateRenderedIndexesForViewport]);
-
-    // Setup arrow keyboard navigation
-    useEffect(() => {
-        if (!isInteractive) return;
-
-        const handleKeyDown = (e: KeyboardEvent) => {
-            const target = e.target;
-            if (
-                target instanceof HTMLElement
-                && (target.isContentEditable || Boolean(target.closest('button, input, select, textarea, a[href]')))
-            ) return;
-
-            if (e.key === 'Enter') {
-                if (e.repeat || isFiltering || showSidePanel || showCutInPanel || showFullBio) return;
-
-                const focusedItem = gridItems[focusedIndex];
-                if (!focusedItem) return;
-                if (focusedIndex === 1) {
-                    e.preventDefault();
-                    setShowFullBio(true);
-                } else if (focusedItem.rawTrack && canPlaySong) {
-                    e.preventDefault();
-                    persistNavigationState(focusedIndex);
-                    artistActions.playSong(focusedItem.rawTrack);
-                } else if (focusedItem.rawCollection && onSelectAlbum && canOpenAlbum) {
-                    e.preventDefault();
-                    persistNavigationState(focusedIndex);
-                    onSelectAlbum(focusedItem.rawCollection.id, focusedItem.rawCollection);
-                }
-                return;
-            }
-
-            if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
-                e.preventDefault();
-                if (!hasArtist) return;
-
-                const curr = baseCoords[focusedIndex];
-                let bestNextIdx = focusedIndex;
-                let minDist = Infinity;
-
-                baseCoords.forEach((coord, idx) => {
-                    if (idx === focusedIndex) return;
-
-                    const dx = coord.baseX - curr.baseX;
-                    const dy = coord.baseY - curr.baseY;
-
-                    let isMatch = false;
-                    if (e.key === 'ArrowLeft' && dx < -50 && Math.abs(dy) < 180) isMatch = true;
-                    if (e.key === 'ArrowRight' && dx > 50 && Math.abs(dy) < 180) isMatch = true;
-                    if (e.key === 'ArrowUp' && dy < -50 && Math.abs(dx) < 200) isMatch = true;
-                    if (e.key === 'ArrowDown' && dy > 50 && Math.abs(dx) < 200) isMatch = true;
-
-                    if (isMatch) {
-                        const dist = dx * dx + dy * dy;
-                        if (dist < minDist) {
-                            minDist = dist;
-                            bestNextIdx = idx;
-                        }
-                    }
-                });
-
-                if (bestNextIdx !== focusedIndex) {
-                    centerOnIndex(bestNextIdx, true);
-                }
-            }
-        };
-
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
+        const focusedItem = gridItems[currentFocusedIndex];
+        if (!focusedItem) return;
+        if (currentFocusedIndex === 1) {
+            event.preventDefault();
+            setShowFullBio(true);
+        } else if (focusedItem.rawTrack && canPlaySong) {
+            event.preventDefault();
+            persistNavigationState(currentFocusedIndex);
+            artistActions.playSong(focusedItem.rawTrack);
+        } else if (focusedItem.rawCollection && onSelectAlbum && canOpenAlbum) {
+            event.preventDefault();
+            persistNavigationState(currentFocusedIndex);
+            onSelectAlbum(focusedItem.rawCollection.id, focusedItem.rawCollection);
+        }
     }, [
-        baseCoords,
-        focusedIndex,
-        gridItems,
-        hasArtist,
-        isInteractive,
-        onSelectAlbum,
         artistActions,
-        canPlaySong,
         canOpenAlbum,
+        canPlaySong,
+        gridItems,
+        isFiltering,
+        onSelectAlbum,
         persistNavigationState,
         showCutInPanel,
-        isFiltering,
         showFullBio,
         showSidePanel,
     ]);
+
+    const handleKeyboardNavigate = useCallback((nextIndex: number) => {
+        centerOnIndex(nextIndex, true);
+    }, [centerOnIndex]);
+
+    useHexKeyboardNavigation({
+        isActive,
+        baseCoords,
+        itemCount: gridItems.length,
+        focusedIndex,
+        canNavigateArrows: hasArtist,
+        onNavigate: handleKeyboardNavigate,
+        onEnter: handleKeyboardEnter,
+        onEscape: handleKeyboardEscape,
+    });
 
     // 切换 suite 之前，切换器会让当前歌手页把焦点写回会话。写的是已提交的焦点，不是拖拽帧循环里的值。
     const committedFocusIndexRef = useRef(focusedIndex);
@@ -1033,30 +783,32 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
 
             const initialDx = dragX.get();
             const initialDy = dragY.get();
-            const initialCenterX = coord.baseX + initialDx;
-            const initialCenterY = coord.baseY + initialDy;
-            const initialDist = Math.sqrt(initialCenterX * initialCenterX + initialCenterY * initialCenterY);
-            const initialT = Math.min(initialDist / layoutConfig.maxDistance, 1);
-            const initialScale = HEX_CARD_CENTER_SCALE - (HEX_CARD_CENTER_SCALE - minCardScale) * initialT;
-            const initialOpacity = 1.0 - (1.0 - minCardOpacity) * initialT;
-            const initialZ = Math.round(50 - 49 * initialT);
+            const initialFrame = computeHexCardFrame(coord, initialDx, initialDy, cardFrameOptions);
 
             // Index 0: Circular Avatar Card (No label details, pure image visual)
             if (idx === 0) {
                 return (
                     <div
                         key={`avatar-${idx}`}
-                        ref={(el) => { cardWrapperRefs.current[idx] = el; }}
+                        ref={(el) => {
+                            cardWrapperRefs.current[idx] = el;
+                            cardFrameStyleCachesRef.current[idx] = el ? createHexCardFrameStyleCache(initialFrame) : undefined;
+                        }}
                         {...{ [ARTIST_INTRO_ATTR]: ARTIST_INTRO_VALUE_AVATAR }}
                         className="absolute select-none pointer-events-auto"
                         style={{
                             transformOrigin: 'center center',
                             willChange: 'transform, opacity',
-                            display: initialDist > clipRadius ? 'none' : undefined,
-                            transform: `translate(${coord.baseX}px, ${coord.baseY}px) scale(${initialScale})`,
-                            opacity: initialDist > clipRadius ? 0 : initialOpacity,
-                            zIndex: initialZ,
-                        }}
+                            display: initialFrame.display || undefined,
+                            transform: initialFrame.transform,
+                            opacity: initialFrame.opacity,
+                            zIndex: initialFrame.zIndex,
+                            '--queue-opacity': initialFrame.queueOpacity,
+                            '--queue-pe': initialFrame.queuePointerEvents,
+                            '--play-opacity': initialFrame.playOpacity,
+                            '--play-scale': initialFrame.playScale,
+                            '--play-pe': initialFrame.playPointerEvents,
+                        } as React.CSSProperties}
                     >
                         {/* Where the cover of the clicked card lands. It stands at its
                             place and size from the page's first render (no entrance of
@@ -1086,7 +838,10 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
                 return (
                     <div
                         key={`bio-${idx}`}
-                        ref={(el) => { cardWrapperRefs.current[idx] = el; }}
+                        ref={(el) => {
+                            cardWrapperRefs.current[idx] = el;
+                            cardFrameStyleCachesRef.current[idx] = el ? createHexCardFrameStyleCache(initialFrame) : undefined;
+                        }}
                         // Part of the intro cluster, not a morphable card: it has
                         // no cover and no card title, so it is excluded from both
                         // the capture source and the reverse flight's scatter
@@ -1096,11 +851,16 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
                         style={{
                             transformOrigin: 'center center',
                             willChange: 'transform, opacity',
-                            display: initialDist > clipRadius ? 'none' : undefined,
-                            transform: `translate(${coord.baseX}px, ${coord.baseY}px) scale(${initialScale})`,
-                            opacity: initialDist > clipRadius ? 0 : initialOpacity,
-                            zIndex: initialZ + 5,
-                        }}
+                            display: initialFrame.display || undefined,
+                            transform: initialFrame.transform,
+                            opacity: initialFrame.opacity,
+                            zIndex: initialFrame.zIndex,
+                            '--queue-opacity': initialFrame.queueOpacity,
+                            '--queue-pe': initialFrame.queuePointerEvents,
+                            '--play-opacity': initialFrame.playOpacity,
+                            '--play-scale': initialFrame.playScale,
+                            '--play-pe': initialFrame.playPointerEvents,
+                        } as React.CSSProperties}
                     >
                         {/* Fades in beside the picture, which was there before it. */}
                         <motion.div
@@ -1167,7 +927,7 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
             // viewport along its radial from the avatar cluster, staggered with
             // an ease-out distance curve plus a deterministic jitter.
             // 屏外的卡不参与入场：渲染环带缓冲，那些卡看不见，却要各付一次动画。
-            const cardOnScreen = initialDist <= clipRadius;
+            const cardOnScreen = initialFrame.visible;
             const isMorphFlyIn = Boolean(entrance && idx >= 2 && cardOnScreen);
             const morphFlyIn = isMorphFlyIn
                 ? collectionMorphFlyIn(
@@ -1182,7 +942,17 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
             return (
                 <div
                     key={`${cardMode}-${idx}-${item.id}`}
-                    ref={(el) => { cardWrapperRefs.current[idx] = el; }}
+                    ref={(el) => {
+                        if (el) {
+                            cardWrapperRefs.current[idx] = el;
+                            cardFrameStyleCachesRef.current[idx] = createHexCardFrameStyleCache(initialFrame);
+                            return;
+                        }
+                        if (cardWrapperRefs.current[idx]?.dataset.foliaGridItemId === String(item.id)) {
+                            cardWrapperRefs.current[idx] = null;
+                            cardFrameStyleCachesRef.current[idx] = undefined;
+                        }
+                    }}
                     // Morph capture source (nested artist/album pushes) and
                     // squad-scatter member on back-out.
                     {...{ [GRID_CARD_ITEM_ID_ATTR]: String(item.id) }}
@@ -1190,11 +960,16 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
                     style={{
                         transformOrigin: 'center center',
                         willChange: 'transform, opacity',
-                        display: initialDist > clipRadius ? 'none' : undefined,
-                        transform: `translate(${coord.baseX}px, ${coord.baseY}px) scale(${initialScale})`,
-                        opacity: initialDist > clipRadius ? 0 : initialOpacity,
-                        zIndex: initialZ,
-                    }}
+                        display: initialFrame.display || undefined,
+                        transform: initialFrame.transform,
+                        opacity: initialFrame.opacity,
+                        zIndex: initialFrame.zIndex,
+                        '--queue-opacity': initialFrame.queueOpacity,
+                        '--queue-pe': initialFrame.queuePointerEvents,
+                        '--play-opacity': initialFrame.playOpacity,
+                        '--play-scale': initialFrame.playScale,
+                        '--play-pe': initialFrame.playPointerEvents,
+                    } as React.CSSProperties}
                 >
                     <motion.div
                         initial={isMorphFlyIn
@@ -1262,11 +1037,8 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
         t,
         layoutConfig.cardWidth,
         layoutConfig.cardHeight,
-        layoutConfig.maxDistance,
-        clipRadius,
+        cardFrameOptions,
         fullBleedCover,
-        minCardOpacity,
-        minCardScale,
         focusedIndex,
         artistInfo,
         artistActions,
@@ -1448,6 +1220,7 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
                         dragElastic={0.05}
                         dragTransition={{ power: 0.16, timeConstant: 220 }}
                         onDragStart={() => {
+                            cancelPendingFocusCommit();
                             isDraggingRef.current = true;
                         }}
                         onDragEnd={() => {
@@ -1455,6 +1228,7 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
                                 isDraggingRef.current = false;
                                 // 拖拽期间暂存的专辑分页现在提交。
                                 flushHeld();
+                                scheduleFocusedIndexCommit(140);
                             }, 50);
                         }}
                         style={{ x: dragX, y: dragY, background: 'rgba(0,0,0,0)', touchAction: 'none' }}

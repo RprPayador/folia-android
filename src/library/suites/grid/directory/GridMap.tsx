@@ -1,11 +1,15 @@
 import { useWindowButtonsAtTopLeft } from '../../../../hooks/useWindowButtonsAtTopLeft';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useDeferredValue } from 'react';
-import { motion, useMotionValue, animate, AnimatePresence, useDragControls } from 'framer-motion';
+import { motion, useMotionValue, AnimatePresence, useDragControls, useIsPresent } from 'framer-motion';
 import { Check, ChevronLeft, Disc, Eye, EyeOff, ListFilter, X } from 'lucide-react';
 import GridPanelToggleIndicator from '../shared/GridPanelToggleIndicator';
 import { useTranslation } from 'react-i18next';
 import { Theme } from '../../../../types';
 import { useFoliaHexViewport } from '../shared/useFoliaHexViewport';
+import { computeHexCardFrame, createHexCardFrameStyleCache } from '../shared/hexCardTransform';
+import { useHexContainerSize } from '../shared/useHexContainerSize';
+import { useHexViewportMotion } from '../shared/useHexViewportMotion';
+import { useHexKeyboardNavigation } from '../shared/useHexKeyboardNavigation';
 import { SidePanelList, CollectionListItem } from '../../../../components/shared/SidePanelList';
 import { IconButton } from '../../../../components/shared/IconButton';
 import { InteractiveSurface } from '../../../../components/shared/InteractiveSurface';
@@ -33,7 +37,7 @@ import { resolveGridMapCardTitle, resolveGridMapFolderLabel } from './gridMapCar
 import { getSizedCoverUrl } from '../../../../utils/coverUrl';
 import { isHideableDirectoryItem } from '../../../core/directory/directoryVisibility';
 import { useSidePanelBottomPx } from '../../../../hooks/usePlayerBottomBarBottomPx';
-import { hasBlockingWindow, isTextEntryTarget } from '../../../../utils/keyboardTargets';
+import { isTextEntryTarget } from '../../../../utils/keyboardTargets';
 
 // src/library/suites/grid/directory/GridMap.tsx
 // Hexagonal honeycomb layout showing all collections (playlists, albums, radios).
@@ -77,6 +81,47 @@ interface GridMapProps {
 }
 
 const NO_HIDDEN_IDS: ReadonlySet<string> = new Set();
+
+const GRID_MAP_MIN_SCALE = 0.45;
+const GRID_MAP_MIN_OPACITY = 0.28;
+
+// Resolves GridMap card dimensions and spacing for different container width breakpoints.
+const resolveGridMapLayout = (width: number) => {
+    if (width < 768) {
+        return {
+            cardWidth: 180,
+            cardHeight: 250,
+            spacingX: 205,
+            spacingY: 240,
+            maxDistance: 420,
+        };
+    }
+    if (width < 1440) {
+        return {
+            cardWidth: 220,
+            cardHeight: 290,
+            spacingX: 250,
+            spacingY: 280,
+            maxDistance: 500,
+        };
+    }
+    if (width < 2000) {
+        return {
+            cardWidth: 250,
+            cardHeight: 330,
+            spacingX: 285,
+            spacingY: 320,
+            maxDistance: 580,
+        };
+    }
+    return {
+        cardWidth: 280,
+        cardHeight: 370,
+        spacingX: 320,
+        spacingY: 360,
+        maxDistance: 660,
+    };
+};
 
 const compactDescription = (description?: string, maxLength = 72) => {
     if (!description) return '';
@@ -275,13 +320,11 @@ export const GridMap: React.FC<GridMapProps> = ({
     const bottomBarPanelBottomPx = useSidePanelBottomPx();
     const containerRef = useRef<HTMLDivElement>(null);
     const dragControls = useDragControls();
-    const [focusedIndex, setFocusedIndex] = useState(0);
+    const isPresent = useIsPresent();
+    const isActive = isInteractive && isPresent;
     const initialFocusedItemRef = useRef<GridMapItem | undefined>(items[initialFocusedIndex]);
     const focusedIndexRef = useRef(0);
-    const lastUpdateRef = useRef(0);
-    const pendingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const suppressSelectionRef = useRef(false);
-    const wheelTargetRef = useRef({ x: 0, y: 0 });
 
     // 筛选词、批选与隐藏视图在 core 的目录会话里（换 suite 不丢；关地图时由外层清掉）。
     const { query: searchQuery, setQuery: setSearchQuery, port: queryPort } = useLibraryDirectoryQuery(directoryKey);
@@ -417,120 +460,28 @@ export const GridMap: React.FC<GridMapProps> = ({
         },
     });
 
-    // Track responsive container size to scale grid card dimensions dynamically
-    const [containerSize, setContainerSize] = useState(() => {
-        if (typeof window === 'undefined') {
-            return { width: 0, height: 0 };
-        }
-        return { width: window.innerWidth, height: window.innerHeight };
+    const {
+        containerSize,
+        layoutConfig,
+        clipRadius,
+        renderRadius,
+        renderRing,
+    } = useHexContainerSize({
+        containerRef,
+        resolveLayout: resolveGridMapLayout,
     });
 
-    useEffect(() => {
-        const element = containerRef.current;
-        if (!element) return;
-
-        const updateContainerSize = () => {
-            const nextWidth = element.clientWidth;
-            const nextHeight = element.clientHeight;
-
-            setContainerSize((prev) => (
-                prev.width === nextWidth && prev.height === nextHeight
-                    ? prev
-                    : { width: nextWidth, height: nextHeight }
-            ));
-        };
-
-        updateContainerSize();
-
-        if (typeof ResizeObserver === 'undefined') {
-            window.addEventListener('resize', updateContainerSize);
-            return () => window.removeEventListener('resize', updateContainerSize);
-        }
-
-        const observer = new ResizeObserver(() => {
-            updateContainerSize();
-        });
-        observer.observe(element);
-
-        return () => observer.disconnect();
-    }, []);
-
-    // Layout values for different container size breakpoints
-    const layoutConfig = useMemo(() => {
-        const width = containerSize.width;
-        if (width < 768) {
-            return {
-                cardWidth: 180,
-                cardHeight: 250,
-                spacingX: 205,
-                spacingY: 240,
-                maxDistance: 420,
-            };
-        } else if (width < 1440) {
-            return {
-                cardWidth: 220,
-                cardHeight: 290,
-                spacingX: 250,
-                spacingY: 280,
-                maxDistance: 500,
-            };
-        } else if (width < 2000) {
-            return {
-                cardWidth: 250,
-                cardHeight: 330,
-                spacingX: 285,
-                spacingY: 320,
-                maxDistance: 580,
-            };
-        } else {
-            return {
-                cardWidth: 280,
-                cardHeight: 370,
-                spacingX: 320,
-                spacingY: 360,
-                maxDistance: 660,
-            };
-        }
-    }, [containerSize.width]);
-
-    // Dynamically calculate visible clipping radius centered on (0,0) viewport coordinates
-    const clipRadius = useMemo(() => {
-        const { width, height } = containerSize;
-        const { cardWidth, cardHeight } = layoutConfig;
-        const viewportRadius = Math.sqrt((width / 2) ** 2 + (height / 2) ** 2);
-        const cardRadius = Math.sqrt(cardWidth ** 2 + cardHeight ** 2) / 2;
-        return viewportRadius + cardRadius + 200;
-    }, [containerSize, layoutConfig]);
-
-    const renderRadius = useMemo(() => (
-        clipRadius + Math.max(layoutConfig.spacingX, layoutConfig.spacingY) * 1.5
-    ), [clipRadius, layoutConfig.spacingX, layoutConfig.spacingY]);
-
-    const renderRing = useMemo(() => (
-        Math.ceil(renderRadius / Math.min(layoutConfig.spacingX, layoutConfig.spacingY)) + 1
-    ), [layoutConfig.spacingX, layoutConfig.spacingY, renderRadius]);
+    const cardFrameOptions = useMemo(() => ({
+        clipRadius,
+        maxDistance: layoutConfig.maxDistance,
+        lodStart: 0,
+        lodEnd: 0,
+        minScale: GRID_MAP_MIN_SCALE,
+        minOpacity: GRID_MAP_MIN_OPACITY,
+    }), [clipRadius, layoutConfig.maxDistance]);
 
     const dragX = useMotionValue(0);
     const dragY = useMotionValue(0);
-
-    // Synchronize programmatic drag shifts with the scroll position tracker
-    useEffect(() => {
-        const syncWheelTarget = () => {
-            wheelTargetRef.current = { x: dragX.get(), y: dragY.get() };
-        };
-        const unsubX = dragX.on('change', syncWheelTarget);
-        const unsubY = dragY.on('change', syncWheelTarget);
-        return () => {
-            unsubX();
-            unsubY();
-        };
-    }, [dragX, dragY]);
-
-
-
-    useEffect(() => {
-        focusedIndexRef.current = focusedIndex;
-    }, [focusedIndex]);
 
     const {
         coords: baseCoords,
@@ -546,66 +497,32 @@ export const GridMap: React.FC<GridMapProps> = ({
         fallbackIndexRef: focusedIndexRef,
     });
 
-    const dragBounds = useMemo(() => {
-        if (baseCoords.length === 0) return { left: 0, right: 0, top: 0, bottom: 0 };
-
-        let minX = Infinity;
-        let maxX = -Infinity;
-        let minY = Infinity;
-        let maxY = -Infinity;
-
-        baseCoords.forEach((c) => {
-            if (c.baseX < minX) minX = c.baseX;
-            if (c.baseX > maxX) maxX = c.baseX;
-            if (c.baseY < minY) minY = c.baseY;
-            if (c.baseY > maxY) maxY = c.baseY;
-        });
-
-        const bufferX = Math.max(0, containerSize.width / 2 - 2 * layoutConfig.spacingX);
-        const bufferY = Math.max(0, containerSize.height / 2 - 2 * layoutConfig.spacingY);
-
-        return {
-            left: -maxX - bufferX,
-            right: -minX + bufferX,
-            top: -maxY - bufferY,
-            bottom: -minY + bufferY,
-        };
-    }, [baseCoords, layoutConfig, containerSize]);
-
-    // Handles mouse wheel events and animates viewport translation offsets
-    const handleViewportWheel = useCallback((event: WheelEvent) => {
-        if (displayItems.length === 0 || event.ctrlKey) return;
-
-        event.preventDefault();
-        const deltaScale = (event.deltaMode === 1
-            ? 32
-            : event.deltaMode === 2
-                ? Math.max(containerSize.height, 1)
-                : 1) * 2.8;
-        const horizontalDelta = event.shiftKey && Math.abs(event.deltaX) < 1
-            ? event.deltaY
-            : event.deltaX;
-        const verticalDelta = event.shiftKey && Math.abs(event.deltaX) < 1
-            ? 0
-            : event.deltaY;
-
-        const targetX = wheelTargetRef.current.x - horizontalDelta * deltaScale;
-        const targetY = wheelTargetRef.current.y - verticalDelta * deltaScale;
-        const clampedX = Math.max(dragBounds.left, Math.min(dragBounds.right, targetX));
-        const clampedY = Math.max(dragBounds.top, Math.min(dragBounds.bottom, targetY));
-        wheelTargetRef.current = { x: clampedX, y: clampedY };
-
-        animate(dragX, clampedX, { type: 'spring', stiffness: 560, damping: 48, mass: 0.65 });
-        animate(dragY, clampedY, { type: 'spring', stiffness: 560, damping: 48, mass: 0.65 });
-    }, [containerSize.height, dragX, dragY, items.length, dragBounds]);
+    const {
+        dragBounds,
+        focusedIndex,
+        cancelPendingFocusCommit,
+        scheduleFocusedIndexCommit,
+        centerOnIndex,
+        cardWrapperRefs,
+        cardFrameStyleCachesRef,
+    } = useHexViewportMotion({
+        containerRef,
+        containerSize,
+        spacingX: layoutConfig.spacingX,
+        spacingY: layoutConfig.spacingY,
+        baseCoords,
+        itemCount: displayItems.length,
+        dragX,
+        dragY,
+        renderedIndexesRef,
+        updateRenderedIndexesForViewport,
+        cardFrameOptions,
+        focusedIndexRef,
+    });
 
     useEffect(() => {
-        const element = containerRef.current;
-        if (!element) return;
-
-        element.addEventListener('wheel', handleViewportWheel, { passive: false });
-        return () => element.removeEventListener('wheel', handleViewportWheel);
-    }, [handleViewportWheel]);
+        focusedIndexRef.current = focusedIndex;
+    }, [focusedIndex]);
 
     // Keep the active focusedIndex centered when baseCoords changes on resize
     useEffect(() => {
@@ -617,32 +534,6 @@ export const GridMap: React.FC<GridMapProps> = ({
             updateRenderedIndexesForViewport(targetX, targetY, true);
         }
     }, [baseCoords, updateRenderedIndexesForViewport]);
-
-    /**
-     * Recenter the honeycomb grid viewport on target item coordinate offset.
-     */
-    const centerOnIndex = (index: number, snap = true) => {
-        if (index < 0 || index >= baseCoords.length) return;
-        const targetX = -baseCoords[index].baseX;
-        const targetY = -baseCoords[index].baseY;
-
-        if (pendingTimeoutRef.current) {
-            clearTimeout(pendingTimeoutRef.current);
-            pendingTimeoutRef.current = null;
-        }
-        setFocusedIndex(index);
-        focusedIndexRef.current = index;
-        lastUpdateRef.current = performance.now();
-        updateRenderedIndexesForViewport(targetX, targetY, true);
-
-        if (snap) {
-            animate(dragX, targetX, { type: 'spring', stiffness: 220, damping: 28 });
-            animate(dragY, targetY, { type: 'spring', stiffness: 220, damping: 28 });
-        } else {
-            dragX.set(targetX);
-            dragY.set(targetY);
-        }
-    };
 
     // Restore the source Grid3D focus when opening the map, or use the first filtered result.
     useEffect(() => {
@@ -658,8 +549,6 @@ export const GridMap: React.FC<GridMapProps> = ({
         updateRenderedIndexesForViewport(dragX.get(), dragY.get(), true);
     }, [dragX, dragY, updateRenderedIndexesForViewport]);
 
-    const cardWrapperRefs = useRef<(HTMLDivElement | null)[]>([]);
-
     const memoizedCards = useMemo(() => {
         return renderedIndexes.map((idx) => {
             const item = displayItems[idx];
@@ -668,26 +557,23 @@ export const GridMap: React.FC<GridMapProps> = ({
 
             const initialDx = dragX.get();
             const initialDy = dragY.get();
-            const initialCenterX = coord.baseX + initialDx;
-            const initialCenterY = coord.baseY + initialDy;
-            const initialDist = Math.sqrt(initialCenterX * initialCenterX + initialCenterY * initialCenterY);
-            const initialT = Math.min(initialDist / layoutConfig.maxDistance, 1);
-            const initialScale = 1.1 - 0.65 * initialT;
-            const initialOpacity = 1.0 - 0.72 * initialT;
-            const initialZ = Math.round(50 - 49 * initialT);
+            const initialFrame = computeHexCardFrame(coord, initialDx, initialDy, cardFrameOptions);
 
             return (
                 <div
                     key={`map-${idx}-${item.id}`}
-                    ref={(el) => { cardWrapperRefs.current[idx] = el; }}
+                    ref={(el) => {
+                        cardWrapperRefs.current[idx] = el;
+                        cardFrameStyleCachesRef.current[idx] = el ? createHexCardFrameStyleCache(initialFrame) : undefined;
+                    }}
                     className="absolute select-none pointer-events-auto"
                     style={{
                         transformOrigin: 'center center',
                         willChange: 'transform, opacity',
-                        display: initialDist > clipRadius ? 'none' : undefined,
-                        transform: `translate(${coord.baseX}px, ${coord.baseY}px) scale(${initialScale})`,
-                        opacity: initialDist > clipRadius ? 0 : initialOpacity,
-                        zIndex: initialZ,
+                        display: initialFrame.display || undefined,
+                        transform: initialFrame.transform,
+                        opacity: initialFrame.opacity,
+                        zIndex: initialFrame.zIndex,
                     }}
                 >
                     <MapCard
@@ -720,6 +606,11 @@ export const GridMap: React.FC<GridMapProps> = ({
         renderedIndexes,
         displayItems,
         baseCoords,
+        dragX,
+        dragY,
+        cardFrameOptions,
+        cardWrapperRefs,
+        cardFrameStyleCachesRef,
         isDaylight,
         isPlaylistEditMode,
         hiddenIds,
@@ -730,185 +621,79 @@ export const GridMap: React.FC<GridMapProps> = ({
         onTogglePlaylistHidden,
         layoutConfig.cardWidth,
         layoutConfig.cardHeight,
-        layoutConfig.maxDistance,
-        clipRadius,
         selectDisplayedItem,
     ]);
 
-    useEffect(() => {
-        return () => {
-            if (pendingTimeoutRef.current) {
-                clearTimeout(pendingTimeoutRef.current);
-            }
-        };
-    }, []);
+    const handleKeyboardEnter = useCallback((event: KeyboardEvent, currentFocusedIndex: number) => {
+        if (
+            isFiltering
+            || showSidePanel
+            || showCutInPanel
+            || isPlaylistEditMode
+        ) return;
 
-    /**
-     * Centralized animation frame callback that coordinates translation,
-     * scaling, opacity, and layering of all honeycomb grid cards dynamically.
-     */
-    useEffect(() => {
-        let rafId: number | null = null;
-
-        const updateFocusedIndexThrottled = (newIndex: number) => {
-            if (pendingTimeoutRef.current) {
-                clearTimeout(pendingTimeoutRef.current);
-                pendingTimeoutRef.current = null;
-            }
-
-            const now = performance.now();
-            const timeSinceLast = now - lastUpdateRef.current;
-
-            if (timeSinceLast >= 200) {
-                setFocusedIndex(newIndex);
-                focusedIndexRef.current = newIndex;
-                lastUpdateRef.current = now;
-            } else {
-                const remaining = 200 - timeSinceLast;
-                pendingTimeoutRef.current = setTimeout(() => {
-                    setFocusedIndex(newIndex);
-                    focusedIndexRef.current = newIndex;
-                    lastUpdateRef.current = performance.now();
-                }, remaining);
-            }
-        };
-
-        const update = () => {
-            if (rafId !== null) return;
-            rafId = requestAnimationFrame(() => {
-                rafId = null;
-                const dx = dragX.get();
-                const dy = dragY.get();
-                const { maxDistance } = layoutConfig;
-                updateRenderedIndexesForViewport(dx, dy);
-
-                let closestIdx = focusedIndexRef.current;
-                let minDistSq = Infinity;
-                const activeIndexes = renderedIndexesRef.current;
-
-                for (let activeIndex = 0; activeIndex < activeIndexes.length; activeIndex++) {
-                    const i = activeIndexes[activeIndex];
-                    const coord = baseCoords[i];
-                    if (!coord) continue;
-                    const cx = coord.baseX + dx;
-                    const cy = coord.baseY + dy;
-                    const distSq = cx * cx + cy * cy;
-
-                    if (distSq < minDistSq) {
-                        minDistSq = distSq;
-                        closestIdx = i;
-                    }
-
-                    const el = cardWrapperRefs.current[i];
-                    if (!el) continue;
-
-                    const dist = Math.sqrt(distSq);
-
-                    if (dist > clipRadius) {
-                        el.style.display = 'none';
-                        continue;
-                    }
-
-                    el.style.display = '';
-                    const t = Math.min(dist / maxDistance, 1);
-                    const scale = 1.1 - 0.65 * t;
-                    const opac = 1.0 - 0.72 * t;
-                    const z = Math.round(50 - 49 * t);
-
-                    el.style.transform = `translate(${coord.baseX}px, ${coord.baseY}px) scale(${scale})`;
-                    el.style.opacity = String(opac);
-                    el.style.zIndex = String(z);
-                }
-
-                updateFocusedIndexThrottled(closestIdx);
-            });
-        };
-
-        update();
-
-        const unsubX = dragX.on('change', update);
-        const unsubY = dragY.on('change', update);
-        return () => {
-            unsubX();
-            unsubY();
-            if (rafId !== null) cancelAnimationFrame(rafId);
-        };
-    }, [dragX, dragY, baseCoords, layoutConfig, clipRadius, updateRenderedIndexesForViewport]);
-
-    useEffect(() => {
-        if (!isInteractive) return;
-
-        const handleKeyDown = (e: KeyboardEvent) => {
-            const target = e.target;
-            if (
-                target instanceof HTMLElement
-                && (target.isContentEditable || Boolean(target.closest('button, input, select, textarea, a[href]')))
-            ) return;
-
-            if (e.key === 'Enter') {
-                if (
-                    e.repeat
-                    || isFiltering
-                    || showSidePanel
-                    || showCutInPanel
-                    || isPlaylistEditMode
-                ) return;
-
-                const focusedItem = displayItems[focusedIndex];
-                if (!focusedItem) return;
-                e.preventDefault();
-                activateDisplayedItem(focusedItem, focusedIndex);
-                return;
-            }
-
-            if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
-                e.preventDefault();
-                if (displayItems.length === 0) return;
-
-                const curr = baseCoords[focusedIndex];
-                let bestNextIdx = focusedIndex;
-                let minDist = Infinity;
-
-                baseCoords.forEach((coord, idx) => {
-                    if (idx === focusedIndex) return;
-
-                    const dx = coord.baseX - curr.baseX;
-                    const dy = coord.baseY - curr.baseY;
-
-                    let isMatch = false;
-                    if (e.key === 'ArrowLeft' && dx < -50 && Math.abs(dy) < 180) isMatch = true;
-                    if (e.key === 'ArrowRight' && dx > 50 && Math.abs(dy) < 180) isMatch = true;
-                    if (e.key === 'ArrowUp' && dy < -50 && Math.abs(dx) < 200) isMatch = true;
-                    if (e.key === 'ArrowDown' && dy > 50 && Math.abs(dx) < 200) isMatch = true;
-
-                    if (isMatch) {
-                        const dist = dx * dx + dy * dy;
-                        if (dist < minDist) {
-                            minDist = dist;
-                            bestNextIdx = idx;
-                        }
-                    }
-                });
-
-                if (bestNextIdx !== focusedIndex) {
-                    centerOnIndex(bestNextIdx, true);
-                }
-            }
-        };
-
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
+        const focusedItem = displayItems[currentFocusedIndex];
+        if (!focusedItem) return;
+        event.preventDefault();
+        activateDisplayedItem(focusedItem, currentFocusedIndex);
     }, [
-        baseCoords,
         activateDisplayedItem,
         displayItems,
-        focusedIndex,
         isFiltering,
-        isInteractive,
         isPlaylistEditMode,
         showCutInPanel,
         showSidePanel,
     ]);
+
+    const handleKeyboardEscape = useCallback(() => {
+        const action = resolveGridMapEscapeAction({
+            searchQuery,
+            showSidePanel,
+            showCutInPanel,
+            isPlaylistEditMode,
+        });
+        switch (action) {
+            case 'clear-search':
+                setSearchQuery('');
+                break;
+            case 'close-side-panel':
+                setShowSidePanel(false);
+                break;
+            case 'close-cut-in-panel':
+                closeCutInPanel();
+                break;
+            case 'exit-playlist-edit':
+                setVisibilityMode('browse');
+                break;
+            case 'navigate-back':
+                onBack();
+                break;
+        }
+    }, [
+        closeCutInPanel,
+        isPlaylistEditMode,
+        onBack,
+        searchQuery,
+        setSearchQuery,
+        setVisibilityMode,
+        showCutInPanel,
+        showSidePanel,
+    ]);
+
+    const handleKeyboardNavigate = useCallback((nextIndex: number) => {
+        centerOnIndex(nextIndex, true);
+    }, [centerOnIndex]);
+
+    useHexKeyboardNavigation({
+        isActive,
+        baseCoords,
+        itemCount: displayItems.length,
+        focusedIndex,
+        onNavigate: handleKeyboardNavigate,
+        onEnter: handleKeyboardEnter,
+        onEscape: handleKeyboardEscape,
+        stopEscapePropagation: true,
+    });
 
     // Automatically focus the grid map container on mount / when becoming interactive,
     // and when closing child panels, so keyboard navigation works immediately
@@ -916,7 +701,7 @@ export const GridMap: React.FC<GridMapProps> = ({
     // A panel toggle clicked with the mouse keeps focus on itself, and the keydown guard ignores
     // buttons, so focus is taken back from anything except typing and windows that own the keyboard.
     useEffect(() => {
-        if (!isInteractive || showSidePanel || showCutInPanel) return;
+        if (!isActive || showSidePanel || showCutInPanel) return;
 
         const focusContainer = () => {
             const active = document.activeElement;
@@ -931,57 +716,7 @@ export const GridMap: React.FC<GridMapProps> = ({
         return () => {
             cancelAnimationFrame(rafId);
         };
-    }, [isInteractive, showCutInPanel, showSidePanel]);
-
-    useEffect(() => {
-        if (!isInteractive) return;
-
-        const handleEscape = (event: KeyboardEvent) => {
-            const target = event.target;
-            if (
-                target instanceof HTMLInputElement ||
-                target instanceof HTMLTextAreaElement ||
-                (target instanceof HTMLElement && target.isContentEditable)
-            ) {
-                return;
-            }
-
-            // Auto-repeat would walk the whole ladder and drop out of the map; a window above
-            // (settings, dialogs, the palette overlay) owns its own Escape.
-            if (event.key !== 'Escape' || event.repeat || hasBlockingWindow()) {
-                return;
-            }
-
-            event.preventDefault();
-            event.stopPropagation();
-            const action = resolveGridMapEscapeAction({
-                searchQuery,
-                showSidePanel,
-                showCutInPanel,
-                isPlaylistEditMode,
-            });
-            switch (action) {
-                case 'clear-search':
-                    setSearchQuery('');
-                    break;
-                case 'close-side-panel':
-                    setShowSidePanel(false);
-                    break;
-                case 'close-cut-in-panel':
-                    closeCutInPanel();
-                    break;
-                case 'exit-playlist-edit':
-                    setVisibilityMode('browse');
-                    break;
-                case 'navigate-back':
-                    onBack();
-                    break;
-            }
-        };
-
-        window.addEventListener('keydown', handleEscape);
-        return () => window.removeEventListener('keydown', handleEscape);
-    }, [closeCutInPanel, isInteractive, isPlaylistEditMode, onBack, searchQuery, setSearchQuery, setVisibilityMode, showCutInPanel, showSidePanel]);
+    }, [isActive, showCutInPanel, showSidePanel]);
 
     return (
         <motion.div
@@ -1077,6 +812,7 @@ export const GridMap: React.FC<GridMapProps> = ({
                         dragElastic={0.05}
                         dragTransition={{ power: 0.16, timeConstant: 220 }}
                         onDragStart={() => {
+                            cancelPendingFocusCommit();
                             suppressSelectionRef.current = false;
                         }}
                         onDrag={(_, info) => {
@@ -1089,6 +825,7 @@ export const GridMap: React.FC<GridMapProps> = ({
                                 info.offset.x,
                                 info.offset.y,
                             );
+                            scheduleFocusedIndexCommit(140);
                         }}
                         style={{ x: dragX, y: dragY, background: 'rgba(0,0,0,0)', touchAction: 'none' }}
                         className="absolute inset-0 flex items-center justify-center cursor-grab active:cursor-grabbing bg-transparent"
