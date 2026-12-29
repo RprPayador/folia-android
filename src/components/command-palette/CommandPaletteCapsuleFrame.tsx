@@ -68,8 +68,11 @@ const CommandPaletteCapsuleFrame: React.FC<CommandPaletteCapsuleFrameProps> = ({
             <motion.div
                 data-folia-keyboard-window="true"
                 data-palette-frame="capsule"
-                className={`fixed inset-0 z-[150] flex items-end justify-center px-4 ${hasClearBackdrop ? '' : 'backdrop-blur-md'}`}
-                style={{ ...backdropStyle, paddingBottom: frame.bottomGap }}
+                className={`fixed inset-0 z-[150] flex items-end justify-center pt-[calc(var(--folia-safe-top,0px)+16px)] pr-[calc(var(--folia-safe-right,0px)+16px)] pb-[max(var(--capsule-bottom-gap,0px),var(--folia-safe-bottom,0px))] pl-[calc(var(--folia-safe-left,0px)+16px)] ${hasClearBackdrop ? '' : 'backdrop-blur-md'}`}
+                style={{
+                    ...backdropStyle,
+                    '--capsule-bottom-gap': `${Math.round(frame.bottomGap)}px`,
+                } as React.CSSProperties}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1, transition: { duration: 0.2 } }}
                 // The backdrop outlasts the panel folding back into the bar, or the fold plays out

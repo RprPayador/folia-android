@@ -73,9 +73,9 @@ export const readCapsuleFrame = (anchor: HTMLElement | null): CapsuleFrame | nul
     };
 };
 
-/** 胶囊模式下 body 的高度：原来的 min(496px, 50vh)，再加上「胶囊上方放得下」这一条。仍由 CSS 解出。 */
+/** 胶囊模式下 body 的高度：使用动态视口 dvh 并叠加安全区变量，在软键盘弹出与挖孔屏下仍由纯 CSS 解出高度。 */
 export const capsuleBodyHeight = (frame: CapsuleFrame) => (
-    `min(496px, 50vh, calc(100vh - ${Math.round(frame.bottomGap + PANEL_CHROME_PX)}px))`
+    `min(496px, 50dvh, max(0px, calc(100dvh - var(--folia-safe-top, 0px) - max(${Math.round(frame.bottomGap)}px, calc(var(--folia-safe-bottom, 0px) + 16px)) - ${PANEL_CHROME_PX}px)))`
 );
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);

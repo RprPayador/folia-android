@@ -576,6 +576,14 @@ html[data-android-app='true'] .lattice-refresh {
     left: calc(var(--folia-safe-left) + 74px);
 }
 
+html[data-android-app='true'] .lattice-back.lattice-sections-pill {
+    left: calc(var(--folia-safe-left, 0px) + 132px);
+    display: flex;
+    width: auto;
+    height: 48px;
+    max-width: min(calc(100vw - var(--folia-safe-left, 0px) - var(--folia-safe-right, 0px) - 148px), 420px);
+}
+
 html[data-android-app='true'] .lattice-tools {
     --wall-tools-panel-width: min(312px, calc(100vw - var(--folia-safe-left, 0px) - var(--folia-safe-right, 0px) - 32px));
     --wall-tools-top-reserve: calc(var(--folia-safe-top) + 20px);
@@ -605,12 +613,54 @@ html[data-android-app='true'] .lattice-tools.is-daylight > .relative > button {
 }
 
 html[data-android-app='true'] .lattice-sections-list {
+    top: calc(var(--folia-safe-top, 0px) + 72px);
+    left: calc(var(--folia-safe-left, 0px) + 132px);
+    width: min(340px, calc(100vw - var(--folia-safe-left, 0px) - var(--folia-safe-right, 0px) - 148px));
+    max-height: min(62dvh, calc(100dvh - var(--folia-safe-top, 0px) - var(--folia-safe-bottom, 0px) - 88px), 520px);
     backdrop-filter: none;
     background: rgb(18 18 22 / 94%);
 }
 
 html[data-android-app='true'] .lattice-root.is-daylight .lattice-sections-list {
     background: rgb(245 243 239 / 96%);
+}
+
+@media (max-width: 640px) {
+    html[data-android-app='true'] .lattice-sections-list {
+        left: calc(var(--folia-safe-left, 0px) + 16px);
+        width: calc(100vw - var(--folia-safe-left, 0px) - var(--folia-safe-right, 0px) - 32px);
+    }
+}
+
+/* Android 命令面板：按安全区与动态视口 dvh 约束常规与胶囊双模式边距及主体高度，适配软键盘 adjustResize 与挖孔屏。 */
+html[data-android-app='true'] [data-palette-frame='standard'] {
+    padding-top: max(calc(var(--folia-safe-top, 0px) + 16px), 6dvh);
+    padding-right: calc(var(--folia-safe-right, 0px) + 16px);
+    padding-bottom: calc(var(--folia-safe-bottom, 0px) + 16px);
+    padding-left: calc(var(--folia-safe-left, 0px) + 16px);
+}
+
+html[data-android-app='true'] [data-palette-frame='standard'] [data-testid='command-palette-body'] {
+    height: max(
+        0px,
+        min(
+            496px,
+            50dvh,
+            calc(
+                100dvh
+                - max(calc(var(--folia-safe-top, 0px) + 16px), 6dvh)
+                - var(--folia-safe-bottom, 0px)
+                - 148px
+            )
+        )
+    );
+}
+
+html[data-android-app='true'] [data-palette-frame='capsule'] {
+    padding-top: calc(var(--folia-safe-top, 0px) + 16px);
+    padding-right: calc(var(--folia-safe-right, 0px) + 16px);
+    padding-bottom: max(var(--capsule-bottom-gap, 0px), calc(var(--folia-safe-bottom, 0px) + 16px));
+    padding-left: calc(var(--folia-safe-left, 0px) + 16px);
 }
 
 html[data-android-app='true'] .status-toast-portal {
