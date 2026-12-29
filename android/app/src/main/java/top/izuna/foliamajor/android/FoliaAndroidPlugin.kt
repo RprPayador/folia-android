@@ -22,6 +22,7 @@ import top.izuna.foliamajor.android.media.AudioInterruptionEvent
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.media.RecentPlaybackTrack
+import top.izuna.foliamajor.android.media.SleepTimerExpiredEvent
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.BrowserLaunchResult
@@ -43,6 +44,7 @@ class FoliaAndroidPlugin : Plugin() {
 
     companion object {
         const val MEDIA_ACTION_BROWSER_EVENT = PluginMediaBridgeHandler.MEDIA_ACTION_BROWSER_EVENT
+        const val SLEEP_TIMER_EXPIRED_BROWSER_EVENT = PluginMediaBridgeHandler.SLEEP_TIMER_EXPIRED_BROWSER_EVENT
         const val AUDIO_INTERRUPTION_BROWSER_EVENT = PluginMediaBridgeHandler.AUDIO_INTERRUPTION_BROWSER_EVENT
         const val NETWORK_CHANGED_BROWSER_EVENT = PluginMediaBridgeHandler.NETWORK_CHANGED_BROWSER_EVENT
         const val BACKGROUND_BROWSER_EVENT = PluginSystemBridgeHandler.BACKGROUND_BROWSER_EVENT
@@ -180,6 +182,9 @@ class FoliaAndroidPlugin : Plugin() {
 
         internal fun buildAudioInterruptionDispatchScript(event: AudioInterruptionEvent): String =
             PluginMediaBridgeHandler.buildAudioInterruptionDispatchScript(event)
+
+        internal fun buildSleepTimerExpiredDispatchScript(seq: Long, event: SleepTimerExpiredEvent): String =
+            PluginMediaBridgeHandler.buildSleepTimerExpiredDispatchScript(seq, event)
 
         internal fun buildNetworkStateDispatchScript(snapshot: NetworkSnapshot): String =
             PluginMediaBridgeHandler.buildNetworkStateDispatchScript(snapshot)
@@ -365,6 +370,12 @@ class FoliaAndroidPlugin : Plugin() {
     internal var mediaClearDispatcherOverride: (() -> Unit)?
         get() = mediaBridgeHandler.mediaClearDispatcherOverride
         set(value) { mediaBridgeHandler.mediaClearDispatcherOverride = value }
+    internal var sleepTimerSetDispatcherOverride: ((deadlineMs: Long, remainingMs: Long, token: String) -> Unit)?
+        get() = mediaBridgeHandler.sleepTimerSetDispatcherOverride
+        set(value) { mediaBridgeHandler.sleepTimerSetDispatcherOverride = value }
+    internal var sleepTimerCancelDispatcherOverride: (() -> Unit)?
+        get() = mediaBridgeHandler.sleepTimerCancelDispatcherOverride
+        set(value) { mediaBridgeHandler.sleepTimerCancelDispatcherOverride = value }
     internal var systemBarsStateOverride: (() -> SystemBarsState)?
         get() = systemBridgeHandler.systemBarsStateOverride
         set(value) { systemBridgeHandler.systemBarsStateOverride = value }
@@ -659,10 +670,10 @@ class FoliaAndroidPlugin : Plugin() {
         safLibraryHandler.emitLocalScanProgress(active, folderName, completedSongs, totalSongs)
 
     // -------------------------------------------------------------------------
-    // @PluginMethod (51) & @ActivityCallback (2) entry points
+    // @PluginMethod (53) & @ActivityCallback (2) entry points
     // -------------------------------------------------------------------------
 
-    // --- Media domain (5) ---
+    // --- Media domain (7) ---
     @PluginMethod
     fun notifyMediaBridgeReady(call: PluginCall) = mediaBridgeHandler.notifyMediaBridgeReady(call)
 
@@ -677,6 +688,12 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun clearMediaState(call: PluginCall) = mediaBridgeHandler.clearMediaState(call)
+
+    @PluginMethod
+    fun setSleepTimer(call: PluginCall) = mediaBridgeHandler.setSleepTimer(call)
+
+    @PluginMethod
+    fun cancelSleepTimer(call: PluginCall) = mediaBridgeHandler.cancelSleepTimer(call)
 
     // --- System domain (18) ---
     @PluginMethod

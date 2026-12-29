@@ -7,6 +7,8 @@ export const ANDROID_BACK_EVENT = 'folia-android-back';
 export const ANDROID_BACKGROUND_EVENT = 'folia-android-background';
 /** Browser-side twin of the plugin's `mediaAction`: the native shell dispatches it directly on `window`. */
 export const ANDROID_MEDIA_ACTION_EVENT = 'folia-android-media-action';
+/** Browser-side twin of the plugin's `sleepTimerExpired`: native MediaPlaybackService sleep-timer expiry handoff. */
+export const ANDROID_SLEEP_TIMER_EXPIRED_EVENT = 'folia-android-sleep-timer-expired';
 /** Browser-side twin of the plugin's `audioInterruption`: passive native call/noisy/external-audio transitions. */
 export const ANDROID_AUDIO_INTERRUPTION_EVENT = 'folia-android-audio-interruption';
 /** Browser-side twin of the plugin's `networkStateChanged`: native ConnectivityManager transition snapshots. */
@@ -152,6 +154,18 @@ export interface AndroidMediaActionEvent {
 
 export interface AndroidMediaBridgeReadyResult {
     pendingAction?: AndroidMediaActionEvent | null;
+}
+
+export interface AndroidSetSleepTimerOptions {
+    deadlineMs: number;
+    token: string;
+}
+
+export interface AndroidSleepTimerExpiredEvent {
+    token: string;
+    deadlineMs: number;
+    firedAtMs: number;
+    seq?: number;
 }
 
 export interface AndroidBackgroundEvent {
@@ -585,6 +599,10 @@ export interface FoliaAndroidNativePlugin {
     clearMediaState(): Promise<void>;
     /** Signals that the JS mediaAction listener is attached and playback state has hydrated, returning any buffered action. */
     notifyMediaBridgeReady?: () => Promise<AndroidMediaBridgeReadyResult>;
+    /** Schedules a single-active native sleep timer in MediaPlaybackService. */
+    setSleepTimer?: (options: AndroidSetSleepTimerOptions) => Promise<void>;
+    /** Cancels any active native sleep timer in MediaPlaybackService. */
+    cancelSleepTimer?: () => Promise<void>;
     moveTaskToBack(): Promise<void>;
     /** Enables or disables native OnBackPressedCallback interception so Android 13+ can run predictive back-to-home preview on root views. */
     setBackInterceptionEnabled?: (options: { enabled: boolean }) => Promise<void>;
@@ -683,6 +701,10 @@ export interface FoliaAndroidNativePlugin {
     addListener(
         eventName: 'mediaAction',
         listenerFunc: (event: AndroidMediaActionEvent) => void,
+    ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
+    addListener(
+        eventName: 'sleepTimerExpired',
+        listenerFunc: (event: AndroidSleepTimerExpiredEvent) => void,
     ): Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
     addListener(
         eventName: 'audioInterruption',

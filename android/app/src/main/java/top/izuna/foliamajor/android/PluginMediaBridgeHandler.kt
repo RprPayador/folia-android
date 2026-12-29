@@ -11,6 +11,7 @@ import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.media.RecentPlaybackStore
 import top.izuna.foliamajor.android.media.RecentPlaybackTrack
+import top.izuna.foliamajor.android.media.SleepTimerExpiredEvent
 import top.izuna.foliamajor.android.media.VoiceSearchQueryResolver
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -20,19 +21,25 @@ internal class PluginMediaBridgeHandler(
     private val runtime: PluginBridgeRuntime,
     var mediaStateDispatcherOverride: ((MediaPlaybackStateSnapshot) -> Unit)? = null,
     var mediaClearDispatcherOverride: (() -> Unit)? = null,
+    var sleepTimerSetDispatcherOverride: ((deadlineMs: Long, remainingMs: Long, token: String) -> Unit)? = null,
+    var sleepTimerCancelDispatcherOverride: (() -> Unit)? = null,
 ) {
     companion object {
         const val MEDIA_ACTION_BROWSER_EVENT = "folia-android-media-action"
+        const val SLEEP_TIMER_EXPIRED_BROWSER_EVENT = "folia-android-sleep-timer-expired"
         const val AUDIO_INTERRUPTION_BROWSER_EVENT = "folia-android-audio-interruption"
         const val NETWORK_CHANGED_BROWSER_EVENT = "folia-android-network-changed"
         internal const val MAX_PROTECTED_EXTERNAL_AUDIO_IDS: Int = ExternalAudioStagingStore.DEFAULT_MAX_FILE_COUNT
 
         private val mediaActionSeq = AtomicLong(0L)
+        private val sleepTimerExpiredSeq = AtomicLong(0L)
         private val activeExternalAudioLock = Any()
         private var activeExternalAudioId: String? = null
         private val activeExternalAudioQueueIds = LinkedHashSet<String>()
 
         fun nextMediaActionSeq(): Long = mediaActionSeq.incrementAndGet()
+
+        fun nextSleepTimerExpiredSeq(): Long = sleepTimerExpiredSeq.incrementAndGet()
 
         fun setActiveExternalAudioId(stagedId: String?) {
             val normalized = stagedId?.takeIf { AndroidLocalLibraryHelper.isValidStagedExternalAudioId(it) }
@@ -176,6 +183,19 @@ internal class PluginMediaBridgeHandler(
             return "(function(){window.dispatchEvent(new CustomEvent('$AUDIO_INTERRUPTION_BROWSER_EVENT',{detail:$detail}));})();"
         }
 
+        fun buildSleepTimerExpiredDispatchScript(
+            seq: Long,
+            event: SleepTimerExpiredEvent,
+        ): String {
+            val detail = JSONObject().apply {
+                put("seq", seq)
+                put("token", event.token)
+                put("deadlineMs", event.deadlineMs)
+                put("firedAtMs", event.firedAtMs)
+            }
+            return "(function(){window.dispatchEvent(new CustomEvent('$SLEEP_TIMER_EXPIRED_BROWSER_EVENT',{detail:$detail}));})();"
+        }
+
         fun buildNetworkStateDispatchScript(snapshot: NetworkSnapshot): String {
             val detail = JSONObject().apply {
                 put("seq", snapshot.seq)
@@ -255,6 +275,9 @@ internal class PluginMediaBridgeHandler(
         MediaPlaybackService.audioInterruptionListener = { event ->
             dispatchAudioInterruption(event)
         }
+        MediaPlaybackService.sleepTimerExpiredListener = { event ->
+            dispatchSleepTimerExpired(event)
+        }
     }
 
     fun detachServiceListeners() {
@@ -263,6 +286,7 @@ internal class PluginMediaBridgeHandler(
         MediaPlaybackService.searchActionListener = null
         MediaPlaybackService.modeActionListener = null
         MediaPlaybackService.audioInterruptionListener = null
+        MediaPlaybackService.sleepTimerExpiredListener = null
     }
 
     fun resetStateOnDestroy() {
@@ -741,6 +765,73 @@ internal class PluginMediaBridgeHandler(
             )
         }
         return result
+    }
+
+    private fun buildSleepTimerExpiredPayload(
+        seq: Long,
+        event: SleepTimerExpiredEvent,
+    ): JSObject = JSObject().apply {
+        put("seq", seq)
+        put("token", event.token)
+        put("deadlineMs", event.deadlineMs)
+        put("firedAtMs", event.firedAtMs)
+    }
+
+    /** 将原生睡眠定时到期事件经由 Capacitor 与浏览器 CustomEvent 双通道派发到 WebView。 */
+    fun dispatchSleepTimerExpired(event: SleepTimerExpiredEvent) {
+        if (runtime.isDestroyed.get()) return
+        val seq = nextSleepTimerExpiredSeq()
+        val payload = buildSleepTimerExpiredPayload(seq, event)
+        val script = buildSleepTimerExpiredDispatchScript(seq, event)
+        runtime.dispatchWebViewEvent(
+            operation = "dispatchSleepTimerExpired",
+            eventName = "sleepTimerExpired",
+            payload = payload,
+            script = script,
+            retainUntilConsumed = false,
+        )
+    }
+
+    fun setSleepTimer(call: PluginCall) {
+        val rawDeadline = call.getDouble("deadlineMs")
+        val token = call.getString("token")?.trim().orEmpty()
+        if (rawDeadline == null || !rawDeadline.isFinite() || rawDeadline <= 0.0 || token.isEmpty()) {
+            call.reject("Invalid sleep timer parameters")
+            return
+        }
+        val deadlineMs = rawDeadline.toLong()
+        val remainingMs = (deadlineMs - runtime.currentTimeMs()).coerceAtLeast(0L)
+        try {
+            val dispatcher = sleepTimerSetDispatcherOverride
+            if (dispatcher != null) {
+                dispatcher.invoke(deadlineMs, remainingMs, token)
+            } else {
+                MediaPlaybackService.dispatchSetSleepTimer(
+                    deadlineWallMs = deadlineMs,
+                    remainingMs = remainingMs,
+                    token = token,
+                )
+            }
+            call.resolve()
+        } catch (err: Exception) {
+            runtime.logError("setSleepTimer", "Failed to schedule native sleep timer", err)
+            call.reject("Failed to schedule native sleep timer", err)
+        }
+    }
+
+    fun cancelSleepTimer(call: PluginCall) {
+        try {
+            val canceller = sleepTimerCancelDispatcherOverride
+            if (canceller != null) {
+                canceller.invoke()
+            } else {
+                MediaPlaybackService.dispatchCancelSleepTimer()
+            }
+            call.resolve()
+        } catch (err: Exception) {
+            runtime.logError("cancelSleepTimer", "Failed to cancel native sleep timer", err)
+            call.reject("Failed to cancel native sleep timer", err)
+        }
     }
 
     fun clearMediaState(call: PluginCall) {

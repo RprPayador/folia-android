@@ -1,5 +1,6 @@
 package top.izuna.foliamajor.android.media
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -88,7 +89,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         const val ACTION_TOGGLE = "top.izuna.foliamajor.android.action.TOGGLE"
         const val ACTION_NEXT = "top.izuna.foliamajor.android.action.NEXT"
         const val ACTION_PREVIOUS = "top.izuna.foliamajor.android.action.PREVIOUS"
+        const val ACTION_SLEEP_TIMER_EXPIRED = "top.izuna.foliamajor.android.action.SLEEP_TIMER_EXPIRED"
         const val CUSTOM_ACTION_CLOSE = "top.izuna.foliamajor.android.custom_action.CLOSE"
+        const val EXTRA_SLEEP_TIMER_TOKEN = "sleepTimerToken"
+        internal const val SLEEP_TIMER_ALARM_REQUEST_CODE = 4102
 
         const val EXTRA_TITLE = "title"
         const val EXTRA_ARTIST = "artist"
@@ -231,6 +235,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
         @Volatile
         var audioInterruptionListener: ((event: AudioInterruptionEvent) -> Unit)? = null
+
+        @Volatile
+        var sleepTimerExpiredListener: ((event: SleepTimerExpiredEvent) -> Unit)? = null
+
+        @Volatile
+        internal var pendingSleepTimerSpec: SleepTimerSpec? = null
 
         @Volatile
         internal var activeInstance: MediaPlaybackService? = null
@@ -669,6 +679,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
         fun dispatchClear(context: Context?) {
             clearPendingColdStartQueue()
+            pendingSleepTimerSpec = null
             val running = activeInstance
             if (running != null && running.isAliveForUpdates()) {
                 running.postClear()
@@ -685,6 +696,40 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             } catch (err: Exception) {
                 Log.w(TAG, "[MediaPlaybackService] Failed to dispatch ACTION_CLEAR to service (${err.javaClass.simpleName})")
                 pendingServiceStart = false
+            }
+        }
+
+        /**
+         * 调度或覆盖单活原生睡眠定时任务；若服务正在运行则立即在主线程挂载，否则缓存待服务启动后自动接管。
+         */
+        fun dispatchSetSleepTimer(
+            deadlineWallMs: Long,
+            remainingMs: Long,
+            token: String,
+            elapsedNowMs: Long = SystemClock.elapsedRealtime(),
+        ): Boolean {
+            val cleanToken = token.trim()
+            if (cleanToken.isEmpty() || deadlineWallMs <= 0L) return false
+            val clampedRemainingMs = remainingMs.coerceAtLeast(0L)
+            val spec = SleepTimerSpec(
+                token = cleanToken,
+                deadlineWallMs = deadlineWallMs,
+                triggerAtElapsedMs = elapsedNowMs + clampedRemainingMs,
+            )
+            pendingSleepTimerSpec = spec
+            val running = activeInstance
+            if (running != null && running.isAliveForUpdates()) {
+                running.postSetSleepTimer(spec)
+            }
+            return true
+        }
+
+        /** 取消当前单活原生睡眠定时任务并清除挂起规格。 */
+        fun dispatchCancelSleepTimer() {
+            pendingSleepTimerSpec = null
+            val running = activeInstance
+            if (running != null && running.isAliveForUpdates()) {
+                running.postCancelSleepTimer()
             }
         }
 
@@ -798,6 +843,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     internal var pendingNetworkRecoveryActive: Boolean = false
     private var networkRecoveryForegroundDeadlineElapsedMs: Long = 0L
     private var networkRecoveryForegroundTimedOut: Boolean = false
+    @Volatile
+    internal var activeSleepTimerSpec: SleepTimerSpec? = null
+    private var activeSleepTimerRunnable: Runnable? = null
+    private var activeSleepTimerAlarmIntent: PendingIntent? = null
     private var explicitlyPausedByUser: Boolean = false
     @Volatile
     internal var foregroundPromotionFallbackPromptActive: Boolean = false
@@ -1093,6 +1142,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     internal fun initiateStop(satisfyPendingForeground: Boolean = true) {
         markStoppingAndDetach()
+        cancelSleepTimerInternal(clearPending = true)
         cancelOptimisticPlayConfirmTimeout()
         cancelActiveArtworkCall()
         finishStop(satisfyPendingForeground)
@@ -1377,6 +1427,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 initiateStop(satisfyPendingForeground = true)
                 return
             }
+            if (action == ACTION_SLEEP_TIMER_EXPIRED) {
+                val token = intent.getStringExtra(EXTRA_SLEEP_TIMER_TOKEN).orEmpty()
+                if (token.isNotBlank()) {
+                    handleSleepTimerTrigger(token)
+                }
+                return
+            }
             val mapped = resolveControlActionFromIntentAction(action) ?: return
             handleControlAction(mapped)
         }
@@ -1404,6 +1461,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             expectedAppMediaStreamCount = { expectedAppMediaStreamCount() },
             onEvent = ::onAudioInterruptionObserved,
         ).also { it.start() }
+        pendingSleepTimerSpec?.let { pending ->
+            applySleepTimerSpec(pending)
+        }
     }
 
     internal fun mediaButtonReceiverClass(): Class<MediaButtonReceiver> = MediaButtonReceiver::class.java
@@ -1632,6 +1692,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             addAction(ACTION_PREVIOUS)
             addAction(ACTION_CLOSE)
             addAction(ACTION_CLEAR)
+            addAction(ACTION_SLEEP_TIMER_EXPIRED)
         }
         ContextCompat.registerReceiver(this, controlActionReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         controlReceiverRegistered = true
@@ -1651,6 +1712,140 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     internal open fun isOnMainThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()
 
     internal open fun currentElapsedRealtimeMs(): Long = SystemClock.elapsedRealtime()
+
+    internal open fun currentSleepTimerWallTimeMs(): Long = System.currentTimeMillis()
+
+    internal open fun scheduleInexactSleepTimerAlarm(triggerAtElapsedMs: Long, token: String) {
+        val alarmManager = try {
+            getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        } catch (_: Exception) {
+            null
+        } ?: return
+        try {
+            val intent = Intent(ACTION_SLEEP_TIMER_EXPIRED).apply {
+                setPackage(packageName)
+                putExtra(EXTRA_SLEEP_TIMER_TOKEN, token)
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                this,
+                SLEEP_TIMER_ALARM_REQUEST_CODE,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            activeSleepTimerAlarmIntent = pendingIntent
+            alarmManager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAtElapsedMs, pendingIntent)
+        } catch (err: Exception) {
+            Log.w(TAG, "[MediaPlaybackService] Failed to schedule non-exact sleep timer alarm (${err.javaClass.simpleName})")
+        }
+    }
+
+    internal open fun cancelInexactSleepTimerAlarm() {
+        val pendingIntent = activeSleepTimerAlarmIntent
+        activeSleepTimerAlarmIntent = null
+        if (pendingIntent == null) return
+        try {
+            val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            alarmManager?.cancel(pendingIntent)
+            pendingIntent.cancel()
+        } catch (err: Exception) {
+            Log.w(TAG, "[MediaPlaybackService] Failed to cancel sleep timer alarm (${err.javaClass.simpleName})")
+        }
+    }
+
+    internal fun postSetSleepTimer(spec: SleepTimerSpec) {
+        if (isOnMainThread()) {
+            applySleepTimerSpec(spec)
+        } else {
+            postToMain { applySleepTimerSpec(spec) }
+        }
+    }
+
+    internal fun postCancelSleepTimer() {
+        if (isOnMainThread()) {
+            cancelSleepTimerInternal(clearPending = true)
+        } else {
+            postToMain { cancelSleepTimerInternal(clearPending = true) }
+        }
+    }
+
+    internal fun applySleepTimerSpec(spec: SleepTimerSpec) {
+        if (!isAliveForUpdates()) return
+        cancelSleepTimerInternal(clearPending = false)
+        activeSleepTimerSpec = spec
+        pendingSleepTimerSpec = spec
+        val nowElapsedMs = currentElapsedRealtimeMs()
+        val delayMs = (spec.triggerAtElapsedMs - nowElapsedMs).coerceAtLeast(0L)
+        if (delayMs == 0L) {
+            handleSleepTimerTrigger(spec.token)
+            return
+        }
+        val runnable = Runnable { handleSleepTimerTrigger(spec.token) }
+        activeSleepTimerRunnable = runnable
+        postDelayedOnMain(runnable, delayMs)
+        scheduleInexactSleepTimerAlarm(spec.triggerAtElapsedMs, spec.token)
+    }
+
+    internal fun cancelSleepTimerInternal(clearPending: Boolean) {
+        activeSleepTimerRunnable?.let { removeMainCallback(it) }
+        activeSleepTimerRunnable = null
+        cancelInexactSleepTimerAlarm()
+        activeSleepTimerSpec = null
+        if (clearPending) {
+            pendingSleepTimerSpec = null
+        }
+    }
+
+    internal fun handleSleepTimerTrigger(expectedToken: String) {
+        if (!isAliveForUpdates()) return
+        val current = activeSleepTimerSpec ?: return
+        if (current.token != expectedToken) return
+        val nowElapsedMs = currentElapsedRealtimeMs()
+        val remainingMs = current.triggerAtElapsedMs - nowElapsedMs
+        if (remainingMs > 0L) {
+            activeSleepTimerRunnable?.let { removeMainCallback(it) }
+            val rescheduled = Runnable { handleSleepTimerTrigger(current.token) }
+            activeSleepTimerRunnable = rescheduled
+            postDelayedOnMain(rescheduled, remainingMs)
+            return
+        }
+
+        // 原子清除当前单活睡眠定时，防止 Handler 与 AlarmManager 重复触发。
+        cancelSleepTimerInternal(clearPending = true)
+
+        cancelOptimisticPlayConfirmTimeout()
+        explicitlyPausedByUser = true
+        foregroundPromotionFallbackPromptActive = false
+        cancelPendingNetworkRecoveryGrace()
+        positionMs = estimateCurrentPositionMs(
+            basePositionMs = positionMs,
+            durationMs = durationMs,
+            isPlaying = isPlaying,
+            lastUpdateElapsedMs = positionUpdatedAtElapsedMs,
+            nowElapsedMs = nowElapsedMs,
+        )
+        positionUpdatedAtElapsedMs = nowElapsedMs
+        cancelTransitionGraceExpiry()
+        resetBufferingLockTimer()
+        transitionGraceUntilMs = 0L
+        dualDeckQuotaUntilElapsedMs = 0L
+        audioInterruptionObserver?.markPauseDrainGrace()
+        isPlaying = false
+        isBuffering = false
+        audioInterruptionObserver?.onAppPlaybackStateChanged(isActive = false)
+        syncPlaybackLocks(playing = false)
+        updateMediaSessionState()
+        publishNotification()
+        schedulePausedForegroundDetach()
+
+        val event = SleepTimerExpiredEvent(
+            token = current.token,
+            deadlineMs = current.deadlineWallMs,
+            firedAtMs = currentSleepTimerWallTimeMs(),
+        )
+        sleepTimerExpiredListener?.invoke(event)
+        // 通过既有媒体控制通道同步发送 pause，保证 WebView 暂时无响应或未挂载睡眠定时监听时也能停止播放。
+        actionListener?.invoke("pause", null, null)
+    }
 
     internal open fun resolveActionLabel(resId: Int, fallback: String): String = try {
         val resolved: String? = getString(resId)
@@ -3390,6 +3585,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         isDestroyed = true
         isStopping = true
         mediaButtonClickStateMachine.cancel()
+        cancelSleepTimerInternal(clearPending = true)
         cancelOptimisticPlayConfirmTimeout()
         cancelPausedForegroundDetach()
         cancelPendingNetworkRecoveryGrace()
