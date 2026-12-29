@@ -273,4 +273,62 @@ describe('useLibraryFavoritesAndPlaylists', () => {
         expect(mocks.pressSongLike).toHaveBeenCalledWith(onlineSong);
         expect(useStatusMessageStore.getState().message?.type).toBe('success');
     });
+
+    it('gracefully prompts sign-in in handleToggleCloudLike when provider account is uninitialized or not authenticated', () => {
+        const onlineSong = makeOnlineSong(101, 'netease');
+        usePlaybackStore.setState({ currentSong: onlineSong });
+        useOnlineProviderAccountStore.setState({ accounts: {} });
+        mountHook();
+
+        expect(() => api.handleToggleCloudLike()).not.toThrow();
+        expect(mocks.pressSongLike).not.toHaveBeenCalled();
+        expect(useStatusMessageStore.getState().message).toEqual({
+            type: 'info',
+            text: 'android.likes.cloudRequiresSignIn',
+        });
+
+        useStatusMessageStore.setState({ message: null });
+        useOnlineProviderAccountStore.setState({
+            accounts: {
+                netease: {
+                    status: 'anonymous',
+                    user: null,
+                    collections: [],
+                    likedSongIds: [],
+                    wantedLikes: {},
+                    hydration: 'ready',
+                    freshness: 'fresh',
+                },
+            },
+        });
+
+        expect(() => api.handleToggleCloudLike()).not.toThrow();
+        expect(mocks.pressSongLike).not.toHaveBeenCalled();
+        expect(useStatusMessageStore.getState().message).toEqual({
+            type: 'info',
+            text: 'android.likes.cloudRequiresSignIn',
+        });
+
+        useStatusMessageStore.setState({ message: null });
+        useOnlineProviderAccountStore.setState({
+            accounts: {
+                netease: {
+                    status: 'authenticated',
+                    user: null,
+                    collections: [],
+                    likedSongIds: [],
+                    wantedLikes: {},
+                    hydration: 'ready',
+                    freshness: 'fresh',
+                },
+            },
+        });
+
+        expect(() => api.handleToggleCloudLike()).not.toThrow();
+        expect(mocks.pressSongLike).not.toHaveBeenCalled();
+        expect(useStatusMessageStore.getState().message).toEqual({
+            type: 'info',
+            text: 'android.likes.cloudRequiresSignIn',
+        });
+    });
 });
