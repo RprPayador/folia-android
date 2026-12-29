@@ -67,6 +67,23 @@ describe('D507 scanner resolves constants per file', () => {
         expect(scanStorageKeys(dir)).toEqual(expect.arrayContaining(['main:CLOSE_TO_TRAY', 'main:SOME_FLAG']));
     });
 
+    it('reads main-process keys written through runtime.ts saveSettings facade calls', () => {
+        write('src/runtimeSettings.ts', [
+            "void getElectronMethod('saveSettings')?.('USE_NATIVE_MAC_TRAFFIC_LIGHTS', true);",
+            'void getElectronMethod("saveSettings")?.(BLUR_KEY, false);',
+            "const BLUR_KEY = 'enable_player_page_native_blur';",
+            "void getElectronBridge()?.saveSettings('BRIDGE_SETTING', 1);",
+            "const persistSetting = getElectronMethod('saveSettings');",
+            "void persistSetting?.('BOUND_SETTING', true);",
+        ].join('\n'));
+        expect(scanStorageKeys(dir)).toEqual(expect.arrayContaining([
+            'main:USE_NATIVE_MAC_TRAFFIC_LIGHTS',
+            'main:enable_player_page_native_blur',
+            'main:BRIDGE_SETTING',
+            'main:BOUND_SETTING',
+        ]));
+    });
+
     // Folium 2.0：音源模组（sources/<id>/）的 main/ 算主进程（api.legacy.store），client/、core/ 算窗口；平台搬过去后照样查到。
     it('reads the keys of the source mods in sources/, main/ as the main process and the rest as the window', () => {
         write('sources/demo/main/session.ts', "const SESSION_KEY = 'DEMO_SESSION_V1';\napi.legacy.store.get(SESSION_KEY);\n");
