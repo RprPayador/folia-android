@@ -346,8 +346,13 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     // A live-preview surface asks for an unblurred backdrop so its own effect stays visible behind
     // the palette; the panel then has to carry its own legibility, hence the denser fill.
+    // On Android, backdrop-filter is disabled for GPU efficiency, so the panel & pinned row also
+    // switch to the high-opacity fill to prevent underlying page text from bleeding through.
+    const isAndroid = isAndroidRuntime();
+    const isTouchOrAndroid = isTouchInput() || isAndroid;
     const hasClearBackdrop = surface?.backdrop === 'clear';
-    const panelBg = hasClearBackdrop
+    const useDenseSurface = hasClearBackdrop || isAndroid;
+    const panelBg = useDenseSurface
         ? (isDaylight ? 'bg-white/95 text-zinc-950' : 'bg-zinc-950/95 text-white')
         : (isDaylight ? 'bg-white/70 text-zinc-950' : 'bg-zinc-950/70 text-white');
     const panelBorderColor = isDaylight ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.12)';
@@ -529,41 +534,54 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
 
     const headerRow = (
-        <div className={`focus-ring-within flex items-center gap-3 px-4 py-3 ${capsuleFrame ? 'border-t' : 'border-b'}`} style={{ borderColor: isDaylight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.10)' }}>
+        <div
+            data-palette-header="true"
+            className={`focus-ring-within flex items-center ${isAndroid ? 'gap-1.5 px-2.5 py-2 sm:gap-3 sm:px-4 sm:py-3' : 'gap-3 px-4 py-3'} ${capsuleFrame ? 'border-t' : 'border-b'}`}
+            style={{ borderColor: isDaylight ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.10)' }}
+        >
             {isExecuting ? (
-                <Loader2 size={18} className="animate-spin opacity-60 text-zinc-400" />
+                <Loader2 size={18} className="shrink-0 animate-spin opacity-60 text-zinc-400" />
             ) : (
-                <Search size={18} className="opacity-45" />
+                <Search size={18} className={`shrink-0 opacity-45 ${isAndroid && activeCommand ? 'hidden sm:block' : ''}`} />
             )}
             {activeCommand && (
                 <div
-                    className={`flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium border transition-all ${isDaylight
+                    data-palette-active-chip="true"
+                    className={`flex shrink-0 items-center rounded-full border text-xs font-medium transition-all ${
+                        isAndroid ? 'min-h-[44px] gap-0.5 py-0 pl-2.5 pr-0' : 'gap-1.5 px-2.5 py-0.5'
+                    } ${isDaylight
                         ? 'bg-zinc-100 border-zinc-200 text-zinc-800'
                         : 'bg-zinc-800/80 border-zinc-700 text-zinc-200'
                         }`}
                     style={{ borderColor: isDaylight ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.15)' }}
                 >
-                    <span>{activeCommand.activeTitle?.(context) || getCommandTitle(activeCommand, t)}</span>
+                    <span className="max-w-[120px] truncate sm:max-w-none">{activeCommand.activeTitle?.(context) || getCommandTitle(activeCommand, t)}</span>
                     <button
                         type="button"
+                        data-palette-action="clear-active"
                         disabled={isExecuting}
                         onClick={() => {
                             onActiveCommandChange(null);
                             onQueryChange('');
                             onActiveIndexChange(0);
                         }}
-                        className="hover:opacity-100 opacity-60 transition-opacity disabled:opacity-30 disabled:pointer-events-none"
+                        className={`inline-flex touch-manipulation items-center justify-center rounded-full opacity-60 transition-opacity hover:opacity-100 disabled:pointer-events-none disabled:opacity-30 ${
+                            isAndroid ? 'min-h-[44px] min-w-[44px]' : ''
+                        }`}
                         aria-label={t('ui.clearActiveCommand')}
                     >
-                        <X size={12} />
+                        <X size={isAndroid ? 14 : 12} />
                     </button>
                 </div>
             )}
             {renderQueryInput('min-w-0 flex-1 bg-transparent py-2 text-sm placeholder:text-[color:var(--text-tertiary)] disabled:opacity-50')}
             <button
                 type="button"
+                data-palette-action="show-all"
                 onClick={() => setIsShowingAllCommands(current => !current)}
-                className={`rounded-full p-2 transition-colors ${isShowingAllCommands ? itemActiveBg : (isDaylight ? 'hover:bg-black/10' : 'hover:bg-white/10')}`}
+                className={`inline-flex shrink-0 touch-manipulation items-center justify-center rounded-full transition-colors ${
+                    isAndroid ? 'min-h-[44px] min-w-[44px] p-2.5' : 'p-2'
+                } ${isShowingAllCommands ? itemActiveBg : (isDaylight ? 'hover:bg-black/10' : 'hover:bg-white/10')}`}
                 aria-label={t('commandPalette.showAllCommands') || 'Show all commands'}
                 title={t('commandPalette.showAllCommands') || 'Show all commands'}
             >
@@ -571,8 +589,11 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
             </button>
             <button
                 type="button"
+                data-palette-action="close"
                 onClick={onClose}
-                className={`rounded-full p-2 transition-colors ${isDaylight ? 'hover:bg-black/10' : 'hover:bg-white/10'}`}
+                className={`inline-flex shrink-0 touch-manipulation items-center justify-center rounded-full transition-colors ${
+                    isAndroid ? 'min-h-[44px] min-w-[44px] p-2.5' : 'p-2'
+                } ${isDaylight ? 'hover:bg-black/10' : 'hover:bg-white/10'}`}
                 aria-label={t('commandPalette.close') || 'Close command palette'}
             >
                 <X size={16} />
@@ -589,7 +610,11 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                 no measurement, no content-driven height. commandPaletteSizing.spec.ts guards it. */}
             <div
                 data-testid="command-palette-body"
-                className={`overflow-x-hidden overflow-y-auto p-2 ${capsuleFrame ? '' : 'h-[min(496px,50vh)]'} ${isReversedList ? 'flex flex-col-reverse' : ''}`}
+                className={`overflow-x-hidden overflow-y-auto p-2 ${capsuleFrame ? '' : 'h-[min(496px,50vh)]'} ${
+                    isReversedList
+                        ? 'flex flex-col-reverse'
+                        : (surfaceBody || isShowingAllCommands || matches.length === 0 ? 'flex flex-col' : '')
+                }`}
                 // 胶囊模式另加「胶囊上方放得下」这一条上限，仍由 CSS 解出；匹配列表倒着排，第一名贴着底部的输入框。
                 style={capsuleFrame ? { height: capsuleBodyHeight(capsuleFrame) } : undefined}
                 onTouchStart={() => inputRef.current?.blur()}
@@ -680,17 +705,17 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                                         <Icon size={16} />
                                     </div>
                                     <div className="min-w-0 flex-1">
-                                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                            <span className="min-w-0 max-w-full truncate text-sm font-medium">{title}</span>
+                                        <div className="flex flex-nowrap items-center gap-x-1.5 sm:gap-x-2">
+                                            <span className="min-w-0 flex-1 truncate text-sm font-medium">{title}</span>
                                             {commandHint && (
                                                 <span
-                                                    className={`min-w-0 max-w-full shrink-0 truncate rounded-md px-1.5 py-0.5 font-mono text-[10px] ${isDaylight ? 'bg-black/8 text-zinc-700' : 'bg-white/10 text-zinc-200'
+                                                    className={`max-w-[32%] shrink-0 truncate rounded-md px-1.5 py-0.5 font-mono text-[10px] sm:max-w-none ${isDaylight ? 'bg-black/8 text-zinc-700' : 'bg-white/10 text-zinc-200'
                                                         }`}
                                                 >
                                                     {commandHint}
                                                 </span>
                                             )}
-                                            <span className="min-w-0 max-w-full shrink-0 truncate rounded-full px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] text-[color:var(--text-tertiary)]">
+                                            <span className="max-w-[24%] shrink-0 truncate rounded-full px-1.5 py-0.5 text-[10px] uppercase tracking-[0.12em] text-[color:var(--text-tertiary)] sm:max-w-none sm:px-2">
                                                 {groupLabel}
                                             </span>
                                         </div>
@@ -698,7 +723,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                                             {displayDescription}
                                         </div>
                                     </div>
-                                    {isActive && (
+                                    {isActive && !isTouchOrAndroid && (
                                         <div className="hidden items-center gap-1 text-xs text-[color:var(--text-tertiary)] sm:flex">
                                             <CornerDownLeft size={13} />
                                             {t('commandPalette.run') || 'Run'}
@@ -775,6 +800,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                 frame={capsuleFrame}
                 exitFrame={capsuleExitFrameRef.current ?? capsuleFrame}
                 isOpen={isOpen}
+                isDaylight={isDaylight}
                 hasClearBackdrop={hasClearBackdrop}
                 backdropStyle={overlayBackdrop}
                 onClose={onClose}
@@ -793,6 +819,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                 <motion.div
                     data-folia-keyboard-window="true"
                     data-palette-frame="standard"
+                    data-palette-daylight={isDaylight ? 'true' : 'false'}
                     className={`fixed inset-0 z-[150] flex items-start justify-center px-4 pt-[18vh] ${hasClearBackdrop ? '' : 'backdrop-blur-md'}`}
                     style={overlayBackdrop}
                     initial={{ opacity: 0 }}

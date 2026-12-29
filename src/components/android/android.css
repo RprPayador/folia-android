@@ -663,6 +663,49 @@ html[data-android-app='true'] [data-palette-frame='capsule'] {
     padding-left: calc(var(--folia-safe-left, 0px) + 16px);
 }
 
+/* Android 命令面板表面与触控热区：去模糊后补足近实底表面（WebView 110 rgba 兜底），统一 >=44px 触控标准。 */
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-testid='command-palette-panel'],
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-testid='command-palette-pinned-row'] button {
+    background-color: rgba(18, 18, 22, 0.97);
+}
+
+html[data-android-app='true'] [data-folia-keyboard-window='true'][data-palette-daylight='true'] [data-testid='command-palette-panel'],
+html[data-android-app='true'] [data-folia-keyboard-window='true'][data-palette-daylight='true'] [data-testid='command-palette-pinned-row'] button {
+    background-color: rgba(245, 243, 239, 0.98);
+}
+
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-palette-action='clear-active'],
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-palette-action='show-all'],
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-palette-action='close'],
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-palette-action='back-to-search'] {
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-testid='command-palette-pinned-row'] button {
+    min-height: 44px;
+    min-width: 44px;
+    touch-action: manipulation;
+}
+
+@media (pointer: coarse) {
+    [data-folia-keyboard-window='true'] [data-palette-action='clear-active'],
+    [data-folia-keyboard-window='true'] [data-palette-action='show-all'],
+    [data-folia-keyboard-window='true'] [data-palette-action='close'],
+    [data-folia-keyboard-window='true'] [data-palette-action='back-to-search'] {
+        min-width: 44px;
+        min-height: 44px;
+        touch-action: manipulation;
+    }
+
+    [data-folia-keyboard-window='true'] [data-testid='command-palette-pinned-row'] button {
+        min-height: 44px;
+        min-width: 44px;
+        touch-action: manipulation;
+    }
+}
+
 html[data-android-app='true'] .status-toast-portal {
     --android-toast-bottom-offset: 16px;
     top: auto;
@@ -897,6 +940,16 @@ html[data-android-app='true'] .lattice-tools.is-daylight [data-grid-locate] {
     html[data-android-app='true'] .lattice-root.is-daylight .lattice-sections-list,
     html[data-android-app='true'] .bravais-root.is-daylight .bravais-focus-menu {
         background: color-mix(in srgb, color-mix(in srgb, var(--bg-color, #f5f5f4) 94%, var(--text-primary, #1c1917)) 95%, transparent);
+    }
+
+    html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-testid='command-palette-panel'],
+    html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-testid='command-palette-pinned-row'] button {
+        background-color: color-mix(in srgb, color-mix(in srgb, var(--bg-color, #070707) 92%, var(--text-primary, #f7f4ee)) 97%, transparent);
+    }
+
+    html[data-android-app='true'] [data-folia-keyboard-window='true'][data-palette-daylight='true'] [data-testid='command-palette-panel'],
+    html[data-android-app='true'] [data-folia-keyboard-window='true'][data-palette-daylight='true'] [data-testid='command-palette-pinned-row'] button {
+        background-color: color-mix(in srgb, color-mix(in srgb, var(--bg-color, #f5f5f4) 94%, var(--text-primary, #1c1917)) 98%, transparent);
     }
 
     html[data-android-app='true'] .bravais-root.is-daylight .bravais-focus-menu {
