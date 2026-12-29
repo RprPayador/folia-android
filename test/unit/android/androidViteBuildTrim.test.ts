@@ -324,6 +324,7 @@ describe('Android Vite build trimming & module isolation contract', () => {
             './components/modal/UserGuideModal',
             './components/modal/playback-entry-view/PlaybackEntryViewPrompt',
             './components/app/desktop/DesktopElectronHost',
+            './mods/runtime/FoliumMainWindowHost',
         ];
 
         for (const specifier of forbiddenStaticImportSpecifiers) {
@@ -333,5 +334,291 @@ describe('Android Vite build trimming & module isolation contract', () => {
 
         expect(appSource).toMatch(/lazy\(\(\)\s*=>\s*import\(['"]\.\/components\/app\/desktop\/DesktopElectronHost['"]\)\)/);
         expect(appSource).toMatch(/shouldMountDesktopElectronHost\(/);
+        expect(appSource).toMatch(/lazy\(\(\)\s*=>\s*import\(['"]\.\/mods\/runtime\/FoliumMainWindowHost['"]\)\)/);
+        expect(appSource).toMatch(/from\s+['"]\.\/mods\/runtime\/foliumHostGate['"]/);
+
+        const bootstrapSource = fs.readFileSync(path.join(REPO_ROOT, 'src', 'bootstrap.tsx'), 'utf8');
+        expect(bootstrapSource).not.toMatch(/^import\s+(?!type\b)[^\n]*from\s+['"]\.\/mods\/runtime\/mainWindowStart['"]/m);
+        expect(bootstrapSource).toMatch(/import\(['"]\.\/mods\/runtime\/mainWindowStart['"]\)/);
+
+        const appShellSource = fs.readFileSync(path.join(REPO_ROOT, 'src/components/app/AppShell.tsx'), 'utf8');
+        for (const specifier of [
+            '../TitlebarDragZone',
+            '../WindowControls',
+            './ClickThroughMediaControls',
+            './ClickThroughPinButton',
+            '../../hooks/useNativeTrafficLights',
+            '../../utils/clickThroughUnlockHotspot',
+        ]) {
+            const staticImportRegex = new RegExp(`^import\\s+(?!type\\b)[^\\n]*from\\s+['"]${specifier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}['"]`, 'm');
+            expect(appShellSource, `AppShell.tsx must not statically import ${specifier}`).not.toMatch(staticImportRegex);
+        }
+        expect(appShellSource).toMatch(/lazy\(\(\)\s*=>\s*import\(['"]\.\/desktop\/DesktopTitlebarShell['"]\)\)/);
+
+        const interactionPageSource = fs.readFileSync(path.join(REPO_ROOT, 'src/components/modal/settings/pages/InteractionPage.tsx'), 'utf8');
+        expect(interactionPageSource).not.toMatch(/^import\s+(?!type\b)[^\n]*from\s+['"]\.\/GlobalShortcutsGroup['"]/m);
+        expect(interactionPageSource).toMatch(/lazy\(\(\)\s*=>\s*import\(['"]\.\/GlobalShortcutsGroup['"]\)\)/);
+
+        const useModsStoreSource = fs.readFileSync(path.join(REPO_ROOT, 'src/mods/useModsStore.ts'), 'utf8');
+        expect(useModsStoreSource).not.toMatch(/from\s+['"]\.\/runtime\/clientLoader['"]/);
+    });
+
+    it('stubs newly trimmed desktop static entries from their real importers and passes through when disabled', () => {
+        const enabledPlugin = androidTrimDesktopModulesPlugin(true, REPO_ROOT);
+        const disabledPlugin = androidTrimDesktopModulesPlugin(false, REPO_ROOT);
+        const resolveEnabled = enabledPlugin.resolveId as (source: string, importer?: string) => string | null;
+        const loadEnabled = enabledPlugin.load as (id: string) => string | null;
+        const resolveDisabled = disabledPlugin.resolveId as (source: string, importer?: string) => string | null;
+
+        const cases: Array<{ importer: string; specifier: string; key: string; expectedExports: string[] }> = [
+            {
+                importer: path.join(REPO_ROOT, 'src/bootstrap.tsx'),
+                specifier: './mods/runtime/mainWindowStart',
+                key: 'src/mods/runtime/mainWindowStart',
+                expectedExports: ['export const startFoliumForMainWindow', 'export const noteFoliumFirstScreenMounted'],
+            },
+            {
+                importer: path.join(REPO_ROOT, 'src/App.tsx'),
+                specifier: './mods/runtime/FoliumMainWindowHost',
+                key: 'src/mods/runtime/FoliumMainWindowHost',
+                expectedExports: ['export default function FoliumMainWindowHost'],
+            },
+            {
+                importer: path.join(REPO_ROOT, 'src/components/app/AppShell.tsx'),
+                specifier: './desktop/DesktopTitlebarShell',
+                key: 'src/components/app/desktop/DesktopTitlebarShell',
+                expectedExports: ['export default function DesktopTitlebarShell'],
+            },
+            {
+                importer: path.join(REPO_ROOT, 'src/hooks/useWindowButtonsAtTopLeft.ts'),
+                specifier: './useNativeTrafficLights',
+                key: 'src/hooks/useNativeTrafficLights',
+                expectedExports: ['export const useNativeTrafficLights'],
+            },
+            {
+                importer: path.join(REPO_ROOT, 'src/components/modal/settings/pages/InteractionPage.tsx'),
+                specifier: './GlobalShortcutsGroup',
+                key: 'src/components/modal/settings/pages/GlobalShortcutsGroup',
+                expectedExports: ['export const GLOBAL_SHORTCUTS_OPTIONS', 'export const GlobalShortcutsGroup', 'export default GlobalShortcutsGroup'],
+            },
+            {
+                importer: path.join(REPO_ROOT, 'src/components/command-palette/useCommandPalette.ts'),
+                specifier: './globalShortcuts/useGlobalShortcuts',
+                key: 'src/components/command-palette/globalShortcuts/useGlobalShortcuts',
+                expectedExports: ['export const useGlobalShortcuts'],
+            },
+            {
+                importer: path.join(REPO_ROOT, 'src/components/command-palette/useCommandPalette.ts'),
+                specifier: './globalShortcuts/runGlobalShortcutCommand',
+                key: 'src/components/command-palette/globalShortcuts/runGlobalShortcutCommand',
+                expectedExports: ['export const runGlobalShortcutCommand'],
+            },
+            {
+                importer: path.join(REPO_ROOT, 'src/components/command-palette/commands/modsCommands.ts'),
+                specifier: '../../../mods/market/useModMarketStore',
+                key: 'src/mods/market/useModMarketStore',
+                expectedExports: ['export const useModMarketStore', 'export const startModUpdateCheck'],
+            },
+            {
+                importer: path.join(REPO_ROOT, 'src/App.tsx'),
+                specifier: './components/app/scratchpad/useScratchpadPlayback',
+                key: 'src/components/app/scratchpad/useScratchpadPlayback',
+                expectedExports: ['export const useScratchpadPlayback', 'export const useScratchpadQueuePort'],
+            },
+            {
+                importer: path.join(REPO_ROOT, 'src/components/app/playback/useAppPlaybackOrchestrator.ts'),
+                specifier: '../../../services/stemMixer/useStemMixer',
+                key: 'src/services/stemMixer/useStemMixer',
+                expectedExports: ['export function useStemMixer'],
+            },
+            {
+                importer: path.join(REPO_ROOT, 'src/components/app/playback/useAppPlaybackOrchestrator.ts'),
+                specifier: './useStagePlaybackController',
+                key: 'src/components/app/playback/useStagePlaybackController',
+                expectedExports: ['export function useStagePlaybackController'],
+            },
+            {
+                importer: path.join(REPO_ROOT, 'src/App.tsx'),
+                specifier: './components/app/stage/StageSessionEmptyState',
+                key: 'src/components/app/stage/StageSessionEmptyState',
+                expectedExports: ['export default function StageSessionEmptyState'],
+            },
+            {
+                importer: path.join(REPO_ROOT, 'src/components/command-palette/commands/playbackCommands.ts'),
+                specifier: '../../../mods/runtime/queue/queueReplaceUndo',
+                key: 'src/mods/runtime/queue/queueReplaceUndo',
+                expectedExports: ['export const useFoliumQueueUndoStore', 'export const undoFoliumQueueReplace'],
+            },
+        ];
+
+        for (const { importer, specifier, key, expectedExports } of cases) {
+            const resolvedId = resolveEnabled(specifier, importer);
+            expect(resolvedId).toBe(`\0folia-android-desktop-stub:${key}`);
+            const code = loadEnabled(resolvedId!);
+            expect(code).not.toBeNull();
+            for (const exportToken of expectedExports) {
+                expect(code).toContain(exportToken);
+            }
+            expect(resolveDisabled(specifier, importer)).toBeNull();
+        }
+    });
+
+    it('enforces Android static reachability gate: zero electron/ files, blacklisted desktop modules unreachable, and src/mods/ within budget', () => {
+        const EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.json'];
+        const enabledPlugin = androidTrimDesktopModulesPlugin(true, REPO_ROOT);
+        const resolveEnabled = enabledPlugin.resolveId as (source: string, importer?: string) => string | null;
+
+        const stripComments = (code: string): string => code
+            .replace(/\/\*[\s\S]*?\*\//g, ' ')
+            .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1 ');
+
+        const hasValueNamedBinding = (clause: string): boolean => {
+            const braceMatch = clause.match(/\{([\s\S]*?)\}/);
+            if (!braceMatch) return true;
+            const beforeBrace = clause.slice(0, braceMatch.index).trim();
+            if (beforeBrace.replace(/,$/, '').trim().length > 0) return true;
+            const items = braceMatch[1].split(',').map((s) => s.trim()).filter(Boolean);
+            if (items.length === 0) return false;
+            return items.some((item) => !/^type\s+/.test(item));
+        };
+
+        const parseRuntimeImportSpecifiers = (filePath: string): string[] => {
+            if (!/\.(?:[cm]?[jt]sx?)$/.test(filePath)) return [];
+            const text = stripComments(fs.readFileSync(filePath, 'utf8'));
+            const specifiers: string[] = [];
+            for (const match of text.matchAll(/^\s*import\s+['"]([^'"]+)['"]\s*;?/gm)) {
+                specifiers.push(match[1]);
+            }
+            for (const match of text.matchAll(/^\s*import\s+(type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]\s*;?/gm)) {
+                if (match[1]) continue;
+                if (!hasValueNamedBinding(match[2])) continue;
+                specifiers.push(match[3]);
+            }
+            for (const match of text.matchAll(/^\s*export\s+(type\s+)?(\*|\{[\s\S]*?\})\s+from\s+['"]([^'"]+)['"]\s*;?/gm)) {
+                if (match[1]) continue;
+                if (match[2].startsWith('{') && !hasValueNamedBinding(match[2])) continue;
+                specifiers.push(match[3]);
+            }
+            for (const match of text.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+                specifiers.push(match[1]);
+            }
+            return specifiers;
+        };
+
+        const resolveLocalFile = (specifier: string, importer: string): string | null => {
+            if (!specifier || specifier.startsWith('virtual:') || specifier.startsWith('\0')) {
+                return null;
+            }
+            if (resolveEnabled(specifier, importer)?.startsWith('\0folia-android-desktop-stub:')) {
+                return null;
+            }
+            const cleanSpecifier = specifier.split('?')[0].split('#')[0];
+            let base: string;
+            if (cleanSpecifier.startsWith('@/')) {
+                base = path.resolve(REPO_ROOT, 'src', cleanSpecifier.slice(2));
+            } else if (cleanSpecifier.startsWith('.')) {
+                base = path.resolve(path.dirname(importer), cleanSpecifier);
+            } else {
+                return null;
+            }
+            if (fs.existsSync(base) && fs.statSync(base).isFile()) return base;
+            for (const ext of EXTS) {
+                if (fs.existsSync(base + ext) && fs.statSync(base + ext).isFile()) return base + ext;
+            }
+            if (fs.existsSync(base) && fs.statSync(base).isDirectory()) {
+                for (const ext of EXTS) {
+                    const indexFile = path.join(base, `index${ext}`);
+                    if (fs.existsSync(indexFile) && fs.statSync(indexFile).isFile()) return indexFile;
+                }
+            }
+            return null;
+        };
+
+        const entryFile = path.resolve(REPO_ROOT, 'src/index.tsx');
+        const visited = new Set<string>([entryFile]);
+        const parent = new Map<string, string>();
+        const queue: string[] = [entryFile];
+
+        while (queue.length > 0) {
+            const current = queue.shift()!;
+            for (const specifier of parseRuntimeImportSpecifiers(current)) {
+                const resolved = resolveLocalFile(specifier, current);
+                if (resolved && !visited.has(resolved)) {
+                    visited.add(resolved);
+                    parent.set(resolved, current);
+                    queue.push(resolved);
+                }
+            }
+        }
+
+        const toRel = (absPath: string) => path.relative(REPO_ROOT, absPath).split(path.sep).join('/');
+        const formatChain = (absPath: string): string => {
+            const chain: string[] = [];
+            let cur: string | undefined = absPath;
+            while (cur) {
+                chain.push(toRel(cur));
+                cur = parent.get(cur);
+            }
+            return chain.reverse().join(' -> ');
+        };
+
+        const reachableRelPaths = [...visited].map(toRel);
+
+        // 1. Zero electron/ files reachable in Android build.
+        const reachableElectronFiles = reachableRelPaths.filter((rel) => rel.startsWith('electron/'));
+        expect(
+            reachableElectronFiles.map((rel) => formatChain(path.resolve(REPO_ROOT, rel))),
+            'No electron/ files should be reachable in Android build',
+        ).toEqual([]);
+
+        // 2. Zero deprecated Folium modules reachable.
+        const reachableDeprecatedMods = reachableRelPaths.filter((rel) => rel.startsWith('src/mods/folium/deprecated/'));
+        expect(
+            reachableDeprecatedMods.map((rel) => formatChain(path.resolve(REPO_ROOT, rel))),
+            'No src/mods/folium/deprecated/* modules should be reachable in Android build',
+        ).toEqual([]);
+
+        // 3. Blacklisted desktop modules must be unreachable.
+        const blacklistedDesktopModules = [
+            'src/mods/runtime/mainWindowStart.ts',
+            'src/mods/runtime/FoliumMainWindowHost.tsx',
+            'src/mods/market/useModMarketStore.ts',
+            'src/mods/runtime/clientLoader.ts',
+            'src/mods/runtime/queue/queueReplaceUndo.ts',
+            // 6 desktop window shell modules
+            'src/components/TitlebarDragZone.tsx',
+            'src/components/WindowControls.tsx',
+            'src/components/app/ClickThroughMediaControls.tsx',
+            'src/components/app/ClickThroughPinButton.tsx',
+            'src/hooks/useNativeTrafficLights.ts',
+            'src/utils/clickThroughUnlockHotspot.ts',
+            // 4 global shortcut modules
+            'src/components/modal/settings/pages/GlobalShortcutsGroup.tsx',
+            'src/components/command-palette/globalShortcuts/useGlobalShortcuts.ts',
+            'src/components/command-palette/globalShortcuts/runGlobalShortcutCommand.ts',
+            'src/components/command-palette/globalShortcuts/globalShortcutRules.ts',
+            // Desktop-only playback / scratchpad / stage modules
+            'src/components/app/scratchpad/useScratchpadPlayback.ts',
+            'src/services/stemMixer/useStemMixer.ts',
+            'src/components/app/playback/useStagePlaybackController.ts',
+            'src/components/app/stage/StageSessionEmptyState.tsx',
+        ];
+
+        for (const relPath of blacklistedDesktopModules) {
+            const absPath = path.resolve(REPO_ROOT, relPath);
+            expect(
+                visited.has(absPath),
+                `Desktop module ${relPath} must not be reachable in Android build (import chain: ${visited.has(absPath) ? formatChain(absPath) : 'none'})`,
+            ).toBe(false);
+        }
+
+        // 4. src/mods/ reachability budget (<= 41 files, <= 290 KiB source bytes).
+        const reachableModsFiles = reachableRelPaths.filter((rel) => rel.startsWith('src/mods/'));
+        const reachableModsBytes = reachableModsFiles.reduce(
+            (sum, rel) => sum + fs.statSync(path.resolve(REPO_ROOT, rel)).size,
+            0,
+        );
+        expect(reachableModsFiles.length, `src/mods/ reachable files (${reachableModsFiles.length}) exceeded budget of 41`).toBeLessThanOrEqual(41);
+        expect(reachableModsBytes, `src/mods/ reachable bytes (${(reachableModsBytes / 1024).toFixed(1)} KiB) exceeded budget of 290 KiB`).toBeLessThanOrEqual(290 * 1024);
     });
 });

@@ -192,6 +192,7 @@ describe('src/bootstrap.tsx bootFolium platform gating', () => {
         }));
 
         await import('../../../src/bootstrap');
+        await new Promise((resolve) => setTimeout(resolve, 0));
         await flushMicrotasks();
 
         return {

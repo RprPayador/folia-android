@@ -102,3 +102,15 @@ export const MODS_OPTION_MAP = {
 };
 
 export const MODS_PAGE_OPTIONS: SettingsOptionDef[] = Object.values(MODS_OPTION_MAP);
+
+export const GLOBAL_SHORTCUTS_GROUP: SettingsGroupDef = {
+    id: 'globalShortcuts',
+    titleKey: 'options.settingsHeadingGlobalShortcuts',
+    electronOnly: true,
+};
+
+export const GLOBAL_SHORTCUTS_OPTION_MAP = {
+    slots: option(GLOBAL_SHORTCUTS_GROUP, 'globalShortcutSlots', 'options.globalShortcuts'),
+};
+
+export const GLOBAL_SHORTCUTS_OPTIONS: SettingsOptionDef[] = Object.values(GLOBAL_SHORTCUTS_OPTION_MAP);

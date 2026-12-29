@@ -85,10 +85,11 @@ import StageSessionEmptyState from './components/app/stage/StageSessionEmptyStat
 import { useThemeQuickEditorContext } from './hooks/useThemeQuickEditorContext';
 import { PlayerBottomBarLayoutContext } from './components/floating-player/PlayerBottomBarLayoutContext';
 import { isModsBridgeAvailable } from './mods/ipc';
-import FoliumMainWindowHost, { shouldMountFoliumMainWindowHost } from './mods/runtime/FoliumMainWindowHost';
+import { shouldMountFoliumMainWindowHost } from './mods/runtime/foliumHostGate';
 import { FoliumStageLayerSlot } from './mods/folium/registries/stageLayers';
 
 const DesktopElectronHost = lazy(() => import('./components/app/desktop/DesktopElectronHost'));
+const FoliumMainWindowHost = lazy(() => import('./mods/runtime/FoliumMainWindowHost'));
 const PonderHost = lazy(() => import('./components/ponder/PonderHost'));
 const ScratchpadHost = lazy(() => import('./components/app/scratchpad/ScratchpadHost'));
 const PlayerPanel = lazy(() => import('./components/app/PlayerPanel'));
@@ -742,12 +743,14 @@ export default function App() {
 
             {/* Folium 模组宿主桥接（快照推送、动画强度与宿主动作），仅在非 Android 且存在模组桥接时挂载。 */}
             {mountFoliumMainWindowHost && palette.foliumHostActions && (
-                <FoliumMainWindowHost
-                    theme={theme}
-                    isDaylight={isDaylight}
-                    setTheme={themeController.setTheme}
-                    actions={palette.foliumHostActions}
-                />
+                <Suspense fallback={null}>
+                    <FoliumMainWindowHost
+                        theme={theme}
+                        isDaylight={isDaylight}
+                        setTheme={themeController.setTheme}
+                        actions={palette.foliumHostActions}
+                    />
+                </Suspense>
             )}
 
             {/* 桌面端 Electron / OBS / HiFi 宿主桥接与旧版模型提示，仅在桌面 Electron 运行时按需懒加载。 */}

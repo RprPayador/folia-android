@@ -1,9 +1,11 @@
 import { Boxes, RefreshCw, Store } from 'lucide-react';
+import { isModsBridgeAvailable } from '../../../mods/ipc';
 import type { CommandPaletteCommand } from '../types';
 import { defineCommand } from '../commandFactories';
 
 // Opens the mods window (over Settings → Mods) with this search in its box (the view takes it from the market store).
 const openModsView = (context: Parameters<CommandPaletteCommand['execute']>[1], query: string, refresh: boolean) => {
+    if (!isModsBridgeAvailable()) return;
     void import('../../../mods/market/useModMarketStore').then(({ useModMarketStore }) => {
         useModMarketStore.getState().requestQuery(query);
         if (refresh) void useModMarketStore.getState().load({ force: true });

@@ -19,7 +19,12 @@ import {
 import { useGlobalShortcutStatusStore } from '../../../command-palette/globalShortcuts/globalShortcutStatusStore';
 import { useFoliumGlobalShortcutCommands } from '../../../../mods/folium/registries/globalShortcutCommands';
 import { useInteractionSettingsStore } from '../../../../stores/useInteractionSettingsStore';
-import { Button, Group, KeyCapture, Keys, Row, Select, Status, option, type SettingsGroupDef } from '../kit';
+import { Button, Group, KeyCapture, Keys, Row, Select, Status } from '../kit';
+import {
+    GLOBAL_SHORTCUTS_GROUP as GLOBAL_SHORTCUTS,
+    GLOBAL_SHORTCUTS_OPTION_MAP as O,
+    GLOBAL_SHORTCUTS_OPTIONS,
+} from './electronOnlyPageOptions';
 
 // src/components/modal/settings/pages/GlobalShortcutsGroup.tsx
 // The 全局快捷键 group of the 快捷操作 page: five system-wide shortcuts of the desktop app, each a
@@ -35,13 +40,7 @@ import { Button, Group, KeyCapture, Keys, Row, Select, Status, option, type Sett
 // option groups, so the mod name in the label is the grouping. A slot bound to a mod command that is not registered now
 // keeps it, shows it as its value, and says why its key does nothing. Not on the portal.
 
-export const GLOBAL_SHORTCUTS: SettingsGroupDef = { id: 'globalShortcuts', titleKey: 'options.settingsHeadingGlobalShortcuts', electronOnly: true };
-
-const O = {
-    slots: option(GLOBAL_SHORTCUTS, 'globalShortcutSlots', 'options.globalShortcuts'),
-};
-
-export const GLOBAL_SHORTCUTS_OPTIONS = Object.values(O);
+export { GLOBAL_SHORTCUTS, GLOBAL_SHORTCUTS_OPTIONS };
 
 const REFUSAL_KEYS: Record<GlobalShortcutKeyRefusal, string> = {
     'needs-modifier': 'options.globalShortcutNeedsModifier',

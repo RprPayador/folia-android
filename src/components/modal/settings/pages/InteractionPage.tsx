@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { lazy, Suspense, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { isGridLibraryActive, useIsGridLibraryActive } from '../../../../library/app/gridLibraryActive';
@@ -9,8 +9,10 @@ import { useInteractionSettingsStore } from '../../../../stores/useInteractionSe
 import { useSettingsModalStore } from '../../../../stores/useSettingsModalStore';
 import { PRIMARY_MODIFIER_LABEL } from '../../../../utils/platform';
 import { Group, KeyCapture, Row, Segmented, Select, Toggle, Value, option, type SettingsGroupDef, type SettingsOptionDef } from '../kit';
-import { GLOBAL_SHORTCUTS_OPTIONS, GlobalShortcutsGroup } from './GlobalShortcutsGroup';
+import { GLOBAL_SHORTCUTS_OPTIONS } from './electronOnlyPageOptions';
 import { useSettingsPage } from './settingsPageContext';
+
+const GlobalShortcutsGroup = lazy(() => import('./GlobalShortcutsGroup'));
 
 // src/components/modal/settings/pages/InteractionPage.tsx
 // The 快捷操作 page: how a person reaches a command quickly. First the command palette: the three
@@ -108,7 +110,11 @@ const InteractionPage: React.FC = () => {
                 )}
             </Group>
 
-            {isElectron && <GlobalShortcutsGroup />}
+            {isElectron && (
+                <Suspense fallback={null}>
+                    <GlobalShortcutsGroup />
+                </Suspense>
+            )}
 
             {!isAndroid && (
                 <Group def={GRIDS}>
