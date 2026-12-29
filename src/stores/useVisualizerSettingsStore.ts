@@ -25,8 +25,8 @@ import { LYRIC_RENDER_QUALITY_STORAGE_KEY, normalizeLyricRenderQuality } from '.
 import { GLOW_BLUR_QUANTIZE_STORAGE_KEY, readStoredGlowBlurQuantize, setGlowBlurQuantized } from '../utils/glowBlurQuantize';
 import i18n from '../i18n/config';
 import { setStatusMessage } from './useStatusMessageStore';
-import { SMART_BEAT_STORAGE_KEY, type SmartBeatPatch, VISUALIZER_OPACITY_STORAGE_KEY, readStoredBackgroundOpacity, readStoredLyricRenderQuality, readStoredSmartBeatSettings, resolveSmartBeatSettings, readStoredTuning, readStoredVisualizerBackgroundMode, readStoredVisualizerFrameRate, readStoredVisualizerMode, readStoredVisualizerOpacity, toStoredSmartBeat, writeStoredTuning } from './visualizerSettingsPersistence';
-import { getStoredBoolean, setStoredBoolean, setStoredString } from './storagePrimitives';
+import { BACKGROUND_OPACITY_STORAGE_KEY, SMART_BEAT_STORAGE_KEY, type SmartBeatPatch, VISUALIZER_BACKGROUND_MODE_STORAGE_KEY, VISUALIZER_MODE_STORAGE_KEY, VISUALIZER_OPACITY_STORAGE_KEY, readStoredBackgroundOpacity, readStoredLyricRenderQuality, readStoredSmartBeatSettings, resolveSmartBeatSettings, readStoredTuning, readStoredVisualizerBackgroundMode, readStoredVisualizerFrameRate, readStoredVisualizerMode, readStoredVisualizerOpacity, toStoredSmartBeat, writeStoredTuning } from './visualizerSettingsPersistence';
+import { getStoredBoolean, removeStoredKey, setStoredBoolean, setStoredString } from './storagePrimitives';
 import { RANDOM_VISUALIZER_MODES_STORAGE_KEY, readStoredRandomVisualizerModes } from './visualizerSettingsPersistence';
 import { normalizeRandomVisualizerModes, type RandomVisualizerMode } from '../utils/randomVisualizerModes';
 
@@ -128,7 +128,7 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
     smartBeat: readStoredSmartBeatSettings(),
     handleSetSmartBeat: (patch) => {
         const next = resolveSmartBeatSettings(patch, get().smartBeat);
-        if (typeof window !== 'undefined') localStorage.setItem(SMART_BEAT_STORAGE_KEY, JSON.stringify(toStoredSmartBeat(next)));
+        setStoredString(SMART_BEAT_STORAGE_KEY, JSON.stringify(toStoredSmartBeat(next)));
         set({ smartBeat: next });
     },
     handleToggleDisableVisualizerVignette: (disable) => {
@@ -148,34 +148,24 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
         });
     },
     handleSetBackgroundOpacity: (opacity) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('background_opacity', String(opacity));
-        }
+        setStoredString(BACKGROUND_OPACITY_STORAGE_KEY, String(opacity));
         set({ backgroundOpacity: opacity });
     },
     handleSetVisualizerOpacity: (opacity) => {
         const next = Math.min(1, Math.max(0.2, opacity));
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(VISUALIZER_OPACITY_STORAGE_KEY, String(next));
-        }
+        setStoredString(VISUALIZER_OPACITY_STORAGE_KEY, String(next));
         set({ visualizerOpacity: next });
     },
     handleSetVisualizerBackgroundMode: (mode) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('visualizer_background_mode', mode);
-        }
+        setStoredString(VISUALIZER_BACKGROUND_MODE_STORAGE_KEY, mode);
         set({ visualizerBackgroundMode: mode });
     },
     handleResetVisualizerBackgroundMode: () => {
-        if (typeof window !== 'undefined') {
-            localStorage.removeItem('visualizer_background_mode');
-        }
+        removeStoredKey(VISUALIZER_BACKGROUND_MODE_STORAGE_KEY);
         set({ visualizerBackgroundMode: null });
     },
     handleSetVisualizerFrameRate: (frameRate) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(VISUALIZER_FRAME_RATE_STORAGE_KEY, String(frameRate));
-        }
+        setStoredString(VISUALIZER_FRAME_RATE_STORAGE_KEY, String(frameRate));
         setGlobalVisualizerFrameRate(frameRate);
         set({ visualizerFrameRate: frameRate });
     },
@@ -187,9 +177,7 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
         set({ lyricRenderQuality: next });
     },
     handleSetVisualizerMode: (mode, options) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('visualizer_mode', mode);
-        }
+        setStoredString(VISUALIZER_MODE_STORAGE_KEY, mode);
         if (!options?.preserveRandom && get().randomVisualizerModePerSong) {
             setStoredBoolean('random_visualizer_mode_per_song', false);
             set({ visualizerMode: mode, randomVisualizerModePerSong: false });
@@ -221,9 +209,7 @@ export const useVisualizerSettingsStore = create<VisualizerSettingsState>((set, 
         set({ randomVisualizerModes: next });
     },
     handleToggleGlowBlurQuantize: (enable) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(GLOW_BLUR_QUANTIZE_STORAGE_KEY, String(enable));
-        }
+        setStoredBoolean(GLOW_BLUR_QUANTIZE_STORAGE_KEY, enable);
         // The renderers read the module flag every frame; the store only persists and drives the UI.
         setGlowBlurQuantized(enable);
         set({ glowBlurQuantize: enable });

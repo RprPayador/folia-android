@@ -26,6 +26,7 @@ import { PLAYER_BOTTOM_BAR_BASE_OFFSET_PX } from '../utils/playerBottomBarLayout
 import { getStoredBoolean, setStoredBoolean, getStoredString, readStoredString, setStoredString } from './storagePrimitives';
 import { setStatusMessage } from './useStatusMessageStore';
 
+const AUTO_HIDE_PLAYER_CHROME_KEY = 'auto_hide_player_chrome';
 const PLAYER_BOTTOM_BAR_OFFSET_STORAGE_KEY = 'player_bottom_bar_offset';
 const PLAYER_CONTROL_SLOT_PRIMARY_STORAGE_KEY = 'player_control_slot_primary';
 const PLAYER_CONTROL_SLOT_SECONDARY_STORAGE_KEY = 'player_control_slot_secondary';
@@ -40,11 +41,7 @@ const readTitlebarSide = (): 'left' | 'right' => {
 
 /** Reads the persisted lower-bounded offset; the viewport-dependent upper bound is applied by consumers. */
 const readStoredPlayerBottomBarOffset = (): number => {
-    if (typeof window === 'undefined') {
-        return PLAYER_BOTTOM_BAR_BASE_OFFSET_PX;
-    }
-
-    const parsed = parseFloat(localStorage.getItem(PLAYER_BOTTOM_BAR_OFFSET_STORAGE_KEY) ?? '');
+    const parsed = parseFloat(readStoredString(PLAYER_BOTTOM_BAR_OFFSET_STORAGE_KEY) ?? '');
     if (!Number.isFinite(parsed)) {
         return PLAYER_BOTTOM_BAR_BASE_OFFSET_PX;
     }
@@ -56,11 +53,7 @@ const readStoredPlayerControlSlot = (
     key: string,
     fallback: PlayerControlSlotActionId,
 ): PlayerControlSlotActionId => {
-    if (typeof window === 'undefined') {
-        return fallback;
-    }
-
-    const saved = localStorage.getItem(key);
+    const saved = readStoredString(key);
     return isPlayerControlSlotActionId(saved) ? saved : fallback;
 };
 
@@ -190,7 +183,7 @@ export const usePlayerChromeSettingsStore = create<PlayerChromeSettingsState>((s
         }
     },
     handleToggleAutoHidePlayerChrome: (enabled: boolean) => {
-        localStorage.setItem('auto_hide_player_chrome', enabled ? 'true' : 'false');
+        setStoredBoolean(AUTO_HIDE_PLAYER_CHROME_KEY, enabled);
         set({ autoHidePlayerChrome: enabled });
     },
     handleToggleAutoHideCursorWithPlayerChrome: (enable) => {
@@ -229,9 +222,7 @@ export const usePlayerChromeSettingsStore = create<PlayerChromeSettingsState>((s
         const next = Number.isFinite(offsetPx)
             ? Math.max(PLAYER_BOTTOM_BAR_BASE_OFFSET_PX, Math.round(offsetPx))
             : PLAYER_BOTTOM_BAR_BASE_OFFSET_PX;
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(PLAYER_BOTTOM_BAR_OFFSET_STORAGE_KEY, String(next));
-        }
+        setStoredString(PLAYER_BOTTOM_BAR_OFFSET_STORAGE_KEY, String(next));
         set({ playerBottomBarOffset: next });
     },
     handleSetPlayerControlSlot: (slot, actionId) => {

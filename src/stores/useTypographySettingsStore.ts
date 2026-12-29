@@ -11,7 +11,7 @@ import { clearUploadedLyricsFont, uploadAndRegisterLyricsFont } from '../service
 import { type StatusMessage, type StoredCustomLyricsFont, type SubtitleContentMode, type SubtitleOverlayLayout, type Theme } from '../types';
 import { normalizeFontFamilyStack, normalizeFontWeight } from '../utils/fontStacks';
 import { parseSubtitleOverlayLayout, subtitleOverlayLayoutFromContentMode } from '../utils/lyrics/subtitleOverlayLayout';
-import { getStoredBoolean, setStoredBoolean, setStoredString } from './storagePrimitives';
+import { getStoredBoolean, readStoredString, removeStoredKey, setStoredBoolean, setStoredString } from './storagePrimitives';
 import { setStatusMessage } from './useStatusMessageStore';
 
 export const SUBTITLE_OVERLAY_OPACITY_STORAGE_KEY = 'subtitle_overlay_opacity';
@@ -30,6 +30,12 @@ export const SUBTITLE_CONTENT_MODE_STORAGE_KEY = 'subtitle_content_mode';
 
 export const SUBTITLE_OVERLAY_LAYOUT_STORAGE_KEY = 'subtitle_overlay_layout';
 
+const LYRICS_FONT_STYLE_STORAGE_KEY = 'lyrics_font_style';
+
+const LYRICS_FONT_SCALE_STORAGE_KEY = 'lyrics_font_scale';
+
+const LYRICS_CUSTOM_FONT_STORAGE_KEY = 'lyrics_custom_font';
+
 const LYRICS_FONT_FALLBACK_FAMILIES_STORAGE_KEY = 'lyrics_font_fallback_families';
 
 const LYRICS_FONT_WEIGHT_STORAGE_KEY = 'lyrics_font_weight';
@@ -47,10 +53,7 @@ const SUBTITLE_FONT_FALLBACK_FAMILIES_STORAGE_KEY = 'subtitle_font_fallback_fami
 const SUBTITLE_FONT_WEIGHT_STORAGE_KEY = 'subtitle_font_weight';
 
 export const readStoredSubtitleContentMode = (): SubtitleContentMode => {
-    if (typeof window === 'undefined') {
-        return 'translation';
-    }
-    const saved = localStorage.getItem(SUBTITLE_CONTENT_MODE_STORAGE_KEY);
+    const saved = readStoredString(SUBTITLE_CONTENT_MODE_STORAGE_KEY);
     if (saved === 'translation' || saved === 'romanization' || saved === 'both' || saved === 'none') {
         return saved;
     }
@@ -65,7 +68,7 @@ export const readStoredSubtitleOverlayLayout = (): SubtitleOverlayLayout => {
     if (typeof window === 'undefined') {
         return 'translation';
     }
-    const saved = parseSubtitleOverlayLayout(localStorage.getItem(SUBTITLE_OVERLAY_LAYOUT_STORAGE_KEY));
+    const saved = parseSubtitleOverlayLayout(readStoredString(SUBTITLE_OVERLAY_LAYOUT_STORAGE_KEY));
     if (saved) {
         return saved;
     }
@@ -75,30 +78,18 @@ export const readStoredSubtitleOverlayLayout = (): SubtitleOverlayLayout => {
 };
 
 const readStoredSubtitleOverlayOpacity = () => {
-    if (typeof window === 'undefined') {
-        return 0.6;
-    }
-
-    const saved = localStorage.getItem(SUBTITLE_OVERLAY_OPACITY_STORAGE_KEY);
+    const saved = readStoredString(SUBTITLE_OVERLAY_OPACITY_STORAGE_KEY);
     const parsed = saved ? parseFloat(saved) : 0.6;
     return Number.isFinite(parsed) ? Math.min(1, Math.max(0.2, parsed)) : 0.6;
 };
 
 const readStoredLyricsFontStyle = (): Theme['fontStyle'] => {
-    if (typeof window === 'undefined') {
-        return 'sans';
-    }
-
-    const saved = localStorage.getItem('lyrics_font_style');
+    const saved = readStoredString(LYRICS_FONT_STYLE_STORAGE_KEY);
     return saved === 'serif' || saved === 'mono' ? saved : 'sans';
 };
 
 const readStoredFontScale = (key: string): number => {
-    if (typeof window === 'undefined') {
-        return 1;
-    }
-
-    const saved = localStorage.getItem(key);
+    const saved = readStoredString(key);
     if (!saved) return 1;
 
     const parsed = parseFloat(saved);
@@ -108,20 +99,14 @@ const readStoredFontScale = (key: string): number => {
 };
 
 const readStoredFontWeight = (key: string): number | null => {
-    if (typeof window === 'undefined') return null;
-
-    const saved = localStorage.getItem(key);
+    const saved = readStoredString(key);
     if (saved === null) return null;
 
     return normalizeFontWeight(Number(saved));
 };
 
 const readStoredFontFamilyStack = (key: string): string[] => {
-    if (typeof window === 'undefined') {
-        return [];
-    }
-
-    const saved = localStorage.getItem(key);
+    const saved = readStoredString(key);
     if (!saved) return [];
 
     try {
@@ -141,26 +126,16 @@ const readStoredFontFamilyStack = (key: string): string[] => {
 };
 
 const readStoredSubtitleFontStyle = (): Theme['fontStyle'] => {
-    if (typeof window === 'undefined') {
-        return 'sans';
-    }
-
-    const saved = localStorage.getItem(SUBTITLE_FONT_STYLE_STORAGE_KEY);
+    const saved = readStoredString(SUBTITLE_FONT_STYLE_STORAGE_KEY);
     return saved === 'serif' || saved === 'mono' ? saved : 'sans';
 };
 
-const readStoredSubtitleFontFamily = (): string | null => {
-    if (typeof window === 'undefined') {
-        return null;
-    }
-
-    return localStorage.getItem(SUBTITLE_FONT_FAMILY_STORAGE_KEY)?.trim() || null;
-};
+const readStoredSubtitleFontFamily = (): string | null => (
+    readStoredString(SUBTITLE_FONT_FAMILY_STORAGE_KEY)?.trim() || null
+);
 
 const storeFontFamilyStack = (key: string, families: string[]) => {
-    if (typeof window !== 'undefined') {
-        localStorage.setItem(key, JSON.stringify(normalizeFontFamilyStack(families)));
-    }
+    setStoredString(key, JSON.stringify(normalizeFontFamilyStack(families)));
 };
 
 export const resolveStoredCustomLyricsFont = (parsed: Partial<StoredCustomLyricsFont>): StoredCustomLyricsFont | null => {
@@ -190,11 +165,7 @@ export const resolveStoredCustomLyricsFont = (parsed: Partial<StoredCustomLyrics
 };
 
 const readStoredCustomLyricsFont = (): StoredCustomLyricsFont | null => {
-    if (typeof window === 'undefined') {
-        return null;
-    }
-
-    const saved = localStorage.getItem('lyrics_custom_font');
+    const saved = readStoredString(LYRICS_CUSTOM_FONT_STORAGE_KEY);
     if (!saved) return null;
 
     try {
@@ -261,7 +232,7 @@ export const useTypographySettingsStore = create<TypographySettingsState>((set, 
     showHarmonySubtitle: getStoredBoolean(SHOW_HARMONY_SUBTITLE_STORAGE_KEY, true),
     harmonySubtitleBackground: getStoredBoolean(HARMONY_SUBTITLE_BACKGROUND_STORAGE_KEY, true),
     lyricsFontStyle: readStoredLyricsFontStyle(),
-    lyricsFontScale: readStoredFontScale('lyrics_font_scale'),
+    lyricsFontScale: readStoredFontScale(LYRICS_FONT_SCALE_STORAGE_KEY),
     lyricsFontWeight: readStoredFontWeight(LYRICS_FONT_WEIGHT_STORAGE_KEY),
     lyricsCustomFont: readStoredCustomLyricsFont(),
     lyricsFontFallbackFamilies: readStoredFontFamilyStack(LYRICS_FONT_FALLBACK_FAMILIES_STORAGE_KEY),
@@ -272,9 +243,7 @@ export const useTypographySettingsStore = create<TypographySettingsState>((set, 
     subtitleFontFamily: readStoredSubtitleFontFamily(),
     subtitleFontFallbackFamilies: readStoredFontFamilyStack(SUBTITLE_FONT_FALLBACK_FAMILIES_STORAGE_KEY),
     clearLyricsCustomFontAfterRestoreFailure: (message) => {
-        if (typeof window !== 'undefined') {
-            localStorage.removeItem('lyrics_custom_font');
-        }
+        removeStoredKey(LYRICS_CUSTOM_FONT_STORAGE_KEY);
         set({ lyricsCustomFont: null });
         setStatusMessage(message);
     },
@@ -289,9 +258,7 @@ export const useTypographySettingsStore = create<TypographySettingsState>((set, 
     handleToggleShowSubtitleTranslation: (enable) => {
         setStoredBoolean(SHOW_SUBTITLE_TRANSLATION_STORAGE_KEY, enable);
         const subtitleContentMode: SubtitleContentMode = enable ? 'translation' : 'none';
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(SUBTITLE_CONTENT_MODE_STORAGE_KEY, subtitleContentMode);
-        }
+        setStoredString(SUBTITLE_CONTENT_MODE_STORAGE_KEY, subtitleContentMode);
         set({ showSubtitleTranslation: enable, subtitleContentMode });
         setStatusMessage({
             type: 'info',
@@ -299,9 +266,7 @@ export const useTypographySettingsStore = create<TypographySettingsState>((set, 
         });
     },
     handleSetSubtitleContentMode: (subtitleContentMode) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(SUBTITLE_CONTENT_MODE_STORAGE_KEY, subtitleContentMode);
-        }
+        setStoredString(SUBTITLE_CONTENT_MODE_STORAGE_KEY, subtitleContentMode);
         const showSubtitleTranslation = subtitleContentMode !== 'none';
         setStoredBoolean(SHOW_SUBTITLE_TRANSLATION_STORAGE_KEY, showSubtitleTranslation);
         set({ subtitleContentMode, showSubtitleTranslation });
@@ -320,9 +285,7 @@ export const useTypographySettingsStore = create<TypographySettingsState>((set, 
     },
     handleSetSubtitleOverlayOpacity: (opacity) => {
         const next = Math.min(1, Math.max(0.2, opacity));
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(SUBTITLE_OVERLAY_OPACITY_STORAGE_KEY, String(next));
-        }
+        setStoredString(SUBTITLE_OVERLAY_OPACITY_STORAGE_KEY, String(next));
         set({ subtitleOverlayOpacity: next });
     },
     handleToggleSubtitleOverlayBackground: (enabled) => {
@@ -342,33 +305,25 @@ export const useTypographySettingsStore = create<TypographySettingsState>((set, 
         set({ harmonySubtitleBackground: enabled });
     },
     handleSetLyricsFontStyle: (fontStyle) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('lyrics_font_style', fontStyle);
-        }
+        setStoredString(LYRICS_FONT_STYLE_STORAGE_KEY, fontStyle);
         set({ lyricsFontStyle: fontStyle });
     },
     handleSetLyricsFontScale: (fontScale) => {
         const next = Math.min(1.4, Math.max(0.85, fontScale));
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('lyrics_font_scale', String(next));
-        }
+        setStoredString(LYRICS_FONT_SCALE_STORAGE_KEY, String(next));
         set({ lyricsFontScale: next });
     },
     handleSetLyricsFontWeight: (fontWeight) => {
         const next = normalizeFontWeight(fontWeight);
-        if (typeof window !== 'undefined') {
-            if (next === null) localStorage.removeItem(LYRICS_FONT_WEIGHT_STORAGE_KEY);
-            else localStorage.setItem(LYRICS_FONT_WEIGHT_STORAGE_KEY, String(next));
-        }
+        if (next === null) removeStoredKey(LYRICS_FONT_WEIGHT_STORAGE_KEY);
+        else setStoredString(LYRICS_FONT_WEIGHT_STORAGE_KEY, String(next));
         set({ lyricsFontWeight: next });
     },
     handleSetLyricsCustomFont: (font) => {
         if (!font?.family?.trim()) {
             set({ lyricsCustomFont: null, lyricsFontFallbackFamilies: [] });
-            if (typeof window !== 'undefined') {
-                localStorage.removeItem('lyrics_custom_font');
-                localStorage.removeItem(LYRICS_FONT_FALLBACK_FAMILIES_STORAGE_KEY);
-            }
+            removeStoredKey(LYRICS_CUSTOM_FONT_STORAGE_KEY);
+            removeStoredKey(LYRICS_FONT_FALLBACK_FAMILIES_STORAGE_KEY);
             void clearUploadedLyricsFont();
             return;
         }
@@ -376,10 +331,8 @@ export const useTypographySettingsStore = create<TypographySettingsState>((set, 
         const next = resolveStoredCustomLyricsFont(font);
         if (!next) {
             set({ lyricsCustomFont: null, lyricsFontFallbackFamilies: [] });
-            if (typeof window !== 'undefined') {
-                localStorage.removeItem('lyrics_custom_font');
-                localStorage.removeItem(LYRICS_FONT_FALLBACK_FAMILIES_STORAGE_KEY);
-            }
+            removeStoredKey(LYRICS_CUSTOM_FONT_STORAGE_KEY);
+            removeStoredKey(LYRICS_FONT_FALLBACK_FAMILIES_STORAGE_KEY);
             void clearUploadedLyricsFont();
             return;
         }
@@ -389,17 +342,13 @@ export const useTypographySettingsStore = create<TypographySettingsState>((set, 
         }
 
         set({ lyricsCustomFont: next });
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('lyrics_custom_font', JSON.stringify(next));
-        }
+        setStoredString(LYRICS_CUSTOM_FONT_STORAGE_KEY, JSON.stringify(next));
     },
     handleUploadLyricsCustomFont: async (file) => {
         try {
             const { meta } = await uploadAndRegisterLyricsFont(file);
             set({ lyricsCustomFont: meta });
-            if (typeof window !== 'undefined') {
-                localStorage.setItem('lyrics_custom_font', JSON.stringify(meta));
-            }
+            setStoredString(LYRICS_CUSTOM_FONT_STORAGE_KEY, JSON.stringify(meta));
             setStatusMessage({
                 type: 'success',
                 text: i18n.t('notifications.fontEnabled', { fontName: meta.label || meta.family }),
@@ -426,33 +375,25 @@ export const useTypographySettingsStore = create<TypographySettingsState>((set, 
     },
     handleSetSubtitleFontScale: (fontScale) => {
         const next = Math.min(1.4, Math.max(0.85, fontScale));
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(SUBTITLE_FONT_SCALE_STORAGE_KEY, String(next));
-        }
+        setStoredString(SUBTITLE_FONT_SCALE_STORAGE_KEY, String(next));
         set({ subtitleFontScale: next });
     },
     handleSetSubtitleFontStyle: (fontStyle) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(SUBTITLE_FONT_STYLE_STORAGE_KEY, fontStyle);
-        }
+        setStoredString(SUBTITLE_FONT_STYLE_STORAGE_KEY, fontStyle);
         set({ subtitleFontStyle: fontStyle });
     },
     handleSetSubtitleFontWeight: (fontWeight) => {
         const next = normalizeFontWeight(fontWeight);
-        if (typeof window !== 'undefined') {
-            if (next === null) localStorage.removeItem(SUBTITLE_FONT_WEIGHT_STORAGE_KEY);
-            else localStorage.setItem(SUBTITLE_FONT_WEIGHT_STORAGE_KEY, String(next));
-        }
+        if (next === null) removeStoredKey(SUBTITLE_FONT_WEIGHT_STORAGE_KEY);
+        else setStoredString(SUBTITLE_FONT_WEIGHT_STORAGE_KEY, String(next));
         set({ subtitleFontWeight: next });
     },
     handleSetSubtitleFontFamily: (fontFamily) => {
         const next = fontFamily?.trim() || null;
-        if (typeof window !== 'undefined') {
-            if (next) {
-                localStorage.setItem(SUBTITLE_FONT_FAMILY_STORAGE_KEY, next);
-            } else {
-                localStorage.removeItem(SUBTITLE_FONT_FAMILY_STORAGE_KEY);
-            }
+        if (next) {
+            setStoredString(SUBTITLE_FONT_FAMILY_STORAGE_KEY, next);
+        } else {
+            removeStoredKey(SUBTITLE_FONT_FAMILY_STORAGE_KEY);
         }
         set({ subtitleFontFamily: next });
     },

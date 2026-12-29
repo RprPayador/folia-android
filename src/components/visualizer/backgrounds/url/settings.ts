@@ -37,7 +37,33 @@ const readStoredList = (): UrlBackgroundItem[] => {
 
 const readStoredSelectedId = (): string | null => {
     if (typeof window === 'undefined') return null;
-    return localStorage.getItem('url_background_selected_id') || null;
+    try {
+        return localStorage.getItem('url_background_selected_id') || null;
+    } catch {
+        return null;
+    }
+};
+
+const persistUrlBackgroundList = (items: UrlBackgroundItem[]) => {
+    if (typeof window === 'undefined') return;
+    try {
+        localStorage.setItem('url_background_list', JSON.stringify(items));
+    } catch {
+        // Storage may be unavailable or full in restricted WebViews; keep in-memory state.
+    }
+};
+
+const persistUrlBackgroundSelectedId = (id: string | null) => {
+    if (typeof window === 'undefined') return;
+    try {
+        if (id) {
+            localStorage.setItem('url_background_selected_id', id);
+        } else {
+            localStorage.removeItem('url_background_selected_id');
+        }
+    } catch {
+        // Storage may be unavailable or full in restricted WebViews; keep in-memory state.
+    }
 };
 
 const urlBackgroundSettings: BackgroundSettingsSlice<UrlBackgroundSettings> = (set, get) => ({
@@ -47,62 +73,38 @@ const urlBackgroundSettings: BackgroundSettingsSlice<UrlBackgroundSettings> = (s
         const sanitized = sanitizeUrlBackgroundItem(item);
         if (!sanitized) return;
         const next = [...get().urlBackgroundList, sanitized];
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('url_background_list', JSON.stringify(next));
-        }
+        persistUrlBackgroundList(next);
         set({ urlBackgroundList: next });
     },
     handleUpdateUrlBackgroundItem: (id, patch) => {
         const next = get().urlBackgroundList.map(item =>
             item.id === id ? sanitizeUrlBackgroundItem({ ...item, ...patch, id: item.id }) ?? item : item
         );
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('url_background_list', JSON.stringify(next));
-        }
+        persistUrlBackgroundList(next);
         set({ urlBackgroundList: next });
     },
     handleDeleteUrlBackgroundItem: (id) => {
         const next = get().urlBackgroundList.filter(item => item.id !== id);
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('url_background_list', JSON.stringify(next));
-        }
+        persistUrlBackgroundList(next);
         const selectedId = get().urlBackgroundSelectedId;
         if (selectedId === id) {
             const newSelectedId = next.length > 0 ? next[0].id : null;
-            if (typeof window !== 'undefined') {
-                if (newSelectedId) {
-                    localStorage.setItem('url_background_selected_id', newSelectedId);
-                } else {
-                    localStorage.removeItem('url_background_selected_id');
-                }
-            }
+            persistUrlBackgroundSelectedId(newSelectedId);
             set({ urlBackgroundList: next, urlBackgroundSelectedId: newSelectedId });
         } else {
             set({ urlBackgroundList: next });
         }
     },
     handleSetUrlBackgroundSelectedId: (id) => {
-        if (typeof window !== 'undefined') {
-            if (id) {
-                localStorage.setItem('url_background_selected_id', id);
-            } else {
-                localStorage.removeItem('url_background_selected_id');
-            }
-        }
+        persistUrlBackgroundSelectedId(id);
         set({ urlBackgroundSelectedId: id });
     },
     handleSetUrlBackgroundList: (items) => {
         const next = sanitizeUrlBackgroundList(items);
         const selectedId = get().urlBackgroundSelectedId;
         const nextSelectedId = selectedId && next.some(item => item.id === selectedId) ? selectedId : null;
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('url_background_list', JSON.stringify(next));
-            if (nextSelectedId) {
-                localStorage.setItem('url_background_selected_id', nextSelectedId);
-            } else {
-                localStorage.removeItem('url_background_selected_id');
-            }
-        }
+        persistUrlBackgroundList(next);
+        persistUrlBackgroundSelectedId(nextSelectedId);
         set({ urlBackgroundList: next, urlBackgroundSelectedId: nextSelectedId });
     },
 });

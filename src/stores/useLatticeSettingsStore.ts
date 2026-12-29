@@ -121,12 +121,12 @@ export const useLatticeSettingsStore = create<LatticeSettingsState>(set => ({
     handleSetLatticePosterTintColor: (color) => {
         const normalized = normalizePosterTintColor(color);
         set({ latticePosterTintColor: normalized });
-        if (typeof window !== 'undefined') localStorage.setItem(LATTICE_POSTER_TINT_COLOR_KEY, normalized);
+        setStoredString(LATTICE_POSTER_TINT_COLOR_KEY, normalized);
     },
     handleSetLatticePosterTintIntensity: (intensity) => {
         const normalized = clampPosterTintIntensity(intensity);
         set({ latticePosterTintIntensity: normalized });
-        if (typeof window !== 'undefined') localStorage.setItem(LATTICE_POSTER_TINT_INTENSITY_KEY, String(normalized));
+        setStoredString(LATTICE_POSTER_TINT_INTENSITY_KEY, String(normalized));
     },
     handleToggleLatticeBadgeCurrentOnly: (enabled) => {
         set({ latticeBadgeCurrentOnly: enabled });

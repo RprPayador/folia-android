@@ -7,6 +7,7 @@ import ind from './locales/in.ts';
 import vi from './locales/vi.ts';
 import { resolveMissingTranslation } from './missingTranslation';
 import { isPerfCheckSurface } from '../utils/appSurface';
+import { readStoredString, removeStoredKey, setStoredString } from '../stores/storagePrimitives';
 
 /*
  * Chinese fallback for keys the active locale does not contain.
@@ -79,11 +80,7 @@ const normalizeSupportedLanguage = (value: string | null | undefined): Exclude<A
 };
 
 export const readStoredAppLanguagePreference = (): AppLanguagePreference => {
-  if (typeof window === 'undefined') {
-    return 'system';
-  }
-
-  const saved = localStorage.getItem(APP_LANGUAGE_STORAGE_KEY);
+  const saved = readStoredString(APP_LANGUAGE_STORAGE_KEY);
   if (saved === 'system' || isSupportedManualLanguage(saved)) {
     return saved;
   }
@@ -99,13 +96,7 @@ const initialLanguagePreference = readStoredAppLanguagePreference();
  * the first language it ever saw. The preference has lived in folia_app_language since
  * 0af872ca and nothing reads the old key any more; drop the leftover.
  */
-if (typeof window !== 'undefined') {
-  try {
-    localStorage.removeItem('i18nextLng');
-  } catch {
-    // Storage can be unavailable (privacy mode); the stale key is harmless when ignored.
-  }
-}
+removeStoredKey('i18nextLng');
 
 const syncDocumentLanguage = (value: string | null | undefined) => {
   if (typeof document === 'undefined') {
@@ -182,9 +173,7 @@ pushLocaleToMainProcess(i18n.resolvedLanguage ?? i18n.language);
 export const applyAppLanguagePreference = async (
   preference: AppLanguagePreference
 ): Promise<Exclude<AppLanguagePreference, 'system'>> => {
-  if (typeof window !== 'undefined') {
-    localStorage.setItem(APP_LANGUAGE_STORAGE_KEY, preference);
-  }
+  setStoredString(APP_LANGUAGE_STORAGE_KEY, preference);
 
   const nextLanguage = preference === 'system' ? detectSystemLanguage() : preference;
   await i18n.changeLanguage(nextLanguage);

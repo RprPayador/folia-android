@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { getStoredString } from './storagePrimitives';
+import { getStoredString, readStoredString, setStoredString } from './storagePrimitives';
 import { isPonderHintVisibility, type PonderHintVisibility, type PonderTargetId } from '../types/ponder';
 import { parsePonderSeen, serializePonderSeen, withPonderSeen } from '../utils/ponder/ponderSeenRecord';
 
@@ -39,17 +39,10 @@ const readStoredTouchButton = (): boolean => {
     }
 };
 
-const readStoredSeen = (): Set<string> => {
-    if (typeof window === 'undefined') {
-        return new Set();
-    }
-    try {
-        return parsePonderSeen(localStorage.getItem(PONDER_SEEN_STORAGE_KEY));
-    } catch {
-        // 隐私模式等读不到的情况：当作没看过，宁可多提示也不要让功能整个消失。
-        return new Set();
-    }
-};
+const readStoredSeen = (): Set<string> => (
+    // 隐私模式等读不到的情况：当作没看过，宁可多提示也不要让功能整个消失。
+    parsePonderSeen(readStoredString(PONDER_SEEN_STORAGE_KEY))
+);
 
 /** 正在进行的一次思索。null 表示没有教程在开。 */
 type PonderSession = { targetId: PonderTargetId; sceneIndex: number };
@@ -118,20 +111,14 @@ export const usePonderStore = create<PonderState>((set, get) => ({
             return;
         }
         set({ seenTargetIds: next });
-        try {
-            localStorage.setItem(PONDER_SEEN_STORAGE_KEY, serializePonderSeen(next));
-        } catch {
-            // 写不进去就只在本次会话生效，不影响教程本身能看。
-        }
+        // 写不进去就只在本次会话生效，不影响教程本身能看。
+        setStoredString(PONDER_SEEN_STORAGE_KEY, serializePonderSeen(next));
     },
 
     setPonderHintVisibility: visibility => {
         set({ ponderHintVisibility: visibility });
-        try {
-            localStorage.setItem(PONDER_HINT_VISIBILITY_STORAGE_KEY, visibility);
-        } catch {
-            // 同上：设置不落盘也不该让当前会话失效。
-        }
+        // 同上：设置不落盘也不该让当前会话失效。
+        setStoredString(PONDER_HINT_VISIBILITY_STORAGE_KEY, visibility);
     },
 
     openNavigation: () => set({ isNavigationOpen: true }),
@@ -140,11 +127,8 @@ export const usePonderStore = create<PonderState>((set, get) => ({
 
     setShowPonderTouchButton: show => {
         set({ showPonderTouchButton: show });
-        try {
-            localStorage.setItem(PONDER_TOUCH_BUTTON_STORAGE_KEY, show ? 'on' : 'off');
-        } catch {
-            // 同上。
-        }
+        // 同上。
+        setStoredString(PONDER_TOUCH_BUTTON_STORAGE_KEY, show ? 'on' : 'off');
     },
 }));
 

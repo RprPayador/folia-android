@@ -520,10 +520,7 @@ const isHomeOnlineViewTab = (tab: unknown): tab is HomeOnlineViewTab => (
  * 不需要改写存下的值。
  */
 const getInitialHomeViewTab = (): HomeViewTab => {
-    if (typeof window === 'undefined') {
-        return 'playlist';
-    }
-    const savedTab = localStorage.getItem(LAST_HOME_VIEW_TAB_KEY);
+    const savedTab = readStoredString(LAST_HOME_VIEW_TAB_KEY);
     return isHomeOnlineViewTab(savedTab) || savedTab === 'local' || savedTab === 'navidrome' || savedTab === 'folia'
         ? savedTab
         : 'playlist';
@@ -612,9 +609,7 @@ export const useSearchNavigationStore = create<SearchNavigationState>((set, get)
         };
     }),
     setHomeViewTab: (tab) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(LAST_HOME_VIEW_TAB_KEY, tab);
-        }
+        setStoredString(LAST_HOME_VIEW_TAB_KEY, tab);
         if (isHomeOnlineViewTab(tab)) setStoredString(LAST_HOME_ONLINE_TAB_KEY, tab);
         set(isHomeOnlineViewTab(tab) ? { homeViewTab: tab, homeOnlineTab: tab } : { homeViewTab: tab });
     },
