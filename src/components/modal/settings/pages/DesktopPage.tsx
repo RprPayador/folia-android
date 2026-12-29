@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { useDesktopSettingsStore } from '../../../../stores/useDesktopSettingsStore';
 import { usePlayerChromeSettingsStore } from '../../../../stores/usePlayerChromeSettingsStore';
+import { getElectronBridge } from '../../../../platform/runtime';
 import { UI_ZOOM_STEPS, readUiZoomStep } from '../../../../utils/uiZoom';
 import { Group, Reveal, Row, Select, Toggle, Segmented } from '../kit';
 import { WallpaperDisplayRow } from './desktop/WallpaperDisplayRow';
@@ -15,7 +16,7 @@ import { DESKTOP_OPTION_MAP, DESKTOP_PAGE_OPTIONS, DESKTOP_WINDOW_GROUP } from '
 const WINDOW = DESKTOP_WINDOW_GROUP;
 const O = DESKTOP_OPTION_MAP;
 
-const PLATFORM = typeof window === 'undefined' ? undefined : window.electron?.platform;
+const PLATFORM = getElectronBridge()?.platform;
 const IS_MAC = PLATFORM === 'darwin';
 const HAS_WALLPAPER_MODE = IS_MAC || PLATFORM === 'win32' || PLATFORM === 'linux';
 const UI_ZOOM_CHOICES = UI_ZOOM_STEPS.map(step => ({ value: String(step), label: `${step}%` }));

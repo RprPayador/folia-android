@@ -65,6 +65,7 @@
 import { noteGpuAnalysisUnit } from './gpuActivity';
 import type { PacedRunStats } from './gpuSlices';
 import { createScheduler, watchFrames, type UnitRequest } from './scheduler';
+import { getElectronBridge } from '../../platform/runtime';
 
 const IDLE_MS = 120_000;
 /**
@@ -361,9 +362,11 @@ const spawn = (): Worker | null => {
 };
 
 const start = async (model: GpuModel): Promise<boolean> => {
+    const electron = getElectronBridge();
+    const getBeatThisGpuWeights = electron?.getBeatThisGpuWeights;
     const fetchWeights = model === 'htdemucs'
-        ? window.electron?.getHtdemucsGpuWeights
-        : window.electron?.getBeatThisGpuWeights && (() => window.electron!.getBeatThisGpuWeights!(model));
+        ? electron?.getHtdemucsGpuWeights
+        : getBeatThisGpuWeights && (() => getBeatThisGpuWeights(model));
     if (typeof fetchWeights !== 'function') return false;
     // Not there only in a checkout without the models (both ship in the installer); asked again on the next track.
     makeRoom(model);

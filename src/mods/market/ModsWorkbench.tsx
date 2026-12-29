@@ -8,6 +8,7 @@ import type { MenuItem } from '../../components/modal/settings/kit';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useDesktopSettingsStore } from '../../stores/useDesktopSettingsStore';
 import { openOutsideLink, opensThroughNativeHost } from '../../utils/system/outsideLink';
+import { getElectronBridge } from '../../platform/runtime';
 import { FOLIUM_MARKET_ORIGIN } from '../folium/shared';
 import { useModsStore } from '../useModsStore';
 import { useModCosts } from '../manager/modCost';
@@ -239,7 +240,7 @@ export const ModsWorkbench: React.FC<ModsWorkbenchProps> = ({ classes, isDayligh
             setNotice({ kind: 'error', text: t('mods.dropZipHint') });
             return;
         }
-        const filePath = window.electron?.webUtils?.getPathForFile(file);
+        const filePath = getElectronBridge()?.webUtils?.getPathForFile(file);
         if (!filePath) {
             setNotice({ kind: 'error', text: t('mods.errors.install-no-path') });
             return;

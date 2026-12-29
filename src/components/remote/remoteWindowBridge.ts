@@ -3,6 +3,7 @@ import type React from 'react';
 import { PlayerState } from '../../types';
 import type { RemoteControlCommand, RemoteControlSnapshot } from '../../types/remoteControl';
 import { idleVideoExportState } from '../../types/videoExport';
+import { getElectronBridge, getElectronMethod } from '../../platform/runtime';
 
 // src/components/remote/remoteWindowBridge.ts
 // What the remote window hears from the main process and says back: the playback snapshot, the
@@ -10,7 +11,7 @@ import { idleVideoExportState } from '../../types/videoExport';
 // window, and the command sender.
 
 export const sendRemoteCommand = (command: RemoteControlCommand) => {
-    void window.electron?.sendRemoteControlCommand(command);
+    void getElectronMethod('sendRemoteControlCommand')?.(command);
 };
 
 /** The card drags the window; everything pressable opts out, or the press would move the window instead. */
@@ -62,13 +63,14 @@ export const useRemoteSnapshot = (): RemoteControlSnapshot => {
     useEffect(() => {
         let mounted = true;
 
-        void window.electron?.getRemoteControlSnapshot?.().then(current => {
+        const electron = getElectronBridge();
+        void electron?.getRemoteControlSnapshot?.().then(current => {
             if (mounted && current) {
                 setSnapshot(previous => ({ ...previous, ...(current as RemoteControlSnapshot) }));
             }
         });
 
-        const unsubscribe = window.electron?.onRemoteControlSnapshot?.(next => {
+        const unsubscribe = electron?.onRemoteControlSnapshot?.(next => {
             const nextSnapshot = next as RemoteControlSnapshot;
             setSnapshot(previous => ({
                 ...previous,
@@ -136,12 +138,13 @@ export const useRemoteWindowPresentation = (): RemoteWindowPresentation => {
             ));
         };
 
-        void window.electron?.getRemoteControlWindowSettings?.().then(settings => {
+        const electron = getElectronBridge();
+        void electron?.getRemoteControlWindowSettings?.().then(settings => {
             if (mounted && settings) {
                 apply(settings);
             }
         });
-        const unsubscribe = window.electron?.onRemoteControlWindowSettingsChanged?.(apply);
+        const unsubscribe = electron?.onRemoteControlWindowSettingsChanged?.(apply);
 
         return () => {
             mounted = false;
@@ -179,7 +182,8 @@ export const useRemotePointerInside = (clickThrough: boolean): boolean => {
             };
         };
 
-        const subscribe = window.electron?.onRemoteControlPointerInside;
+        const electron = getElectronBridge();
+        const subscribe = electron?.onRemoteControlPointerInside;
         if (!subscribe) {
             return listenToOwnMouse();
         }
@@ -191,7 +195,7 @@ export const useRemotePointerInside = (clickThrough: boolean): boolean => {
             heardChange = true;
             setInside(next);
         });
-        void window.electron?.getRemoteControlPointerInside?.().then(
+        void electron.getRemoteControlPointerInside?.().then(
             current => {
                 if (!mounted) {
                     return;

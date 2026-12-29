@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { getElectronBridge } from '../../../../../platform/runtime';
 
 // src/components/modal/settings/pages/desktop/wallpaperDisplays.ts
 // What the settings window knows about the displays wallpaper mode can use: the main process's
@@ -9,7 +10,7 @@ import { create } from 'zustand';
 
 const useWallpaperDisplaysStore = create<{ state: ElectronWallpaperDisplaysState | null }>(() => ({ state: null }));
 
-const bridge = () => (typeof window === 'undefined' ? undefined : window.electron);
+const bridge = () => getElectronBridge() ?? undefined;
 
 /** Where wallpaper mode has a display to choose: Windows, macOS and Linux X11. On Wayland the compositor places the layer. */
 const isOfferedHere = (): boolean => {

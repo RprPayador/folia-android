@@ -3,6 +3,7 @@ import {
     ANDROID_BACKGROUND_EVENT,
     ANDROID_SLEEP_TIMER_EXPIRED_EVENT,
     getAndroidNativePlugin,
+    getElectronMethod,
     type AndroidPluginListenerHandle,
     type AndroidSleepTimerExpiredEvent,
 } from '../platform/runtime';
@@ -85,7 +86,7 @@ export const useSleepTimer = ({
             }
 
             void runSleepTimerExpiryAction({
-                quitApp: window.electron?.quitApp,
+                quitApp: getElectronMethod('quitApp') ?? undefined,
                 onFallback: () => onExpireFallbackRef.current(),
             });
         };

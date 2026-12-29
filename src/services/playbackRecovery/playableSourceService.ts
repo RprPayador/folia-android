@@ -5,6 +5,7 @@ import { getPlaybackSongKey, isLocalPlaybackSong, isNavidromePlaybackSong, resol
 import { buildLocalSourceRevision, buildNavidromeSourceRevision } from './sourceRevision';
 import { useAudioSettingsStore } from '../../stores/useAudioSettingsStore';
 import { errorMessage } from '../../utils/errorText';
+import { getElectronBridge } from '../../platform/runtime';
 
 // Resolves renderer-owned sources into the narrow, validated Electron transcode IPC contract.
 
@@ -79,7 +80,7 @@ export const startPlayableTranscode = (
     localSongs: LocalSong[],
     priority: TranscodeFallbackRequest['priority'],
 ): { requestId: string; result: Promise<TranscodeFallbackResult> } => {
-    const bridge = window.electron?.requestTranscodeFallback;
+    const bridge = getElectronBridge()?.requestTranscodeFallback;
     const requestId = buildRequestId();
     if (!bridge) return { requestId, result: Promise.resolve({ ok: false, errorCode: 'NOT_ELECTRON' }) };
     const controller = new AbortController();
@@ -115,5 +116,5 @@ export const cancelPlayableTranscode = (requestId: string): void => {
     console.info('[TranscodeFallback] renderer-cancel', { requestId });
     rendererRequests.get(requestId)?.abort();
     rendererRequests.delete(requestId);
-    void window.electron?.cancelTranscodeFallback?.(requestId);
+    void getElectronBridge()?.cancelTranscodeFallback?.(requestId);
 };

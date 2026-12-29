@@ -16,12 +16,14 @@
 // On by default on Linux only: the drop-shadow glow looks nearly, but not exactly, the same, and
 // elsewhere the leak costs a few MB a day - too little to be worth any visual difference.
 
+import { getElectronBridge } from '../platform/runtime';
+
 export const GLOW_BLUR_QUANTIZE_STORAGE_KEY = 'visualizer_glow_blur_quantize';
 
 /** Linux, desktop or browser - the one platform where the leak ends in a frozen compositor. */
 const isLinuxRuntime = () => {
     if (typeof window === 'undefined') return false;
-    const electronPlatform = (window as Window & { electron?: { platform?: string } }).electron?.platform;
+    const electronPlatform = getElectronBridge()?.platform;
     if (electronPlatform) return electronPlatform === 'linux';
     const userAgent = typeof navigator === 'undefined' ? '' : navigator.userAgent;
     return /Linux/.test(userAgent) && !/Android/.test(userAgent);

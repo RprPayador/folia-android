@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import { GPU_PREFERENCES, useDesktopSettingsStore, type GpuPreference } from '../../../../../stores/useDesktopSettingsStore';
+import { getElectronMethod } from '../../../../../platform/runtime';
 import { Reveal, Row, Segmented, Value, type SettingsOptionDef } from '../../kit';
 
 // src/components/modal/settings/pages/graphics/GpuPreferenceRow.tsx
@@ -27,7 +28,7 @@ export const GpuPreferenceRow: React.FC<{ option: SettingsOptionDef }> = ({ opti
 
     useEffect(() => {
         let cancelled = false;
-        window.electron?.getGpuPreferenceState?.()
+        getElectronMethod('getGpuPreferenceState')?.()
             .then(next => { if (!cancelled) setState(next); })
             .catch(error => console.warn('[GpuPreference] Reading the GPU state failed', error));
         return () => { cancelled = true; };

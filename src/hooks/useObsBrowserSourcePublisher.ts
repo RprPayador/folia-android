@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
+import { getElectronMethod, hasElectronMethod } from '../platform/runtime';
 import type {
     CappellaAvatarImage,
     CappellaEmojiImage,
@@ -184,19 +185,20 @@ export const useObsBrowserSourcePublisher = ({
     const configPublicationTrackerRef = useRef(new ObsBrowserSourceConfigPublicationTracker());
 
     const refreshStatus = useCallback(async () => {
-        if (!isElectronWindow || !window.electron?.getObsBrowserSourceStatus) {
+        const getObsBrowserSourceStatus = isElectronWindow ? getElectronMethod('getObsBrowserSourceStatus') : null;
+        if (!getObsBrowserSourceStatus) {
             setStatus(emptyObsStatus());
             return emptyObsStatus();
         }
 
-        const nextStatus = await window.electron.getObsBrowserSourceStatus();
+        const nextStatus = await getObsBrowserSourceStatus();
         setStatus(nextStatus);
         return nextStatus;
     }, [isElectronWindow]);
 
     useEffect(() => {
         void refreshStatus();
-        return window.electron?.onObsBrowserSourceStatusChanged?.(nextStatus => {
+        return getElectronMethod('onObsBrowserSourceStatusChanged')?.(nextStatus => {
             setStatus(nextStatus);
         });
     }, [refreshStatus]);
@@ -362,21 +364,22 @@ export const useObsBrowserSourcePublisher = ({
     }), [audioBands, audioPower]);
 
     const publishClock = useCallback(() => {
-        if (!window.electron?.publishObsBrowserSourceClock) {
+        const publishObsBrowserSourceClock = getElectronMethod('publishObsBrowserSourceClock');
+        if (!publishObsBrowserSourceClock) {
             return;
         }
 
         const nextClock = buildClock();
         lastPublishedClockRef.current = nextClock;
         lastClockPublishMsRef.current = nextClock.sentAtMs;
-        void window.electron.publishObsBrowserSourceClock(nextClock).catch(error => {
+        void publishObsBrowserSourceClock(nextClock).catch(error => {
             console.warn('[OBS] Failed to publish browser source clock', error);
         });
     }, [buildClock]);
 
     useEffect(() => {
         const tracker = configPublicationTrackerRef.current;
-        const publishConfig = window.electron?.publishObsBrowserSourceConfig;
+        const publishConfig = getElectronMethod('publishObsBrowserSourceConfig');
         if (!status.enabled || !publishConfig) {
             tracker.reset();
             return;
@@ -396,7 +399,7 @@ export const useObsBrowserSourcePublisher = ({
     }, [config, status.enabled]);
 
     useEffect(() => {
-        if (!isExternallyRendering || !window.electron?.publishObsBrowserSourceClock) {
+        if (!isExternallyRendering || !hasElectronMethod('publishObsBrowserSourceClock')) {
             return;
         }
 
@@ -432,12 +435,15 @@ export const useObsBrowserSourcePublisher = ({
     }, [currentTime, isExternallyRendering, publishClock]);
 
     useEffect(() => {
-        if (!isExternallyRendering || !window.electron?.publishObsBrowserSourceAudio) {
+        const publishObsBrowserSourceAudio = isExternallyRendering
+            ? getElectronMethod('publishObsBrowserSourceAudio')
+            : null;
+        if (!publishObsBrowserSourceAudio) {
             return;
         }
 
         const publishAudio = () => {
-            void window.electron?.publishObsBrowserSourceAudio(buildAudio()).catch(error => {
+            void publishObsBrowserSourceAudio(buildAudio()).catch(error => {
                 console.warn('[OBS] Failed to publish browser source audio', error);
             });
         };

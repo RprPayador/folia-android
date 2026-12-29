@@ -11,6 +11,8 @@
 //
 // The file on disk has all of it. This is the live view, not the record.
 
+import { getElectronBridge } from '../../platform/runtime';
+
 /** One plotted point. Whole megabytes; the source is electron/debug/memoryMonitor.cjs. */
 export interface MemoryPoint {
     at: number;
@@ -83,7 +85,7 @@ export const recordMemorySample = (sample: DebugMemorySample) => {
  * sample, which on a curve this slow is not visible.
  */
 const reportSelf = async () => {
-    const bridge = window.electron;
+    const bridge = getElectronBridge();
     if (!bridge?.debugRendererMemory || !bridge.debugReportRendererMemory) return;
     try {
         const report = await bridge.debugRendererMemory();
@@ -112,7 +114,7 @@ let stop: (() => void) | null = null;
  */
 export const installMemorySampleFeed = () => {
     if (stop || typeof window === 'undefined') return;
-    stop = window.electron?.onDebugMemorySample?.(sample => {
+    stop = getElectronBridge()?.onDebugMemorySample?.(sample => {
         recordMemorySample(sample);
         void reportSelf();
     }) ?? null;

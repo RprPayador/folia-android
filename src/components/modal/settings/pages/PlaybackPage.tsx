@@ -8,6 +8,7 @@ import { announceTransition, type TransitionRenderer } from '../../../../service
 import { canAnalyseTracks } from '../../../../services/automix/transitionStrategy';
 import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
 import { useAutomixSettingsStore } from '../../../../stores/useAutomixSettingsStore';
+import { hasElectronMethod } from '../../../../platform/runtime';
 import { useDisplaySleepStore } from '../../../../stores/useDisplaySleepStore';
 import { useAndroidUiStore } from '../../../android/androidUiStore';
 import { runsOnWindows } from '../../../../utils/platform';
@@ -215,7 +216,7 @@ const PlaybackPage: React.FC = () => {
                 <Row option={O.fade} hint={t('options.playbackFadeDesc')}>
                     <Toggle checked={audio.fade} onChange={audio.setFade} />
                 </Row>
-                {window.electron?.requestTranscodeFallback && (
+                {hasElectronMethod('requestTranscodeFallback') && (
                     <Row option={O.transcode} hint={t('options.transcodeFallbackDesc')}>
                         <Toggle checked={audio.transcode} onChange={audio.setTranscode} />
                     </Row>

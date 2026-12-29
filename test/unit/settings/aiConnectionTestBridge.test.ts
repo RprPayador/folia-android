@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { useAiConnectionTest } from '../../../src/components/modal/settings/pages/AiConnectionTest';
+import { clearElectronBridge, stubElectronBridge } from '../helpers/electronBridge';
 
 // test/unit/settings/aiConnectionTestBridge.test.ts
 // The connection test of the AI settings, on the window's side: what the form hands to the desktop
@@ -10,7 +11,6 @@ import { useAiConnectionTest } from '../../../src/components/modal/settings/page
 // request the main process then sends is in test/unit/electron/aiTextClientRequests.test.ts.
 
 type ConnectionTest = ReturnType<typeof useAiConnectionTest>;
-type TestWindow = { electron?: { testAiConnection?: (payload: AiConnectionTestPayload) => Promise<AiConnectionTestResult> } };
 
 let root: Root | null = null;
 let latest: ConnectionTest | null = null;
@@ -41,7 +41,7 @@ afterEach(async () => {
     });
     root = null;
     latest = null;
-    delete (window as unknown as TestWindow).electron;
+    clearElectronBridge();
 });
 
 describe('the connection test of the AI settings', () => {
@@ -58,7 +58,7 @@ describe('the connection test of the AI settings', () => {
     ])('hands the %s form values to the desktop bridge as they are, and shows the answer', async (_service, payload) => {
         const answer: AiConnectionTestResult = { ok: true, status: 200, durationMs: 12, model: 'some-model', text: 'Hello!' };
         const testAiConnection = vi.fn().mockResolvedValue(answer);
-        (window as unknown as TestWindow).electron = { testAiConnection };
+        stubElectronBridge({ testAiConnection });
         await mount(payload);
 
         await pressTest();
@@ -69,7 +69,7 @@ describe('the connection test of the AI settings', () => {
     });
 
     it('shows a failed bridge call as a network failure with its message', async () => {
-        (window as unknown as TestWindow).electron = { testAiConnection: vi.fn().mockRejectedValue(new Error('bridge down')) };
+        stubElectronBridge({ testAiConnection: vi.fn().mockRejectedValue(new Error('bridge down')) });
         await mount({ provider: 'gemini', apiKey: 'test-key' });
 
         await pressTest();
@@ -85,7 +85,7 @@ describe('the connection test of the AI settings', () => {
         await pressTest();
         expect(latest).toMatchObject({ running: false, result: null });
 
-        (window as unknown as TestWindow).electron = {};
+        stubElectronBridge({});
         await pressTest();
         expect(latest).toMatchObject({ running: false, result: null });
     });

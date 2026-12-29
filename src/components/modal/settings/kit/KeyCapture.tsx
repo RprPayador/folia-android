@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from './Button';
 import { Unfold } from './Reveal';
 import { useRowNaming } from './Row';
+import { getElectronMethod } from '../../../../platform/runtime';
 
 // src/components/modal/settings/kit/KeyCapture.tsx
 // Keys of the keyboard. Keys shows a shortcut as key caps. KeyCapture is the field that records
@@ -128,8 +129,9 @@ export const KeyCapture: React.FC<KeyCaptureProps> = ({ value, onChange, validat
         if (!listening) {
             return;
         }
-        window.electron?.setKeyCaptureActive?.(true);
-        return () => window.electron?.setKeyCaptureActive?.(false);
+        const setKeyCaptureActive = getElectronMethod('setKeyCaptureActive');
+        setKeyCaptureActive?.(true);
+        return () => setKeyCaptureActive?.(false);
     }, [listening]);
 
     return (

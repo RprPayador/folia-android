@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Timer } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { Theme } from '../../types';
+import { hasElectronMethod } from '../../platform/runtime';
 import { DioramaSettingsToggle } from '../visualizer/diorama/DioramaSettingsToggle';
 
 // src/components/command-palette/SleepTimerControl.tsx
@@ -93,15 +94,16 @@ const SleepTimerControl: React.FC<SleepTimerControlProps> = ({
     }, [deadlineMs, enabled]);
 
     const remainingMs = enabled && deadlineMs !== null ? Math.max(0, deadlineMs - nowMs) : null;
+    const canQuitApp = hasElectronMethod('quitApp');
     const timerHint = !enabled
         ? t('commandPalette.sleepTimerDisabledHint', 'Turn it on to start the timer')
         : hours === 0 && minutes === 0
             ? t('commandPalette.sleepTimerZeroHint', 'Choose a duration greater than zero')
             : t(
-                window.electron?.quitApp
+                canQuitApp
                     ? 'commandPalette.sleepTimerCountdownHint'
                     : 'commandPalette.sleepTimerPauseCountdownHint',
-                window.electron?.quitApp ? 'Closing in {{time}}' : 'Pausing playback in {{time}}',
+                canQuitApp ? 'Closing in {{time}}' : 'Pausing playback in {{time}}',
             )
                 .replace('{{time}}', formatRemaining(remainingMs ?? (hours * 3600 + minutes * 60) * 1000));
     const hint = queryFeedback?.text ?? timerHint;

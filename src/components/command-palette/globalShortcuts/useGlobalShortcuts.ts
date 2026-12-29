@@ -3,6 +3,7 @@ import { useInteractionSettingsStore } from '../../../stores/useInteractionSetti
 import { getFoliumGlobalShortcutCommandIds, useFoliumGlobalShortcutCommandIds } from '../../../mods/folium/registries/globalShortcutCommands';
 import { commandForGlobalShortcut, PORTAL_GLOBAL_SHORTCUTS, resolveActiveGlobalShortcuts, type ActiveGlobalShortcut } from './globalShortcutRules';
 import { useGlobalShortcutStatusStore, type GlobalShortcutBackend } from './globalShortcutStatusStore';
+import { getElectronMethod } from '../../../platform/runtime';
 
 // src/components/command-palette/globalShortcuts/useGlobalShortcuts.ts
 // Keeps the main process's registered shortcuts in step with the settings, and runs the bound
@@ -24,7 +25,7 @@ export const useGlobalShortcuts = (runCommand: (commandId: string) => void) => {
     const [backend, setBackend] = useState<GlobalShortcutBackend | null>(null);
     useEffect(() => {
         let gone = false;
-        window.electron?.getGlobalShortcutBackend?.()
+        getElectronMethod('getGlobalShortcutBackend')?.()
             .then((answer) => {
                 if (!gone) {
                     setBackend(answer);
@@ -54,7 +55,7 @@ export const useGlobalShortcuts = (runCommand: (commandId: string) => void) => {
 
     const accelerators = active.map(shortcut => shortcut.accelerator).join(',');
     useEffect(() => {
-        const setGlobalShortcuts = window.electron?.setGlobalShortcuts;
+        const setGlobalShortcuts = getElectronMethod('setGlobalShortcuts');
         if (!setGlobalShortcuts || !backend) {
             return;
         }
@@ -73,7 +74,7 @@ export const useGlobalShortcuts = (runCommand: (commandId: string) => void) => {
         };
     }, [accelerators, backend]);
 
-    useEffect(() => window.electron?.onGlobalShortcut?.((accelerator) => {
+    useEffect(() => getElectronMethod('onGlobalShortcut')?.((accelerator) => {
         // The mod commands as of the press, not of the last render: a mod may have just stopped.
         const commandId = commandForGlobalShortcut(activeRef.current, accelerator, getFoliumGlobalShortcutCommandIds());
         if (commandId) {

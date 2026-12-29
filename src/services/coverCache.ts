@@ -11,6 +11,7 @@ import {
 import { lyricProxyWebUrl } from './lyricProxy';
 import { isCoverFetchedThroughProxy } from '../utils/coverUrl';
 import { fetchCoverThroughQueue, type CoverProxyFetchOptions } from '../utils/coverProxyQueue';
+import { isElectronRuntime } from '../platform/runtime';
 
 interface StoredCoverDescriptor extends BinaryAssetWriteResult { }
 
@@ -24,7 +25,7 @@ const isStoredCoverDescriptor = (value: unknown): value is StoredCoverDescriptor
 };
 
 const buildCoverRequestUrl = (coverUrl: string): string => {
-    if (typeof window !== 'undefined' && window.electron) return coverUrl;
+    if (isElectronRuntime()) return coverUrl;
     // Which hosts send no CORS headers is their picture rules' to say (utils/coverUrl.ts).
     if (!isCoverFetchedThroughProxy(coverUrl)) return coverUrl;
     return lyricProxyWebUrl(coverUrl.replace(/^http:\/\//i, 'https://'));

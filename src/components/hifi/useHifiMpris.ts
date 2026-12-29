@@ -9,6 +9,7 @@ import { usePlaybackStore } from '../../stores/usePlaybackStore';
 import { hifiMediaShim } from '../../services/hifi/hifiMediaShim';
 import { useHifiTrackStore } from '../../services/hifi/hifiTrackStore';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
+import { getElectronBridge } from '../../platform/runtime';
 
 // src/components/hifi/useHifiMpris.ts
 // Linux：HiFi 在放时系统媒体控制由主进程登记的 MPRIS 提供（electron/hifi/mpris/），不靠页面里的静音保活：保活是
@@ -38,8 +39,9 @@ const ARTWORK_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'im
 
 /** 主进程登记 MPRIS 的接口；不是 Linux 或 preload 没有这几个方法时为 null，那时保活照旧。 */
 export const getHifiMprisApi = (): HifiMprisApi | null => {
-    if (typeof window === 'undefined' || window.electron?.platform !== 'linux') return null;
-    const hifi = window.electron?.hifi;
+    const electron = getElectronBridge();
+    if (electron?.platform !== 'linux') return null;
+    const hifi = electron.hifi;
     if (!hifi?.setMprisState || !hifi.setMprisArtwork || !hifi.onMprisCommand) return null;
     return {
         setMprisState: hifi.setMprisState,

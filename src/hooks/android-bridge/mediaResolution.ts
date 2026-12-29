@@ -12,7 +12,7 @@ import {
     type AndroidMediaQueueItemPayload,
     type AndroidMediaRepeatMode,
     type AndroidMediaShuffleMode,
-} from '../../utils/android/nativePlugin';
+} from '../../platform/runtime';
 import { warnAndroidBridge } from './bridgeLogging';
 
 // Pure media ID resolution, MediaSession queue payload building, local cover inline encoding, and notification dismissal state machine.

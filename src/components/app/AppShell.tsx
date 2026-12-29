@@ -6,6 +6,7 @@ import { SkipLink } from '../shared/SkipLink';
 import type { TransportButtonAction } from './playback/bridges/useTransportCommandRefs';
 import { usePlayerOverlayRoot, usePlayerOverlayReservation } from '../../hooks/usePlayerOverlayLayout';
 import { usePlayerChromeSettingsStore } from '../../stores/usePlayerChromeSettingsStore';
+import { getElectronBridge, getElectronBridgeWithMethods, getElectronMethod } from '../../platform/runtime';
 import type { FoliumLayoutRect } from '../../mods/folium/contract';
 
 const DesktopTitlebarShell = lazy(() => import('./desktop/DesktopTitlebarShell'));
@@ -74,7 +75,8 @@ const AppShell: React.FC<AppShellProps> = ({
     const leftControls = titlebarSide === 'left';
 
     useEffect(() => {
-        if (!useCustomWindowRadius || !window.electron?.isWindowMaximized) {
+        const isWindowMaximizedMethod = useCustomWindowRadius ? getElectronMethod('isWindowMaximized') : null;
+        if (!isWindowMaximizedMethod) {
             setIsWindowMaximized(false);
             return;
         }
@@ -83,7 +85,7 @@ const AppShell: React.FC<AppShellProps> = ({
 
         const syncMaximizedState = async () => {
             try {
-                const nextValue = await window.electron!.isWindowMaximized();
+                const nextValue = await isWindowMaximizedMethod();
                 if (!isCancelled) {
                     setIsWindowMaximized(nextValue);
                 }
@@ -106,7 +108,10 @@ const AppShell: React.FC<AppShellProps> = ({
     // 全屏不等于「最大化」，不排除它，透明播放窗口在全屏下仍会保留圆角、露出背后的桌面。
     // 与 WindowControls 一样，先读一次再订阅 enter/leave-full-screen 事件，覆盖菜单和快捷键触发的全屏。
     useEffect(() => {
-        if (!useCustomWindowRadius || !window.electron?.isWindowFullscreen) {
+        const electron = useCustomWindowRadius
+            ? getElectronBridgeWithMethods('isWindowFullscreen', 'onWindowFullscreenChanged')
+            : null;
+        if (!electron) {
             setIsWindowFullscreen(false);
             return;
         }
@@ -114,7 +119,7 @@ const AppShell: React.FC<AppShellProps> = ({
         let isCancelled = false;
         let fullscreenEventReceived = false;
 
-        const unsubscribe = window.electron!.onWindowFullscreenChanged(fullscreen => {
+        const unsubscribe = electron.onWindowFullscreenChanged(fullscreen => {
             fullscreenEventReceived = true;
             if (!isCancelled) {
                 setIsWindowFullscreen(fullscreen);
@@ -123,7 +128,7 @@ const AppShell: React.FC<AppShellProps> = ({
 
         const syncFullscreenState = async () => {
             try {
-                const nextValue = await window.electron!.isWindowFullscreen();
+                const nextValue = await electron.isWindowFullscreen();
                 if (!isCancelled && !fullscreenEventReceived) {
                     setIsWindowFullscreen(nextValue);
                 }
@@ -152,7 +157,7 @@ const AppShell: React.FC<AppShellProps> = ({
                 ...appStyle,
                 // 左上角有窗口按钮时（自绘的靠左，或带系统红绿灯），墙面左上角那一排（返回、刷新、分区）下移 28px 让开，见 WallBackButton.css。
                 ...(usesCustomWindowChrome && (leftControls || nativeTrafficLights) ? { '--window-buttons-drop': '28px' } : null),
-                borderRadius: shouldApplyWindowRadius ? resolveWindowCornerRadius(window.electron?.platform ?? '') : undefined,
+                borderRadius: shouldApplyWindowRadius ? resolveWindowCornerRadius(getElectronBridge()?.platform ?? '') : undefined,
                 boxShadow: showTransparentWindowBorder ? 'inset 0 0 0 1px rgba(255,255,255,0.24)' : undefined,
             }}
         >

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { getElectronBridgeWithMethods } from '../platform/runtime';
 
 // src/hooks/useUpdateIndicator.ts
 
@@ -8,13 +9,14 @@ export function useUpdateIndicator(): boolean {
     const [updateStatus, setUpdateStatus] = useState<ElectronUpdateStatus | null>(null);
 
     useEffect(() => {
-        if (!window.electron?.getUpdateStatus) {
+        const electron = getElectronBridgeWithMethods('getUpdateStatus');
+        if (!electron) {
             return;
         }
 
         let disposed = false;
 
-        window.electron.getUpdateStatus().then((status) => {
+        electron.getUpdateStatus().then((status) => {
             if (!disposed) {
                 setUpdateStatus(status);
             }
@@ -24,7 +26,7 @@ export function useUpdateIndicator(): boolean {
             }
         });
 
-        const unsubscribe = window.electron.onUpdateStatusChanged?.((status) => {
+        const unsubscribe = electron.onUpdateStatusChanged?.((status) => {
             setUpdateStatus(status);
         });
 

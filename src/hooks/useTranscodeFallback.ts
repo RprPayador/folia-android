@@ -8,6 +8,7 @@ import { cancelPlayableTranscode, startPlayableTranscode } from '../services/pla
 import { registerPlaybackRepresentation } from '../services/playbackRecovery/representationRegistry';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import { setStatusMessage } from '../stores/useStatusMessageStore';
+import { hasElectronMethod } from '../platform/runtime';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { getPlaybackSongKey, isLocalPlaybackSong, isNavidromePlaybackSong } from '../utils/appPlaybackGuards';
 import i18n from '../i18n/config';
@@ -77,7 +78,7 @@ export function useTranscodeFallback({
         const song = target.song;
         const canRecover = Boolean(
             enabled
-            && window.electron?.requestTranscodeFallback
+            && hasElectronMethod('requestTranscodeFallback')
             && classification.eligibleForTranscode
             && song
             && (isLocalPlaybackSong(song) || isNavidromePlaybackSong(song))
