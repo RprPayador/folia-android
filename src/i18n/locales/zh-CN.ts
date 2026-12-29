@@ -1240,7 +1240,7 @@ export default {
       "bravais-more-windows": { "title": "多开一个窗", "description": "部分透明时，墙上每块多开一个透光的窗" },
       "bravais-fewer-windows": { "title": "少开一个窗", "description": "部分透明时，墙上每块少开一个透光的窗" },
       "navigate-lattice": { "title": "Lattice 打开", "description": "以队列拼贴的形式展示播放队列" },
-      "browser-fullscreen": { "title": "全屏", "description": "切换浏览器全屏" },
+      "browser-fullscreen": { "title": "全屏", "description": "切换全屏或沉浸模式" },
       "home-folia": { "title": "打开 Folia 歌单", "description": "打开首页的 Folia 页签" },
       "home-playlist": { "title": "打开歌单", "description": "打开歌单首页 tab" },
       "home-local": { "title": "打开本地音乐", "description": "打开本地音乐 tab" },

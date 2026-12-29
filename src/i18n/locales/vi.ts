@@ -1240,7 +1240,7 @@ export default {
       "bravais-more-windows": { "title": "Thêm khung (Bravais)", "description": "Thêm một khung trong suốt vào mỗi khối Không gian Bravais" },
       "bravais-fewer-windows": { "title": "Bỏ bớt khung (Bravais)", "description": "Bỏ một khung trong suốt ở mỗi khối Không gian Bravais" },
       "navigate-lattice": { "title": "Mở Lattice", "description": "Hiển thị hàng đợi phát dưới dạng queue collage" },
-      "browser-fullscreen": { "title": "Toàn màn hình", "description": "Bật/tắt toàn màn hình trình duyệt" },
+      "browser-fullscreen": { "title": "Toàn màn hình", "description": "Bật/tắt toàn màn hình hoặc chế độ nhập vai" },
       "home-folia": { "title": "Mở danh sách phát Folia", "description": "Mở tab Folia ở trang chủ" },
       "home-playlist": { "title": "Mở danh sách phát", "description": "Mở tab trang chủ danh sách phát" },
       "home-local": { "title": "Mở nhạc nội bộ", "description": "Mở tab nhạc nội bộ" },

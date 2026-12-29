@@ -1240,7 +1240,7 @@ export default {
       "bravais-more-windows": { "title": "Open more wall windows", "description": "Add one see-through window to every block of the library wall" },
       "bravais-fewer-windows": { "title": "Open fewer wall windows", "description": "Close one see-through window in every block of the library wall" },
       "navigate-lattice": { "title": "Lattice open", "description": "Show the play queue as a queue collage" },
-      "browser-fullscreen": { "title": "Fullscreen", "description": "Toggle browser fullscreen" },
+      "browser-fullscreen": { "title": "Fullscreen", "description": "Toggle fullscreen or immersive mode" },
       "home-folia": { "title": "Open Folia playlists", "description": "Open the Folia home tab" },
       "home-playlist": { "title": "Open playlists", "description": "Open playlist home tab" },
       "home-local": { "title": "Open local music", "description": "Open local music tab" },

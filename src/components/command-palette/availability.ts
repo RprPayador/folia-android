@@ -1,12 +1,13 @@
+import { isAndroidRuntime } from '../../platform/runtime';
 import type { CommandPaletteContext, CommandScope } from './types';
 
 // src/components/command-palette/availability.ts
 // Declarative platform and scope gating for command palette entries, replacing the id switchboard
 // that used to live inside getAvailableCommandPaletteCommands.
 
-// 'electron' matches any desktop build; the OS names imply desktop; 'web' means a browser
-// without the Electron bridge.
-export type CommandPlatform = 'web' | 'electron' | 'win' | 'mac' | 'linux';
+// 'electron' matches any desktop build; the OS names imply desktop; 'android' matches the
+// Android runtime; 'web' means a browser without the Electron bridge or Android runtime.
+export type CommandPlatform = 'web' | 'android' | 'electron' | 'win' | 'mac' | 'linux';
 
 const OS_BY_NODE_PLATFORM: Record<string, Extract<CommandPlatform, 'win' | 'mac' | 'linux'>> = {
     win32: 'win',
@@ -16,22 +17,31 @@ const OS_BY_NODE_PLATFORM: Record<string, Extract<CommandPlatform, 'win' | 'mac'
 
 type RuntimePlatform = {
     isElectron: boolean;
+    isAndroid: boolean;
     os: CommandPlatform | null;
 };
 
-// Resolved per call, never cached: tests stub window.electron between assertions, and the
-// bridge is not guaranteed to exist at module-evaluation time.
+// Resolved per call, never cached: tests stub window.electron and Android runtime markers between
+// assertions, and the bridge is not guaranteed to exist at module-evaluation time.
 const detectRuntimePlatform = (): RuntimePlatform | null => {
     if (typeof window === 'undefined') {
         return null;
     }
 
     const electron = (window as any).electron;
-    if (!electron) {
-        return { isElectron: false, os: 'web' };
+    if (electron) {
+        return {
+            isElectron: true,
+            isAndroid: false,
+            os: OS_BY_NODE_PLATFORM[String(electron.platform)] ?? null,
+        };
     }
 
-    return { isElectron: true, os: OS_BY_NODE_PLATFORM[String(electron.platform)] ?? null };
+    if (isAndroidRuntime()) {
+        return { isElectron: false, isAndroid: true, os: 'android' };
+    }
+
+    return { isElectron: false, isAndroid: false, os: 'web' };
 };
 
 export const matchesCommandPlatform = (platform?: CommandPlatform[]): boolean => {
@@ -48,7 +58,10 @@ export const matchesCommandPlatform = (platform?: CommandPlatform[]): boolean =>
 
     return platform.some(candidate => {
         if (candidate === 'web') {
-            return !runtime.isElectron;
+            return !runtime.isElectron && !runtime.isAndroid;
+        }
+        if (candidate === 'android') {
+            return runtime.isAndroid;
         }
         if (candidate === 'electron') {
             return runtime.isElectron;
