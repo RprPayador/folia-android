@@ -7,6 +7,7 @@ import {
 import { normalizeLibraryWallSeamStyle, type LibraryWallSeamStyle } from '../utils/libraryWallSeamStyle';
 import { normalizeLibraryWallSeamDirection, type LibraryWallSeamDirection } from '../utils/libraryWallSeamDirection';
 import { isAndroidRuntime } from '../platform/runtime';
+import { readStoredString, setStoredString } from './storagePrimitives';
 
 // src/stores/useLibraryWallLookStore.ts
 // bravais 资料库界面的墙面偏好：「透光」档位 look（实色 / 部分透明 / 全透明，默认实色）与部分透明时每块的窗数
@@ -47,22 +48,11 @@ const LIBRARY_WALL_SEAM_DIRECTION_KEY = 'library_wall_seam_direction';
 const LIBRARY_WALL_COLLECTION_TILT_KEY = 'library_wall_collection_tilt';
 const LIBRARY_WALL_HOME_FINITE_KEY = 'library_wall_home_finite';
 
-const readStored = (key: string): string | null => {
-    if (typeof window === 'undefined') return null;
-    try {
-        return localStorage.getItem(key);
-    } catch {
-        return null;
-    }
-};
+const readStored = (key: string): string | null => readStoredString(key);
 
 const writeStored = (key: string, value: string) => {
-    if (typeof window === 'undefined') return;
-    try {
-        localStorage.setItem(key, value);
-    } catch {
-        // Keep the value for this session when storage is unavailable.
-    }
+    // Keep the value for this session when storage is unavailable.
+    setStoredString(key, value);
 };
 
 const readStoredLook = (): LibraryWallLook => normalizeLibraryWallLook(readStored(LIBRARY_WALL_LOOK_KEY));

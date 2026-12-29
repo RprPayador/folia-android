@@ -7,7 +7,7 @@
 // screen — and because the settings section that shows it is its own section for the same reason.
 
 import { create } from 'zustand';
-import { getStoredBoolean, getStoredString, setStoredBoolean } from './storagePrimitives';
+import { getStoredBoolean, getStoredString, removeStoredKey, setStoredBoolean, setStoredString } from './storagePrimitives';
 
 /** What the grid action button's leftward slide reaches. */
 export type GridActionButtonSlideTarget = 'filter' | 'command-palette';
@@ -89,13 +89,10 @@ const readGlobalShortcutBindings = (): GlobalShortcutBinding[] => {
 };
 
 const writeString = (key: string, value: string | null) => {
-    if (typeof window === 'undefined') {
-        return;
-    }
     if (value) {
-        localStorage.setItem(key, value);
+        setStoredString(key, value);
     } else {
-        localStorage.removeItem(key);
+        removeStoredKey(key);
     }
 };
 

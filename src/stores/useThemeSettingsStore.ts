@@ -13,7 +13,7 @@
 import { create } from 'zustand';
 import i18n from '../i18n/config';
 
-import { getStoredBoolean, setStoredBoolean } from './storagePrimitives';
+import { getStoredBoolean, getStoredString, readStoredString, setStoredBoolean } from './storagePrimitives';
 import { setStatusMessage } from './useStatusMessageStore';
 import { isPerfCheckSurface } from '../utils/appSurface';
 import {
@@ -58,20 +58,18 @@ const initialDaylight = initialFollowSystemTheme
     ? (readSystemThemeIsDaylight() ?? initialStoredDaylight)
     : initialStoredDaylight;
 
-const readStoredDisableHomeDynamicBackground = (): boolean => {
-    if (typeof window === 'undefined') {
-        return false;
-    }
+const DISABLE_HOME_DYNAMIC_BACKGROUND_KEY = 'disable_home_dynamic_background';
+const ENABLE_HOME_DYNAMIC_BACKGROUND_KEY = 'enable_home_dynamic_background';
 
-    const saved = localStorage.getItem('disable_home_dynamic_background');
+const readStoredDisableHomeDynamicBackground = (): boolean => {
+    const saved = readStoredString(DISABLE_HOME_DYNAMIC_BACKGROUND_KEY);
     if (saved !== null) {
         return saved === 'true';
     }
 
-    const legacySaved = localStorage.getItem('enable_home_dynamic_background');
-    if (legacySaved !== null) {
+    const legacySaved = getStoredString(ENABLE_HOME_DYNAMIC_BACKGROUND_KEY, '');
+    if (legacySaved !== '') {
         return legacySaved !== 'true';
-
     }
 
     return false;

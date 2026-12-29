@@ -5,7 +5,7 @@ import {
     HEX_CARD_MIN_SCALE_BOUNDS,
     HEX_CARD_MIN_SCALE_DEFAULT,
 } from '../utils/hexCardFalloff';
-import { getStoredBoolean, getStoredString, setStoredBoolean } from './storagePrimitives';
+import { getStoredBoolean, getStoredString, setStoredBoolean, setStoredString } from './storagePrimitives';
 
 // src/stores/useGridViewSettingsStore.ts
 // Persistent look of the folia hex card grid: whether a card is a polaroid frame or a full-bleed
@@ -49,7 +49,7 @@ export type GridViewSettingsState = {
 };
 
 const persistNumber = (key: string, value: number) => {
-    if (typeof window !== 'undefined') localStorage.setItem(key, String(value));
+    setStoredString(key, String(value));
 };
 
 export const useGridViewSettingsStore = create<GridViewSettingsState>(set => ({

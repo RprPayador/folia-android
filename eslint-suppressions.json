@@ -4167,7 +4167,7 @@
       "count": 1
     },
     "no-restricted-globals": {
-      "count": 12
+      "count": 5
     }
   },
   "src/components/visualizer/beatClockTargets.ts": {
@@ -7189,7 +7189,7 @@
   },
   "src/i18n/config.ts": {
     "@stylistic/indent": {
-      "count": 95
+      "count": 87
     },
     "@typescript-eslint/no-explicit-any": {
       "count": 2
@@ -7204,7 +7204,7 @@
       "count": 1
     },
     "dedicatus/restricted-apis": {
-      "count": 5
+      "count": 2
     }
   },
   "src/i18n/locales/en.ts": {
@@ -9894,9 +9894,6 @@
   "src/stores/useAutomixSettingsStore.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 5
     }
   },
   "src/stores/useExploreFeedStore.ts": {
@@ -9905,11 +9902,6 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
-    }
-  },
-  "src/stores/useGridViewSettingsStore.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 1
     }
   },
   "src/stores/useHifiSettingsStore.ts": {
@@ -9931,16 +9923,8 @@
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
     },
-    "dedicatus/restricted-apis": {
-      "count": 2
-    },
     "no-useless-assignment": {
       "count": 1
-    }
-  },
-  "src/stores/useLatticeSettingsStore.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/stores/useLibraryPlayerOcclusionStore.ts": {
@@ -9950,9 +9934,6 @@
   },
   "src/stores/useLibraryWallLookStore.ts": {
     "@typescript-eslint/no-unnecessary-type-conversion": {
-      "count": 2
-    },
-    "dedicatus/restricted-apis": {
       "count": 2
     }
   },
@@ -9985,29 +9966,14 @@
       "count": 1
     }
   },
-  "src/stores/usePlaybackEntryViewStore.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 1
-    }
-  },
-  "src/stores/usePlaybackStore.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 1
-    }
-  },
   "src/stores/usePlayerChromeSettingsStore.ts": {
     "dedicatus/restricted-apis": {
-      "count": 8
+      "count": 4
     }
   },
   "src/stores/usePlayingSongLocatorStore.ts": {
     "dedicatus/restricted-apis": {
       "count": 2
-    }
-  },
-  "src/stores/usePonderStore.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 4
     }
   },
   "src/stores/useScratchpadStore.ts": {
@@ -10021,24 +9987,11 @@
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/stores/useSettingsModalStore.ts": {
     "@typescript-eslint/switch-exhaustiveness-check": {
       "count": 1
-    }
-  },
-  "src/stores/useSleepTimerStore.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 3
-    }
-  },
-  "src/stores/useStageSettingsStore.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 10
     }
   },
   "src/stores/useStatusMessageStore.ts": {
@@ -10048,7 +10001,7 @@
   },
   "src/stores/useThemeSettingsStore.ts": {
     "dedicatus/restricted-apis": {
-      "count": 4
+      "count": 2
     }
   },
   "src/stores/useTypographySettingsStore.ts": {
@@ -10059,14 +10012,6 @@
       "count": 1
     },
     "dedicatus/error-text-in-ui": {
-      "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 31
-    }
-  },
-  "src/stores/useVideoLayerSettingsStore.ts": {
-    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -10081,17 +10026,11 @@
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 8
     }
   },
   "src/stores/visualizerSettingsPersistence.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 9
     }
   },
   "src/types.ts": {

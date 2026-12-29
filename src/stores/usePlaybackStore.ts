@@ -4,6 +4,7 @@ import { PlayerState, type ActiveLocalLyricsSource, type LyricData, type Playbac
 import { createCoverUrlResolver } from '../utils/createCoverUrlResolver';
 import type { AutomixTransitionEnd } from '../services/automix/automixSession';
 import type { PlaybackRoute } from '../types/hifi';
+import { readStoredString } from './storagePrimitives';
 
 /** The now-playing picture, frozen for as long as a transition is running. */
 export interface TransitionDisplay {
@@ -125,9 +126,10 @@ const resolve = <T,>(next: React.SetStateAction<T>, previous: T): T => (
     typeof next === 'function' ? (next as (prev: T) => T)(previous) : next
 );
 
+const LOCAL_REPLAYGAIN_MODE_KEY = 'local_replaygain_mode';
+
 const readStoredReplayGainMode = (): ReplayGainMode => {
-    if (typeof window === 'undefined') return 'off';
-    const saved = localStorage.getItem('local_replaygain_mode');
+    const saved = readStoredString(LOCAL_REPLAYGAIN_MODE_KEY);
     return saved === 'track' || saved === 'album' || saved === 'auto' ? saved : 'off';
 };
 

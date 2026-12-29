@@ -9,38 +9,37 @@
 // buildCurrentConfig / compressConfig / decompressConfig / validKeys / handleImportConfig」的规则把它们补进短码或 JSON。
 
 import { create } from 'zustand';
-import { getStoredBoolean, getStoredString, setStoredBoolean, setStoredString } from './storagePrimitives';
+import { getStoredBoolean, getStoredString, readStoredString, setStoredBoolean, setStoredString } from './storagePrimitives';
 import { normalizeNowPlayingCardPosition, type NowPlayingCardPosition } from '../utils/nowPlayingCardPosition';
 import { setStatusMessage } from './useStatusMessageStore';
 import i18n from '../i18n/config';
 
 export type StageTrackPillMode = 'auto' | 'always' | 'never';
 
+const PLAYERCAP_HOST_KEY = 'playercap_host';
+const PLAYERCAP_PLAYER_KEY = 'playercap_player';
+const PLAYERCAP_TIME_BASIS_KEY = 'playercap_time_basis';
+const WEB_OBS_THEME_MODE_KEY = 'web_obs_theme_mode';
+const STAGE_TRACK_PILL_MODE_KEY = 'stage_track_pill_mode';
+const STAGE_TRACK_PILL_TIMEOUT_SEC_KEY = 'stage_track_pill_timeout_sec';
+const STAGE_TRACK_PILL_ON_HOME_KEY = 'stage_track_pill_on_home';
+
 // OBS overlay theme mode for the copied web OBS URL (default 'builtin' — per-song follow):
 //   'static'  – bake the current theme into cfg (the original behavior; frozen in OBS).
 //   'builtin' – bake no theme; the overlay derives a per-song builtin palette from the cover.
 //   'ai'      – like 'builtin', plus the overlay regenerates an AI theme per song (opt-in).
 const readStoredWebObsThemeMode = (): 'static' | 'builtin' | 'ai' => {
-    if (typeof window === 'undefined') return 'builtin';
-    const value = localStorage.getItem('web_obs_theme_mode') || 'builtin';
+    const value = getStoredString(WEB_OBS_THEME_MODE_KEY, 'builtin');
     return value === 'static' || value === 'ai' ? value : 'builtin';
 };
 
 const readStoredStageTrackPillMode = (): StageTrackPillMode => {
-    if (typeof window === 'undefined') {
-        return 'auto';
-    }
-
-    const saved = localStorage.getItem('stage_track_pill_mode');
+    const saved = readStoredString(STAGE_TRACK_PILL_MODE_KEY);
     return saved === 'always' || saved === 'never' ? saved : 'auto';
 };
 
 const readStoredStageTrackPillTimeoutSec = (): number => {
-    if (typeof window === 'undefined') {
-        return 10;
-    }
-
-    const saved = Number(localStorage.getItem('stage_track_pill_timeout_sec'));
+    const saved = Number(readStoredString(STAGE_TRACK_PILL_TIMEOUT_SEC_KEY));
     return Number.isFinite(saved) && saved >= 3 && saved <= 60 ? Math.round(saved) : 10;
 };
 
@@ -124,15 +123,15 @@ export const useStageSettingsStore = create<StageSettingsState>((set, get) => ({
         }
     },
     setPlayerCapHost: (host) => {
-        localStorage.setItem('playercap_host', host);
+        setStoredString(PLAYERCAP_HOST_KEY, host);
         set({ playerCapHost: host });
     },
     setPlayerCapPlayer: (player) => {
-        localStorage.setItem('playercap_player', player);
+        setStoredString(PLAYERCAP_PLAYER_KEY, player);
         set({ playerCapPlayer: player });
     },
     setPlayerCapTimeBasis: (basis) => {
-        localStorage.setItem('playercap_time_basis', basis);
+        setStoredString(PLAYERCAP_TIME_BASIS_KEY, basis);
         set({ playerCapTimeBasis: basis });
     },
     setPlayerCapSticky: (sticky) => {
@@ -140,26 +139,20 @@ export const useStageSettingsStore = create<StageSettingsState>((set, get) => ({
         set({ playerCapSticky: sticky });
     },
     setWebObsThemeMode: (mode) => {
-        if (typeof window !== 'undefined') localStorage.setItem('web_obs_theme_mode', mode);
+        setStoredString(WEB_OBS_THEME_MODE_KEY, mode);
         set({ webObsThemeMode: mode });
     },
     handleSetStageTrackPillMode: (mode) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('stage_track_pill_mode', mode);
-        }
+        setStoredString(STAGE_TRACK_PILL_MODE_KEY, mode);
         set({ stageTrackPillMode: mode });
     },
     handleSetStageTrackPillTimeoutSec: (sec) => {
         const next = Math.max(3, Math.min(60, Math.round(sec)));
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('stage_track_pill_timeout_sec', String(next));
-        }
+        setStoredString(STAGE_TRACK_PILL_TIMEOUT_SEC_KEY, String(next));
         set({ stageTrackPillTimeoutSec: next });
     },
     handleToggleStageTrackPillOnHome: (enable) => {
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('stage_track_pill_on_home', String(enable));
-        }
+        setStoredBoolean(STAGE_TRACK_PILL_ON_HOME_KEY, enable);
         set({ stageTrackPillOnHome: enable });
     },
     handleToggleStageTrackPillInObs: (enable) => {

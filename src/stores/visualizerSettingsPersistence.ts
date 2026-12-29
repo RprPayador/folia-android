@@ -14,7 +14,7 @@ import { resolveSmartBeatSettings, type SmartBeatPatch } from '../services/beatF
 import { parseVisualizerFrameRate, VISUALIZER_FRAME_RATE_STORAGE_KEY } from '../utils/frameRateLimiter';
 import { DEFAULT_LYRIC_RENDER_QUALITY, LYRIC_RENDER_QUALITY_STORAGE_KEY, normalizeLyricRenderQuality } from '../utils/lyricRenderQuality';
 
-import { getStoredString } from './storagePrimitives';
+import { getStoredString, readStoredString, setStoredString } from './storagePrimitives';
 import { normalizeRandomVisualizerModes } from '../utils/randomVisualizerModes';
 
 export const RANDOM_VISUALIZER_MODES_STORAGE_KEY = 'random_visualizer_modes';
@@ -27,7 +27,10 @@ export const readStoredRandomVisualizerModes = () => {
     }
 };
 
+export const BACKGROUND_OPACITY_STORAGE_KEY = 'background_opacity';
 export const VISUALIZER_OPACITY_STORAGE_KEY = 'visualizer_opacity';
+export const VISUALIZER_MODE_STORAGE_KEY = 'visualizer_mode';
+export const VISUALIZER_BACKGROUND_MODE_STORAGE_KEY = 'visualizer_background_mode';
 
 // src/stores/visualizerSettingsPersistence.ts
 // localStorage read/clamp/resolve helpers for every visualizer and background setting.
@@ -37,21 +40,13 @@ export const VISUALIZER_OPACITY_STORAGE_KEY = 'visualizer_opacity';
 // this module is the persistence half of that domain, nothing more.
 
 export const readStoredBackgroundOpacity = () => {
-    if (typeof window === 'undefined') {
-        return 0.75;
-    }
-
-    const saved = localStorage.getItem('background_opacity');
+    const saved = readStoredString(BACKGROUND_OPACITY_STORAGE_KEY);
     const parsed = saved ? parseFloat(saved) : 0.75;
     return Number.isFinite(parsed) ? parsed : 0.75;
 };
 
 export const readStoredVisualizerOpacity = () => {
-    if (typeof window === 'undefined') {
-        return 1;
-    }
-
-    const saved = localStorage.getItem(VISUALIZER_OPACITY_STORAGE_KEY);
+    const saved = readStoredString(VISUALIZER_OPACITY_STORAGE_KEY);
     const parsed = saved ? parseFloat(saved) : 1;
     return Number.isFinite(parsed) ? Math.min(1, Math.max(0.2, parsed)) : 1;
 };
@@ -62,13 +57,9 @@ export const readStoredVisualizerOpacity = () => {
  * read all give the defaults.
  */
 export const readStoredTuning = <T>({ defaults, storage }: Pick<StoredTuning<T>, 'defaults' | 'storage'>): T => {
-    if (typeof window === 'undefined') {
-        return defaults;
-    }
-
-    let saved = localStorage.getItem(storage.key);
+    let saved = readStoredString(storage.key);
     for (const olderKey of storage.olderKeys ?? []) {
-        saved ??= localStorage.getItem(olderKey);
+        saved ??= readStoredString(olderKey);
     }
     if (!saved) return defaults;
 
@@ -81,17 +72,11 @@ export const readStoredTuning = <T>({ defaults, storage }: Pick<StoredTuning<T>,
 
 /** Writes a whole tuning under its key. */
 export const writeStoredTuning = (key: string, tuning: unknown) => {
-    if (typeof window !== 'undefined') {
-        localStorage.setItem(key, JSON.stringify(tuning));
-    }
+    setStoredString(key, JSON.stringify(tuning));
 };
 
 export const readStoredVisualizerMode = (): VisualizerMode => {
-    if (typeof window === 'undefined') {
-        return DEFAULT_VISUALIZER_MODE;
-    }
-
-    const saved = localStorage.getItem('visualizer_mode');
+    const saved = readStoredString(VISUALIZER_MODE_STORAGE_KEY);
     if (saved === 'cadenza' || saved === 'cadenze') {
         return 'cadenza';
     }
@@ -99,13 +84,9 @@ export const readStoredVisualizerMode = (): VisualizerMode => {
     return isBuiltinVisualizerMode(saved) ? saved : DEFAULT_VISUALIZER_MODE;
 };
 
-export const readStoredVisualizerFrameRate = (): VisualizerFrameRate => {
-    if (typeof window === 'undefined') {
-        return 'off';
-    }
-
-    return parseVisualizerFrameRate(localStorage.getItem(VISUALIZER_FRAME_RATE_STORAGE_KEY));
-};
+export const readStoredVisualizerFrameRate = (): VisualizerFrameRate => (
+    parseVisualizerFrameRate(readStoredString(VISUALIZER_FRAME_RATE_STORAGE_KEY))
+);
 
 /** 歌词画布的全局分辨率与抗锯齿挡位（utils/lyricRenderQuality.ts）。 */
 export const readStoredLyricRenderQuality = (): LyricRenderQuality => {
@@ -119,11 +100,7 @@ export const readStoredLyricRenderQuality = (): LyricRenderQuality => {
 };
 
 export const readStoredVisualizerBackgroundMode = (): VisualizerBackgroundMode | null => {
-    if (typeof window === 'undefined') {
-        return null;
-    }
-
-    const saved = localStorage.getItem('visualizer_background_mode');
+    const saved = readStoredString(VISUALIZER_BACKGROUND_MODE_STORAGE_KEY);
     return isBuiltinVisualizerBackgroundMode(saved) ? saved : null;
 };
 
@@ -138,8 +115,7 @@ export const SMART_BEAT_STORAGE_KEY = 'visualizer_smart_beat';
 export { resolveSmartBeatSettings, toStoredSmartBeat, type SmartBeatPatch } from '../services/beatFx/smartBeatSettings';
 
 export const readStoredSmartBeatSettings = (): SmartBeatSettings => {
-    if (typeof window === 'undefined') return DEFAULT_SMART_BEAT_SETTINGS;
-    const saved = localStorage.getItem(SMART_BEAT_STORAGE_KEY);
+    const saved = readStoredString(SMART_BEAT_STORAGE_KEY);
     if (!saved) return DEFAULT_SMART_BEAT_SETTINGS;
     try {
         return resolveSmartBeatSettings(JSON.parse(saved) as SmartBeatPatch);

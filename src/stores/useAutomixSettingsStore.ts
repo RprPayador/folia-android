@@ -8,7 +8,7 @@ import { create } from 'zustand';
 
 import { clampCrossfadeSeconds, CROSSFADE_DEFAULT_SEC } from '../services/automix/crossfadePlanner';
 import { DEFAULT_TRANSITION_SETTINGS, isTransitionMode, type TransitionMode } from '../services/automix/transitionStrategy';
-import { getStoredBoolean, setStoredBoolean } from './storagePrimitives';
+import { getStoredBoolean, readStoredString, setStoredBoolean, setStoredString } from './storagePrimitives';
 
 const AUTOMIX_ENABLED_KEY = 'folia_automix_enabled';
 
@@ -35,11 +35,7 @@ const TRANSITION_ANIMATION_CARD_KEY = 'folia_transition_animation_card';
  * over.
  */
 const readTransitionAnimationCard = (): boolean => {
-    if (typeof window === 'undefined') {
-        return false;
-    }
-
-    if (localStorage.getItem(TRANSITION_ANIMATION_CARD_KEY) !== null) {
+    if (readStoredString(TRANSITION_ANIMATION_CARD_KEY) !== null) {
         return getStoredBoolean(TRANSITION_ANIMATION_CARD_KEY, false);
     }
 
@@ -49,14 +45,12 @@ const readTransitionAnimationCard = (): boolean => {
 };
 
 const readStoredTransitionMode = (): TransitionMode => {
-    if (typeof window === 'undefined') return DEFAULT_TRANSITION_SETTINGS.mode;
-    const saved = localStorage.getItem(TRANSITION_MODE_KEY);
+    const saved = readStoredString(TRANSITION_MODE_KEY);
     return isTransitionMode(saved) ? saved : DEFAULT_TRANSITION_SETTINGS.mode;
 };
 
 const readStoredCrossfadeMaxSec = (): number => {
-    if (typeof window === 'undefined') return CROSSFADE_DEFAULT_SEC;
-    const saved = localStorage.getItem(CROSSFADE_MAX_SEC_KEY);
+    const saved = readStoredString(CROSSFADE_MAX_SEC_KEY);
     return saved === null ? CROSSFADE_DEFAULT_SEC : clampCrossfadeSeconds(Number(saved));
 };
 
@@ -109,16 +103,12 @@ export const useAutomixSettingsStore = create<AutomixSettingsState>((set, get) =
     },
     handleSetTransitionMode: (mode) => {
         if (!isTransitionMode(mode)) return;
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(TRANSITION_MODE_KEY, mode);
-        }
+        setStoredString(TRANSITION_MODE_KEY, mode);
         set({ transitionMode: mode });
     },
     handleSetCrossfadeMaxSec: (seconds) => {
         const next = clampCrossfadeSeconds(seconds);
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(CROSSFADE_MAX_SEC_KEY, String(next));
-        }
+        setStoredString(CROSSFADE_MAX_SEC_KEY, String(next));
         set({ crossfadeMaxSec: next });
     },
     handleToggleTransitionPerformance: (enable) => {

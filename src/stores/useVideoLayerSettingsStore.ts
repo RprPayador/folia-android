@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { getStoredBoolean, getStoredString, setStoredBoolean } from './storagePrimitives';
+import { getStoredBoolean, getStoredString, setStoredBoolean, setStoredString } from './storagePrimitives';
 import {
     canPersistVideoLayerFile,
     clearVideoLayerFileHandle,
@@ -36,7 +36,7 @@ export const clampVideoLayerOpacity = (value: number) => (
 );
 
 const persistString = (key: string, value: string) => {
-    if (typeof window !== 'undefined') localStorage.setItem(key, value);
+    setStoredString(key, value);
 };
 
 export type VideoLayerSettingsState = {

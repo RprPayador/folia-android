@@ -6,6 +6,7 @@
 
 import { create } from 'zustand';
 import i18n from '../i18n/config';
+import { readStoredString, setStoredString } from './storagePrimitives';
 import { setStatusMessage } from './useStatusMessageStore';
 
 export const SLEEP_TIMER_HOURS_STORAGE_KEY = 'sleep_timer_hours';
@@ -13,11 +14,7 @@ export const SLEEP_TIMER_HOURS_STORAGE_KEY = 'sleep_timer_hours';
 export const SLEEP_TIMER_MINUTES_STORAGE_KEY = 'sleep_timer_minutes';
 
 const readStoredSleepTimerPart = (key: string, max: number): number => {
-    if (typeof window === 'undefined') {
-        return 0;
-    }
-
-    const saved = Number(localStorage.getItem(key));
+    const saved = Number(readStoredString(key));
     return Number.isInteger(saved) && saved >= 0 && saved <= max ? saved : 0;
 };
 
@@ -65,9 +62,7 @@ export const useSleepTimerStore = create<SleepTimerState>((set, get) => ({
     },
     handleSetSleepTimerHours: (hours) => {
         const clamped = Math.min(999, Math.max(0, Math.floor(hours) || 0));
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(SLEEP_TIMER_HOURS_STORAGE_KEY, String(clamped));
-        }
+        setStoredString(SLEEP_TIMER_HOURS_STORAGE_KEY, String(clamped));
         set(state => ({
             sleepTimerHours: clamped,
             sleepTimerEnabled: clamped === 0 && state.sleepTimerMinutes === 0
@@ -77,9 +72,7 @@ export const useSleepTimerStore = create<SleepTimerState>((set, get) => ({
     },
     handleSetSleepTimerMinutes: (minutes) => {
         const clamped = Math.min(59, Math.max(0, Math.floor(minutes) || 0));
-        if (typeof window !== 'undefined') {
-            localStorage.setItem(SLEEP_TIMER_MINUTES_STORAGE_KEY, String(clamped));
-        }
+        setStoredString(SLEEP_TIMER_MINUTES_STORAGE_KEY, String(clamped));
         set(state => ({
             sleepTimerMinutes: clamped,
             sleepTimerEnabled: state.sleepTimerHours === 0 && clamped === 0
