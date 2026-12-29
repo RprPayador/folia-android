@@ -423,6 +423,7 @@ class AndroidSourceHttpProxy(
     private val isDataSaverEnabled: () -> Boolean = { false },
     private val isAppInForeground: () -> Boolean = { true },
 ) {
+    internal var nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
     private class ActiveMediaStream(
         val id: Long,
         val generation: Long,
@@ -1293,12 +1294,12 @@ class AndroidSourceHttpProxy(
             return SourceStreamResponse(false, 403, "text/plain", ByteArrayInputStream(ByteArray(0)))
         }
 
-        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(streamNegotiationDeadlineMs)
+        val deadlineMs = nowMs() + streamNegotiationDeadlineMs
         var currentUri = initialUri
         return try {
             var hops = 0
             while (hops <= MAX_REDIRECTS) {
-                val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime())
+                val remainingMs = deadlineMs - nowMs()
                 if (remainingMs <= 0L) {
                     Log.w(TAG, "[openStreamMedia] Redirect negotiation deadline exceeded host=${currentUri.host}")
                     return SourceStreamResponse(false, 504, "text/plain", ByteArrayInputStream(ByteArray(0)))

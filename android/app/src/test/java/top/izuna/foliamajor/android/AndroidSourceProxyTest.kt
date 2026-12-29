@@ -1110,11 +1110,12 @@ class AndroidSourceProxyTest {
 
         // 4. openStreamMedia enforces bounded redirect negotiation deadline across slow hops.
         val redirectHops = AtomicInteger(0)
+        val fakeNowMs = java.util.concurrent.atomic.AtomicLong(1_000L)
         val slowRedirectClient = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
                 val req = chain.request()
                 val hop = redirectHops.incrementAndGet()
-                Thread.sleep(90)
+                fakeNowMs.addAndGet(90L)
                 Response.Builder()
                     .request(req)
                     .protocol(Protocol.HTTP_1_1)
@@ -1131,7 +1132,9 @@ class AndroidSourceProxyTest {
             baseClient = slowRedirectClient,
             streamRedirectHopTimeoutMs = 100L,
             streamNegotiationDeadlineMs = 150L,
-        )
+        ).apply {
+            nowMs = { fakeNowMs.get() }
+        }
         val timedOutStream = deadlineProxy.openStreamMedia("https://t4.bcbits.com/stream/start/mp3-128/1")
         assertFalse(timedOutStream.ok)
         assertEquals(504, timedOutStream.status)
@@ -1668,16 +1671,14 @@ class AndroidSourceProxyTest {
         val scopeTag = Any()
         val dispatcher = okhttp3.Dispatcher()
         val inFlight = CountDownLatch(1)
+        val cancelIssued = CountDownLatch(1)
 
         val client = OkHttpClient.Builder()
             .dispatcher(dispatcher)
             .addInterceptor(Interceptor { chain ->
                 inFlight.countDown()
                 val call = chain.call()
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-                while (!call.isCanceled() && System.nanoTime() < deadline) {
-                    Thread.sleep(10)
-                }
+                cancelIssued.await(5, TimeUnit.SECONDS)
                 if (call.isCanceled()) {
                     throw IOException("Canceled")
                 }
@@ -1705,10 +1706,12 @@ class AndroidSourceProxyTest {
             }
             assertTrue(inFlight.await(5, TimeUnit.SECONDS))
             FoliaHttpClients.cancelByTag(client, scopeTag)
+            cancelIssued.countDown()
             val response = future.get(5, TimeUnit.SECONDS)
             assertFalse(response.ok)
             assertEquals("cancelled", response.errorCode)
         } finally {
+            cancelIssued.countDown()
             executor.shutdownNow()
             dispatcher.executorService.shutdownNow()
         }
@@ -1718,8 +1721,10 @@ class AndroidSourceProxyTest {
     fun coverProxyFailsFastWith503AndRetryAfterAndRecoversAfterRelease() {
         val (store, _) = createStore()
         val registry = SourceProxyRegistry()
+        val upstreamHits = AtomicInteger(0)
         val coverClient = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
+                upstreamHits.incrementAndGet()
                 Response.Builder()
                     .request(chain.request())
                     .protocol(Protocol.HTTP_1_1)
@@ -1744,10 +1749,10 @@ class AndroidSourceProxyTest {
         val held2 = proxy.openCoverMedia("https://p1.music.126.net/held2.jpg")
         assertEquals(200, held1.status)
         assertEquals(200, held2.status)
+        assertEquals(2, upstreamHits.get())
 
         try {
             val targetUrl = "https://p1.music.126.net/excess.jpg"
-            val startNanos = System.nanoTime()
             val shed = FoliaBridgeWebViewClient.interceptLocalRequest(
                 host = "localhost",
                 path = FoliaBridgeWebViewClient.LYRIC_PROXY_PATH,
@@ -1758,7 +1763,6 @@ class AndroidSourceProxyTest {
                 neteaseBridge = neteaseBridge,
                 sourceHttpProxy = proxy,
             )
-            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
 
             assertNotNull(shed)
             assertEquals(503, shed!!.statusCode)
@@ -1773,7 +1777,7 @@ class AndroidSourceProxyTest {
                 "503 response should expose Retry-After header",
                 shed.headers["Access-Control-Expose-Headers"]?.contains("Retry-After") == true,
             )
-            assertTrue("Expected immediate fail-fast 503 (<250ms), took ${elapsedMs}ms", elapsedMs < 250L)
+            assertEquals("Excess cover request must shed before hitting upstream", 2, upstreamHits.get())
             shed.stream?.close()
 
             // Releasing one permit immediately restores cover loading to 200 OK without Retry-After.
@@ -1803,18 +1807,22 @@ class AndroidSourceProxyTest {
     fun sharedWebViewInterceptPoolDoesNotStarveAudioOrNeteaseApiUnderCoverBurst() {
         val (store, _) = createStore()
         val registry = SourceProxyRegistry()
+        val coverUpstreamHits = AtomicInteger(0)
         val mockClient = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
                 val req = chain.request()
                 when {
-                    req.url.host.endsWith(".music.126.net") -> Response.Builder()
-                        .request(req)
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(200)
-                        .message("OK")
-                        .header("Content-Type", "image/jpeg")
-                        .body(byteArrayOf(1, 2, 3, 4).toResponseBody("image/jpeg".toMediaType()))
-                        .build()
+                    req.url.host.endsWith(".music.126.net") -> {
+                        coverUpstreamHits.incrementAndGet()
+                        Response.Builder()
+                            .request(req)
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .header("Content-Type", "image/jpeg")
+                            .body(byteArrayOf(1, 2, 3, 4).toResponseBody("image/jpeg".toMediaType()))
+                            .build()
+                    }
                     req.url.host.endsWith(".bcbits.com") -> Response.Builder()
                         .request(req)
                         .protocol(Protocol.HTTP_1_1)
@@ -1851,9 +1859,9 @@ class AndroidSourceProxyTest {
             res
         }
 
+        assertEquals(0L, AndroidSourceHttpProxy.DEFAULT_COVER_ACQUIRE_TIMEOUT_MS)
         val sharedWebViewIoPool = Executors.newFixedThreadPool(4)
         try {
-            val burstStartedAt = System.nanoTime()
             val burstFutures = (1..8).map { idx ->
                 val url = "https://p1.music.126.net/burst-$idx.jpg"
                 sharedWebViewIoPool.submit<LocalInterceptResponse?> {
@@ -1896,10 +1904,9 @@ class AndroidSourceProxyTest {
                 )
             }
 
-            // Both audio stream and NetEase API must finish well within 1500ms without thread starvation.
-            val audioRes = audioFuture.get(1500, TimeUnit.MILLISECONDS)
-            val apiRes = apiFuture.get(1500, TimeUnit.MILLISECONDS)
-            val criticalElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - burstStartedAt)
+            // Both audio stream and NetEase API must complete while all 4 cover permits remain held.
+            val audioRes = audioFuture.get(5, TimeUnit.SECONDS)
+            val apiRes = apiFuture.get(5, TimeUnit.SECONDS)
 
             assertNotNull(audioRes)
             assertEquals(200, audioRes!!.statusCode)
@@ -1907,16 +1914,20 @@ class AndroidSourceProxyTest {
 
             assertNotNull(apiRes)
             assertEquals(200, apiRes!!.statusCode)
-            assertTrue("Audio & API must not be starved by cover burst (took ${criticalElapsedMs}ms)", criticalElapsedMs < 1500L)
 
             for (future in burstFutures) {
-                val res = future.get(1500, TimeUnit.MILLISECONDS)
+                val res = future.get(5, TimeUnit.SECONDS)
                 assertNotNull(res)
                 assertEquals(503, res!!.statusCode)
                 assertEquals("no-store", res.headers["Cache-Control"])
                 assertEquals("1", res.headers["Retry-After"])
                 res.stream?.close()
             }
+            assertEquals(
+                "Burst cover requests must fail fast without hitting upstream",
+                AndroidSourceHttpProxy.DEFAULT_MAX_CONCURRENT_COVER_FETCHES,
+                coverUpstreamHits.get(),
+            )
 
             // Drain held covers to EOF -> permits release -> subsequent cover request succeeds cleanly.
             for (held in heldCovers) {
@@ -2240,9 +2251,7 @@ class AndroidSourceProxyTest {
                             if (closedFlag) throw IOException("Stream aborted by network transition")
                             return if (isStale) {
                                 // Block until closed by network transition abort.
-                                while (!closedFlag) {
-                                    Thread.sleep(10)
-                                }
+                                staleClosed.await(5, TimeUnit.SECONDS)
                                 throw IOException("Stream aborted by network transition")
                             } else {
                                 if (readCount++ < 4) 0x42 else -1
