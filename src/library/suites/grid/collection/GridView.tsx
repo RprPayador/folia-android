@@ -1,6 +1,6 @@
 import { useWindowButtonsAtTopLeft } from '../../../../hooks/useWindowButtonsAtTopLeft';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { motion, useMotionValue, animate, AnimatePresence, useDragControls, useIsPresent } from 'framer-motion';
+import { motion, useMotionValue, AnimatePresence, useDragControls, useIsPresent } from 'framer-motion';
 import { ChevronLeft, Crosshair, Disc, Download, ImagePlus, Play, Plus, Shuffle, Loader2, Heart, ListOrdered, ListPlus, NotebookPen, Pencil, RefreshCw, Trash2, Star, Tags } from 'lucide-react';
 import GridPanelToggleIndicator from '../shared/GridPanelToggleIndicator';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +20,9 @@ import { usePlayingSongLocatorStore } from '../../../../stores/usePlayingSongLoc
 import { answerLocateRequest, locatePlayingSongOnPage } from '../../../../components/app/playing-song-locator/playingSongLocator';
 import { resolveLocateStep } from '../../../../components/app/playing-song-locator/resolveLocateStep';
 import { useFoliaHexViewport } from '../shared/useFoliaHexViewport';
+import { useHexContainerSize } from '../shared/useHexContainerSize';
+import { useHexViewportMotion } from '../shared/useHexViewportMotion';
+import { useHexKeyboardNavigation } from '../shared/useHexKeyboardNavigation';
 import { PolaroidCard, fullBleedScrim, type GridItem } from '../shared/PolaroidCard';
 import { IconButton } from '../../../../components/shared/IconButton';
 import type { GridPlaybackMark } from '../shared/useGridStayPlayback';
@@ -50,11 +53,9 @@ import {
 import ActiveGridMarker from '../shared/ActiveGridMarker';
 import { createLazyGridItems } from './lazyGridItems';
 import {
-    applyHexCardFrameStyles,
     computeHexCardFrame,
     createHexCardFrameStyleCache,
     HEX_CARD_CENTER_SCALE,
-    type HexCardFrameStyleCache,
 } from '../shared/hexCardTransform';
 import PlaylistSelectionDialog from '../../../../components/shared/PlaylistSelectionDialog';
 import TextInputDialog from '../../../../components/shared/TextInputDialog';
@@ -76,7 +77,6 @@ import type { LibraryCollectionDescriptor } from '../../../core/collection/colle
 import type { LibraryCatalogLinkHint, LibraryDeclaredActions } from '../../../core/suite/suite.contract';
 import type { LibraryCollectOrigin } from '../../../core/shared/ports.contract';
 import { useSidePanelBottomPx } from '../../../../hooks/usePlayerBottomBarBottomPx';
-import { hasBlockingWindow } from '../../../../utils/keyboardTargets';
 import { useGridViewSettingsStore } from '../../../../stores/useGridViewSettingsStore';
 import { collectionKey } from '../../../core/collection/collectionIdentity';
 import { useCollectionResourceState } from '../../../core/collection/resource/useCollectionResourceState';
@@ -311,75 +311,28 @@ export const GridView: React.FC<GridViewProps> = ({
     const entranceKind = morphPlan?.kind ?? (standIn ? 'morph' : null);
     const containerRef = useRef<HTMLDivElement>(null);
     const dragControls = useDragControls();
-    const [focusedIndex, setFocusedIndex] = useState(0);
     const focusedIndexRef = useRef(0);
-    const pendingFocusCommitTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const isDraggingRef = useRef(false);
-    const wheelTargetRef = useRef({ x: 0, y: 0 });
     const pendingRestoreStateRef = useRef<GridRestoreTarget | null>(null);
     const hasRestoredNavigationRef = useRef(false);
 
-    // Track responsive container size to scale grid card dimensions dynamically
-    const [containerSize, setContainerSize] = useState(() => {
-        if (typeof window === 'undefined') {
-            return { width: 0, height: 0 };
-        }
-        return { width: window.innerWidth, height: window.innerHeight };
-    });
-
-    useEffect(() => {
-        const element = containerRef.current;
-        if (!element) return;
-
-        const updateContainerSize = () => {
-            const nextWidth = element.clientWidth;
-            const nextHeight = element.clientHeight;
-
-            setContainerSize((prev) => (
-                prev.width === nextWidth && prev.height === nextHeight
-                    ? prev
-                    : { width: nextWidth, height: nextHeight }
-            ));
-        };
-
-        updateContainerSize();
-
-        if (typeof ResizeObserver === 'undefined') {
-            window.addEventListener('resize', updateContainerSize);
-            return () => window.removeEventListener('resize', updateContainerSize);
-        }
-
-        const observer = new ResizeObserver(() => {
-            updateContainerSize();
-        });
-        observer.observe(element);
-
-        return () => observer.disconnect();
-    }, []);
-
     // Layout values for different container size breakpoints
-    const layoutConfig = useMemo(() => {
-        const width = containerSize.width;
+    const resolveLayout = useCallback((width: number) => {
         const box = resolveGridViewCardBox(width);
         return squareCards ? squareGridCardBox(box) : box;
-    }, [containerSize.width, squareCards]);
+    }, [squareCards]);
 
-    // Dynamically calculate visible clipping radius centered on (0,0) viewport coordinates
-    const clipRadius = useMemo(() => {
-        const { width, height } = containerSize;
-        const { cardWidth, cardHeight } = layoutConfig;
-        const viewportRadius = Math.sqrt((width / 2) ** 2 + (height / 2) ** 2);
-        const cardRadius = Math.sqrt(cardWidth ** 2 + cardHeight ** 2) / 2;
-        return viewportRadius + cardRadius + 200; // 200px buffer to prevent visual pop-in during fast drags
-    }, [containerSize, layoutConfig]);
-
-    const renderRadius = useMemo(() => (
-        clipRadius + Math.max(layoutConfig.spacingX, layoutConfig.spacingY) * GRID_VIEW_RENDER_BUFFER_FACTOR
-    ), [clipRadius, layoutConfig.spacingX, layoutConfig.spacingY]);
-
-    const renderRing = useMemo(() => (
-        Math.ceil(renderRadius / Math.min(layoutConfig.spacingX, layoutConfig.spacingY)) + 1
-    ), [layoutConfig.spacingX, layoutConfig.spacingY, renderRadius]);
+    const {
+        containerSize,
+        layoutConfig,
+        clipRadius,
+        renderRadius,
+        renderRing,
+    } = useHexContainerSize({
+        containerRef,
+        resolveLayout,
+        renderBufferFactor: GRID_VIEW_RENDER_BUFFER_FACTOR,
+    });
 
     const cardFrameOptions = useMemo(() => ({
         clipRadius,
@@ -591,11 +544,6 @@ export const GridView: React.FC<GridViewProps> = ({
         contextTracks: contextActionTracks,
         occurrences: trackOccurrences,
     } = collectionView;
-
-    useEffect(() => {
-        if (isDraggingRef.current || pendingFocusCommitTimeoutRef.current) return;
-        focusedIndexRef.current = focusedIndex;
-    }, [focusedIndex]);
 
     useEffect(() => {
         setEditableTitle(title);
@@ -821,27 +769,6 @@ export const GridView: React.FC<GridViewProps> = ({
         useLibraryBrowseSessionStore.getState().setFocusedEntry(sessionKey, focusedEntryKey ?? null);
     }, [dragX, dragY, gridItems, navigationStorageKey, sessionKey]);
 
-    // 切换 renderer 之前，切换器会让当前网格把焦点写回会话。写的是已提交的焦点（Enter 播放的那张），
-    // 不是拖拽帧循环里的 focusedIndexRef：筛选刚变化时那个值可能还来自旧的渲染环。
-    const committedFocusIndexRef = useRef(focusedIndex);
-    committedFocusIndexRef.current = focusedIndex;
-    useEffect(() => registerLibrarySessionFlush(sessionKey, () => persistNavigationState(committedFocusIndexRef.current)), [
-        persistNavigationState,
-        sessionKey,
-    ]);
-
-    useEffect(() => {
-        const syncWheelTarget = () => {
-            wheelTargetRef.current = { x: dragX.get(), y: dragY.get() };
-        };
-        const unsubX = dragX.on('change', syncWheelTarget);
-        const unsubY = dragY.on('change', syncWheelTarget);
-        return () => {
-            unsubX();
-            unsubY();
-        };
-    }, [dragX, dragY]);
-
     const {
         coords: baseCoords,
         renderedIndexes,
@@ -863,53 +790,45 @@ export const GridView: React.FC<GridViewProps> = ({
     );
     useLocalCoverPreloader(gridItems.length, getItemCoverUrl, renderedIndexes);
 
-    const dragBounds = useMemo(() => {
-        if (baseCoords.length === 0) return { left: 0, right: 0, top: 0, bottom: 0 };
+    const {
+        dragBounds,
+        wheelTargetRef,
+        focusedIndex,
+        pendingFocusCommitTimeoutRef,
+        cancelPendingFocusCommit,
+        commitFocusedIndex,
+        scheduleFocusedIndexCommit,
+        centerOnIndex,
+        cardWrapperRefs,
+        cardFrameStyleCachesRef,
+    } = useHexViewportMotion({
+        containerRef,
+        containerSize,
+        spacingX: layoutConfig.spacingX,
+        spacingY: layoutConfig.spacingY,
+        baseCoords,
+        itemCount: gridItems.length,
+        dragX,
+        dragY,
+        renderedIndexesRef,
+        updateRenderedIndexesForViewport,
+        cardFrameOptions,
+        focusedIndexRef,
+    });
 
-        let minX = Infinity;
-        let maxX = -Infinity;
-        let minY = Infinity;
-        let maxY = -Infinity;
+    useEffect(() => {
+        if (isDraggingRef.current || pendingFocusCommitTimeoutRef.current) return;
+        focusedIndexRef.current = focusedIndex;
+    }, [focusedIndex, pendingFocusCommitTimeoutRef]);
 
-        baseCoords.forEach((c) => {
-            if (c.baseX < minX) minX = c.baseX;
-            if (c.baseX > maxX) maxX = c.baseX;
-            if (c.baseY < minY) minY = c.baseY;
-            if (c.baseY > maxY) maxY = c.baseY;
-        });
-
-        const bufferX = Math.max(0, containerSize.width / 2 - 2 * layoutConfig.spacingX);
-        const bufferY = Math.max(0, containerSize.height / 2 - 2 * layoutConfig.spacingY);
-
-        return {
-            left: -maxX - bufferX,
-            right: -minX + bufferX,
-            top: -maxY - bufferY,
-            bottom: -minY + bufferY,
-        };
-    }, [baseCoords, layoutConfig, containerSize]);
-
-    const commitFocusedIndex = useCallback((index = focusedIndexRef.current) => {
-        if (pendingFocusCommitTimeoutRef.current) {
-            clearTimeout(pendingFocusCommitTimeoutRef.current);
-            pendingFocusCommitTimeoutRef.current = null;
-        }
-
-        const safeIndex = Math.max(0, Math.min(index, Math.max(gridItems.length - 1, 0)));
-        focusedIndexRef.current = safeIndex;
-        setFocusedIndex(prev => (prev === safeIndex ? prev : safeIndex));
-    }, [gridItems.length]);
-
-    const scheduleFocusedIndexCommit = useCallback((delayMs = 180) => {
-        if (pendingFocusCommitTimeoutRef.current) {
-            clearTimeout(pendingFocusCommitTimeoutRef.current);
-        }
-
-        pendingFocusCommitTimeoutRef.current = setTimeout(() => {
-            pendingFocusCommitTimeoutRef.current = null;
-            commitFocusedIndex();
-        }, delayMs);
-    }, [commitFocusedIndex]);
+    // 切换 renderer 之前，切换器会让当前网格把焦点写回会话。写的是已提交的焦点（Enter 播放的那张），
+    // 不是拖拽帧循环里的 focusedIndexRef：筛选刚变化时那个值可能还来自旧的渲染环。
+    const committedFocusIndexRef = useRef(focusedIndex);
+    committedFocusIndexRef.current = focusedIndex;
+    useEffect(() => registerLibrarySessionFlush(sessionKey, () => persistNavigationState(committedFocusIndexRef.current)), [
+        persistNavigationState,
+        sessionKey,
+    ]);
 
     // Keep the focused card centred when the spacing of the cards changes (the window crossed a
     // size breakpoint): the offset the grid stands at then points somewhere else. Cards that
@@ -923,24 +842,6 @@ export const GridView: React.FC<GridViewProps> = ({
             updateRenderedIndexesForViewport(targetX, targetY, true);
         }
     }, [layoutConfig.spacingX, layoutConfig.spacingY]);
-
-    // Recenter the viewport on target item coordinate offset
-    const centerOnIndex = (index: number, snap = true) => {
-        if (index < 0 || index >= baseCoords.length) return;
-        const targetX = -baseCoords[index].baseX;
-        const targetY = -baseCoords[index].baseY;
-
-        commitFocusedIndex(index);
-        updateRenderedIndexesForViewport(targetX, targetY, true);
-
-        if (snap) {
-            animate(dragX, targetX, { type: 'spring', stiffness: 220, damping: 28 });
-            animate(dragY, targetY, { type: 'spring', stiffness: 220, damping: 28 });
-        } else {
-            dragX.set(targetX);
-            dragY.set(targetY);
-        }
-    };
 
     useEffect(() => {
         if (hasRestoredNavigationRef.current) return;
@@ -968,50 +869,7 @@ export const GridView: React.FC<GridViewProps> = ({
 
         hasRestoredNavigationRef.current = true;
         pendingRestoreStateRef.current = null;
-    }, [baseCoords, collectionView.findEntryIndex, commitFocusedIndex, dragX, dragY, gridItems.length, matchIndexes, updateRenderedIndexesForViewport]);
-
-    const handleViewportWheel = useCallback((event: WheelEvent) => {
-        if (gridItems.length === 0 || event.ctrlKey) return;
-        if (event.target instanceof Element && event.target.closest('[data-wheel-scroll-region]')) return;
-
-        event.preventDefault();
-        const deltaScale = (event.deltaMode === 1
-            ? 32
-            : event.deltaMode === 2
-                ? Math.max(containerSize.height, 1)
-                : 1) * 2.8;
-        const horizontalDelta = event.shiftKey && Math.abs(event.deltaX) < 1
-            ? event.deltaY
-            : event.deltaX;
-        const verticalDelta = event.shiftKey && Math.abs(event.deltaX) < 1
-            ? 0
-            : event.deltaY;
-
-        const targetX = wheelTargetRef.current.x - horizontalDelta * deltaScale;
-        const targetY = wheelTargetRef.current.y - verticalDelta * deltaScale;
-        const clampedX = Math.max(dragBounds.left, Math.min(dragBounds.right, targetX));
-        const clampedY = Math.max(dragBounds.top, Math.min(dragBounds.bottom, targetY));
-        wheelTargetRef.current = { x: clampedX, y: clampedY };
-
-        animate(dragX, clampedX, { type: 'spring', stiffness: 560, damping: 48, mass: 0.65 });
-        animate(dragY, clampedY, { type: 'spring', stiffness: 560, damping: 48, mass: 0.65 });
-        scheduleFocusedIndexCommit(240);
-    }, [
-        containerSize.height,
-        dragX,
-        dragY,
-        gridItems.length,
-        dragBounds,
-        scheduleFocusedIndexCommit,
-    ]);
-
-    useEffect(() => {
-        const element = containerRef.current;
-        if (!element) return;
-
-        element.addEventListener('wheel', handleViewportWheel, { passive: false });
-        return () => element.removeEventListener('wheel', handleViewportWheel);
-    }, [handleViewportWheel]);
+    }, [baseCoords, collectionView.findEntryIndex, commitFocusedIndex, dragX, dragY, gridItems.length, matchIndexes, updateRenderedIndexesForViewport, wheelTargetRef]);
 
     // Centre on the first card when cards first appear, and when the filter changes which ones
     // are shown. Not when further cards join the ones there: an online collection is read page
@@ -1032,43 +890,73 @@ export const GridView: React.FC<GridViewProps> = ({
         }
     }, [deferredSearchQuery, gridItems.length]);
 
-    useEffect(() => {
-        if (!isActive) return;
+    // Typing itself is the palette's now; what stays here is the Escape ladder, which is about
+    // this grid's own panels and has nothing to do with the filter box.
+    const handleKeyboardEscape = useCallback(() => {
+        // A filter still applied is the first thing Escape undoes, as it always was.
+        if (searchQuery) {
+            setSearchQuery('');
+        } else if (showSidePanel) {
+            setShowSidePanel(false);
+        } else if (showCutInPanel) {
+            setShowCutInPanel(false);
+        } else {
+            onBack();
+        }
+    }, [onBack, searchQuery, setSearchQuery, showCutInPanel, showSidePanel]);
 
-        // Typing itself is the palette's now; what stays here is the Escape ladder, which is about
-        // this grid's own panels and has nothing to do with the filter box.
-        const handleEscape = (event: KeyboardEvent) => {
-            const target = event.target;
-            if (
-                target instanceof HTMLInputElement ||
-                target instanceof HTMLTextAreaElement ||
-                (target instanceof HTMLElement && target.isContentEditable)
-            ) {
-                return;
-            }
+    const handleKeyboardEnter = useCallback((event: KeyboardEvent, currentFocusedIndex: number) => {
+        if (
+            isEditMode
+            || isFiltering
+            || showSidePanel
+            || showCutInPanel
+            || isPlaylistPickerOpen
+            || isCreatePlaylistOpen
+            || isDeleteFolderOpen
+            || isDeletePlaylistOpen
+        ) return;
 
-            // A window above (e.g. the lyrics timeline opened from the bottom bar) owns its own
-            // Escape; auto-repeat would walk the whole ladder and leave the grid.
-            if (event.key !== 'Escape' || event.repeat || hasBlockingWindow()) {
-                return;
-            }
-
+        const focusedItem = gridItems[currentFocusedIndex];
+        if (!focusedItem) return;
+        if (mode === 'tracks' && onSelectTrack && focusedItem.rawTrack) {
             event.preventDefault();
-            // A filter still applied is the first thing Escape undoes, as it always was.
-            if (searchQuery) {
-                setSearchQuery('');
-            } else if (showSidePanel) {
-                setShowSidePanel(false);
-            } else if (showCutInPanel) {
-                setShowCutInPanel(false);
-            } else {
-                onBack();
-            }
-        };
+            persistNavigationState(currentFocusedIndex);
+            onSelectTrack(focusedItem.rawTrack, contextActionTracks);
+        } else if (mode === 'collection' && onSelectCollection) {
+            event.preventDefault();
+            onSelectCollection(focusedItem.rawCollection || focusedItem);
+        }
+    }, [
+        contextActionTracks,
+        gridItems,
+        isCreatePlaylistOpen,
+        isDeleteFolderOpen,
+        isDeletePlaylistOpen,
+        isEditMode,
+        isFiltering,
+        isPlaylistPickerOpen,
+        mode,
+        onSelectCollection,
+        onSelectTrack,
+        persistNavigationState,
+        showCutInPanel,
+        showSidePanel,
+    ]);
 
-        window.addEventListener('keydown', handleEscape);
-        return () => window.removeEventListener('keydown', handleEscape);
-    }, [isActive, onBack, searchQuery, showCutInPanel, showSidePanel]);
+    const handleKeyboardNavigate = useCallback((nextIndex: number) => {
+        centerOnIndex(nextIndex, true);
+    }, [centerOnIndex]);
+
+    useHexKeyboardNavigation({
+        isActive,
+        baseCoords,
+        itemCount: gridItems.length,
+        focusedIndex,
+        onNavigate: handleKeyboardNavigate,
+        onEnter: handleKeyboardEnter,
+        onEscape: handleKeyboardEscape,
+    });
 
     useEffect(() => {
         updateRenderedIndexesForViewport(dragX.get(), dragY.get(), true);
@@ -1335,168 +1223,6 @@ export const GridView: React.FC<GridViewProps> = ({
         cardFlyInOffset,
         morphHeroIndex,
         entranceKind,
-    ]);
-
-    // Refs for direct DOM manipulation — eliminates per-card useTransform subscriptions
-    const cardWrapperRefs = useRef<(HTMLDivElement | null)[]>([]);
-    const cardFrameStyleCachesRef = useRef<(HexCardFrameStyleCache | undefined)[]>([]);
-
-    // Cleanup deferred focus state commits on unmount
-    useEffect(() => {
-        return () => {
-            if (pendingFocusCommitTimeoutRef.current) {
-                clearTimeout(pendingFocusCommitTimeoutRef.current);
-            }
-        };
-    }, []);
-
-    /**
-     * Single centralized rAF loop: subscribes to dragX/dragY ONCE and only
-     * updates the mounted viewport-near card set resolved from the hex grid.
-     */
-    useEffect(() => {
-        let rafId: number | null = null;
-
-        const update = () => {
-            if (rafId !== null) return;
-            rafId = requestAnimationFrame(() => {
-                rafId = null;
-                const dx = dragX.get();
-                const dy = dragY.get();
-                updateRenderedIndexesForViewport(dx, dy);
-
-                let closestIdx = focusedIndexRef.current;
-                let minDistSq = Infinity;
-                const activeIndexes = renderedIndexesRef.current;
-
-                for (let activeIndex = 0; activeIndex < activeIndexes.length; activeIndex++) {
-                    const i = activeIndexes[activeIndex];
-                    const coord = baseCoords[i];
-                    if (!coord) continue;
-                    const frame = computeHexCardFrame(coord, dx, dy, cardFrameOptions);
-
-                    // Track closest card for focusedIndex
-                    if (frame.distanceSq < minDistSq) {
-                        minDistSq = frame.distanceSq;
-                        closestIdx = i;
-                    }
-
-                    const el = cardWrapperRefs.current[i];
-                    if (!el) continue;
-                    const cache = cardFrameStyleCachesRef.current[i] ?? {};
-                    cardFrameStyleCachesRef.current[i] = cache;
-                    applyHexCardFrameStyles(el, frame, cache);
-                }
-
-                // Keep continuous focus out of React state during drag frames.
-                focusedIndexRef.current = closestIdx;
-            });
-        };
-
-        // Run once immediately to position all cards
-        update();
-
-        const unsubX = dragX.on('change', update);
-        const unsubY = dragY.on('change', update);
-        return () => {
-            unsubX();
-            unsubY();
-            if (rafId !== null) cancelAnimationFrame(rafId);
-        };
-    }, [dragX, dragY, baseCoords, cardFrameOptions, updateRenderedIndexesForViewport]);
-
-    // Setup arrow keyboard navigation
-    useEffect(() => {
-        if (!isActive) return;
-
-        const handleKeyDown = (e: KeyboardEvent) => {
-            const target = e.target;
-            if (
-                target instanceof HTMLElement
-                && (target.isContentEditable || Boolean(target.closest('button, input, select, textarea, a[href]')))
-            ) return;
-
-            if (e.key === 'Enter') {
-                if (
-                    e.repeat
-                    || isEditMode
-                    || isFiltering
-                    || showSidePanel
-                    || showCutInPanel
-                    || isPlaylistPickerOpen
-                    || isCreatePlaylistOpen
-                    || isDeleteFolderOpen
-                    || isDeletePlaylistOpen
-                ) return;
-
-                const focusedItem = gridItems[focusedIndex];
-                if (!focusedItem) return;
-                if (mode === 'tracks' && onSelectTrack && focusedItem.rawTrack) {
-                    e.preventDefault();
-                    persistNavigationState(focusedIndex);
-                    onSelectTrack(focusedItem.rawTrack, contextActionTracks);
-                } else if (mode === 'collection' && onSelectCollection) {
-                    e.preventDefault();
-                    onSelectCollection(focusedItem.rawCollection || focusedItem);
-                }
-                return;
-            }
-
-            if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
-                e.preventDefault();
-                if (gridItems.length === 0) return;
-
-                const curr = baseCoords[focusedIndex];
-                let bestNextIdx = focusedIndex;
-                let minDist = Infinity;
-
-                baseCoords.forEach((coord, idx) => {
-                    if (idx === focusedIndex) return;
-
-                    const dx = coord.baseX - curr.baseX;
-                    const dy = coord.baseY - curr.baseY;
-
-                    let isMatch = false;
-                    if (e.key === 'ArrowLeft' && dx < -50 && Math.abs(dy) < 180) isMatch = true;
-                    if (e.key === 'ArrowRight' && dx > 50 && Math.abs(dy) < 180) isMatch = true;
-                    if (e.key === 'ArrowUp' && dy < -50 && Math.abs(dx) < 200) isMatch = true;
-                    if (e.key === 'ArrowDown' && dy > 50 && Math.abs(dx) < 200) isMatch = true;
-
-                    if (isMatch) {
-                        const dist = dx * dx + dy * dy;
-                        if (dist < minDist) {
-                            minDist = dist;
-                            bestNextIdx = idx;
-                        }
-                    }
-                });
-
-                if (bestNextIdx !== focusedIndex) {
-                    centerOnIndex(bestNextIdx, true);
-                }
-            }
-        };
-
-        window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [
-        baseCoords,
-        contextActionTracks,
-        focusedIndex,
-        gridItems,
-        isCreatePlaylistOpen,
-        isDeleteFolderOpen,
-        isDeletePlaylistOpen,
-        isEditMode,
-        isActive,
-        isPlaylistPickerOpen,
-        mode,
-        onSelectCollection,
-        onSelectTrack,
-        persistNavigationState,
-        isFiltering,
-        showCutInPanel,
-        showSidePanel,
     ]);
 
     const progressiveLoading = deriveProgressiveLoadingState(
@@ -1818,10 +1544,7 @@ export const GridView: React.FC<GridViewProps> = ({
                         dragElastic={0.05}
                         dragTransition={{ power: 0.16, timeConstant: 220 }}
                         onDragStart={() => {
-                            if (pendingFocusCommitTimeoutRef.current) {
-                                clearTimeout(pendingFocusCommitTimeoutRef.current);
-                                pendingFocusCommitTimeoutRef.current = null;
-                            }
+                            cancelPendingFocusCommit();
                             isDraggingRef.current = true;
                         }}
                         onDragEnd={() => {
