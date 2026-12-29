@@ -20,6 +20,7 @@ import {
     ANDROID_FOLD_POSTURE_CHANGED_EVENT,
     ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT,
     ANDROID_INSETS_CHANGED_EVENT,
+    ANDROID_LAUNCH_CONTEXT_GLOBAL,
     ANDROID_LOCAL_MEDIA_PROXY_PATH,
     ANDROID_LOCAL_MEDIA_QUERY_PARAMS,
     ANDROID_LOCAL_SCAN_PROGRESS_EVENT,
@@ -37,6 +38,7 @@ import {
     getAndroidNativePlugin,
     hasAndroidLocalCoverBridge as hasRawAndroidLocalCoverBridge,
     hasAndroidLocalLibraryBridge as hasRawAndroidLocalLibraryBridge,
+    readAndroidLaunchContextGlobal,
     type AndroidLocalCoverNativeBridge,
 } from '../utils/android/nativePlugin';
 
@@ -152,6 +154,7 @@ export {
     ANDROID_FOLD_POSTURE_CHANGED_EVENT,
     ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT,
     ANDROID_INSETS_CHANGED_EVENT,
+    ANDROID_LAUNCH_CONTEXT_GLOBAL,
     ANDROID_LOCAL_MEDIA_PROXY_PATH,
     ANDROID_LOCAL_MEDIA_QUERY_PARAMS,
     ANDROID_LOCAL_SCAN_PROGRESS_EVENT,
@@ -168,6 +171,7 @@ export {
     getAndroidBackHandlerCount,
     getAndroidNativePlugin,
     isCapacitorNativeAndroid,
+    readAndroidLaunchContextGlobal,
     registerAndroidBackHandler,
     resolveAndroidVersionSnapshot,
     runAndroidBackHandlers,

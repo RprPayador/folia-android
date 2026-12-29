@@ -380,6 +380,10 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         returnKind: 'object',
     },
     {
+        name: 'getLaunchContext',
+        returnKind: 'object',
+    },
+    {
         name: 'setKeepScreenOn',
         returnKind: 'void',
     },
@@ -1064,7 +1068,7 @@ export const WEB_ONLY_TS_EVENT_CONSTANTS: readonly string[] = [
     'ANDROID_SOURCE_AUTH_REFRESHED_EVENT',
 ];
 
-/** All 3 cold-start `window.__folia*` payload globals written by native Android before React mounts. */
+/** All 4 cold-start `window.__folia*` payload globals written by native Android before React mounts. */
 export const COLD_START_GLOBAL_MANIFEST: readonly ColdStartGlobalContractEntry[] = [
     {
         globalName: '__foliaPendingExternalIntent',
@@ -1080,6 +1084,11 @@ export const COLD_START_GLOBAL_MANIFEST: readonly ColdStartGlobalContractEntry[]
         globalName: '__foliaSystemTheme',
         tsConstantName: null,
         kotlinFile: 'SystemThemeState.kt',
+    },
+    {
+        globalName: '__foliaAndroidLaunchContext',
+        tsConstantName: 'ANDROID_LAUNCH_CONTEXT_GLOBAL',
+        kotlinFile: 'PluginSystemBridgeHandler.kt',
     },
 ];
 

@@ -35,6 +35,8 @@ export const ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT = 'folia-android-gesture-exc
 export const ANDROID_EXTERNAL_INTENT_EVENT = 'folia-android-external-intent';
 /** Window global used to hand off a cold-start external intent payload before React mounts listeners. */
 export const ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL = '__foliaPendingExternalIntent';
+/** Window global populated early by MainActivity indicating whether this Activity was recreated from savedInstanceState. */
+export const ANDROID_LAUNCH_CONTEXT_GLOBAL = '__foliaAndroidLaunchContext';
 /** Sentinel treeUri shared with AndroidLocalMediaProxy for staged external audio URIs. */
 export const ANDROID_EXTERNAL_AUDIO_TREE_URI = 'folia-external-audio://session';
 /** Same-origin path intercepted by Android's native WebViewClient for SAF local media streaming. */
@@ -92,6 +94,11 @@ export interface AndroidImmersiveModeState {
     immersive: boolean;
     statusBarVisible: boolean;
     navigationBarVisible: boolean;
+}
+
+/** Native Activity launch context indicating whether this process/Activity was recreated from savedInstanceState. */
+export interface AndroidLaunchContext {
+    restoredFromSavedState: boolean;
 }
 
 export interface AndroidMediaQueueItemPayload {
@@ -620,6 +627,8 @@ export interface FoliaAndroidNativePlugin {
     /** Hides (true) or restores (false) the system status and navigation bars. */
     setImmersiveMode(options: { enabled: boolean }): Promise<AndroidSystemBarsState>;
     getImmersiveMode(): Promise<AndroidImmersiveModeState>;
+    /** Returns whether MainActivity was recreated from a non-null savedInstanceState. */
+    getLaunchContext?: () => Promise<AndroidLaunchContext>;
     /** Returns the installed Android package's versionName and versionCode. */
     getAppInfo?: () => Promise<AndroidAppInfo>;
     /** Opens an HTTPS URL in a package-locked real Android system browser / Custom Tabs. */
@@ -751,6 +760,16 @@ export const getAndroidNativePlugin = (): FoliaAndroidNativePlugin | null => {
     if (!isCapacitorNativeAndroid() || typeof window === 'undefined') return null;
     const cap = (window as Window & { Capacitor?: CapacitorPluginBridgeGlobal }).Capacitor;
     return cap?.Plugins?.FoliaAndroid ?? null;
+};
+
+/** Reads the early-injected Android Activity launch context global if present and well-formed. */
+export const readAndroidLaunchContextGlobal = (): AndroidLaunchContext | null => {
+    if (typeof window === 'undefined') return null;
+    const raw = (window as unknown as Record<string, unknown>)[ANDROID_LAUNCH_CONTEXT_GLOBAL];
+    if (!raw || typeof raw !== 'object') return null;
+    const restored = (raw as { restoredFromSavedState?: unknown }).restoredFromSavedState;
+    if (typeof restored !== 'boolean') return null;
+    return { restoredFromSavedState: restored };
 };
 
 export interface AndroidLocalCoverNativeBridge {

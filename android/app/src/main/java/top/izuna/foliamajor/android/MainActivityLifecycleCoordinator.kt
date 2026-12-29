@@ -364,8 +364,13 @@ internal object MainActivityEdgeToEdgePolicy {
             SafeAreaInsetSource.DISPLAY_CUTOUT_ONLY -> displayCutout
             SafeAreaInsetSource.SYSTEM_BARS_AND_CUTOUT -> systemBarsAndCutout
         }
-        val forwardedInsets = if (imeVisible && activeInsets.bottom != 0) {
-            activeInsets.copy(bottom = 0)
+        val effectiveBottomPx = SystemBarsState.resolveEffectiveBottomSafeInsetPx(
+            bottomPx = activeInsets.bottom,
+            imeVisible = imeVisible,
+            imeBottomPx = decorBottomPaddingPx,
+        )
+        val forwardedInsets = if (activeInsets.bottom != effectiveBottomPx) {
+            activeInsets.copy(bottom = effectiveBottomPx)
         } else {
             activeInsets
         }
@@ -390,6 +395,7 @@ internal object MainActivityEdgeToEdgePolicy {
             navigationBarVisible = navigationBarVisible,
             imeVisible = imeVisible,
             isInMultiWindowMode = isInMultiWindowMode,
+            imeBottomPx = decorBottomPaddingPx,
         )
         return EdgeToEdgeDispatchPlan(
             decorBottomPaddingPx = decorBottomPaddingPx,

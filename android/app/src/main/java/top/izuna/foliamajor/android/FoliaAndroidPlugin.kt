@@ -412,6 +412,9 @@ class FoliaAndroidPlugin : Plugin() {
     internal var systemHealthStatusOverride: (() -> AndroidSystemHealthSnapshot)?
         get() = systemBridgeHandler.systemHealthStatusOverride
         set(value) { systemBridgeHandler.systemHealthStatusOverride = value }
+    internal var isRestoredFromSavedStateOverride: (() -> Boolean)?
+        get() = systemBridgeHandler.isRestoredFromSavedStateOverride
+        set(value) { systemBridgeHandler.isRestoredFromSavedStateOverride = value }
 
     // -------------------------------------------------------------------------
     // Lifecycle
@@ -700,7 +703,7 @@ class FoliaAndroidPlugin : Plugin() {
     @PluginMethod
     fun cancelSleepTimer(call: PluginCall) = mediaBridgeHandler.cancelSleepTimer(call)
 
-    // --- System domain (18) ---
+    // --- System domain (19) ---
     @PluginMethod
     fun moveTaskToBack(call: PluginCall) = systemBridgeHandler.moveTaskToBack(call)
 
@@ -733,6 +736,9 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun consumePendingExternalIntent(call: PluginCall) = systemBridgeHandler.consumePendingExternalIntent(call)
+
+    @PluginMethod
+    fun getLaunchContext(call: PluginCall) = systemBridgeHandler.getLaunchContext(call)
 
     @PluginMethod
     fun getAppInfo(call: PluginCall) = systemBridgeHandler.getAppInfo(call)
