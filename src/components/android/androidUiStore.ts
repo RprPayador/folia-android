@@ -111,6 +111,8 @@ interface AndroidUiState {
     isQualityPickerOpen: boolean;
     isCommandPaletteOpen: boolean;
     keepScreenOn: boolean;
+    /** Optional manual fullscreen override toggled from the command palette (`null` follows view defaults). */
+    manualImmersiveOverride: boolean | null;
     setActiveSection: (section: AndroidHomeSection) => void;
     setActiveTab: (tab: AndroidStreamingSubTab) => void;
     setSelectedStreamingSources: (sources: OnlineProviderId[]) => void;
@@ -132,6 +134,7 @@ interface AndroidUiState {
     setQualityPickerOpen: (open: boolean) => void;
     setCommandPaletteOpen: (open: boolean) => void;
     setKeepScreenOn: (enabled: boolean) => void;
+    setManualImmersiveOverride: (override: boolean | null) => void;
     closeTopOverlay: (currentView?: 'home' | 'player' | 'lattice') => boolean;
 }
 
@@ -154,6 +157,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     isQualityPickerOpen: false,
     isCommandPaletteOpen: false,
     keepScreenOn: false,
+    manualImmersiveOverride: null,
     setActiveSection: activeSection => set({
         activeSection,
         isMobileStreamingMenuOpen: false,
@@ -211,6 +215,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     setQualityPickerOpen: isQualityPickerOpen => set({ isQualityPickerOpen }),
     setCommandPaletteOpen: isCommandPaletteOpen => set({ isCommandPaletteOpen }),
     setKeepScreenOn: keepScreenOn => set({ keepScreenOn }),
+    setManualImmersiveOverride: manualImmersiveOverride => set({ manualImmersiveOverride }),
     closeTopOverlay: (currentView = 'home') => {
         const state = get();
         if (state.isCookieDialogOpen) {
