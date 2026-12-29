@@ -39,8 +39,6 @@ import androidx.core.content.FileProvider
 import androidx.media.MediaBrowserServiceCompat
 import androidx.media.session.MediaButtonReceiver
 import okhttp3.Call
-import org.json.JSONArray
-import org.json.JSONObject
 import top.izuna.foliamajor.android.DEFAULT_SDK_INT_PROVIDER
 import top.izuna.foliamajor.android.FoliaHttpClients
 import top.izuna.foliamajor.android.MainActivity
@@ -49,16 +47,9 @@ import top.izuna.foliamajor.android.SdkIntProvider
 import top.izuna.foliamajor.android.isAtLeastSdk
 import java.io.File
 import java.io.InputStream
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.ThreadFactory
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -124,7 +115,6 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         const val SHUFFLE_MODE_ALL = "all"
 
         internal const val MAX_COLD_START_QUEUE_JSON_BYTES = 32 * 1024
-        private const val MAX_COLD_START_QUEUE_COVER_URL_CHARS = 2048
         internal const val QUEUE_ARTWORK_PREFETCH_WINDOW_RADIUS = MediaArtworkLoader.QUEUE_ARTWORK_PREFETCH_WINDOW_RADIUS
         internal const val MAX_QUEUE_ARTWORK_PREFETCH_ITEMS = MediaArtworkLoader.MAX_QUEUE_ARTWORK_PREFETCH_ITEMS
         internal const val MAX_CONCURRENT_QUEUE_PREFETCH_CALLS = MediaArtworkLoader.MAX_CONCURRENT_QUEUE_PREFETCH_CALLS
@@ -350,90 +340,16 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         internal fun serializeBoundedQueueForIntent(
             queue: List<RecentPlaybackTrack>,
             maxBytes: Int = MAX_COLD_START_QUEUE_JSON_BYTES,
-        ): String {
-            if (queue.isEmpty() || maxBytes <= 2) return ""
-            val bounded = queue.take(RecentPlaybackStore.MAX_QUEUE_ITEMS)
-            val arr = JSONArray()
-            var runningBytes = 2 // "[]"
-            for (item in bounded) {
-                val cleanTitle = item.title.trim()
-                if (cleanTitle.isEmpty()) continue
-                val rawCover = item.coverUrl.trim()
-                val safeCover = when {
-                    rawCover.isEmpty() -> ""
-                    rawCover.startsWith("data:", ignoreCase = true) -> ""
-                    rawCover.length > MAX_COLD_START_QUEUE_COVER_URL_CHARS -> ""
-                    else -> rawCover
-                }
-                val obj = JSONObject().apply {
-                    put("mediaId", item.mediaId.trim())
-                    put("title", cleanTitle)
-                    put("artist", item.artist.trim())
-                    put("album", item.album.trim())
-                    if (safeCover.isNotEmpty()) put("coverUrl", safeCover)
-                    if (item.durationMs > 0L) put("durationMs", item.durationMs)
-                    if (item.positionMs > 0L) put("positionMs", item.positionMs)
-                    put("requiresNetwork", item.requiresNetwork)
-                }
-                val itemBytes = obj.toString().toByteArray(StandardCharsets.UTF_8).size + (if (arr.length() > 0) 1 else 0)
-                if (runningBytes + itemBytes > maxBytes) {
-                    break
-                }
-                arr.put(obj)
-                runningBytes += itemBytes
-            }
-            return if (arr.length() == 0) "" else arr.toString()
-        }
+        ): String = MediaPlaybackIntentCodec.serializeBoundedQueueForIntent(queue, maxBytes)
 
-        internal fun deserializeBoundedQueueFromIntent(rawJson: String?): List<RecentPlaybackTrack> {
-            val clean = rawJson?.trim().orEmpty()
-            if (clean.isEmpty()) return emptyList()
-            return try {
-                val arr = JSONArray(clean)
-                buildList {
-                    for (i in 0 until minOf(arr.length(), RecentPlaybackStore.MAX_QUEUE_ITEMS)) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val title = obj.optString("title", "").trim()
-                        if (title.isEmpty()) continue
-                        val artist = obj.optString("artist", "").trim()
-                        val album = obj.optString("album", "").trim()
-                        val mediaId = obj.optString("mediaId", "").trim().ifEmpty {
-                            RecentPlaybackStore.buildFallbackMediaId(title, artist, album)
-                        }
-                        val rawCover = obj.optString("coverUrl", "").trim()
-                        val safeCover = if (rawCover.startsWith("data:", ignoreCase = true) || rawCover.length > MAX_COLD_START_QUEUE_COVER_URL_CHARS) {
-                            ""
-                        } else {
-                            rawCover
-                        }
-                        add(
-                            RecentPlaybackTrack(
-                                mediaId = mediaId,
-                                title = title,
-                                artist = artist,
-                                album = album,
-                                coverUrl = safeCover,
-                                durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L),
-                                positionMs = obj.optLong("positionMs", 0L).coerceAtLeast(0L),
-                                requiresNetwork = obj.optBoolean("requiresNetwork", true),
-                            ),
-                        )
-                    }
-                }
-            } catch (_: Exception) {
-                emptyList()
-            }
-        }
+        internal fun deserializeBoundedQueueFromIntent(rawJson: String?): List<RecentPlaybackTrack> =
+            MediaPlaybackIntentCodec.deserializeBoundedQueueFromIntent(rawJson)
 
         internal fun shouldSuppressStateUpdate(
             dismissed: Boolean,
             activeCloseGeneration: Long,
             state: MediaPlaybackStateSnapshot,
-        ): Boolean {
-            if (!dismissed) return false
-            if (!state.isPlaying && !state.isBuffering) return true
-            return state.closeAckGeneration < activeCloseGeneration
-        }
+        ): Boolean = MediaPlaybackIntentCodec.shouldSuppressStateUpdate(dismissed, activeCloseGeneration, state)
 
         const val MAX_ARTWORK_BYTES = MediaArtworkLoader.MAX_ARTWORK_BYTES
         const val MAX_INLINE_ARTWORK_BYTES = MediaArtworkLoader.MAX_INLINE_ARTWORK_BYTES
@@ -454,75 +370,38 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         fun isAllowedArtworkUrl(url: String?): Boolean =
             MediaArtworkLoader.isAllowedArtworkUrl(url)
 
-        fun resolveControlActionFromIntentAction(intentAction: String?): String? = when (intentAction) {
-            ACTION_PLAY -> "play"
-            ACTION_PAUSE -> "pause"
-            ACTION_TOGGLE -> "toggle"
-            ACTION_NEXT -> "next"
-            ACTION_PREVIOUS -> "previous"
-            ACTION_CLOSE -> "close"
-            else -> null
-        }
+        fun resolveControlActionFromIntentAction(intentAction: String?): String? =
+            MediaPlaybackIntentCodec.resolveControlActionFromIntentAction(intentAction)
 
-        fun resolveCustomAction(customAction: String?): String? = when (customAction) {
-            CUSTOM_ACTION_CLOSE -> "close"
-            else -> null
-        }
+        fun resolveCustomAction(customAction: String?): String? =
+            MediaPlaybackIntentCodec.resolveCustomAction(customAction)
 
         fun mapLoopModeToSessionRepeatMode(loopMode: String?): Int =
-            when (loopMode?.trim()?.lowercase()) {
-                REPEAT_MODE_ONE -> PlaybackStateCompat.REPEAT_MODE_ONE
-                REPEAT_MODE_ALL, "group" -> PlaybackStateCompat.REPEAT_MODE_ALL
-                else -> PlaybackStateCompat.REPEAT_MODE_NONE
-            }
+            MediaPlaybackIntentCodec.mapLoopModeToSessionRepeatMode(loopMode)
 
         fun mapSessionRepeatModeToLoopMode(repeatMode: Int): String =
-            when (repeatMode) {
-                PlaybackStateCompat.REPEAT_MODE_ONE -> REPEAT_MODE_ONE
-                PlaybackStateCompat.REPEAT_MODE_ALL,
-                PlaybackStateCompat.REPEAT_MODE_GROUP -> REPEAT_MODE_ALL
-                else -> REPEAT_MODE_OFF
-            }
+            MediaPlaybackIntentCodec.mapSessionRepeatModeToLoopMode(repeatMode)
 
         fun normalizeSessionRepeatMode(repeatMode: Int): Int =
-            mapLoopModeToSessionRepeatMode(mapSessionRepeatModeToLoopMode(repeatMode))
+            MediaPlaybackIntentCodec.normalizeSessionRepeatMode(repeatMode)
 
         fun mapShuffleModeToSessionShuffleMode(shuffleMode: String?): Int =
-            when (shuffleMode?.trim()?.lowercase()) {
-                SHUFFLE_MODE_ALL, "group", "on", "true" -> PlaybackStateCompat.SHUFFLE_MODE_ALL
-                else -> PlaybackStateCompat.SHUFFLE_MODE_NONE
-            }
+            MediaPlaybackIntentCodec.mapShuffleModeToSessionShuffleMode(shuffleMode)
 
         fun mapShuffleEnabledToSessionShuffleMode(enabled: Boolean): Int =
-            if (enabled) PlaybackStateCompat.SHUFFLE_MODE_ALL else PlaybackStateCompat.SHUFFLE_MODE_NONE
+            MediaPlaybackIntentCodec.mapShuffleEnabledToSessionShuffleMode(enabled)
 
         fun mapSessionShuffleModeToWire(shuffleMode: Int): String =
-            when (shuffleMode) {
-                PlaybackStateCompat.SHUFFLE_MODE_ALL,
-                PlaybackStateCompat.SHUFFLE_MODE_GROUP -> SHUFFLE_MODE_ALL
-                else -> SHUFFLE_MODE_NONE
-            }
+            MediaPlaybackIntentCodec.mapSessionShuffleModeToWire(shuffleMode)
 
         fun normalizeSessionShuffleMode(shuffleMode: Int): Int =
-            mapShuffleModeToSessionShuffleMode(mapSessionShuffleModeToWire(shuffleMode))
+            MediaPlaybackIntentCodec.normalizeSessionShuffleMode(shuffleMode)
 
-        fun resolveMediaButtonAction(keyCode: Int, currentlyPlaying: Boolean): String? = when (keyCode) {
-            KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> "pause"
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-            KeyEvent.KEYCODE_HEADSETHOOK -> if (currentlyPlaying) "pause" else "play"
-            KeyEvent.KEYCODE_MEDIA_NEXT -> "next"
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "previous"
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "fastForward"
-            KeyEvent.KEYCODE_MEDIA_REWIND -> "rewind"
-            KeyEvent.KEYCODE_MEDIA_STOP -> "stop"
-            else -> null
-        }
+        fun resolveMediaButtonAction(keyCode: Int, currentlyPlaying: Boolean): String? =
+            MediaPlaybackIntentCodec.resolveMediaButtonAction(keyCode, currentlyPlaying)
 
-        fun clampSeekPosition(positionMs: Long, durationMs: Long): Long {
-            val nonNegative = positionMs.coerceAtLeast(0L)
-            return if (durationMs > 0L) nonNegative.coerceAtMost(durationMs) else nonNegative
-        }
+        fun clampSeekPosition(positionMs: Long, durationMs: Long): Long =
+            MediaPlaybackIntentCodec.clampSeekPosition(positionMs, durationMs)
 
         internal fun estimateCurrentPositionMs(
             basePositionMs: Long,
@@ -530,13 +409,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             isPlaying: Boolean,
             lastUpdateElapsedMs: Long,
             nowElapsedMs: Long,
-        ): Long {
-            if (!isPlaying || lastUpdateElapsedMs <= 0L || nowElapsedMs <= lastUpdateElapsedMs) {
-                return clampSeekPosition(basePositionMs, durationMs)
-            }
-            val elapsed = nowElapsedMs - lastUpdateElapsedMs
-            return clampSeekPosition(basePositionMs + elapsed, durationMs)
-        }
+        ): Long = MediaPlaybackIntentCodec.estimateCurrentPositionMs(
+            basePositionMs,
+            durationMs,
+            isPlaying,
+            lastUpdateElapsedMs,
+            nowElapsedMs,
+        )
 
         internal fun shouldRepostNotification(
             isForeground: Boolean,
@@ -604,11 +483,6 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 running.postStateUpdate(state)
                 return true
             }
-            val intentCoverUrl = if (state.coverUrl.length <= MAX_INLINE_ARTWORK_BASE64_CHARS + 64) {
-                state.coverUrl
-            } else {
-                ""
-            }
             val queueToken = if (state.queue.isNotEmpty()) {
                 val token = coldStartQueueTokenSeq.incrementAndGet()
                 pendingColdStartQueue.set(
@@ -630,32 +504,12 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             } else {
                 ""
             }
-            val intent = intentFactory(context).apply {
-                action = ACTION_UPDATE
-                putExtra(EXTRA_TITLE, state.title)
-                putExtra(EXTRA_ARTIST, state.artist)
-                putExtra(EXTRA_ALBUM, state.album)
-                putExtra(EXTRA_COVER_URL, intentCoverUrl)
-                putExtra(EXTRA_COVER_PROVIDED, state.coverProvided)
-                putExtra(EXTRA_IS_PLAYING, state.isPlaying)
-                putExtra(EXTRA_IS_BUFFERING, state.isBuffering)
-                putExtra(EXTRA_REQUIRES_NETWORK, state.requiresNetwork)
-                putExtra(EXTRA_MEDIA_ID, state.mediaId)
-                putExtra(EXTRA_DURATION_MS, state.durationMs)
-                putExtra(EXTRA_POSITION_MS, state.positionMs)
-                putExtra(EXTRA_CLOSE_ACK_GENERATION, state.closeAckGeneration)
-                putExtra(EXTRA_QUEUE_PROVIDED, state.queueProvided)
-                putExtra(EXTRA_ACTIVE_MEDIA_STREAM_COUNT, state.activeMediaStreamCount)
-                putExtra(EXTRA_REPEAT_MODE, state.repeatMode)
-                putExtra(EXTRA_SHUFFLE_MODE, state.shuffleMode)
-                putExtra(EXTRA_PENDING_NETWORK_RECOVERY, state.pendingNetworkRecovery)
-                if (queueToken > 0L) {
-                    putExtra(EXTRA_COLD_START_QUEUE_TOKEN, queueToken)
-                }
-                if (serializedQueueJson.isNotEmpty()) {
-                    putExtra(EXTRA_QUEUE_JSON, serializedQueueJson)
-                }
-            }
+            val intent = MediaPlaybackIntentCodec.populateStateUpdateIntent(
+                intent = intentFactory(context),
+                state = state,
+                queueToken = queueToken,
+                serializedQueueJson = serializedQueueJson,
+            )
             return try {
                 if ((state.isPlaying || state.isBuffering) && isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
                     intent.putExtra(EXTRA_STARTED_FOREGROUND, true)
@@ -843,42 +697,62 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     internal var pendingNetworkRecoveryActive: Boolean = false
     private var networkRecoveryForegroundDeadlineElapsedMs: Long = 0L
     private var networkRecoveryForegroundTimedOut: Boolean = false
-    @Volatile
-    internal var activeSleepTimerSpec: SleepTimerSpec? = null
-    private var activeSleepTimerRunnable: Runnable? = null
     private var activeSleepTimerAlarmIntent: PendingIntent? = null
+    internal var activeSleepTimerSpec: SleepTimerSpec?
+        get() = sleepTimerController.activeSpec
+        set(value) {
+            sleepTimerController.activeSpec = value
+        }
     private var explicitlyPausedByUser: Boolean = false
     @Volatile
     internal var foregroundPromotionFallbackPromptActive: Boolean = false
     internal var currentQueueItems: List<RecentPlaybackTrack> = emptyList()
     internal val queueItemIdToMediaId = LinkedHashMap<Long, String>()
 
-    internal data class StateSyncTaskRequest(
-        val generation: Long,
-        val snapshot: MediaPlaybackStateSnapshot,
-        val mediaId: String,
-        val title: String,
-        val artist: String,
-        val album: String,
-        val coverUrl: String,
-        val durationMs: Long,
-        val trackChanged: Boolean,
-        val coverChanged: Boolean,
-        val queueInputChanged: Boolean,
-        val structuralChange: Boolean,
-        val revalidateQueueArtwork: Boolean = false,
-        val forceQueueSync: Boolean = false,
-        val forceMetadataSync: Boolean = false,
-        val refreshMetadataArtworkUri: Boolean = false,
-        val shouldNotifyBrowseChildren: Boolean = false,
-        val nowWallMs: Long = 0L,
-    )
-
-    private val stateSyncGeneration = AtomicLong(0L)
-    private val pendingStateSyncRequest = AtomicReference<StateSyncTaskRequest?>(null)
-    private val stateSyncDrainScheduled = AtomicBoolean(false)
-
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val playbackPort = object : MediaPlaybackSchedulerClockPort, SleepTimerAlarmPort {
+        override fun isOnMainThread(): Boolean = this@MediaPlaybackService.isOnMainThread()
+        override fun postToMain(runnable: Runnable) = this@MediaPlaybackService.postToMain(runnable)
+        override fun postDelayedOnMain(runnable: Runnable, delayMs: Long) =
+            this@MediaPlaybackService.postDelayedOnMain(runnable, delayMs)
+        override fun removeMainCallback(runnable: Runnable) = this@MediaPlaybackService.removeMainCallback(runnable)
+        override fun currentElapsedRealtimeMs(): Long = this@MediaPlaybackService.currentElapsedRealtimeMs()
+        override fun currentWallTimeMs(): Long = this@MediaPlaybackService.currentWallTimeMs()
+        override fun currentSleepTimerWallTimeMs(): Long = this@MediaPlaybackService.currentSleepTimerWallTimeMs()
+        override fun submitStateSyncTask(task: Runnable): Future<*>? =
+            this@MediaPlaybackService.submitStateSyncTask(task)
+        override fun scheduleInexactSleepTimerAlarm(triggerAtElapsedMs: Long, token: String) =
+            this@MediaPlaybackService.scheduleInexactSleepTimerAlarm(triggerAtElapsedMs, token)
+        override fun cancelInexactSleepTimerAlarm() = this@MediaPlaybackService.cancelInexactSleepTimerAlarm()
+    }
+    internal val sleepTimerController: SleepTimerController by lazy {
+        SleepTimerController(
+            schedulerClock = playbackPort,
+            alarmPort = playbackPort,
+            isAlive = { isAliveForUpdates() },
+            onPendingSpecChanged = { spec -> pendingSleepTimerSpec = spec },
+            onExpired = { event, nowElapsedMs -> handleSleepTimerExpired(event, nowElapsedMs) },
+        )
+    }
+    internal val stateSyncCoordinator: MediaStateSyncCoordinator by lazy {
+        MediaStateSyncCoordinator(
+            schedulerClock = playbackPort,
+            isAlive = { isAliveForUpdates() },
+            recentPlaybackStore = { recentPlaybackStore() },
+            buildSessionQueueIfChanged = { tracks, force, revalidateArtwork ->
+                browserTreeBuilder.buildSessionQueueIfChanged(tracks, force, revalidateArtwork)
+            },
+            resolveCurrentTrackArtworkUri = { coverUrl, mediaId, title, artist, album, force ->
+                browserTreeBuilder.resolveCurrentTrackArtworkUri(coverUrl, mediaId, title, artist, album, force)
+            },
+            currentResolvedArtworkUri = { currentResolvedArtworkUri },
+            prefetchAdjacentQueueArtwork = { queue, activeMediaId ->
+                prefetchAdjacentQueueArtwork(queue, activeMediaId)
+            },
+            onCommitOnMain = ::commitStateSyncResultOnMain,
+            logWarn = { msg -> Log.w(TAG, msg) },
+        )
+    }
     private val mainScheduler: WakeLockScheduler = object : WakeLockScheduler {
         override fun schedule(delayMs: Long, task: Runnable) {
             postDelayedOnMain(task, delayMs)
@@ -951,55 +825,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
     private val inlineArtworkExecutorLazy = lazy<ExecutorService> {
-        val threadSeq = AtomicInteger(0)
-        ThreadPoolExecutor(
-            1,
-            1,
-            30L,
-            TimeUnit.SECONDS,
-            LinkedBlockingQueue(8),
-            ThreadFactory { runnable ->
-                Thread(runnable, "folia-media-artwork-${threadSeq.incrementAndGet()}").apply {
-                    isDaemon = true
-                }
-            },
-        ).apply {
-            allowCoreThreadTimeOut(true)
-        }
+        createSingleDaemonExecutor("folia-media-artwork")
     }
     private val browseExecutorLazy = lazy<ExecutorService> {
-        val threadSeq = AtomicInteger(0)
-        ThreadPoolExecutor(
-            1,
-            1,
-            30L,
-            TimeUnit.SECONDS,
-            LinkedBlockingQueue(8),
-            ThreadFactory { runnable ->
-                Thread(runnable, "folia-media-browse-${threadSeq.incrementAndGet()}").apply {
-                    isDaemon = true
-                }
-            },
-        ).apply {
-            allowCoreThreadTimeOut(true)
-        }
+        createSingleDaemonExecutor("folia-media-browse")
     }
     private val stateSyncExecutorLazy = lazy<ExecutorService> {
-        val threadSeq = AtomicInteger(0)
-        ThreadPoolExecutor(
-            1,
-            1,
-            30L,
-            TimeUnit.SECONDS,
-            LinkedBlockingQueue(8),
-            ThreadFactory { runnable ->
-                Thread(runnable, "folia-media-state-sync-${threadSeq.incrementAndGet()}").apply {
-                    isDaemon = true
-                }
-            },
-        ).apply {
-            allowCoreThreadTimeOut(true)
-        }
+        createSingleDaemonExecutor("folia-media-state-sync")
     }
     private val artworkClientLazy = lazy {
         FoliaHttpClients.artworkClient(applicationContext)
@@ -1216,27 +1048,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         if (!isAliveForUpdates() || !awaitingOptimisticPlayConfirm) return@Runnable
         awaitingOptimisticPlayConfirm = false
         if (!isPlaying) return@Runnable
-        val nowMs = currentElapsedRealtimeMs()
-        positionMs = estimateCurrentPositionMs(
-            basePositionMs = positionMs,
-            durationMs = durationMs,
-            isPlaying = isPlaying,
-            lastUpdateElapsedMs = positionUpdatedAtElapsedMs,
-            nowElapsedMs = nowMs,
-        )
-        positionUpdatedAtElapsedMs = nowMs
-        cancelTransitionGraceExpiry()
-        resetBufferingLockTimer()
-        transitionGraceUntilMs = 0L
-        dualDeckQuotaUntilElapsedMs = 0L
-        audioInterruptionObserver?.markPauseDrainGrace()
-        isPlaying = false
-        isBuffering = false
-        audioInterruptionObserver?.onAppPlaybackStateChanged(isActive = false)
-        syncPlaybackLocks(playing = false)
-        updateMediaSessionState()
-        publishNotification()
-        schedulePausedForegroundDetach()
+        transitionToPausedState(currentElapsedRealtimeMs(), explicitUserPause = false)
     }
 
     internal fun scheduleOptimisticPlayConfirmTimeout() {
@@ -1752,70 +1564,23 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
-    internal fun postSetSleepTimer(spec: SleepTimerSpec) {
-        if (isOnMainThread()) {
-            applySleepTimerSpec(spec)
-        } else {
-            postToMain { applySleepTimerSpec(spec) }
+    internal fun postSetSleepTimer(spec: SleepTimerSpec) = sleepTimerController.postSet(spec)
+
+    internal fun postCancelSleepTimer() = sleepTimerController.postCancel()
+
+    internal fun applySleepTimerSpec(spec: SleepTimerSpec) = sleepTimerController.apply(spec)
+
+    internal fun cancelSleepTimerInternal(clearPending: Boolean) = sleepTimerController.cancel(clearPending)
+
+    internal fun handleSleepTimerTrigger(expectedToken: String) = sleepTimerController.handleTrigger(expectedToken)
+
+    private fun transitionToPausedState(nowElapsedMs: Long, explicitUserPause: Boolean = true) {
+        if (explicitUserPause) {
+            cancelOptimisticPlayConfirmTimeout()
+            explicitlyPausedByUser = true
+            foregroundPromotionFallbackPromptActive = false
+            cancelPendingNetworkRecoveryGrace()
         }
-    }
-
-    internal fun postCancelSleepTimer() {
-        if (isOnMainThread()) {
-            cancelSleepTimerInternal(clearPending = true)
-        } else {
-            postToMain { cancelSleepTimerInternal(clearPending = true) }
-        }
-    }
-
-    internal fun applySleepTimerSpec(spec: SleepTimerSpec) {
-        if (!isAliveForUpdates()) return
-        cancelSleepTimerInternal(clearPending = false)
-        activeSleepTimerSpec = spec
-        pendingSleepTimerSpec = spec
-        val nowElapsedMs = currentElapsedRealtimeMs()
-        val delayMs = (spec.triggerAtElapsedMs - nowElapsedMs).coerceAtLeast(0L)
-        if (delayMs == 0L) {
-            handleSleepTimerTrigger(spec.token)
-            return
-        }
-        val runnable = Runnable { handleSleepTimerTrigger(spec.token) }
-        activeSleepTimerRunnable = runnable
-        postDelayedOnMain(runnable, delayMs)
-        scheduleInexactSleepTimerAlarm(spec.triggerAtElapsedMs, spec.token)
-    }
-
-    internal fun cancelSleepTimerInternal(clearPending: Boolean) {
-        activeSleepTimerRunnable?.let { removeMainCallback(it) }
-        activeSleepTimerRunnable = null
-        cancelInexactSleepTimerAlarm()
-        activeSleepTimerSpec = null
-        if (clearPending) {
-            pendingSleepTimerSpec = null
-        }
-    }
-
-    internal fun handleSleepTimerTrigger(expectedToken: String) {
-        if (!isAliveForUpdates()) return
-        val current = activeSleepTimerSpec ?: return
-        if (current.token != expectedToken) return
-        val nowElapsedMs = currentElapsedRealtimeMs()
-        val remainingMs = current.triggerAtElapsedMs - nowElapsedMs
-        if (remainingMs > 0L) {
-            activeSleepTimerRunnable?.let { removeMainCallback(it) }
-            val rescheduled = Runnable { handleSleepTimerTrigger(current.token) }
-            activeSleepTimerRunnable = rescheduled
-            postDelayedOnMain(rescheduled, remainingMs)
-            return
-        }
-
-        // 原子清除当前单活睡眠定时，防止 Handler 与 AlarmManager 重复触发。
-        cancelSleepTimerInternal(clearPending = true)
-
-        cancelOptimisticPlayConfirmTimeout()
-        explicitlyPausedByUser = true
-        foregroundPromotionFallbackPromptActive = false
-        cancelPendingNetworkRecoveryGrace()
         positionMs = estimateCurrentPositionMs(
             basePositionMs = positionMs,
             durationMs = durationMs,
@@ -1836,12 +1601,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         updateMediaSessionState()
         publishNotification()
         schedulePausedForegroundDetach()
+    }
 
-        val event = SleepTimerExpiredEvent(
-            token = current.token,
-            deadlineMs = current.deadlineWallMs,
-            firedAtMs = currentSleepTimerWallTimeMs(),
-        )
+    private fun handleSleepTimerExpired(event: SleepTimerExpiredEvent, nowElapsedMs: Long) {
+        transitionToPausedState(nowElapsedMs)
         sleepTimerExpiredListener?.invoke(event)
         // 通过既有媒体控制通道同步发送 pause，保证 WebView 暂时无响应或未挂载睡眠定时监听时也能停止播放。
         actionListener?.invoke("pause", null, null)
@@ -2274,208 +2037,70 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         performSetQueue(result.queueItems)
     }
 
-    private fun computeQueueInputSignature(
-        queue: List<RecentPlaybackTrack>,
-        queueProvided: Boolean,
-    ): String {
-        val bounded = queue.take(RecentPlaybackStore.MAX_QUEUE_ITEMS)
-        if (bounded.isEmpty()) {
-            return if (queueProvided) "explicit_empty" else "omitted"
-        }
-        return bounded.joinToString("\n") { item ->
-            val itemTitle = item.title.trim()
-            val itemMediaId = item.mediaId.trim().ifEmpty {
-                RecentPlaybackStore.buildFallbackMediaId(itemTitle, item.artist, item.album)
-            }
-            "$itemMediaId|$itemTitle|${item.artist.trim()}|${item.album.trim()}|${item.coverUrl.trim()}|${item.durationMs.coerceAtLeast(0L)}|${item.requiresNetwork}"
-        }
-    }
-
-    private fun enqueueStateSync(request: StateSyncTaskRequest) {
-        if (!isAliveForUpdates()) return
-        coalesceStateSyncRequest(request)
-        if (stateSyncDrainScheduled.compareAndSet(false, true)) {
-            submitStateSyncDrainSafely()
-        }
-    }
-
-    private fun coalesceStateSyncRequest(incoming: StateSyncTaskRequest) {
-        while (true) {
-            val prev = pendingStateSyncRequest.get()
-            val merged = if (prev == null) {
-                incoming
-            } else {
-                val mergedSnapshot = incoming.snapshot.copy(
-                    queue = if (incoming.snapshot.queueProvided || incoming.snapshot.queue.isNotEmpty()) {
-                        incoming.snapshot.queue
-                    } else {
-                        prev.snapshot.queue
-                    },
-                    queueProvided = incoming.snapshot.queueProvided || prev.snapshot.queueProvided,
-                    coverUrl = if (incoming.snapshot.coverProvided) incoming.snapshot.coverUrl else prev.snapshot.coverUrl,
-                    coverProvided = incoming.snapshot.coverProvided || prev.snapshot.coverProvided,
-                )
-                incoming.copy(
-                    snapshot = mergedSnapshot,
-                    trackChanged = prev.trackChanged || incoming.trackChanged,
-                    coverChanged = prev.coverChanged || incoming.coverChanged,
-                    queueInputChanged = prev.queueInputChanged || incoming.queueInputChanged,
-                    structuralChange = prev.structuralChange || incoming.structuralChange,
-                    revalidateQueueArtwork = prev.revalidateQueueArtwork || incoming.revalidateQueueArtwork,
-                    forceQueueSync = prev.forceQueueSync || incoming.forceQueueSync,
-                    forceMetadataSync = prev.forceMetadataSync || incoming.forceMetadataSync,
-                    refreshMetadataArtworkUri = prev.refreshMetadataArtworkUri || incoming.refreshMetadataArtworkUri,
-                    shouldNotifyBrowseChildren = prev.shouldNotifyBrowseChildren || incoming.shouldNotifyBrowseChildren,
-                )
-            }
-            if (pendingStateSyncRequest.compareAndSet(prev, merged)) {
-                return
-            }
-        }
-    }
-
-    private fun submitStateSyncDrainSafely() {
-        if (!isAliveForUpdates()) {
-            stateSyncDrainScheduled.set(false)
-            return
-        }
-        try {
-            submitStateSyncTask(Runnable { drainPendingStateSync() })
-        } catch (err: RejectedExecutionException) {
-            stateSyncDrainScheduled.set(false)
-            Log.w(TAG, "[MediaPlaybackService] State sync task rejected by executor (${err.javaClass.simpleName})")
-        } catch (err: Exception) {
-            stateSyncDrainScheduled.set(false)
-            Log.w(TAG, "[MediaPlaybackService] Failed to submit state sync task (${err.javaClass.simpleName})")
-        }
-    }
-
-    private fun drainPendingStateSync() {
-        try {
-            while (isAliveForUpdates() && !Thread.currentThread().isInterrupted) {
-                val request = pendingStateSyncRequest.getAndSet(null) ?: break
-                if (request.generation != stateSyncGeneration.get()) {
-                    continue
-                }
-                processStateSyncInBackground(request)
-            }
-        } finally {
-            stateSyncDrainScheduled.set(false)
-            if (pendingStateSyncRequest.get() != null && isAliveForUpdates() && !Thread.currentThread().isInterrupted) {
-                if (stateSyncDrainScheduled.compareAndSet(false, true)) {
-                    submitStateSyncDrainSafely()
-                }
-            }
-        }
-    }
-
-    private fun processStateSyncInBackground(request: StateSyncTaskRequest) {
-        if (!isAliveForUpdates() || request.generation != stateSyncGeneration.get()) return
-
-        if (!request.structuralChange && !request.revalidateQueueArtwork && !request.refreshMetadataArtworkUri && !request.forceQueueSync && !request.forceMetadataSync) {
-            if (request.snapshot.title.isNotBlank()) {
-                recentPlaybackStore()?.recordPositionUpdate(
-                    mediaId = request.mediaId,
-                    positionMs = request.snapshot.positionMs,
-                    durationMs = request.durationMs,
-                    nowWallMs = request.nowWallMs,
-                )
-            }
-            return
-        }
-
-        val recordedSnapshot = if (request.structuralChange && request.snapshot.title.isNotBlank()) {
-            recentPlaybackStore()?.recordState(
-                state = request.snapshot.copy(
-                    mediaId = request.mediaId,
-                    coverUrl = request.coverUrl,
-                    coverProvided = true,
-                ),
-                nowWallMs = request.nowWallMs,
-            )
-        } else {
-            null
-        }
-        if (!isAliveForUpdates() || request.generation != stateSyncGeneration.get()) return
-
-        val queueToSync = recordedSnapshot?.queue ?: request.snapshot.queue
-        val shouldSyncQueue = request.forceQueueSync ||
-            request.revalidateQueueArtwork ||
-            (request.structuralChange && (request.snapshot.queueProvided || queueToSync.isNotEmpty()))
-        val queueSyncResult = if (shouldSyncQueue) {
-            browserTreeBuilder.buildSessionQueueIfChanged(
-                tracks = queueToSync,
-                force = request.forceQueueSync,
-                revalidateArtwork = request.revalidateQueueArtwork,
-            )
-        } else {
-            null
-        }
-        if (!isAliveForUpdates() || request.generation != stateSyncGeneration.get()) return
-
-        if (queueToSync.isNotEmpty() && (request.trackChanged || request.queueInputChanged || request.forceQueueSync)) {
-            prefetchAdjacentQueueArtwork(queueToSync, request.mediaId)
-        }
-        if (!isAliveForUpdates() || request.generation != stateSyncGeneration.get()) return
-
-        val shouldResolveArtworkUri = request.structuralChange ||
-            request.refreshMetadataArtworkUri ||
-            request.forceMetadataSync
-        val resolvedArtworkUri = if (shouldResolveArtworkUri) {
-            browserTreeBuilder.resolveCurrentTrackArtworkUri(
-                currentCoverUrl = request.coverUrl,
-                currentMediaId = request.mediaId,
-                currentTitle = request.title,
-                currentArtist = request.artist,
-                currentAlbum = request.album,
-                force = request.forceMetadataSync || request.refreshMetadataArtworkUri,
-            )
-        } else {
-            currentResolvedArtworkUri
-        }
-        if (!isAliveForUpdates() || request.generation != stateSyncGeneration.get()) return
-        val needsMainCommit = queueSyncResult != null ||
-            resolvedArtworkUri != currentResolvedArtworkUri ||
-            request.forceMetadataSync ||
-            request.trackChanged ||
-            request.shouldNotifyBrowseChildren
-        if (!needsMainCommit) return
-
-        if (isOnMainThread()) {
-            commitStateSyncResultOnMain(
-                request = request,
-                queueSyncResult = queueSyncResult,
-                resolvedArtworkUri = resolvedArtworkUri,
-            )
-        } else {
-            postToMain(Runnable {
-                commitStateSyncResultOnMain(
-                    request = request,
-                    queueSyncResult = queueSyncResult,
-                    resolvedArtworkUri = resolvedArtworkUri,
-                )
-            })
-        }
-    }
-
-    private fun commitStateSyncResultOnMain(
-        request: StateSyncTaskRequest,
-        queueSyncResult: SessionQueueSyncResult?,
-        resolvedArtworkUri: String,
+    private fun enqueueCurrentStateSync(
+        snapshot: MediaPlaybackStateSnapshot,
+        durationMsOverride: Long = durationMs,
+        trackChanged: Boolean = false,
+        coverChanged: Boolean = false,
+        queueInputChanged: Boolean = false,
+        structuralChange: Boolean = false,
+        revalidateQueueArtwork: Boolean = false,
+        forceMetadataSync: Boolean = false,
+        refreshMetadataArtworkUri: Boolean = false,
+        shouldNotifyBrowseChildren: Boolean = false,
     ) {
-        if (!isAliveForUpdates() || request.generation != stateSyncGeneration.get()) return
-        currentResolvedArtworkUri = resolvedArtworkUri
-        if (queueSyncResult != null) {
-            applySessionQueueSyncResultOnMain(queueSyncResult)
+        stateSyncCoordinator.enqueue(
+            StateSyncTaskRequest(
+                generation = stateSyncCoordinator.nextGeneration(),
+                snapshot = snapshot,
+                mediaId = currentMediaId,
+                title = currentTitle,
+                artist = currentArtist,
+                album = currentAlbum,
+                coverUrl = currentCoverUrl,
+                durationMs = durationMsOverride,
+                trackChanged = trackChanged,
+                coverChanged = coverChanged,
+                queueInputChanged = queueInputChanged,
+                structuralChange = structuralChange,
+                revalidateQueueArtwork = revalidateQueueArtwork,
+                forceMetadataSync = forceMetadataSync,
+                refreshMetadataArtworkUri = refreshMetadataArtworkUri,
+                shouldNotifyBrowseChildren = shouldNotifyBrowseChildren,
+                nowWallMs = currentWallTimeMs(),
+            ),
+        )
+    }
+
+    private fun buildCurrentStateSnapshot(queueSnapshot: List<RecentPlaybackTrack>): MediaPlaybackStateSnapshot =
+        MediaPlaybackStateSnapshot(
+            title = currentTitle,
+            artist = currentArtist,
+            album = currentAlbum,
+            coverUrl = currentCoverUrl,
+            isPlaying = isPlaying,
+            durationMs = durationMs,
+            positionMs = positionMs,
+            isBuffering = isBuffering,
+            requiresNetwork = currentRequiresNetwork,
+            mediaId = currentMediaId,
+            queue = queueSnapshot,
+            queueProvided = queueSnapshot.isNotEmpty(),
+        )
+
+    private fun commitStateSyncResultOnMain(commit: StateSyncMainCommit) {
+        currentResolvedArtworkUri = commit.resolvedArtworkUri
+        if (commit.queueSyncResult != null) {
+            applySessionQueueSyncResultOnMain(commit.queueSyncResult)
         }
         updateMediaSessionMetadataIfChanged(
-            force = request.forceMetadataSync,
-            resolvedArtworkUri = resolvedArtworkUri,
+            force = commit.request.forceMetadataSync,
+            resolvedArtworkUri = commit.resolvedArtworkUri,
         )
-        if (queueSyncResult != null) {
+        if (commit.queueSyncResult != null) {
             updateMediaSessionState()
         }
-        if (request.trackChanged || queueSyncResult != null || request.shouldNotifyBrowseChildren) {
+        if (commit.request.trackChanged || commit.queueSyncResult != null || commit.request.shouldNotifyBrowseChildren) {
             notifyBrowseChildrenChanged()
         }
     }
@@ -2690,31 +2315,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 }
             }
             "pause", "stop" -> {
-                cancelOptimisticPlayConfirmTimeout()
-                explicitlyPausedByUser = true
-                foregroundPromotionFallbackPromptActive = false
-                cancelPendingNetworkRecoveryGrace()
-                val nowMs = currentElapsedRealtimeMs()
-                positionMs = estimateCurrentPositionMs(
-                    basePositionMs = positionMs,
-                    durationMs = durationMs,
-                    isPlaying = isPlaying,
-                    lastUpdateElapsedMs = positionUpdatedAtElapsedMs,
-                    nowElapsedMs = nowMs,
-                )
-                positionUpdatedAtElapsedMs = nowMs
-                cancelTransitionGraceExpiry()
-                resetBufferingLockTimer()
-                transitionGraceUntilMs = 0L
-                dualDeckQuotaUntilElapsedMs = 0L
-                audioInterruptionObserver?.markPauseDrainGrace()
-                isPlaying = false
-                isBuffering = false
-                audioInterruptionObserver?.onAppPlaybackStateChanged(isActive = false)
-                syncPlaybackLocks(playing = false)
-                updateMediaSessionState()
-                publishNotification()
-                schedulePausedForegroundDetach()
+                transitionToPausedState(currentElapsedRealtimeMs())
                 listener?.invoke("pause", null, null)
             }
             "next", "previous" -> {
@@ -2869,7 +2470,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         val coverChanged = cleanCoverUrl != currentCoverUrl
         val durationChanged = dur != durationMs
         val incomingQueueSignature = if (state.queueProvided || state.queue.isNotEmpty()) {
-            computeQueueInputSignature(state.queue, state.queueProvided)
+            MediaStateSyncCoordinator.computeQueueInputSignature(state.queue, state.queueProvided)
         } else {
             null
         }
@@ -2985,23 +2586,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
 
         if (structuralChange || state.title.isNotBlank()) {
-            val generation = stateSyncGeneration.incrementAndGet()
-            enqueueStateSync(
-                StateSyncTaskRequest(
-                    generation = generation,
-                    snapshot = state,
-                    mediaId = currentMediaId,
-                    title = currentTitle,
-                    artist = currentArtist,
-                    album = currentAlbum,
-                    coverUrl = currentCoverUrl,
-                    durationMs = dur,
-                    trackChanged = trackChanged,
-                    coverChanged = coverChanged,
-                    queueInputChanged = queueInputChanged,
-                    structuralChange = structuralChange,
-                    nowWallMs = currentWallTimeMs(),
-                ),
+            enqueueCurrentStateSync(
+                snapshot = state,
+                durationMsOverride = dur,
+                trackChanged = trackChanged,
+                coverChanged = coverChanged,
+                queueInputChanged = queueInputChanged,
+                structuralChange = structuralChange,
             )
         }
     }
@@ -3020,43 +2611,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
-                val queueToken = intent.getLongExtra(EXTRA_COLD_START_QUEUE_TOKEN, 0L)
-                val intentQueueProvided = intent.getBooleanExtra(EXTRA_QUEUE_PROVIDED, false)
-                val handoff = if (queueToken > 0L) consumePendingColdStartQueue(queueToken) else null
-                val serializedQueue = if (handoff == null) {
-                    deserializeBoundedQueueFromIntent(intent.getStringExtra(EXTRA_QUEUE_JSON))
-                } else {
-                    emptyList()
-                }
-                val resolvedQueue = handoff?.queue ?: serializedQueue
-                val resolvedQueueProvided = when {
-                    handoff != null -> handoff.queueProvided
-                    serializedQueue.isNotEmpty() -> true
-                    queueToken > 0L -> false
-                    else -> intentQueueProvided
-                }
-                val snapshot = MediaPlaybackStateSnapshot(
-                    title = intent.getStringExtra(EXTRA_TITLE)?.ifBlank { "Folia" } ?: "Folia",
-                    artist = intent.getStringExtra(EXTRA_ARTIST).orEmpty(),
-                    album = intent.getStringExtra(EXTRA_ALBUM).orEmpty(),
-                    coverUrl = intent.getStringExtra(EXTRA_COVER_URL).orEmpty(),
-                    coverProvided = intent.getBooleanExtra(EXTRA_COVER_PROVIDED, true),
-                    isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false),
-                    durationMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L).coerceAtLeast(0L),
-                    positionMs = intent.getLongExtra(EXTRA_POSITION_MS, 0L).coerceAtLeast(0L),
-                    closeAckGeneration = intent.getLongExtra(EXTRA_CLOSE_ACK_GENERATION, 0L).coerceAtLeast(0L),
-                    isBuffering = intent.getBooleanExtra(EXTRA_IS_BUFFERING, false),
-                    requiresNetwork = intent.getBooleanExtra(EXTRA_REQUIRES_NETWORK, true),
-                    mediaId = intent.getStringExtra(EXTRA_MEDIA_ID).orEmpty(),
-                    queue = resolvedQueue,
-                    queueProvided = resolvedQueueProvided,
-                    activeMediaStreamCount = intent.getIntExtra(
-                        EXTRA_ACTIVE_MEDIA_STREAM_COUNT,
-                        AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA,
-                    ),
-                    repeatMode = intent.getStringExtra(EXTRA_REPEAT_MODE) ?: REPEAT_MODE_OFF,
-                    shuffleMode = intent.getStringExtra(EXTRA_SHUFFLE_MODE) ?: SHUFFLE_MODE_NONE,
-                    pendingNetworkRecovery = intent.getBooleanExtra(EXTRA_PENDING_NETWORK_RECOVERY, false),
+                val snapshot = MediaPlaybackIntentCodec.decodeStateUpdateIntent(
+                    intent = intent,
+                    consumeColdStartQueue = ::consumePendingColdStartQueue,
                 )
                 applyStateUpdate(snapshot)
             }
@@ -3173,41 +2730,13 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
         currentArtwork = bitmap
         publishNotification()
-        val generation = stateSyncGeneration.incrementAndGet()
         val queueSnapshot = currentQueueItems.toList()
-        enqueueStateSync(
-            StateSyncTaskRequest(
-                generation = generation,
-                snapshot = MediaPlaybackStateSnapshot(
-                    title = currentTitle,
-                    artist = currentArtist,
-                    album = currentAlbum,
-                    coverUrl = currentCoverUrl,
-                    isPlaying = isPlaying,
-                    durationMs = durationMs,
-                    positionMs = positionMs,
-                    isBuffering = isBuffering,
-                    requiresNetwork = currentRequiresNetwork,
-                    mediaId = currentMediaId,
-                    queue = queueSnapshot,
-                    queueProvided = queueSnapshot.isNotEmpty(),
-                ),
-                mediaId = currentMediaId,
-                title = currentTitle,
-                artist = currentArtist,
-                album = currentAlbum,
-                coverUrl = currentCoverUrl,
-                durationMs = durationMs,
-                trackChanged = false,
-                coverChanged = false,
-                queueInputChanged = false,
-                structuralChange = false,
-                revalidateQueueArtwork = queueSnapshot.isNotEmpty(),
-                forceMetadataSync = true,
-                refreshMetadataArtworkUri = true,
-                shouldNotifyBrowseChildren = true,
-                nowWallMs = currentWallTimeMs(),
-            ),
+        enqueueCurrentStateSync(
+            snapshot = buildCurrentStateSnapshot(queueSnapshot),
+            revalidateQueueArtwork = queueSnapshot.isNotEmpty(),
+            forceMetadataSync = true,
+            refreshMetadataArtworkUri = true,
+            shouldNotifyBrowseChildren = true,
         )
     }
 
@@ -3229,38 +2758,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         val inQueue = queueSnapshot.any { it.coverUrl.trim() == url }
         val isCurrentCover = url == currentCoverUrl
         if (!inQueue && !isCurrentCover) return
-        val generation = stateSyncGeneration.incrementAndGet()
-        enqueueStateSync(
-            StateSyncTaskRequest(
-                generation = generation,
-                snapshot = MediaPlaybackStateSnapshot(
-                    title = currentTitle,
-                    artist = currentArtist,
-                    album = currentAlbum,
-                    coverUrl = currentCoverUrl,
-                    isPlaying = isPlaying,
-                    durationMs = durationMs,
-                    positionMs = positionMs,
-                    isBuffering = isBuffering,
-                    requiresNetwork = currentRequiresNetwork,
-                    mediaId = currentMediaId,
-                    queue = queueSnapshot,
-                    queueProvided = queueSnapshot.isNotEmpty(),
-                ),
-                mediaId = currentMediaId,
-                title = currentTitle,
-                artist = currentArtist,
-                album = currentAlbum,
-                coverUrl = currentCoverUrl,
-                durationMs = durationMs,
-                trackChanged = false,
-                coverChanged = false,
-                queueInputChanged = false,
-                structuralChange = false,
-                revalidateQueueArtwork = inQueue,
-                refreshMetadataArtworkUri = isCurrentCover,
-                nowWallMs = currentWallTimeMs(),
-            ),
+        enqueueCurrentStateSync(
+            snapshot = buildCurrentStateSnapshot(queueSnapshot),
+            revalidateQueueArtwork = inQueue,
+            refreshMetadataArtworkUri = isCurrentCover,
         )
     }
 
@@ -3551,8 +3052,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         currentResolvedArtworkUri = ""
         lastAppliedQueueInputSignature = null
         hasRecordedInitialState = false
-        stateSyncGeneration.incrementAndGet()
-        pendingStateSyncRequest.set(null)
+        stateSyncCoordinator.invalidatePending()
         cancelActiveArtworkCall()
         lastPublishedVisualKey = null
         lastMetadataSignature = null
@@ -3611,8 +3111,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         if (inlineArtworkExecutorLazy.isInitialized()) {
             inlineArtworkExecutorLazy.value.shutdownNow()
         }
-        stateSyncGeneration.incrementAndGet()
-        pendingStateSyncRequest.set(null)
+        stateSyncCoordinator.invalidatePending()
         if (stateSyncExecutorLazy.isInitialized()) {
             stateSyncExecutorLazy.value.shutdownNow()
         }
