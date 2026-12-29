@@ -405,7 +405,7 @@ export const ModsWorkbench: React.FC<ModsWorkbenchProps> = ({ classes, isDayligh
                 dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
                 if (dragDepthRef.current === 0) setIsDragging(false);
             }}
-            onDrop={handleDropZip}
+            onDrop={(event) => { void handleDropZip(event); }}
         >
             {isDragging ? (
                 <motion.div

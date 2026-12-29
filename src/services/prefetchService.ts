@@ -738,14 +738,21 @@ export const prefetchNearbySongs = async (
         const song = songs[index];
         const idleTimeoutMs = index === 0 ? 350 : 1200;
 
+        const runScheduledPrefetch = () => {
+            cancelScheduled = null;
+            if (signal.aborted) return;
+            void prefetchSong(song, audioQuality, signal, userId)
+                .then(() => {
+                    prefetchWithIdle(songs, index + 1);
+                })
+                .catch((error: unknown) => {
+                    console.warn('[Prefetch] Failed to prefetch song:', error);
+                });
+        };
+
         if ('requestIdleCallback' in window && typeof window.requestIdleCallback === 'function') {
             const idleId = window.requestIdleCallback(
-                async () => {
-                    cancelScheduled = null;
-                    if (signal.aborted) return;
-                    await prefetchSong(song, audioQuality, signal, userId);
-                    prefetchWithIdle(songs, index + 1);
-                },
+                runScheduledPrefetch,
                 { timeout: idleTimeoutMs }
             );
             cancelScheduled = () => {
@@ -753,12 +760,7 @@ export const prefetchNearbySongs = async (
             };
         } else {
             // Fallback for browsers without requestIdleCallback
-            const timerId = setTimeout(async () => {
-                cancelScheduled = null;
-                if (signal.aborted) return;
-                await prefetchSong(song, audioQuality, signal, userId);
-                prefetchWithIdle(songs, index + 1);
-            }, index === 0 ? 150 : 250);
+            const timerId = setTimeout(runScheduledPrefetch, index === 0 ? 150 : 250);
             cancelScheduled = () => clearTimeout(timerId);
         }
     };

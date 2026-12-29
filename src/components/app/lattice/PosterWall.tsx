@@ -331,7 +331,7 @@ export default function PosterWall({
             }
             setCameraScale(previous => previous === scale ? previous : scale);
             measuredRef.current = true;
-            setMeasured(true);
+            setMeasured(previous => (previous ? previous : true));
         });
         observer.observe(container);
         return () => {

@@ -255,7 +255,7 @@ const QueueTab: React.FC<QueueTabProps> = ({
                         <span className="ml-1.5 font-normal text-[color:var(--st-t3)]">{playQueue.length}</span>
                     </span>
                     {canSavePlaylist && (
-                        <Button variant="quiet" onClick={handleSavePlaylist}>
+                        <Button variant="quiet" onClick={() => { void handleSavePlaylist(); }}>
                             {t('localMusic.saveQueueAsPlaylist')}
                         </Button>
                     )}

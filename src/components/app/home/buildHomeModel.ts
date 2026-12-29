@@ -133,7 +133,7 @@ export const buildHomeModel = ({
             onOpenLattice: navigateToLattice,
             onTogglePlayback: togglePlayback,
             onEnterPlaybackView: enterPlaybackView,
-            onRefreshUser: () => refreshOnlineProviderPlaylists(),
+            onRefreshUser: () => { void refreshOnlineProviderPlaylists(); },
             // An anonymous selected provider must not inherit a different platform's account.
             // The active platform's account, as the account layer holds it; none without a platform (Folium 2.0 §7).
             user: activeProvider?.user ?? null,

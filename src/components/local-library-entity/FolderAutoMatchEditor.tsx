@@ -90,7 +90,7 @@ export const FolderAutoMatchEditor = ({ songs, assignments, isDaylight, onManual
         }
     };
 
-    const useLocalInfo = async () => {
+    const restoreLocalInfo = async () => {
         const songIds = eligibleSongs.filter(song => selectedSongIds.has(song.id)).map(song => song.id);
         if (songIds.length === 0) return;
         setRestoringLocalInfo(true);
@@ -123,7 +123,7 @@ export const FolderAutoMatchEditor = ({ songs, assignments, isDaylight, onManual
                     </button>
                 ) : (
                     <div className="flex flex-wrap items-center gap-2">
-                        <button type="button" disabled={selectedCount === 0 || busy} onClick={() => void useLocalInfo()} className="flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2 text-sm font-bold text-amber-500 disabled:opacity-35">
+                        <button type="button" disabled={selectedCount === 0 || busy} onClick={() => void restoreLocalInfo()} className="flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2 text-sm font-bold text-amber-500 disabled:opacity-35">
                             {restoringLocalInfo ? <Loader2 size={15} className="animate-spin" /> : <HardDrive size={15} />}
                             {t('localMusic.useLocalInfoForSelected', { count: selectedCount })}
                         </button>

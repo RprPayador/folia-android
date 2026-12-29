@@ -251,26 +251,28 @@ export const useBravaisReflowDriver = ({
     useLayoutEffect(() => {
         const previous = previousRef.current;
         previousRef.current = reflow;
-        if (previous === reflow) return;
-        const now = performance.now();
         if (!enabled) {
-            // 落定：还在动的写到终点（React 已渲染终点，这里只摘内联样式的中间值与标记）。
-            for (const track of tracksRef.current.values()) track.start = now - BRAVAIS_REFLOW_MS;
-            draw(now);
+            if (previous !== reflow || tracksRef.current.size > 0) {
+                // 落定：还在动的写到终点（React 已渲染终点，这里只摘内联样式的中间值与标记）。
+                const now = performance.now();
+                for (const track of tracksRef.current.values()) track.start = now - BRAVAIS_REFLOW_MS;
+                draw(now);
+            }
             return;
         }
+        if (previous === reflow) return;
+        const now = performance.now();
         // 换了形状时旧形状上还在动的先作废，不并进这次的规划。
         if (fieldRef.current) dropStaleTracks(fieldRef.current);
         tracksRef.current = planReflowTracks(tracksRef.current, previous, reflow, now, getShape());
         // React 刚把外框写成终点：绘制前拉回起点。
         draw(now);
         if (tracksRef.current.size > 0 && rafRef.current === 0) rafRef.current = requestAnimationFrame(tick);
+        return () => {
+            if (rafRef.current) cancelAnimationFrame(rafRef.current);
+            rafRef.current = 0;
+        };
     // tick / draw 只读 ref。
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [enabled, reflow]);
-
-    useLayoutEffect(() => () => {
-        if (rafRef.current) cancelAnimationFrame(rafRef.current);
-        rafRef.current = 0;
-    }, []);
 };

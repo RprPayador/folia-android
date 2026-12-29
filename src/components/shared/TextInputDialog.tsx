@@ -64,7 +64,7 @@ const TextInputDialog: React.FC<TextInputDialogProps> = ({
                     <SheetButton onClick={onClose} disabled={isSubmitting}>
                         {t('localMusic.cancel')}
                     </SheetButton>
-                    <SheetButton variant="primary" onClick={handleConfirm} disabled={isSubmitting || !value.trim()}>
+                    <SheetButton variant="primary" onClick={() => { void handleConfirm(); }} disabled={isSubmitting || !value.trim()}>
                         {confirmLabel || t('localMusic.save')}
                     </SheetButton>
                 </>

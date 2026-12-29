@@ -86,7 +86,7 @@ export const AiHelpPromptModal: React.FC<AiHelpPromptModalProps> = ({
             {/* A group keeps the space a settings page has above its first card; here the sheet's own padding is that space. */}
             <div className="-mt-5">
                 <Group def={LINKS} bare>
-                    <Row label={iconLabel(BookOpen, t('aiHelp.docsTitle'))} onClick={() => openOutsideLink(FOLIA_DOCS_URL)}>
+                    <Row label={iconLabel(BookOpen, t('aiHelp.docsTitle'))} onClick={() => { void openOutsideLink(FOLIA_DOCS_URL); }}>
                         <Value>{t('aiHelp.openDocs')}</Value>
                     </Row>
                     <Row label={iconLabel(MessageCircle, t('aiHelp.discordTitle'))} onClick={openDiscordInvite}>

@@ -89,7 +89,7 @@ export const buildAppDialogsModel = ({
                     kind: 'local',
                     song: localSongs.find(song => song.id === currentSong.localRef.songId)!,
                     onClose: closeLyricMatch,
-                    onMatch: failureMessage => handleLyricMatchComplete(currentSong, failureMessage),
+                    onMatch: failureMessage => { void handleLyricMatchComplete(currentSong, failureMessage); },
                     onPureMusicMarkChanged: handleLyricMatchPureMusicMarkChanged,
                     isDaylight,
                 }
@@ -99,7 +99,7 @@ export const buildAppDialogsModel = ({
                     kind: 'navidrome',
                     song: (currentSong as SongResult & { navidromeData: any }).navidromeData,
                     onClose: closeLyricMatch,
-                    onMatch: () => handleNaviLyricMatchComplete(currentSong),
+                    onMatch: () => { void handleNaviLyricMatchComplete(currentSong); },
                     isDaylight,
                 }
                 : !isStagePlaybackSong(currentSong)
@@ -107,7 +107,7 @@ export const buildAppDialogsModel = ({
                         kind: 'online',
                         song: currentSong,
                         onClose: closeLyricMatch,
-                        onMatch: () => handleOnlineLyricMatchComplete(currentSong),
+                        onMatch: () => { void handleOnlineLyricMatchComplete(currentSong); },
                         isDaylight,
                     }
                     : null,

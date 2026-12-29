@@ -86,7 +86,7 @@ const PanelSurface: React.FC<PanelSurfaceProps> = ({ hasHandle, isCover, tabKey,
     // until it has been painted once.
     const [isStill, setIsStill] = useState(true);
     useEffect(() => {
-        const frame = requestAnimationFrame(() => setIsStill(false));
+        const frame = requestAnimationFrame(() => setIsStill(prev => (prev ? false : prev)));
         return () => cancelAnimationFrame(frame);
     }, []);
     // A new tab starts at its top.

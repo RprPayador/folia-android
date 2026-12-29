@@ -60,7 +60,8 @@ export function SidePanelList<T>({
             const el = listContainerRef.current;
             setListHeight(el.clientHeight);
             const observer = new ResizeObserver(() => {
-                setListHeight(el.clientHeight);
+                const next = el.clientHeight;
+                setListHeight(prev => (prev === next ? prev : next));
             });
             observer.observe(el);
             return () => observer.disconnect();

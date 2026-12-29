@@ -356,9 +356,8 @@ export const useTypographySettingsStore = create<TypographySettingsState>((set, 
 
             return { ok: true };
         } catch (error) {
-            const message = error instanceof Error && error.message
-                ? error.message
-                : i18n.t('notifications.fontUploadFailed');
+            console.warn('[Typography] Failed to upload custom lyrics font:', error);
+            const message = i18n.t('notifications.fontUploadFailed');
             setStatusMessage({ type: 'error', text: message });
 
             return { ok: false, error: message };

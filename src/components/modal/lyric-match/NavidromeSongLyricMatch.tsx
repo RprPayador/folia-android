@@ -40,14 +40,24 @@ const NavidromeSongLyricMatch: React.FC<NavidromeSongLyricMatchProps> = ({ song,
 
     // The lyric choice stored with an earlier match of this song.
     useEffect(() => {
+        let cancelled = false;
         const loadExistingMatch = async () => {
-            const data = await getFromCacheWithMigration<NavidromeMatchData>(
-                getNavidromeMatchCacheKey(song),
-                migrateMatchedLyricsCarrierRenderHints
-            );
-            setLyricsSource(data?.lyricsSource ?? 'online');
+            try {
+                const data = await getFromCacheWithMigration<NavidromeMatchData>(
+                    getNavidromeMatchCacheKey(song),
+                    migrateMatchedLyricsCarrierRenderHints
+                );
+                if (!cancelled) {
+                    setLyricsSource(data?.lyricsSource ?? 'online');
+                }
+            } catch (error) {
+                console.warn('[Navidrome] Failed to load existing lyric match:', error);
+            }
         };
-        loadExistingMatch();
+        void loadExistingMatch();
+        return () => {
+            cancelled = true;
+        };
     }, [song]);
 
     const search = useLyricMatchSearch(song, songInfo, {

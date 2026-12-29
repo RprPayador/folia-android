@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+    PROD_ZERO_SUPPRESSION_RULES,
     baselineGrowth,
     compareWithBaseline,
     extractRegisteredCodes,
+    forbiddenProductionSuppressions,
+    isProductionPath,
     parseBaseline,
     serializeBaseline,
     suppressionGrowth,
+    suppressionGrowthWithTransfers,
 } from '../../../dev/dedicatus/baseline.mjs';
 
 // test/unit/dedicatus/baseline.test.ts
@@ -61,5 +65,83 @@ describe('dedicatus baseline', () => {
         ].join('\n');
         expect([...(extractRegisteredCodes(sample) ?? [])]).toEqual(['D135', 'D612']);
         expect(extractRegisteredCodes(null)).toBeNull();
+    });
+
+    it('identifies production paths under src/, shared/, and sources/', () => {
+        expect(isProductionPath('src/App.tsx')).toBe(true);
+        expect(isProductionPath('shared/protocol.ts')).toBe(true);
+        expect(isProductionPath('sources/netease/core/index.ts')).toBe(true);
+        expect(isProductionPath('src\\components\\WindowControls.tsx')).toBe(true);
+        expect(isProductionPath('test/unit/app.test.ts')).toBe(false);
+        expect(isProductionPath('dev/probes/libraryBehavior/useLibraryProbeHarness.ts')).toBe(false);
+        expect(isProductionPath('vite.config.ts')).toBe(false);
+    });
+
+    it('blocks all 7 high-risk rules in production suppressions (new or manually edited) while allowing non-production paths', () => {
+        expect(PROD_ZERO_SUPPRESSION_RULES.size).toBe(7);
+        const suppressions = {
+            'src/components/Foo.tsx': {
+                'react-hooks/rules-of-hooks': { count: 1 },
+                '@typescript-eslint/no-misused-promises': { count: 2 },
+                '@stylistic/indent': { count: 5 },
+            },
+            'shared/util.ts': {
+                '@typescript-eslint/no-floating-promises': { count: 1 },
+                'dedicatus/stale-after-await': { count: 0 },
+            },
+            'sources/netease/client.ts': {
+                'dedicatus/effect-cleanup': { count: 1 },
+                'dedicatus/error-text-in-ui': { count: 1 },
+                'dedicatus/hot-callback-state': { count: 1 },
+            },
+            'test/unit/foo.test.ts': {
+                '@typescript-eslint/no-misused-promises': { count: 3 },
+                '@typescript-eslint/no-floating-promises': { count: 2 },
+            },
+            'dev/probes/harness.ts': {
+                '@typescript-eslint/no-misused-promises': { count: 1 },
+            },
+            'vite.config.ts': {
+                '@typescript-eslint/no-misused-promises': { count: 1 },
+            },
+        };
+
+        expect(forbiddenProductionSuppressions(suppressions)).toEqual([
+            { file: 'shared/util.ts', rule: '@typescript-eslint/no-floating-promises', count: 1 },
+            { file: 'sources/netease/client.ts', rule: 'dedicatus/effect-cleanup', count: 1 },
+            { file: 'sources/netease/client.ts', rule: 'dedicatus/error-text-in-ui', count: 1 },
+            { file: 'sources/netease/client.ts', rule: 'dedicatus/hot-callback-state', count: 1 },
+            { file: 'src/components/Foo.tsx', rule: '@typescript-eslint/no-misused-promises', count: 2 },
+            { file: 'src/components/Foo.tsx', rule: 'react-hooks/rules-of-hooks', count: 1 },
+        ]);
+    });
+
+    it('still blocks high-risk production suppressions even when transferred across split files', () => {
+        const base = {
+            'src/legacy.ts': {
+                '@typescript-eslint/no-floating-promises': { count: 1 },
+            },
+        };
+        const current = {
+            'src/splitChild.ts': {
+                '@typescript-eslint/no-floating-promises': { count: 1 },
+            },
+        };
+        const movedCounts = new Map([['src/splitChild.ts\u0000@typescript-eslint/no-floating-promises', 1]]);
+        const { growth, transferred } = suppressionGrowthWithTransfers(
+            current,
+            base,
+            new Map(),
+            new Set(['src/splitChild.ts']),
+            movedCounts,
+        );
+        // Transfer accounting alone would exempt moved entries; the zero-suppression gate still catches them.
+        expect(growth).toEqual([]);
+        expect(transferred).toEqual([
+            { file: 'src/splitChild.ts', rule: '@typescript-eslint/no-floating-promises', count: 1 },
+        ]);
+        expect(forbiddenProductionSuppressions(current)).toEqual([
+            { file: 'src/splitChild.ts', rule: '@typescript-eslint/no-floating-promises', count: 1 },
+        ]);
     });
 });

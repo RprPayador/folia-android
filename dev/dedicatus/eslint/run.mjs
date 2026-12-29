@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ESLINT_SUPPRESSIONS_FILE, extractRegisteredCodes, suppressionGrowthWithTransfers } from '../baseline.mjs';
+import {
+    ESLINT_SUPPRESSIONS_FILE,
+    extractRegisteredCodes,
+    forbiddenProductionSuppressions,
+    suppressionGrowthWithTransfers,
+} from '../baseline.mjs';
 import { ESLINT_RULE_CODES } from '../codes.mjs';
 import { showAt } from '../git.mjs';
 import { RESTRICTED_APIS } from '../restrictedApis.mjs';
@@ -330,6 +335,19 @@ export async function runEslint(root, context = {}) {
         });
     }
 
+    // 生产目录高风险规则零抑制门禁：无论是否指定 --base 或经由拆文件搬家，只要存在即报 D001 阻断。
+    const forbiddenKeys = new Set();
+    for (const entry of forbiddenProductionSuppressions(suppressions)) {
+        const key = `D001:${entry.file}:${entry.rule}`;
+        forbiddenKeys.add(key);
+        fresh.push({
+            code: 'D001',
+            file: ESLINT_SUPPRESSIONS_FILE,
+            message: `生产目录禁止抑制高风险规则：${entry.file} 的 ${entry.rule} 记有 ${entry.count} 条（该规则在生产目录实行零抑制，请修掉违规而不是登记它）`,
+            key,
+        });
+    }
+
     if (base) {
         const baseText = showAt(root, base, ESLINT_SUPPRESSIONS_FILE);
         if (baseText === null) {
@@ -355,11 +373,13 @@ export async function runEslint(root, context = {}) {
         const { growth } = suppressionGrowthWithTransfers(suppressions, baseText === null ? null : JSON.parse(baseText), renameMap, newFiles, movedCounts);
         for (const entry of growth) {
             if (hasNewRestrictedApiCode && entry.rule === 'dedicatus/restricted-apis' && !touched.has(entry.file)) continue;
+            const key = `D001:${entry.file}:${entry.rule}`;
+            if (forbiddenKeys.has(key)) continue;
             fresh.push({
                 code: 'D001',
                 file: ESLINT_SUPPRESSIONS_FILE,
                 message: `抑制计数变大：${entry.file} 的 ${entry.rule} 从 ${entry.before} 到 ${entry.after}（修掉违规而不是登记它）`,
-                key: `D001:${entry.file}:${entry.rule}`,
+                key,
             });
         }
     }

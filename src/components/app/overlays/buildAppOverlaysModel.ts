@@ -235,7 +235,7 @@ export const buildAppOverlaysModel = ({
                 isDaylight,
                 onClose: closeSearchView,
                 onSubmitSearch: handleSearchOverlaySubmit,
-                onLoadMore: handleSearchLoadMore,
+                onLoadMore: () => { void handleSearchLoadMore(); },
                 onPlayTrack: handleSearchResultPlay,
                 onAddTrackToQueue: handleSearchResultAddToQueue,
                 onOpenArtist: handleSearchResultArtistOpen,

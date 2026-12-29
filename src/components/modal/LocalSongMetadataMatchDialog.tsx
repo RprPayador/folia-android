@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { LocalSong } from '../../types';
 import type { LocalLibraryAssignment } from '../../types/localLibrary';
 import { getLocalCoverAssetUrl } from '../../services/localCoverAssetUrl';
-import { applyOnlineMetadataCandidate, useImportedSnapshotForLocalSong } from '../../services/localSongMetadataMatchService';
+import { applyOnlineMetadataCandidate, useImportedSnapshotForLocalSong as restoreImportedSnapshotForLocalSong } from '../../services/localSongMetadataMatchService';
 import { setLocalSongPureMusicMark } from '../../services/localSongMatchSelectionService';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import {
@@ -121,10 +121,10 @@ export const LocalSongMetadataMatchDialog = ({ song, assignment, isDaylight, onC
             setApplying(false);
         }
     };
-    const useLocalInfo = async () => {
+    const restoreLocalInfo = async () => {
         setRestoringLocalInfo(true);
         try {
-            await useImportedSnapshotForLocalSong(song.id);
+            await restoreImportedSnapshotForLocalSong(song.id);
             await onChanged();
             onClose();
         } catch (error) {
@@ -263,7 +263,7 @@ export const LocalSongMetadataMatchDialog = ({ song, assignment, isDaylight, onC
                     )}
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-3">
-                            <button type="button" disabled={busy} onClick={() => void useLocalInfo()} className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-bold text-amber-500 disabled:opacity-35">
+                            <button type="button" disabled={busy} onClick={() => void restoreLocalInfo()} className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-bold text-amber-500 disabled:opacity-35">
                                 {restoringLocalInfo && <Loader2 size={15} className="animate-spin" />}{t('localMusic.dontUseOnlineMetadata')}
                             </button>
                             <button

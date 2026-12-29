@@ -79,16 +79,14 @@ export const useMediaSessionBridge = ({
             }
         };
 
-        setActionHandlerSafely('play', async () => {
+        setActionHandlerSafely('play', () => {
             if (isNowPlayingControlDisabledRef.current || !audioRef.current) {
                 return;
             }
 
-            try {
-                await mediaSessionPlayRef.current();
-            } catch (e) {
-                console.error('MediaSession play failed', e);
-            }
+            void Promise.resolve(mediaSessionPlayRef.current()).catch((e: unknown) => {
+                console.error('[MediaSession] MediaSession play failed', e);
+            });
         });
         setActionHandlerSafely('pause', () => {
             if (isNowPlayingControlDisabledRef.current || !audioRef.current) {

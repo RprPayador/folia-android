@@ -70,7 +70,10 @@ export const ExploreSurface: React.FC<ExploreSurfaceProps> = ({ providerId, acco
     useLayoutEffect(() => {
         const element = list.current;
         if (!element || typeof ResizeObserver === 'undefined') return undefined;
-        const measure = () => setBarWidth(element.offsetWidth - element.clientWidth);
+        const measure = () => {
+            const next = element.offsetWidth - element.clientWidth;
+            setBarWidth(prev => (prev === next ? prev : next));
+        };
         const observer = new ResizeObserver(measure);
         observer.observe(element);
         if (element.firstElementChild) observer.observe(element.firstElementChild);

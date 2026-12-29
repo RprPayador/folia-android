@@ -180,7 +180,10 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
             setHandoffCrossed(false);
             return undefined;
         }
-        const check = (value: number) => setHandoffCrossed(monetTextShowsIncoming(value));
+        const check = (value: number) => {
+            const next = monetTextShowsIncoming(value);
+            setHandoffCrossed(prev => (prev === next ? prev : next));
+        };
         check(handoffProgress.get());
         return handoffProgress.on('change', check);
     }, [handoffProgress]);

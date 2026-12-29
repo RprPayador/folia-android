@@ -153,7 +153,7 @@ export const LyricPreviewPanel: React.FC<LyricPreviewPanelProps> = ({
             }
         };
 
-        loadPreview();
+        void loadPreview();
 
         return () => {
             isCancelled = true;

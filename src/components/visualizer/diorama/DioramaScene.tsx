@@ -199,8 +199,10 @@ const DioramaScene: React.FC<DioramaSceneProps> = ({
     const [fontsEpoch, setFontsEpoch] = useState(0);
     useEffect(() => {
         let mounted = true;
-        if (typeof document !== 'undefined' && document.fonts?.ready) {
-            document.fonts.ready.then(() => { if (mounted) setFontsEpoch((e) => e + 1); });
+        if (typeof document !== 'undefined' && document.fonts) {
+            void document.fonts.ready
+                .then(() => { if (mounted) setFontsEpoch((e) => e + 1); })
+                .catch((error: unknown) => { console.warn('[Diorama] Failed waiting for fonts:', error); });
         }
         return () => { mounted = false; };
     }, []);

@@ -565,12 +565,16 @@ export const useElectronPlaybackBridge = ({
             const currentDpr = window.devicePixelRatio || 1;
             if (currentDpr !== lastReportedDpr) {
                 lastReportedDpr = currentDpr;
-                electron.reportDevicePixelRatio(currentDpr);
+                void Promise.resolve(electron.reportDevicePixelRatio(currentDpr)).catch((error: unknown) => {
+                    console.warn('[Electron] Failed to report device pixel ratio', error);
+                });
             }
         };
         window.addEventListener('resize', handleResize);
         // Report once on mount in case the window is never resized before exporting.
-        electron.reportDevicePixelRatio(lastReportedDpr);
+        void Promise.resolve(electron.reportDevicePixelRatio(lastReportedDpr)).catch((error: unknown) => {
+            console.warn('[Electron] Failed to report device pixel ratio', error);
+        });
 
         return () => {
             window.clearInterval(intervalId);
