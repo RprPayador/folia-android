@@ -66,6 +66,7 @@ import { useLyricWordSegmentation } from './hooks/useLyricWordSegmentation';
 import { useIcuFoliaSegmentation } from './hooks/useIcuFoliaSegmentation';
 import { handleOnlineMediaFailure } from './components/app/playback/handleOnlineMediaFailure';
 import { createOnlineRecoveryController } from './components/app/playback/restore/createOnlineRecoveryController';
+import { createNonOnlineRecoveryController } from './components/app/playback/restore/createNonOnlineRecoveryController';
 import { notePreviewPlaying } from './components/app/playback/source/previewNotice';
 import { persistPlaybackCache } from './components/app/playback/persistPlaybackCache';
 import { useAppOverlaysModel } from './components/app/overlays/useAppOverlaysModel';
@@ -677,6 +678,14 @@ export default function App() {
         onlineAudioUrlTtlMs: ONLINE_AUDIO_URL_TTL_MS,
         onlineAudioUrlRefreshBufferMs: ONLINE_AUDIO_URL_REFRESH_BUFFER_MS,
     }), [audioQuality, audioSrc, audioRef, blobUrlRef, currentOnlineAudioUrlFetchedAtRef, currentSong, lastAudioRecoverySourceRef, onlinePlaybackRecoveryRef, pendingResumeTimeRef, persistLastPlaybackCache, setAudioSrc, setCurrentSong, setPlayQueue, shouldAutoPlay]);
+
+    const { recoverNonOnlinePlaybackSource } = useMemo(() => createNonOnlineRecoveryController({
+        audioRef,
+        blobUrlRef,
+        shouldAutoPlayRef: shouldAutoPlay,
+        pendingResumeTimeRef,
+        currentOnlineAudioUrlFetchedAtRef,
+    }), [audioRef, blobUrlRef, currentOnlineAudioUrlFetchedAtRef, pendingResumeTimeRef, shouldAutoPlay]);
 
     const getCoverUrl = useMemo(
         () => createCoverUrlResolver(cachedCoverUrl, currentSong),
@@ -1432,6 +1441,7 @@ export default function App() {
         getTargetPlaybackVolume,
         shouldRefreshCurrentOnlineAudioSource,
         recoverOnlinePlaybackSource,
+        recoverNonOnlinePlaybackSource,
         getSyntheticStageLyricsTime,
         syncStageLyricsClock,
         pauseDuringTransition: handlePauseDuringTransition,

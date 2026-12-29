@@ -42,14 +42,15 @@ function deferred() {
     const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
     return { promise, resolve, reject };
 }
-function mount({ contextResume, audioPlay, refreshSource = false }: {
-    contextResume?: Promise<void>; audioPlay?: Promise<void>; refreshSource?: boolean;
+function mount({ contextResume, audioPlay, refreshSource = false, includeNonOnlineRecovery = true }: {
+    contextResume?: Promise<void>; audioPlay?: Promise<void>; refreshSource?: boolean; includeNonOnlineRecovery?: boolean;
 } = {}) {
     const audio = {
         currentSrc: 'fixture.mp3', currentTime: 0, paused: true, ended: false,
         play: vi.fn(() => audioPlay ?? Promise.resolve()), pause: vi.fn(),
     };
     const recover = vi.fn<Parameters<typeof usePlaybackTransportController>[0]['recoverOnlinePlaybackSource']>(async () => ({ recovered: false }));
+    const recoverNonOnline = vi.fn<NonNullable<Parameters<typeof usePlaybackTransportController>[0]['recoverNonOnlinePlaybackSource']>>(async () => ({ recovered: false }));
     const params: Parameters<typeof usePlaybackTransportController>[0] = {
         stageActiveEntryKind: null, isNowPlayingStageActive: false,
         audioRef: { current: audio as unknown as HTMLAudioElement },
@@ -59,13 +60,14 @@ function mount({ contextResume, audioPlay, refreshSource = false }: {
         stageLyricsClockRef: { current: { startTimeSec: 0, endTimeSec: 180, baseTimeSec: 0, startedAtMs: null } },
         setupAudioAnalyzer: vi.fn(), syncOutputGain: vi.fn(), getTargetPlaybackVolume: () => 1,
         shouldRefreshCurrentOnlineAudioSource: () => refreshSource, recoverOnlinePlaybackSource: recover,
+        ...(includeNonOnlineRecovery ? { recoverNonOnlinePlaybackSource: recoverNonOnline } : {}),
         getSyntheticStageLyricsTime: () => 0, syncStageLyricsClock: vi.fn(),
     };
     let actions!: ReturnType<typeof usePlaybackTransportController>;
     function Probe() { actions = usePlaybackTransportController(params); return null; }
     root = createRoot(document.createElement('div'));
     act(() => root!.render(React.createElement(Probe)));
-    return { audio, recover, params, actions: () => actions };
+    return { audio, recover, recoverNonOnline, params, actions: () => actions };
 }
 describe('transport pause during pending resume', () => {
     it('does not start audio when a pause interrupts AudioContext.resume', async () => {
@@ -349,5 +351,207 @@ describe('transport on the HiFi route', () => {
         await act(async () => { context.resolve(); await pending; });
         expect(host.audio.play).not.toHaveBeenCalled();
         expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
+    });
+});
+describe('non-online recovery and resume breakpoint preservation', () => {
+    const localSong = {
+        id: 'local-track-1',
+        name: 'Local Track',
+        artists: [],
+        album: { id: 'local-album', name: 'Local Album' },
+        durationMs: 180_000,
+        isLocal: true as const,
+        localRef: { songId: 'local-track-1' },
+        sourceRef: { kind: 'local' as const, mediaId: 'local-track-1' },
+    };
+    const navidromeSong = {
+        id: 'navi-track-1',
+        name: 'Navidrome Track',
+        artists: [],
+        album: { id: 'navi-album', name: 'Navidrome Album' },
+        durationMs: 210_000,
+        isNavidrome: true as const,
+        navidromeData: {
+            isNavidrome: true as const,
+            navidromeData: { id: 'navi-1' },
+        },
+        sourceRef: { kind: 'navidrome' as const, mediaId: 'navi-1' },
+    };
+
+    it('reloads a local song via recoverNonOnlinePlaybackSource when no audio source is present', async () => {
+        usePlaybackStore.setState({
+            audioSrc: null,
+            playerState: PlayerState.PAUSED,
+            currentSong: localSong as unknown as NonNullable<ReturnType<typeof usePlaybackStore.getState>['currentSong']>,
+        });
+        const host = mount();
+        host.audio.currentSrc = '';
+        host.recoverNonOnline.mockResolvedValueOnce({ recovered: true });
+
+        await act(async () => { await host.actions().resumePlayback(); });
+
+        expect(host.recover).not.toHaveBeenCalled();
+        expect(host.recoverNonOnline).toHaveBeenCalledWith(expect.objectContaining({
+            song: localSong,
+            resumeAt: undefined,
+            autoplay: true,
+        }));
+        expect(host.audio.play).not.toHaveBeenCalled();
+    });
+
+    it('reloads a Navidrome song via recoverNonOnlinePlaybackSource on audio.error and skips old audio.play()', async () => {
+        usePlaybackStore.setState({
+            audioSrc: 'https://navidrome.example/rest/stream?id=navi-1',
+            playerState: PlayerState.PAUSED,
+            currentSong: navidromeSong as unknown as NonNullable<ReturnType<typeof usePlaybackStore.getState>['currentSong']>,
+        });
+        const host = mount();
+        host.audio.currentTime = 37;
+        (host.audio as unknown as { error: { code: number; message: string } | null }).error = {
+            code: 2,
+            message: 'MEDIA_ERR_NETWORK',
+        };
+        host.recoverNonOnline.mockResolvedValueOnce({ recovered: true });
+
+        await act(async () => { await host.actions().resumePlayback(); });
+
+        expect(host.recover).not.toHaveBeenCalled();
+        expect(host.recoverNonOnline).toHaveBeenCalledWith(expect.objectContaining({
+            song: navidromeSong,
+            resumeAt: 37,
+            autoplay: true,
+        }));
+        expect(host.audio.play).not.toHaveBeenCalled();
+    });
+
+    it('shows a toast, pauses, and does not call audio.play() when local audio.error recovery fails', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        usePlaybackStore.setState({
+            audioSrc: 'blob:folia/dead-local',
+            playerState: PlayerState.PAUSED,
+            currentSong: localSong as unknown as NonNullable<ReturnType<typeof usePlaybackStore.getState>['currentSong']>,
+        });
+        const host = mount();
+        (host.audio as unknown as { error: { code: number; message: string } | null }).error = {
+            code: 4,
+            message: 'MEDIA_ERR_SRC_NOT_SUPPORTED',
+        };
+        host.recoverNonOnline.mockResolvedValueOnce({
+            recovered: false,
+            reason: 'local-unreadable',
+            messageKey: 'status.localFileReauthorize',
+        });
+
+        await act(async () => { await host.actions().resumePlayback(); });
+
+        expect(host.recover).not.toHaveBeenCalled();
+        expect(host.audio.play).not.toHaveBeenCalled();
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(useStatusMessageStore.getState().message).toEqual({
+            type: 'error',
+            text: 'status.localFileReauthorize',
+        });
+        expect(warnSpy).toHaveBeenCalledWith(
+            expect.stringContaining('[PlaybackFailure] stage=resume songId=local-track-1'),
+            expect.objectContaining({ stage: 'resume', songId: 'local-track-1', code: 'local-unreadable' }),
+        );
+        warnSpy.mockRestore();
+    });
+
+    it('shows a toast, pauses, and does not call audio.play() when Navidrome audio.error recovery fails', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        usePlaybackStore.setState({
+            audioSrc: 'https://navidrome.example/rest/stream?id=navi-1',
+            playerState: PlayerState.PAUSED,
+            currentSong: navidromeSong as unknown as NonNullable<ReturnType<typeof usePlaybackStore.getState>['currentSong']>,
+        });
+        const host = mount();
+        (host.audio as unknown as { error: { code: number; message: string } | null }).error = {
+            code: 2,
+            message: 'MEDIA_ERR_NETWORK',
+        };
+        host.recoverNonOnline.mockResolvedValueOnce({
+            recovered: false,
+            reason: 'navidrome-unconfigured',
+            messageKey: 'foliaPlaylist.navidromeUnconfigured',
+        });
+
+        await act(async () => { await host.actions().resumePlayback(); });
+
+        expect(host.recover).not.toHaveBeenCalled();
+        expect(host.audio.play).not.toHaveBeenCalled();
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(useStatusMessageStore.getState().message).toEqual({
+            type: 'error',
+            text: 'foliaPlaylist.navidromeUnconfigured',
+        });
+        warnSpy.mockRestore();
+    });
+
+    it('routes local play() media errors to recoverNonOnlinePlaybackSource and pauses cleanly on failure', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        usePlaybackStore.setState({
+            audioSrc: 'blob:folia/local-1',
+            playerState: PlayerState.PAUSED,
+            currentSong: localSong as unknown as NonNullable<ReturnType<typeof usePlaybackStore.getState>['currentSong']>,
+        });
+        const playError = new DOMException('The element has no supported sources.', 'NotSupportedError');
+        const host = mount({ audioPlay: Promise.reject(playError) });
+        host.recoverNonOnline.mockResolvedValueOnce({
+            recovered: false,
+            reason: 'local-unreadable',
+            messageKey: 'status.localFilePlaybackError',
+        });
+
+        await act(async () => { await expect(host.actions().resumePlayback()).resolves.toBeUndefined(); });
+
+        expect(host.recover).not.toHaveBeenCalled();
+        expect(host.recoverNonOnline).toHaveBeenCalledTimes(1);
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(useStatusMessageStore.getState().message).toEqual({
+            type: 'error',
+            text: 'status.localFilePlaybackError',
+        });
+        warnSpy.mockRestore();
+    });
+
+    it('passes resumeAt: undefined instead of 0 for online no-source and detached-HLS recovery', async () => {
+        usePlaybackStore.setState({
+            audioSrc: null,
+            playerState: PlayerState.PAUSED,
+            currentSong: { id: 25884677, name: '仰望', artists: [], album: { id: 0, name: '' }, durationMs: 214157 },
+        });
+        const noSourceHost = mount();
+        noSourceHost.audio.currentSrc = '';
+        noSourceHost.audio.currentTime = 0;
+        noSourceHost.recover.mockResolvedValueOnce({ recovered: true });
+
+        await act(async () => { await noSourceHost.actions().resumePlayback(); });
+        expect(noSourceHost.recover).toHaveBeenCalledWith(expect.objectContaining({
+            failedSrc: null,
+            resumeAt: undefined,
+            force: true,
+        }));
+
+        act(() => root?.unmount());
+        root = null;
+
+        const hlsUrl = 'https://cf-hls-media.sndcdn.com/playlist/42/playlist.m3u8';
+        usePlaybackStore.setState({
+            audioSrc: hlsUrl,
+            playerState: PlayerState.PAUSED,
+            currentSong: { id: 25884677, name: '仰望', artists: [], album: { id: 0, name: '' }, durationMs: 214157 },
+        });
+        const hlsHost = mount();
+        hlsHost.audio.currentSrc = '';
+        hlsHost.audio.currentTime = 0;
+        hlsHost.recover.mockResolvedValueOnce({ recovered: true });
+
+        await act(async () => { await hlsHost.actions().resumePlayback(); });
+        expect(hlsHost.recover).toHaveBeenCalledWith(expect.objectContaining({
+            failedSrc: hlsUrl,
+            resumeAt: undefined,
+            force: true,
+        }));
     });
 });

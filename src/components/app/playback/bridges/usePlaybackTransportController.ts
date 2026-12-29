@@ -8,8 +8,9 @@ import { usePlaybackStore } from '../../../../stores/usePlaybackStore';
 import { omni } from '../../../../services/onlineMusic/omni';
 import { currentTime } from '../../../../stores/motionSignals';
 import { markProgrammaticPause, noteExplicitPauseIntent, noteExplicitResumeIntent, playbackFade, type PlaybackFadeSettleReason } from '../../../../services/playbackFade';
-import { getPlaybackSongKey, getPlaybackSourceRef } from '../../../../utils/appPlaybackGuards';
+import { getPlaybackSongKey, getPlaybackSourceRef, isLocalPlaybackSong, isNavidromePlaybackSong } from '../../../../utils/appPlaybackGuards';
 import type { OnlineRecovery, OnlineRecoveryOptions } from '../restore/createOnlineRecoveryController';
+import type { NonOnlineRecovery, NonOnlineRecoveryOptions } from '../restore/createNonOnlineRecoveryController';
 import type { OnlineFailure } from '../../../../services/onlineMusic/failure/onlineFailureCase';
 import { onlineFailureToast } from '../source/onlineFailureToast';
 import { hifiTransport, isHifiRoute } from '../../../../services/hifi/hifiPlayback';
@@ -35,6 +36,10 @@ const isAndroidHiddenDocument = (): boolean => (
     && document.visibilityState === 'hidden'
 );
 
+const getPositiveResumeTime = (time: number): number | undefined => (
+    Number.isFinite(time) && time > 0 ? time : undefined
+);
+
 export interface PausePlaybackOptions {
     /** Skip the foreground fade-out ramp and pause synchronously (used for BECOMING_NOISY headset unplugs). */
     immediate?: boolean;
@@ -58,6 +63,7 @@ type UsePlaybackTransportControllerParams = {
     getTargetPlaybackVolume: () => number;
     shouldRefreshCurrentOnlineAudioSource: () => boolean;
     recoverOnlinePlaybackSource: (options: OnlineRecoveryOptions) => Promise<OnlineRecovery>;
+    recoverNonOnlinePlaybackSource?: (options: NonOnlineRecoveryOptions) => Promise<NonOnlineRecovery>;
     getSyntheticStageLyricsTime: () => number;
     syncStageLyricsClock: (timeSec: number, endTimeSec: number, nextPlayerState: PlayerState, startTimeSec?: number) => void;
     /**
@@ -92,6 +98,7 @@ export function usePlaybackTransportController({
     getTargetPlaybackVolume,
     shouldRefreshCurrentOnlineAudioSource,
     recoverOnlinePlaybackSource,
+    recoverNonOnlinePlaybackSource,
     getSyntheticStageLyricsTime,
     syncStageLyricsClock,
     pauseDuringTransition,
@@ -215,14 +222,53 @@ export function usePlaybackTransportController({
         }
         if (!isCurrent()) return;
 
+        const isNonOnlineRecoverableSong = Boolean(
+            shownSong && (isLocalPlaybackSong(shownSong) || isNavidromePlaybackSong(shownSong)),
+        );
+        const showNonOnlineRecoveryFailure = (
+            stage: 'resume-no-source' | 'resume',
+            recovery: Extract<NonOnlineRecovery, { recovered: false }> | null,
+            fallbackKey: string,
+            fallbackError?: unknown,
+        ) => {
+            logPlaybackFailure({
+                stage,
+                song: shownSong,
+                code: recovery?.reason ?? (stage === 'resume-no-source' ? 'NO_SOURCE' : undefined),
+                reason: recovery?.reason ?? (stage === 'resume-no-source' ? 'no-audio-source' : 'non-online-recovery-failed'),
+                error: recovery?.error ?? fallbackError,
+                mediaElement: audio,
+            });
+            const messageText = t(recovery?.messageKey ?? fallbackKey);
+            setStatusMsg(prev => (prev?.persistent ? prev : { type: 'error', text: messageText }));
+            setPlayerState(PlayerState.PAUSED);
+        };
+
         syncOutputGain(getTargetPlaybackVolume(), 0);
         // If the deck has no source URL (e.g. a restored track whose URL failed to load),
         // resolve a playable source before calling play() so we never enter PLAYING or
         // throw NotSupportedError against an empty <audio> element.
         if (!hasMediaElementSource(audio, source)) {
+            if (isNonOnlineRecoverableSong && shownSong) {
+                if (recoverNonOnlinePlaybackSource) {
+                    const recovery = await recoverNonOnlinePlaybackSource({
+                        song: shownSong,
+                        resumeAt: undefined,
+                        autoplay: true,
+                        shouldAutoplay,
+                    });
+                    if (!isCurrent() || recovery.recovered || recovery.stale) {
+                        return;
+                    }
+                    showNonOnlineRecoveryFailure('resume-no-source', recovery, 'status.noAudioSourceAvailable');
+                    return;
+                }
+                showNonOnlineRecoveryFailure('resume-no-source', null, 'status.noAudioSourceAvailable');
+                return;
+            }
             const recovery = await recoverOnlinePlaybackSource({
                 failedSrc: null,
-                resumeAt: audio.currentTime,
+                resumeAt: undefined,
                 autoplay: true,
                 shouldAutoplay,
                 force: true,
@@ -246,9 +292,30 @@ export function usePlaybackTransportController({
         }
         const hasDetachedHls = Boolean(source && isHlsAudioUrl(source) && !hasActiveHlsBinding(audio));
         if (audio.error || hasDetachedHls) {
+            const errorResumeAt = hasDetachedHls ? undefined : getPositiveResumeTime(audio.currentTime);
+            if (isNonOnlineRecoverableSong && shownSong) {
+                const defaultKey = isLocalPlaybackSong(shownSong)
+                    ? 'status.localFilePlaybackError'
+                    : 'status.playbackError';
+                if (recoverNonOnlinePlaybackSource) {
+                    const recovery = await recoverNonOnlinePlaybackSource({
+                        song: shownSong,
+                        resumeAt: errorResumeAt,
+                        autoplay: true,
+                        shouldAutoplay,
+                    });
+                    if (!isCurrent() || recovery.recovered || recovery.stale) {
+                        return;
+                    }
+                    showNonOnlineRecoveryFailure('resume', recovery, defaultKey);
+                    return;
+                }
+                showNonOnlineRecoveryFailure('resume', null, defaultKey);
+                return;
+            }
             const recovery = await recoverOnlinePlaybackSource({
                 failedSrc: audio.currentSrc || source || null,
-                resumeAt: audio.currentTime,
+                resumeAt: errorResumeAt,
                 autoplay: true,
                 shouldAutoplay,
                 force: true,
@@ -277,7 +344,7 @@ export function usePlaybackTransportController({
         if (shouldRefreshCurrentOnlineAudioSource()) {
             const refreshed = await recoverOnlinePlaybackSource({
                 failedSrc: audio.currentSrc || audioSrc,
-                resumeAt: audio.currentTime,
+                resumeAt: getPositiveResumeTime(audio.currentTime),
                 autoplay: true,
                 shouldAutoplay,
             });
@@ -324,13 +391,41 @@ export function usePlaybackTransportController({
                 setPlayerState(PlayerState.PAUSED);
                 return;
             }
-            const recovery = await recoverOnlinePlaybackSource({
-                failedSrc: audio.currentSrc || audioSrc,
-                resumeAt: audio.currentTime,
-                autoplay: true,
-                shouldAutoplay,
-                force: !isPlaybackNotAllowedError(error),
-            });
+            if (isNonOnlineRecoverableSong && shownSong) {
+                if (!isPlaybackNotAllowedError(error)) {
+                    const defaultKey = isLocalPlaybackSong(shownSong)
+                        ? 'status.localFilePlaybackError'
+                        : 'status.playbackError';
+                    if (recoverNonOnlinePlaybackSource) {
+                        const recovery = await recoverNonOnlinePlaybackSource({
+                            song: shownSong,
+                            resumeAt: getPositiveResumeTime(audio.currentTime),
+                            autoplay: true,
+                            shouldAutoplay,
+                        });
+                        if (!isCurrent() || recovery.recovered || recovery.stale) {
+                            return;
+                        }
+                        if (!audio.paused && !audio.ended) {
+                            setPlayerState(PlayerState.PLAYING);
+                            return;
+                        }
+                        showNonOnlineRecoveryFailure('resume', recovery, defaultKey, error);
+                        return;
+                    }
+                    showNonOnlineRecoveryFailure('resume', null, defaultKey, error);
+                    return;
+                }
+            }
+            const recovery: OnlineRecovery = isNonOnlineRecoverableSong
+                ? { recovered: false }
+                : await recoverOnlinePlaybackSource({
+                    failedSrc: audio.currentSrc || audioSrc,
+                    resumeAt: getPositiveResumeTime(audio.currentTime),
+                    autoplay: true,
+                    shouldAutoplay,
+                    force: !isPlaybackNotAllowedError(error),
+                });
 
             if (!isCurrent() || recovery.recovered || recovery.stale) {
                 return;
@@ -372,7 +467,7 @@ export function usePlaybackTransportController({
             setPlayerState(PlayerState.PAUSED);
             throw error;
         }
-    }, [activePlaybackContext, audioContextRef, audioRef, audioSrc, currentTime, duration, getSyntheticStageLyricsTime, getTargetPlaybackVolume, isNowPlayingStageActive, isTransitionAudible, recoverOnlinePlaybackSource, setPlayerState, setStatusMsg, setupAudioAnalyzer, shouldRefreshCurrentOnlineAudioSource, stageActiveEntryKind, stageLyricsClockRef, startExternalSong, syncOutputGain, syncStageLyricsClock, t]);
+    }, [activePlaybackContext, audioContextRef, audioRef, audioSrc, currentTime, duration, getSyntheticStageLyricsTime, getTargetPlaybackVolume, isNowPlayingStageActive, isTransitionAudible, recoverNonOnlinePlaybackSource, recoverOnlinePlaybackSource, setPlayerState, setStatusMsg, setupAudioAnalyzer, shouldRefreshCurrentOnlineAudioSource, stageActiveEntryKind, stageLyricsClockRef, startExternalSong, syncOutputGain, syncStageLyricsClock, t]);
 
     const pausePlayback = useCallback((options?: PausePlaybackOptions) => {
         if (isNowPlayingStageActive) {

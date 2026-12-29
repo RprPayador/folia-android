@@ -174,6 +174,23 @@ export const getOnlineRecoveryKey = (src: string | null | undefined): string | n
     normalizeOnlineRecoveryKey(src, 0)
 );
 
+// Preserves an existing positive resume breakpoint when recovery starts from an unloaded or detached element (currentTime === 0).
+export const resolveNextPendingResumeTime = (
+    existingPending: number | null,
+    resumeAt: number | undefined,
+    audioCurrentTime: number | undefined,
+): number => {
+    if (resumeAt !== undefined && Number.isFinite(resumeAt) && resumeAt > 0) {
+        return resumeAt;
+    }
+    if (existingPending !== null && Number.isFinite(existingPending) && existingPending > 0) {
+        return existingPending;
+    }
+    return audioCurrentTime !== undefined && Number.isFinite(audioCurrentTime) && audioCurrentTime > 0
+        ? audioCurrentTime
+        : 0;
+};
+
 // Creates online-stream refresh and recovery helpers without tying them to a React hook.
 export const createOnlineRecoveryController = ({
     audioQuality,
@@ -307,7 +324,11 @@ export const createOnlineRecoveryController = ({
                     );
                 }
 
-                pendingResumeTimeRef.current = Math.max(0, resumeAt ?? audioRef.current.currentTime ?? 0);
+                pendingResumeTimeRef.current = resolveNextPendingResumeTime(
+                    pendingResumeTimeRef.current,
+                    resumeAt,
+                    audioRef.current.currentTime,
+                );
                 // A fresh address must not undo a pause pressed while it was asked for.
                 shouldAutoPlayRef.current = autoplay && (shouldAutoplay?.() ?? true);
                 currentOnlineAudioUrlFetchedAtRef.current = audioResult.fetchedAt;
