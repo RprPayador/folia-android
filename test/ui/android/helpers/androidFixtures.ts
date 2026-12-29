@@ -2,6 +2,8 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import type {
     AndroidFoldPostureState,
     AndroidGestureExclusionRect,
+    AndroidSetSleepTimerOptions,
+    AndroidSleepTimerExpiredEvent,
 } from '../../../../src/utils/android/nativePlugin';
 import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY } from '../../../helpers/appState';
 
@@ -610,6 +612,7 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
 
         if (payload.nativeCfg.enabled) {
             const calls: Array<{ method: string; args: unknown[] }> = [];
+            const listenersByEvent = new Map<string, Set<(eventPayload: unknown) => void>>();
             const applyInsets = (top: number, right: number, bottom: number, left: number, immersive: boolean) => {
                 const root = document.documentElement;
                 root.style.setProperty('--android-safe-top', `${top}px`);
@@ -686,6 +689,24 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
                     calls.push({ method: 'moveTaskToBack', args: [] });
                     return Promise.resolve();
                 },
+                setBackInterceptionEnabled: (args?: { enabled?: boolean }) => {
+                    calls.push({ method: 'setBackInterceptionEnabled', args: [{ enabled: Boolean(args?.enabled) }] });
+                    return Promise.resolve();
+                },
+                setSleepTimer: (args?: AndroidSetSleepTimerOptions) => {
+                    calls.push({
+                        method: 'setSleepTimer',
+                        args: [{
+                            deadlineMs: typeof args?.deadlineMs === 'number' ? args.deadlineMs : 0,
+                            token: typeof args?.token === 'string' ? args.token : '',
+                        }],
+                    });
+                    return Promise.resolve();
+                },
+                cancelSleepTimer: () => {
+                    calls.push({ method: 'cancelSleepTimer', args: [] });
+                    return Promise.resolve();
+                },
                 setKeepScreenOn: (...args: unknown[]) => {
                     calls.push({ method: 'setKeepScreenOn', args });
                     return Promise.resolve();
@@ -694,10 +715,44 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
                     calls.push({ method: 'setSystemBarAppearance', args });
                     return Promise.resolve();
                 },
-                addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+                addListener: (eventName: string, listener: (eventPayload: unknown) => void) => {
+                    let set = listenersByEvent.get(eventName);
+                    if (!set) {
+                        set = new Set();
+                        listenersByEvent.set(eventName, set);
+                    }
+                    set.add(listener);
+                    return Promise.resolve({
+                        remove: () => {
+                            const current = listenersByEvent.get(eventName);
+                            if (current) {
+                                current.delete(listener);
+                                if (current.size === 0) {
+                                    listenersByEvent.delete(eventName);
+                                }
+                            }
+                            return Promise.resolve();
+                        },
+                    });
+                },
             };
 
+            const emitNativeEvent = (eventName: string, eventPayload: unknown): number => {
+                const listeners = listenersByEvent.get(eventName);
+                if (!listeners || listeners.size === 0) return 0;
+                const snapshot = Array.from(listeners);
+                for (const listener of snapshot) {
+                    listener(eventPayload);
+                }
+                return snapshot.length;
+            };
+            const getNativeListenerCount = (eventName: string): number => (
+                listenersByEvent.get(eventName)?.size ?? 0
+            );
+
             (window as unknown as { __foliaNativeCalls?: unknown }).__foliaNativeCalls = calls;
+            (window as unknown as { __foliaEmitNativeEvent?: typeof emitNativeEvent }).__foliaEmitNativeEvent = emitNativeEvent;
+            (window as unknown as { __foliaGetNativeListenerCount?: typeof getNativeListenerCount }).__foliaGetNativeListenerCount = getNativeListenerCount;
             (window as unknown as { Capacitor?: unknown }).Capacitor = {
                 isNativePlatform: () => true,
                 getPlatform: () => 'android',
@@ -1241,6 +1296,118 @@ export async function getGestureExclusionRectCalls(page: Page): Promise<AndroidG
 export async function getLatestGestureExclusionRects(page: Page): Promise<AndroidGestureExclusionRect[] | null> {
     const snapshots = await getGestureExclusionRectCalls(page);
     return snapshots.length > 0 ? snapshots[snapshots.length - 1] : null;
+}
+
+/** Returns every recorded `setBackInterceptionEnabled` boolean value in chronological order. */
+export async function getBackInterceptionCalls(page: Page): Promise<boolean[]> {
+    return page.evaluate(() => {
+        const calls = (window as unknown as { __foliaNativeCalls?: AndroidNativeCall[] }).__foliaNativeCalls ?? [];
+        return calls
+            .filter(call => call.method === 'setBackInterceptionEnabled')
+            .map(call => Boolean((call.args[0] as { enabled?: boolean } | undefined)?.enabled));
+    });
+}
+
+/** Returns the latest recorded `setBackInterceptionEnabled` state, or `null` if none yet. */
+export async function getLatestBackInterceptionEnabled(page: Page): Promise<boolean | null> {
+    const snapshots = await getBackInterceptionCalls(page);
+    return snapshots.length > 0 ? snapshots[snapshots.length - 1] : null;
+}
+
+/** Returns every recorded `setImmersiveMode` boolean value in chronological order. */
+export async function getImmersiveModeCalls(page: Page): Promise<boolean[]> {
+    return page.evaluate(() => {
+        const calls = (window as unknown as { __foliaNativeCalls?: AndroidNativeCall[] }).__foliaNativeCalls ?? [];
+        return calls
+            .filter(call => call.method === 'setImmersiveMode')
+            .map(call => Boolean((call.args[0] as { enabled?: boolean } | undefined)?.enabled));
+    });
+}
+
+/** Returns the latest recorded `setImmersiveMode` state, or `null` if none yet. */
+export async function getLatestImmersiveModeEnabled(page: Page): Promise<boolean | null> {
+    const snapshots = await getImmersiveModeCalls(page);
+    return snapshots.length > 0 ? snapshots[snapshots.length - 1] : null;
+}
+
+/** Returns every recorded `setSystemBarAppearance` call payload in chronological order. */
+export async function getSystemBarAppearanceCalls(page: Page): Promise<Array<{ light: boolean; immersive?: boolean }>> {
+    return page.evaluate(() => {
+        const calls = (window as unknown as { __foliaNativeCalls?: AndroidNativeCall[] }).__foliaNativeCalls ?? [];
+        return calls
+            .filter(call => call.method === 'setSystemBarAppearance')
+            .map(call => {
+                const payload = call.args[0] as { light?: boolean; immersive?: boolean } | undefined;
+                return {
+                    light: Boolean(payload?.light),
+                    ...(typeof payload?.immersive === 'boolean' ? { immersive: payload.immersive } : {}),
+                };
+            });
+    });
+}
+
+/** Returns the latest recorded `setSystemBarAppearance` payload, or `null` if none yet. */
+export async function getLatestSystemBarAppearance(page: Page): Promise<{ light: boolean; immersive?: boolean } | null> {
+    const snapshots = await getSystemBarAppearanceCalls(page);
+    return snapshots.length > 0 ? snapshots[snapshots.length - 1] : null;
+}
+
+/** Returns recorded `setSleepTimer` schedules and `cancelSleepTimer` invocation count. */
+export async function getSleepTimerCalls(page: Page): Promise<{
+    scheduled: AndroidSetSleepTimerOptions[];
+    cancelCount: number;
+}> {
+    return page.evaluate(() => {
+        const calls = (window as unknown as { __foliaNativeCalls?: AndroidNativeCall[] }).__foliaNativeCalls ?? [];
+        const scheduled: AndroidSetSleepTimerOptions[] = [];
+        let cancelCount = 0;
+        for (const call of calls) {
+            if (call.method === 'setSleepTimer') {
+                const payload = call.args[0] as Partial<AndroidSetSleepTimerOptions> | undefined;
+                scheduled.push({
+                    deadlineMs: typeof payload?.deadlineMs === 'number' ? payload.deadlineMs : 0,
+                    token: typeof payload?.token === 'string' ? payload.token : '',
+                });
+            } else if (call.method === 'cancelSleepTimer') {
+                cancelCount += 1;
+            }
+        }
+        return { scheduled, cancelCount };
+    });
+}
+
+/** Returns the latest recorded `setSleepTimer` payload, or `null` if none yet. */
+export async function getLatestScheduledSleepTimer(page: Page): Promise<AndroidSetSleepTimerOptions | null> {
+    const { scheduled } = await getSleepTimerCalls(page);
+    return scheduled.length > 0 ? scheduled[scheduled.length - 1] : null;
+}
+
+/** Emits a mocked native plugin event to all currently registered `FoliaAndroid.addListener` callbacks. */
+export async function emitNativePluginEvent(page: Page, eventName: string, payload: unknown): Promise<number> {
+    return page.evaluate(([name, detail]) => {
+        const emitter = (window as unknown as {
+            __foliaEmitNativeEvent?: (event: string, data: unknown) => number;
+        }).__foliaEmitNativeEvent;
+        return typeof emitter === 'function' ? emitter(name, detail) : 0;
+    }, [eventName, payload] as const);
+}
+
+/** Dispatches a mocked native `sleepTimerExpired` plugin event with the specified token and timestamps. */
+export async function emitNativeSleepTimerExpired(
+    page: Page,
+    event: AndroidSleepTimerExpiredEvent,
+): Promise<number> {
+    return emitNativePluginEvent(page, 'sleepTimerExpired', event);
+}
+
+/** Returns the number of active `FoliaAndroid.addListener` registrations for a given event name. */
+export async function getNativeListenerCount(page: Page, eventName: string): Promise<number> {
+    return page.evaluate((name: string) => {
+        const reader = (window as unknown as {
+            __foliaGetNativeListenerCount?: (event: string) => number;
+        }).__foliaGetNativeListenerCount;
+        return typeof reader === 'function' ? reader(name) : 0;
+    }, eventName);
 }
 
 /** Wakes the player HUD idle timer via a touch pointermove event. */
