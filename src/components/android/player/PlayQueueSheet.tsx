@@ -97,7 +97,7 @@ export const PlayQueueSheet: FC<PlayQueueSheetProps> = ({
             isDaylight={isDaylight}
             isCompactLandscape={isCompactLandscape}
             reduceMicroMotion={reduceMicroMotion}
-            maxWidthClass="max-w-lg"
+            maxWidthClass="sm:max-w-lg"
         >
             <div className="min-h-0 flex-1 overflow-hidden">
                 {playQueue.length === 0 ? (
