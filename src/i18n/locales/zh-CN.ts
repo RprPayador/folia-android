@@ -4470,6 +4470,7 @@ export default {
     "importFieldUrlBackgroundList": "网络背景列表",
     "importFieldUrlBackgroundSelected": "选中的网络背景",
     "importFieldVisualizerTunings": "可视化渲染参数",
+    "importFieldFoliumParams": "模组参数",
     "importFieldMonetBackgroundTuning": "莫奈背景参数",
     "importFieldNomandBackgroundTuning": "游牧背景参数",
     "importFieldLatentBackgroundTuning": "潜像背景参数",

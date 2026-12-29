@@ -4469,6 +4469,7 @@ export default {
     "importFieldUrlBackgroundList": "Daftar latar belakang URL",
     "importFieldUrlBackgroundSelected": "Latar belakang URL terpilih",
     "importFieldVisualizerTunings": "Pengaturan render visualizer",
+    "importFieldFoliumParams": "Pengaturan mod",
     "importFieldMonetBackgroundTuning": "Pengaturan latar belakang Monet",
     "importFieldNomandBackgroundTuning": "Pengaturan latar belakang Nomand",
     "importFieldLatentBackgroundTuning": "Pengaturan latar belakang Latent",

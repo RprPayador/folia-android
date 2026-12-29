@@ -84,6 +84,7 @@ const FIELD_GROUPS: Record<string, ImportGroup> = {
     showHarmonySubtitle: 'visualizer',
     harmonySubtitleBackground: 'visualizer',
     visualizerTunings: 'visualizer',
+    foliumParams: 'visualizer',
     // Frozen: the 13 lyric-style tunings below predate the visualizerTunings bundle, which carries any
     // new style. Do not add a lyric style here.
     classicTuning: 'visualizer',
@@ -182,6 +183,7 @@ const TRUTHY_GUARDED_FIELDS = new Set([
     'subtitleFontStyle',
     'subtitleFontFallbackFamilies',
     'visualizerTunings',
+    'foliumParams',
     // Frozen: the 13 lyric-style tunings below predate the visualizerTunings bundle, which carries any
     // new style. Do not add a lyric style here.
     'classicTuning',
@@ -355,6 +357,46 @@ const diffLeaves = (from: unknown, to: unknown, group: ImportGroup, prefix = '')
     return leaves;
 };
 
+// Matches normalizeFoliumParamsPayload in src/mods/params/paramStore.ts without pulling the store
+// into a pure utility module.
+const normalizeFoliumParams = (raw: unknown): Record<string, Record<string, unknown>> => {
+    if (!isPlainObject(raw)) return {};
+    return Object.fromEntries(
+        Object.entries(raw).filter(([, value]) => isPlainObject(value)),
+    ) as Record<string, Record<string, unknown>>;
+};
+
+// importFoliumParams replaces the entire param map rather than merging a patch, so scopes and keys
+// present only in `from` are cleared and must be surfaced alongside added/modified leaves.
+const diffBidirectionalLeaves = (from: unknown, to: unknown, group: ImportGroup, prefix = ''): ImportChange[] => {
+    const base = isPlainObject(from) ? from : {};
+    const target = isPlainObject(to) ? to : {};
+    const keys = new Set([...Object.keys(base), ...Object.keys(target)]);
+    const leaves: ImportChange[] = [];
+
+    for (const key of keys) {
+        const path = prefix ? `${prefix}.${key}` : key;
+        const left = base[key];
+        const right = target[key];
+        if (isSameValue(left, right)) continue;
+        if (isPlainObject(left) && isPlainObject(right)) {
+            leaves.push(...diffBidirectionalLeaves(left, right, group, path));
+            continue;
+        }
+        if (isPlainObject(right) && left === undefined) {
+            leaves.push(...diffBidirectionalLeaves(undefined, right, group, path));
+            continue;
+        }
+        if (isPlainObject(left) && right === undefined) {
+            leaves.push(...diffBidirectionalLeaves(left, undefined, group, path));
+            continue;
+        }
+        leaves.push({ group, key: path, from: left, to: right });
+    }
+
+    return leaves;
+};
+
 export interface ImportPlanInput {
     // decompressConfig output.
     incoming: Record<string, unknown>;
@@ -487,6 +529,20 @@ export function buildImportPlan({
             const to = resolveSmartBeatSettings(incoming[key] as SmartBeatPatch, from);
             const change: ImportChange = { group, key, from, to };
             const children = diffLeaves(from, to, group);
+            if (children.length) change.children = children;
+            record(change, children.length === 0);
+            continue;
+        }
+
+        // importFoliumParams replaces every stored scope using normalizeFoliumParamsPayload.
+        // An empty or all-invalid incoming payload carries no mod parameters and is skipped so it
+        // neither reports a bogus change nor accidentally clears local mod settings.
+        if (key === 'foliumParams') {
+            const to = normalizeFoliumParams(incoming[key]);
+            if (Object.keys(to).length === 0) continue;
+            const from = normalizeFoliumParams(current[key]);
+            const change: ImportChange = { group, key, from, to };
+            const children = diffBidirectionalLeaves(from, to, group);
             if (children.length) change.children = children;
             record(change, children.length === 0);
             continue;

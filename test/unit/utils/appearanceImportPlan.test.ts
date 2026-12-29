@@ -691,4 +691,65 @@ describe('buildImportPlan', () => {
         expect(keys(p)).toEqual(['playerHeaderBlur']);
         expect(p.groups).toEqual(['visualizer']);
     });
+
+    describe('foliumParams', () => {
+        it('plans added, modified, and cleared scopes/keys bidirectionally under visualizer', () => {
+            const p = plan(
+                {
+                    foliumParams: {
+                        'visualizer:nebula': { speed: 2, glow: true },
+                        'background:aurora': { density: 0.8 },
+                    },
+                },
+                {
+                    foliumParams: {
+                        'visualizer:nebula': { speed: 1, trail: 0.5 },
+                        'visualizer:legacy': { intensity: 3 },
+                    },
+                },
+                unpinned,
+            );
+
+            expect(keys(p)).toEqual(['foliumParams']);
+            expect(p.groups).toEqual(['visualizer']);
+            const change = p.changes.find(c => c.key === 'foliumParams');
+            expect(change?.children).toEqual(expect.arrayContaining([
+                { group: 'visualizer', key: 'visualizer:nebula.speed', from: 1, to: 2 },
+                { group: 'visualizer', key: 'visualizer:nebula.glow', from: undefined, to: true },
+                { group: 'visualizer', key: 'visualizer:nebula.trail', from: 0.5, to: undefined },
+                { group: 'visualizer', key: 'visualizer:legacy.intensity', from: 3, to: undefined },
+                { group: 'visualizer', key: 'background:aurora.density', from: undefined, to: 0.8 },
+            ]));
+            expect(change?.children).toHaveLength(5);
+        });
+
+        it('classifies identical foliumParams (ignoring key order and invalid non-object scopes) as unchanged', () => {
+            const p = plan(
+                {
+                    foliumParams: {
+                        'visualizer:nebula': { glow: true, speed: 2 },
+                        badScope: 'not-an-object',
+                        badArray: [1, 2, 3],
+                    },
+                },
+                {
+                    foliumParams: {
+                        'visualizer:nebula': { speed: 2, glow: true },
+                    },
+                },
+                unpinned,
+            );
+
+            expect(p.changes).toEqual([]);
+            expect(p.unchanged.map(c => c.key)).toEqual(['foliumParams']);
+        });
+
+        it('skips null, empty object, or all-invalid foliumParams without clearing local params', () => {
+            const current = { foliumParams: { 'visualizer:nebula': { speed: 1 } } };
+            expect(plan({ foliumParams: null }, current, unpinned).changes).toEqual([]);
+            expect(plan({ foliumParams: {} }, current, unpinned).changes).toEqual([]);
+            expect(plan({ foliumParams: { invalid: 'bad' } }, current, unpinned).changes).toEqual([]);
+            expect(plan({ foliumParams: {} }, {}, unpinned).changes).toEqual([]);
+        });
+    });
 });
