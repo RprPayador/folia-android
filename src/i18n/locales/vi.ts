@@ -2692,6 +2692,7 @@ export default {
     "fixEdgesOnly": "Giữ nguyên phần giữa bài",
     "fixNarrower": "Đổi thành: {{rule}}",
     "emptyTitle": "Chưa có quy tắc nào. Có dòng nào bạn không muốn thấy trong lời bài hát? Nhấp vào nó ở bên trái.",
+    "emptyTitleStacked": "Chưa có quy tắc nào. Có dòng nào bạn không muốn thấy trong lời bài hát? Nhấp vào dòng ở phía trên.",
     "emptyAddWords": "Thêm theo từ ngữ",
     "deleteRule": "Xóa quy tắc này",
     "suggestTitle": "Xóa các dòng như thế này",

@@ -25,6 +25,8 @@ import LyricRuleSuggest, { type LyricRuleSuggestion } from './lyric-filter/Lyric
 import LyricStaffSection from './lyric-filter/LyricStaffSection';
 import { countSongHits, useLibrarySongs, useLyricLibraryScan } from './lyric-filter/useLyricLibraryScan';
 import { useWrittenRuleCheck, writtenRuleState } from './lyric-filter/useWrittenRuleCheck';
+import { isAndroidRuntime } from '../../platform/runtime';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 
 // src/components/modal/LyricFilterSettingsModal.tsx
 // The lyric filter window: the current song's lyrics (or the lines removed in the songs heard) at
@@ -88,6 +90,11 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
     onSave,
 }) => {
     const { t } = useTranslation();
+    const isAndroid = isAndroidRuntime();
+    const isCompactHeight = useMediaQuery('(max-height: 500px)');
+    const isWideViewport = useMediaQuery('(min-width: 1024px)');
+    const isAndroidCompactLandscape = isAndroid && isCompactHeight;
+    const isStackedLayout = isAndroidCompactLandscape || !isWideViewport;
     const [draftRules, setDraftRules] = useState<LyricLineRule[]>(initialRules);
     const [draftStaffPolicy, setDraftStaffPolicy] = useState<LyricStaffPolicy>(initialStaffPolicy);
     const [draftStaffMinDwell, setDraftStaffMinDwell] = useState(initialStaffMinDwellSeconds);
@@ -281,10 +288,19 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
                 </>
             )}
         >
-            {/* Side by side; one above the other in a window too narrow for both. */}
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col border-b border-[var(--st-line)] bg-[var(--st-pv)] md:border-b-0 md:border-r">
-                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-6 pt-4 text-[13px]">
+            {/* Side by side; one above the other in a window too narrow or too short for both. */}
+            <div
+                data-lyric-filter-layout={isStackedLayout ? 'stacked' : 'split'}
+                className={isAndroidCompactLandscape
+                    ? 'st-scroll flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto'
+                    : 'flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row'}
+            >
+                <div
+                    className={isAndroidCompactLandscape
+                        ? 'flex shrink-0 flex-col border-b border-[var(--st-line)] bg-[var(--st-pv)]'
+                        : 'flex min-h-0 min-w-0 flex-1 flex-col border-b border-[var(--st-line)] bg-[var(--st-pv)] lg:border-b-0 lg:border-r'}
+                >
+                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 pt-3 text-[13px] sm:px-6 sm:pt-4">
                         <Segmented
                             value={tab}
                             onChange={setTab}
@@ -308,7 +324,11 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
                             <span className="shrink-0 text-xs text-[color:var(--st-t3)]">{t('lyricFilter.pickHint')}</span>
                         </div>
                     )}
-                    <div className="st-scroll min-h-0 flex-1 overflow-y-auto px-3">
+                    <div
+                        className={isAndroidCompactLandscape
+                            ? 'st-scroll flex min-h-[112px] max-h-[200px] flex-col overflow-y-auto px-3'
+                            : 'st-scroll min-h-0 flex-1 overflow-y-auto px-3'}
+                    >
                         {tab === 'song' ? (
                             <LyricFilterPreviewList
                                 isLoading={isLoadingPreview}
@@ -334,13 +354,18 @@ const LyricFilterSettingsModal: React.FC<LyricFilterSettingsModalProps> = ({
                     />
                 </div>
 
-                <div className="st-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-6 md:w-[500px] md:flex-none">
+                <div
+                    className={isAndroidCompactLandscape
+                        ? 'shrink-0 px-5 pb-6'
+                        : 'st-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-6 lg:w-[clamp(320px,46%,500px)] lg:flex-none'}
+                >
                     <LyricRuleList
                         rules={draftRules}
                         songLines={songLines}
                         perRule={perRule}
                         verdicts={verdicts}
                         hasLibrary={hasLibrary}
+                        stacked={isStackedLayout}
                         onChange={setDraftRules}
                     />
                     <LyricStaffSection

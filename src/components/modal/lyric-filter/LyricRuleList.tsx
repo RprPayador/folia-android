@@ -277,10 +277,12 @@ interface LyricRuleListProps {
     verdicts?: ReadonlyMap<string, WrittenRuleVerdict>;
     /** Songs heard are known and there is at least one. */
     hasLibrary: boolean;
+    /** Preview sits above the rule list instead of beside it. */
+    stacked?: boolean;
     onChange: (rules: LyricLineRule[]) => void;
 }
 
-const LyricRuleList: React.FC<LyricRuleListProps> = ({ rules, songLines, perRule, verdicts = NO_VERDICTS, hasLibrary, onChange }) => {
+const LyricRuleList: React.FC<LyricRuleListProps> = ({ rules, songLines, perRule, verdicts = NO_VERDICTS, hasLibrary, stacked = false, onChange }) => {
     const { t } = useTranslation();
     const addRef = useRef<HTMLSpanElement>(null);
     const [menuOpen, setMenuOpen] = useState(false);
@@ -315,7 +317,9 @@ const LyricRuleList: React.FC<LyricRuleListProps> = ({ rules, songLines, perRule
             </div>
             {rules.length === 0 ? (
                 <div className={CARD_CLASS}>
-                    <div className="text-[13px] leading-5 text-[color:var(--st-t2)]">{t('lyricFilter.emptyTitle')}</div>
+                    <div className="text-[13px] leading-5 text-[color:var(--st-t2)]">
+                        {t(stacked ? 'lyricFilter.emptyTitleStacked' : 'lyricFilter.emptyTitle')}
+                    </div>
                     <div className="mt-2.5 flex flex-wrap gap-1.5">
                         {LYRIC_LINE_PRESETS.map(preset => (
                             <Button key={preset.id} onClick={() => add({ shape: 'preset', text: preset.id })}>{t(`lyricFilter.preset.${preset.id}`)}</Button>
