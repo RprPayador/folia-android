@@ -1122,7 +1122,16 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
         expect(androidCss).toContain('--android-switch-track-on: #0369a1;');
         expect(androidCss).toContain('--android-queue-active-accent: #7c2d12;');
         expect(androidCss).toMatch(/\.android-queue-row\.is-active\s+\.android-queue-row-title\s*\{\s*color:\s*var\(--android-ink\);/);
-        expect(androidCss).toMatch(/:where\(\.android-surface-tokens:not\(\.android-touch-home\)\)\s*\{\s*background:\s*transparent;\s*\}/);
+        expect(androidCss).toMatch(/\.android-surface-tokens:where\(:not\(\.android-touch-home\)\)\s*\{\s*background:\s*transparent;\s*\}/);
+        expect(androidCss).not.toMatch(/:where\(\.android-surface-tokens:not\(\.android-touch-home\)\)/);
+        const surfaceTokensIndex = androidCss.indexOf('.android-surface-tokens,\n.android-touch-home {');
+        const transparentOverrideIndex = androidCss.indexOf('.android-surface-tokens:where(:not(.android-touch-home))');
+        const darkScrimBottomIndex = androidCss.indexOf('.android-hud-scrim-bottom {');
+        const daylightScrimBottomIndex = androidCss.indexOf('.android-hud-scrim-bottom.is-daylight {');
+        expect(surfaceTokensIndex).toBeGreaterThan(-1);
+        expect(transparentOverrideIndex).toBeGreaterThan(surfaceTokensIndex);
+        expect(darkScrimBottomIndex).toBeGreaterThan(transparentOverrideIndex);
+        expect(daylightScrimBottomIndex).toBeGreaterThan(transparentOverrideIndex);
     });
 
     it('forwards active custom theme CSS variables into AndroidCookieLoginDialog Portal root and falls back cleanly without external theme', async () => {

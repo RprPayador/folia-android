@@ -47,6 +47,7 @@ async function inspectSplitLeftPanel(page: Page) {
                 opacity: null,
                 pointerEvents: null,
                 visibility: null,
+                backgroundColor: null,
                 cover: null,
                 title: null,
                 subtitle: null,
@@ -117,6 +118,7 @@ async function inspectSplitLeftPanel(page: Page) {
             opacity: asideStyle.opacity,
             pointerEvents: asideStyle.pointerEvents,
             visibility: asideStyle.visibility,
+            backgroundColor: asideStyle.backgroundColor,
             cover: readInfoNode(aside.querySelector<HTMLElement>('.android-cover-frame')),
             title: readInfoNode(aside.querySelector<HTMLElement>('h2')),
             subtitle: readInfoNode(aside.querySelector<HTMLElement>('.android-player-subtitle')),
@@ -133,11 +135,14 @@ async function inspectFullscreenHud(page: Page) {
             const el = document.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
             if (!el) return null;
             const firstBtn = el.querySelector<HTMLElement>('button');
+            const style = getComputedStyle(el);
             return {
                 hudExiting: el.getAttribute('data-hud-exiting'),
                 inert: el.inert || el.hasAttribute('inert'),
                 ariaHidden: el.getAttribute('aria-hidden'),
-                pointerEvents: getComputedStyle(el).pointerEvents,
+                pointerEvents: style.pointerEvents,
+                backgroundColor: style.backgroundColor,
+                backgroundImage: style.backgroundImage,
                 firstButtonPointerEvents: firstBtn ? getComputedStyle(firstBtn).pointerEvents : null,
             };
         };
@@ -171,7 +176,7 @@ test.describe('android-touch: split-stage idle, mode toggle, scrubber & viewport
 
             await openFirstTrackInPlayer(page);
 
-            // Confirm split-landscape stage is active and left panel is interactive.
+            // Confirm split-landscape stage is active and left panel is interactive and transparent.
             await expect.poll(async () => {
                 const snap = await inspectSplitLeftPanel(page);
                 return {
@@ -179,6 +184,7 @@ test.describe('android-touch: split-stage idle, mode toggle, scrubber & viewport
                     splitIdle: snap.splitIdle,
                     inert: snap.inert,
                     ariaHidden: snap.ariaHidden,
+                    backgroundColor: snap.backgroundColor,
                     backHitLandsOnButton: snap.backHitLandsOnButton,
                 };
             }, { timeout: 10_000 }).toEqual({
@@ -186,6 +192,7 @@ test.describe('android-touch: split-stage idle, mode toggle, scrubber & viewport
                 splitIdle: 'false',
                 inert: false,
                 ariaHidden: null,
+                backgroundColor: 'rgba(0, 0, 0, 0)',
                 backHitLandsOnButton: true,
             });
 
@@ -311,19 +318,25 @@ test.describe('android-touch: split-stage idle, mode toggle, scrubber & viewport
                 stage: hud.stage,
                 headerExiting: hud.header?.hudExiting,
                 headerInert: hud.header?.inert,
+                headerBgColor: hud.header?.backgroundColor,
                 footerExiting: hud.footer?.hudExiting,
                 footerInert: hud.footer?.inert,
+                footerHasGradient: hud.footer?.backgroundImage?.includes('linear-gradient') ?? false,
                 leftInert: left.inert,
                 leftAriaHidden: left.ariaHidden,
+                leftBgColor: left.backgroundColor,
             };
         }, { timeout: 5_000 }).toEqual({
             stage: 'fullscreen',
             headerExiting: 'false',
             headerInert: false,
+            headerBgColor: 'rgba(0, 0, 0, 0)',
             footerExiting: 'false',
             footerInert: false,
+            footerHasGradient: true,
             leftInert: true,
             leftAriaHidden: 'true',
+            leftBgColor: 'rgba(0, 0, 0, 0)',
         });
 
         // Wait for 420ms CSS transition -> safe area left edge returns to 0 in fullscreen mode.
