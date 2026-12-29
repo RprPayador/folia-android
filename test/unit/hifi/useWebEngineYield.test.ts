@@ -208,21 +208,21 @@ describe('useWebEngineYield', () => {
 });
 
 describe('the decks in App', () => {
-    const app = fs.readFileSync(path.resolve(__dirname, '../../../src/App.tsx'), 'utf8');
+    const app = fs.readFileSync(path.resolve(__dirname, '../../../src/components/app/playback/useAppPlaybackOrchestrator.ts'), 'utf8');
     const deckStart = app.indexOf('const renderAudioDeck = ');
-    const deck = app.slice(deckStart, app.indexOf('\n    );\n', deckStart));
+    const deck = app.slice(deckStart, app.indexOf('\n    };\n', deckStart));
 
     it('mounts the yield with the decks it unloads, and marks each deck so it can be found', () => {
         expect(app).toMatch(/useWebEngineYield\(\{ audioRef, audioContextRef, automix \}\);/);
-        expect(deck).toContain(`${PLAYBACK_DECK_ATTRIBUTE}={deck}`);
+        expect(deck).toContain('[PLAYBACK_DECK_ATTRIBUTE]: deck');
         // No deck is handed a source while mpv plays the song.
-        expect(deck).toContain("src={playbackRoute === 'hifi' ? undefined : automix.deckSrc(deck)}");
+        expect(deck).toContain("playbackRoute === 'hifi' ? undefined : automix.deckSrc(deck)");
     });
 
     it.each(['onPlay', 'onPlaying', 'onPause', 'onTimeUpdate', 'onSeeked', 'onEnded', 'onLoadedMetadata', 'onError'])(
         'does nothing in %s while the route is HiFi',
         (handler) => {
-            const start = deck.indexOf(`${handler}={(e) => {`);
+            const start = deck.indexOf(`${handler}: (e) => {`);
             expect(start).toBeGreaterThan(-1);
             // The guard comes before anything the handler writes (onPause first spends a flushed fade's mark).
             const head = deck.slice(start, start + 800).split('\n').slice(1, 7).join('\n');

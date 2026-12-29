@@ -8,9 +8,9 @@ import { describe, expect, it } from 'vitest';
 // engine skips a config it already has). Without it the drag was silent on HiFi, and only the release
 // changed the level. Read from App.tsx: App cannot be mounted in a unit test.
 
-const app = fs.readFileSync(path.resolve(__dirname, '../../../src/App.tsx'), 'utf8');
+const app = fs.readFileSync(path.resolve(__dirname, '../../../src/components/app/playback/useAppPlaybackOrchestrator.ts'), 'utf8');
 const start = app.indexOf('const handlePreviewVolume = useCallback(');
-const preview = app.slice(start, app.indexOf('\n    }, [', start) + 40);
+const preview = app.slice(start, app.indexOf('\n    }, [', start) + 120);
 
 describe('App handlePreviewVolume on the HiFi route', () => {
     it('is found', () => {
@@ -26,11 +26,11 @@ describe('App handlePreviewVolume on the HiFi route', () => {
     });
 
     it('reads the mute it was built with', () => {
-        expect(preview).toMatch(/\}, \[isMuted, syncOutputGain\]\);/);
+        expect(preview).toMatch(/\}, \[isMuted, (?:pendingVolumePreviewRef, )?syncOutputGain(?:, volumePreviewFrameRef)?\]\);/);
     });
 
     it('imports what it calls', () => {
-        expect(app).toMatch(/import \{ hifiEngine \} from '\.\/services\/hifi\/hifiEngine';/);
-        expect(app).toMatch(/import \{ selectHifiEngineConfig, useHifiSettingsStore \} from '\.\/stores\/useHifiSettingsStore';/);
+        expect(app).toMatch(/import \{ hifiEngine \} from '\.\.\/\.\.\/\.\.\/services\/hifi\/hifiEngine';/);
+        expect(app).toMatch(/import \{ selectHifiEngineConfig, useHifiSettingsStore \} from '\.\.\/\.\.\/\.\.\/stores\/useHifiSettingsStore';/);
     });
 });
