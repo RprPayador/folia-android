@@ -1,4 +1,8 @@
-import { getElectronBridgeWithMethods } from '../platform/runtime';
+import {
+  getAndroidLocalCoverBridge,
+  getElectronBridgeWithMethods,
+  isAndroidRuntime,
+} from '../platform/runtime';
 import type { LocalCoverAssetBackend } from '../types/localCover';
 import { isBlob } from '../utils/blobGuards';
 
@@ -19,6 +23,8 @@ const OPFS_LOCAL_COVER_DIRECTORY = 'local-cover-assets';
 const LOCAL_COVER_THUMBNAIL_SIZES = [512, 1024] as const;
 const LOCAL_COVER_REMOVE_CONCURRENCY = 6;
 const ELECTRON_BULK_REMOVE_CHUNK_SIZE = 200;
+const ANDROID_BULK_REMOVE_CHUNK_SIZE = 200;
+const BASE64_ENCODE_CHUNK_SIZE = 0x8000;
 
 export interface LocalCoverBinaryWriteResult {
   backend: LocalCoverAssetBackend;
@@ -51,9 +57,23 @@ const getElectronLocalCoverBridge = () => getElectronBridgeWithMethods(
   'removeLocalCoverAsset',
 );
 
+const encodeArrayBufferToBase64 = (buffer: ArrayBuffer): string => {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += BASE64_ENCODE_CHUNK_SIZE) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + BASE64_ENCODE_CHUNK_SIZE));
+  }
+  return btoa(binary);
+};
+
+export const isLocalCoverAndroidRuntimeSupported = (): boolean => (
+  Boolean(getAndroidLocalCoverBridge())
+);
+
 export const isLocalCoverWebRuntimeSupported = (): boolean => {
   if (typeof window === 'undefined') return false;
   if (getElectronLocalCoverBridge()) return false;
+  if (isAndroidRuntime()) return false;
   const isLocalhost = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
   return (window.location.protocol === 'https:' || isLocalhost)
     && window.isSecureContext
@@ -61,18 +81,28 @@ export const isLocalCoverWebRuntimeSupported = (): boolean => {
 };
 
 export const isLocalCoverAssetRuntimeSupported = (): boolean => (
-  Boolean(getElectronLocalCoverBridge()) || isLocalCoverWebRuntimeSupported()
+  Boolean(getElectronLocalCoverBridge())
+  || isLocalCoverAndroidRuntimeSupported()
+  || isLocalCoverWebRuntimeSupported()
 );
 
-const getOpfsDirectory = async (create: boolean): Promise<FileSystemDirectoryHandle | null> => {
-  if (!isLocalCoverWebRuntimeSupported()) return null;
+const getRawOpfsDirectory = async (create: boolean): Promise<FileSystemDirectoryHandle | null> => {
+  const storage = typeof navigator !== 'undefined'
+    ? (navigator as { storage?: StorageManager }).storage
+    : undefined;
+  if (!storage || typeof storage.getDirectory !== 'function') return null;
   try {
-    const root = await navigator.storage.getDirectory();
+    const root = await storage.getDirectory();
     const cacheRoot = await root.getDirectoryHandle(OPFS_ROOT_DIRECTORY, { create });
     return await cacheRoot.getDirectoryHandle(OPFS_LOCAL_COVER_DIRECTORY, { create });
   } catch {
     return null;
   }
+};
+
+const getOpfsDirectory = async (create: boolean): Promise<FileSystemDirectoryHandle | null> => {
+  if (!isLocalCoverWebRuntimeSupported()) return null;
+  return getRawOpfsDirectory(create);
 };
 
 const getFileNames = (assetId: string) => {
@@ -107,6 +137,11 @@ export const hasLocalCoverBinary = async (assetId: string): Promise<boolean> => 
   if (!isValidLocalCoverAssetId(assetId)) return false;
   const electronBridge = getElectronLocalCoverBridge();
   if (electronBridge) return electronBridge.hasLocalCoverAsset(assetId);
+  const androidBridge = getAndroidLocalCoverBridge();
+  if (androidBridge) {
+    const result = await androidBridge.hasLocalCoverAsset({ assetId });
+    return result.exists;
+  }
   const directory = await getOpfsDirectory(false);
   return directory ? Boolean(await readOpfsDescriptor(directory, assetId)) : false;
 };
@@ -122,6 +157,13 @@ export const writeLocalCoverBinary = async (
   if (electronBridge) {
     await electronBridge.saveLocalCoverAsset(assetId, await value.arrayBuffer(), mimeType);
     return { backend: 'electron', mimeType, size: value.size };
+  }
+
+  const androidBridge = getAndroidLocalCoverBridge();
+  if (androidBridge) {
+    const dataBase64 = encodeArrayBufferToBase64(await value.arrayBuffer());
+    await androidBridge.saveLocalCoverAsset({ assetId, mimeType, dataBase64 });
+    return { backend: 'android', mimeType, size: value.size };
   }
 
   const directory = await getOpfsDirectory(true);
@@ -214,6 +256,11 @@ export const removeLocalCoverBinary = async (assetId: string): Promise<void> => 
     await electronBridge.removeLocalCoverAsset(assetId);
     return;
   }
+  const androidBridge = getAndroidLocalCoverBridge();
+  if (androidBridge) {
+    await androidBridge.removeLocalCoverAsset({ assetId });
+    return;
+  }
   const directory = await getOpfsDirectory(false);
   const names = getFileNames(assetId);
   if (!directory || !names) return;
@@ -226,7 +273,7 @@ export const removeLocalCoverBinary = async (assetId: string): Promise<void> => 
   ]);
 };
 
-// Removes multiple cover binaries using chunked Electron IPC (with bounded fallback) or a single OPFS directory handle.
+// Removes multiple cover binaries using chunked Electron/Android native bridges (with bounded fallback) or OPFS.
 export const removeLocalCoverBinaries = async (assetIds: Iterable<string>): Promise<void> => {
   const uniqueIds = Array.from(new Set(Array.from(assetIds).filter(isValidLocalCoverAssetId)));
   if (uniqueIds.length === 0) return;
@@ -256,6 +303,30 @@ export const removeLocalCoverBinaries = async (assetIds: Iterable<string>): Prom
     return;
   }
 
+  const androidBridge = getAndroidLocalCoverBridge();
+  if (androidBridge) {
+    const removeBatch = androidBridge.removeLocalCoverAssets;
+    if (typeof removeBatch === 'function') {
+      for (let index = 0; index < uniqueIds.length; index += ANDROID_BULK_REMOVE_CHUNK_SIZE) {
+        const chunk = uniqueIds.slice(index, index + ANDROID_BULK_REMOVE_CHUNK_SIZE);
+        try {
+          await removeBatch({ assetIds: chunk });
+        } catch (error) {
+          console.warn('[LocalCoverBinaryStore] Failed to remove local cover asset batch via Android bridge', error);
+        }
+      }
+      return;
+    }
+    await runWithConcurrency(uniqueIds, LOCAL_COVER_REMOVE_CONCURRENCY, async assetId => {
+      try {
+        await androidBridge.removeLocalCoverAsset({ assetId });
+      } catch (error) {
+        console.warn(`[LocalCoverBinaryStore] Failed to remove ${assetId} via Android bridge`, error);
+      }
+    });
+    return;
+  }
+
   const directory = await getOpfsDirectory(false);
   if (!directory) return;
   await runWithConcurrency(uniqueIds, LOCAL_COVER_REMOVE_CONCURRENCY, async assetId => {
@@ -273,6 +344,13 @@ export const clearLocalCoverBinaries = async (): Promise<void> => {
     await electronBridge.clearLocalCoverAssets();
     return;
   }
+  const androidBridge = getAndroidLocalCoverBridge();
+  if (androidBridge) {
+    if (typeof androidBridge.clearLocalCoverAssets === 'function') {
+      await androidBridge.clearLocalCoverAssets();
+    }
+    return;
+  }
   if (!isLocalCoverWebRuntimeSupported()) return;
   try {
     const root = await navigator.storage.getDirectory();
@@ -281,4 +359,24 @@ export const clearLocalCoverBinaries = async (): Promise<void> => {
   } catch {
     // A missing local-cover directory is already clear.
   }
+};
+
+/** Reads a previously migrated OPFS local cover directly during one-time Android recovery. */
+export const readLegacyOpfsLocalCoverBinary = async (assetId: string): Promise<Blob | null> => {
+  if (!isValidLocalCoverAssetId(assetId)) return null;
+  const directory = await getRawOpfsDirectory(false);
+  if (!directory) return null;
+  const entry = await readOpfsDescriptor(directory, assetId);
+  if (!entry) return null;
+  return entry.file.type === entry.descriptor.mimeType
+    ? entry.file
+    : entry.file.slice(0, entry.file.size, entry.descriptor.mimeType);
+};
+
+/** Removes a legacy OPFS local cover copy after migrating it into Android native storage. */
+export const removeLegacyOpfsLocalCoverBinary = async (assetId: string): Promise<void> => {
+  if (!isValidLocalCoverAssetId(assetId)) return;
+  const directory = await getRawOpfsDirectory(false);
+  if (!directory) return;
+  await removeOpfsAssetEntries(directory, assetId);
 };

@@ -10,6 +10,7 @@ import android.webkit.WebView
 import com.getcapacitor.Bridge
 import com.getcapacitor.BridgeWebViewClient
 import org.json.JSONObject
+import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
 import top.izuna.foliamajor.android.local.AndroidLocalLibraryHelper
 import top.izuna.foliamajor.android.local.AndroidLocalMediaProxy
 import top.izuna.foliamajor.android.netease.NeteaseBridge
@@ -61,6 +62,7 @@ open class FoliaBridgeWebViewClient(
     private val neteaseBridge: NeteaseBridge,
     private val sourceHttpProxy: AndroidSourceHttpProxy? = null,
     private val localMediaProxy: AndroidLocalMediaProxy? = null,
+    private val localCoverStore: AndroidLocalCoverStore? = null,
     private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
     private val onPageReloadStarted: (() -> Unit)? = null,
     private val onPageReady: (() -> Unit)? = null,
@@ -74,6 +76,7 @@ open class FoliaBridgeWebViewClient(
         const val SOURCE_MEDIA_PROXY_PATH = "/__folia_source_media"
         const val SOURCE_API_MEDIA_PROXY_PATH = "/__folia_source_api/media"
         const val LOCAL_MEDIA_PROXY_PATH = AndroidLocalLibraryHelper.LOCAL_MEDIA_PROXY_PATH
+        const val LOCAL_COVER_PATH_PREFIX = AndroidLocalCoverStore.LOCAL_COVER_PATH_PREFIX
 
         // Mirror WebView.RENDERER_PRIORITY_* values (API 26+) so log formatting stays API 24-safe.
         private const val PRIORITY_WAIVED = 0
@@ -210,7 +213,23 @@ open class FoliaBridgeWebViewClient(
             neteaseBridge: NeteaseBridge,
             sourceHttpProxy: AndroidSourceHttpProxy?,
             localMediaProxy: AndroidLocalMediaProxy? = null,
+            localCoverStore: AndroidLocalCoverStore? = null,
         ): LocalInterceptResponse? {
+            if (
+                localCoverStore != null &&
+                (host == "localhost" || host == "127.0.0.1") &&
+                path != null &&
+                path.startsWith(LOCAL_COVER_PATH_PREFIX)
+            ) {
+                return runLocalInterceptSafely(LOCAL_COVER_PATH_PREFIX) {
+                    localCoverStore.handleRequest(
+                        path = path,
+                        method = method,
+                        encodedQuery = encodedQuery,
+                        requestHeaders = requestHeaders,
+                    )
+                }
+            }
             if (
                 localMediaProxy != null &&
                 (host == "localhost" || host == "127.0.0.1") &&
@@ -500,12 +519,13 @@ open class FoliaBridgeWebViewClient(
         val host = uri?.host
         val path = uri?.path
         val isLocalHost = host == "localhost" || host == "127.0.0.1"
+        val isLocalCoverRoute = localCoverStore != null && isLocalHost && path != null && path.startsWith(LOCAL_COVER_PATH_PREFIX)
         val isNeteaseRoute = isLocalHost && path != null && path.startsWith(NETEASE_API_PREFIX)
         val isLocalMediaRoute = localMediaProxy != null && isLocalHost && path == LOCAL_MEDIA_PROXY_PATH
         val isSourceProxyRoute = sourceHttpProxy != null && isLocalHost &&
             (path == LYRIC_PROXY_PATH || path == SOURCE_MEDIA_PROXY_PATH || path == SOURCE_API_MEDIA_PROXY_PATH)
 
-        if (isLocalMediaRoute || isNeteaseRoute || isSourceProxyRoute) {
+        if (isLocalCoverRoute || isLocalMediaRoute || isNeteaseRoute || isSourceProxyRoute) {
             val localResponse = runLocalInterceptSafely(path ?: "unknown") {
                 val targetUrlParam = if (isSourceProxyRoute) uri.getQueryParameter("url") else null
                 interceptLocalRequest(
@@ -518,6 +538,7 @@ open class FoliaBridgeWebViewClient(
                     neteaseBridge = neteaseBridge,
                     sourceHttpProxy = sourceHttpProxy,
                     localMediaProxy = localMediaProxy,
+                    localCoverStore = localCoverStore,
                 )
             }
             if (localResponse != null) {

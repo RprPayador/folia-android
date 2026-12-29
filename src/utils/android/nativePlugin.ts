@@ -529,6 +529,46 @@ export interface AndroidLocalScanProgressEvent {
     totalSongs: number;
 }
 
+export interface AndroidLocalCoverExistsRequest {
+    assetId: string;
+}
+
+export interface AndroidLocalCoverExistsResult {
+    exists: boolean;
+}
+
+export interface AndroidSaveLocalCoverAssetRequest {
+    assetId: string;
+    mimeType: string;
+    dataBase64: string;
+}
+
+export interface AndroidSaveLocalCoverAssetResult {
+    saved: boolean;
+    mimeType: string;
+    size: number;
+}
+
+export interface AndroidLocalCoverRemoveRequest {
+    assetId: string;
+}
+
+export interface AndroidLocalCoverRemoveResult {
+    removed: boolean;
+}
+
+export interface AndroidLocalCoverRemoveManyRequest {
+    assetIds: string[];
+}
+
+export interface AndroidLocalCoverRemoveManyResult {
+    removedCount: number;
+}
+
+export interface AndroidLocalCoverClearResult {
+    cleared: boolean;
+}
+
 export interface AndroidPluginListenerHandle {
     remove: () => Promise<void> | void;
 }
@@ -619,6 +659,16 @@ export interface FoliaAndroidNativePlugin {
     releaseLocalDirectory?: (options: { treeUri: string }) => Promise<AndroidLocalDirectoryReleaseResult>;
     /** Recursively scans a persisted SAF directory tree for audio, lyrics, covers, and metadata. */
     scanLocalDirectory?: (options: AndroidLocalScanRequest) => Promise<AndroidLocalScanResult>;
+    /** Checks whether a content-addressed local cover asset exists in Android app-private storage. */
+    hasLocalCoverAsset?: (options: AndroidLocalCoverExistsRequest) => Promise<AndroidLocalCoverExistsResult>;
+    /** Persists a validated content-addressed local cover binary to Android app-private storage. */
+    saveLocalCoverAsset?: (options: AndroidSaveLocalCoverAssetRequest) => Promise<AndroidSaveLocalCoverAssetResult>;
+    /** Deletes a single local cover binary and its derived thumbnails from Android app-private storage. */
+    removeLocalCoverAsset?: (options: AndroidLocalCoverRemoveRequest) => Promise<AndroidLocalCoverRemoveResult>;
+    /** Deletes a batch of local cover binaries and derived thumbnails from Android app-private storage. */
+    removeLocalCoverAssets?: (options: AndroidLocalCoverRemoveManyRequest) => Promise<AndroidLocalCoverRemoveManyResult>;
+    /** Clears all local cover binaries and derived thumbnails from Android app-private storage. */
+    clearLocalCoverAssets?: () => Promise<AndroidLocalCoverClearResult>;
     /** Queries the latest passive native audio interruption snapshot. */
     getAudioInterruptionState?: () => Promise<AndroidAudioInterruptionEvent>;
     /** Queries the latest native ConnectivityManager network snapshot. */
@@ -673,6 +723,31 @@ export const getAndroidNativePlugin = (): FoliaAndroidNativePlugin | null => {
     const cap = (window as Window & { Capacitor?: CapacitorPluginBridgeGlobal }).Capacitor;
     return cap?.Plugins?.FoliaAndroid ?? null;
 };
+
+export interface AndroidLocalCoverNativeBridge {
+    hasLocalCoverAsset: (options: AndroidLocalCoverExistsRequest) => Promise<AndroidLocalCoverExistsResult>;
+    saveLocalCoverAsset: (options: AndroidSaveLocalCoverAssetRequest) => Promise<AndroidSaveLocalCoverAssetResult>;
+    removeLocalCoverAsset: (options: AndroidLocalCoverRemoveRequest) => Promise<AndroidLocalCoverRemoveResult>;
+    removeLocalCoverAssets?: (options: AndroidLocalCoverRemoveManyRequest) => Promise<AndroidLocalCoverRemoveManyResult>;
+    clearLocalCoverAssets?: () => Promise<AndroidLocalCoverClearResult>;
+}
+
+/** Returns the Android native local cover storage bridge when the installed APK supports it. */
+export const getAndroidLocalCoverBridge = (): AndroidLocalCoverNativeBridge | null => {
+    const plugin = getAndroidNativePlugin();
+    if (
+        !plugin
+        || typeof plugin.hasLocalCoverAsset !== 'function'
+        || typeof plugin.saveLocalCoverAsset !== 'function'
+        || typeof plugin.removeLocalCoverAsset !== 'function'
+    ) {
+        return null;
+    }
+    return plugin as AndroidLocalCoverNativeBridge;
+};
+
+/** True when the installed Android APK exposes the native local cover binary storage bridge. */
+export const hasAndroidLocalCoverBridge = (): boolean => getAndroidLocalCoverBridge() !== null;
 
 /** True when the installed Android APK exposes the native SAF local music library bridge. */
 export const hasAndroidLocalLibraryBridge = (): boolean => {

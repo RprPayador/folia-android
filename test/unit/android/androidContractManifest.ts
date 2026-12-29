@@ -9,6 +9,7 @@ export const KOTLIN_BRIDGE_FILES = [
     'PluginExportCacheCoordinator.kt',
     'PluginSourceAuthCoordinator.kt',
     'PluginSafLibraryHandler.kt',
+    'PluginLocalCoverHandler.kt',
     'IncomingIntentParser.kt',
     'IncomingShareIntentResolver.kt',
     'SystemThemeState.kt',
@@ -782,6 +783,26 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
                 },
             },
         ],
+    },
+    {
+        name: 'hasLocalCoverAsset',
+        returnKind: 'object',
+    },
+    {
+        name: 'saveLocalCoverAsset',
+        returnKind: 'object',
+    },
+    {
+        name: 'removeLocalCoverAsset',
+        returnKind: 'object',
+    },
+    {
+        name: 'removeLocalCoverAssets',
+        returnKind: 'object',
+    },
+    {
+        name: 'clearLocalCoverAssets',
+        returnKind: 'object',
     },
 ];
 

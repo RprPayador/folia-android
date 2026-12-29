@@ -43,6 +43,7 @@ import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowLayoutInfo
 import com.getcapacitor.BridgeActivity
+import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
 import top.izuna.foliamajor.android.local.AndroidLocalMediaProxy
 import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
 import top.izuna.foliamajor.android.media.MediaPlaybackService
@@ -142,6 +143,9 @@ class MainActivity : BridgeActivity() {
     }
     private val localMediaProxy: AndroidLocalMediaProxy by lazy {
         AndroidLocalMediaProxy.create(applicationContext, externalAudioStagingStore)
+    }
+    private val localCoverStore: AndroidLocalCoverStore by lazy {
+        AndroidLocalCoverStore.create(applicationContext)
     }
     private val externalAudioStagingExecutor: ThreadPoolExecutor = FoliaAndroidPlugin.createBoundedExecutor(
         namePrefix = "folia-external-audio",
@@ -1022,6 +1026,7 @@ class MainActivity : BridgeActivity() {
             neteaseBridge = neteaseBridge,
             sourceHttpProxy = coverSourceProxy,
             localMediaProxy = localMediaProxy,
+            localCoverStore = localCoverStore,
             sdkIntProvider = sdkIntProvider,
             onPageReloadStarted = {
                 handlePageReloadStarted()

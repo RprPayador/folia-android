@@ -6,10 +6,17 @@ import android.webkit.WebView
 import com.getcapacitor.Bridge
 import okhttp3.OkHttpClient
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
+import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
+import top.izuna.foliamajor.android.local.LocalCoverThumbnailResult
 import top.izuna.foliamajor.android.netease.NeteaseBridge
+import java.io.File
 import java.nio.charset.StandardCharsets
+import java.util.UUID
 
 class FoliaBridgeWebViewClientTest {
 
@@ -169,5 +176,107 @@ class FoliaBridgeWebViewClientTest {
                 mapOf("X-Folia-Cover-Priority" to "high"),
             ),
         )
+    }
+
+    @Test
+    fun interceptLocalRequestServesLocalCoverHitsThumbnails400And404() {
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "folia-webview-cover-test-${UUID.randomUUID()}")
+        tempDir.mkdirs()
+        try {
+            val assetId = "sha256:${"c".repeat(64)}"
+            val missingId = "sha256:${"d".repeat(64)}"
+            val originalBytes = "original-cover-jpeg".toByteArray(StandardCharsets.UTF_8)
+            val thumb512Bytes = "thumb-512-webp".toByteArray(StandardCharsets.UTF_8)
+            val coverStore = AndroidLocalCoverStore(
+                rootDir = tempDir,
+                thumbnailGenerator = { _, size ->
+                    if (size == 512) LocalCoverThumbnailResult(thumb512Bytes, "image/webp") else null
+                },
+            )
+            coverStore.write(assetId, originalBytes, "image/jpeg")
+            val neteaseBridge = NeteaseBridge(OkHttpClient())
+
+            // 1. Direct hit returns 200 with immutable cache & nosniff headers.
+            val hit = FoliaBridgeWebViewClient.interceptLocalRequest(
+                host = "localhost",
+                path = "/__folia_cover/sha256%3A${"c".repeat(64)}",
+                method = "GET",
+                encodedQuery = null,
+                targetUrlParam = null,
+                requestHeaders = mapOf("Origin" to "https://localhost"),
+                neteaseBridge = neteaseBridge,
+                sourceHttpProxy = null,
+                localCoverStore = coverStore,
+            )
+            assertNotNull(hit)
+            assertEquals(200, hit!!.statusCode)
+            assertEquals("image/jpeg", hit.mimeType)
+            assertEquals("public, max-age=31536000, immutable", hit.headers["Cache-Control"])
+            assertEquals("nosniff", hit.headers["X-Content-Type-Options"])
+            assertArrayEquals(originalBytes, hit.stream?.use { it.readBytes() })
+
+            // 2. Thumbnail query parameter (?size=512) serves derived WebP.
+            val thumb = FoliaBridgeWebViewClient.interceptLocalRequest(
+                host = "localhost",
+                path = "/__folia_cover/$assetId",
+                method = "GET",
+                encodedQuery = "size=512",
+                targetUrlParam = null,
+                requestHeaders = null,
+                neteaseBridge = neteaseBridge,
+                sourceHttpProxy = null,
+                localCoverStore = coverStore,
+            )
+            assertNotNull(thumb)
+            assertEquals(200, thumb!!.statusCode)
+            assertEquals("image/webp", thumb.mimeType)
+            assertArrayEquals(thumb512Bytes, thumb.stream?.use { it.readBytes() })
+
+            // 3. Invalid ID / path traversal returns 400 Bad Request.
+            val badTraversal = FoliaBridgeWebViewClient.interceptLocalRequest(
+                host = "localhost",
+                path = "/__folia_cover/..%2F..%2Fsecret",
+                method = "GET",
+                encodedQuery = null,
+                targetUrlParam = null,
+                requestHeaders = null,
+                neteaseBridge = neteaseBridge,
+                sourceHttpProxy = null,
+                localCoverStore = coverStore,
+            )
+            assertNotNull(badTraversal)
+            assertEquals(400, badTraversal!!.statusCode)
+
+            // 4. Valid but missing asset returns 404 Not Found.
+            val missing = FoliaBridgeWebViewClient.interceptLocalRequest(
+                host = "localhost",
+                path = "/__folia_cover/$missingId",
+                method = "GET",
+                encodedQuery = null,
+                targetUrlParam = null,
+                requestHeaders = null,
+                neteaseBridge = neteaseBridge,
+                sourceHttpProxy = null,
+                localCoverStore = coverStore,
+            )
+            assertNotNull(missing)
+            assertEquals(404, missing!!.statusCode)
+
+            // 5. Non-localhost origin must NOT be intercepted.
+            val externalHost = FoliaBridgeWebViewClient.interceptLocalRequest(
+                host = "example.com",
+                path = "/__folia_cover/$assetId",
+                method = "GET",
+                encodedQuery = null,
+                targetUrlParam = null,
+                requestHeaders = null,
+                neteaseBridge = neteaseBridge,
+                sourceHttpProxy = null,
+                localCoverStore = coverStore,
+            )
+            assertNull(externalHost)
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

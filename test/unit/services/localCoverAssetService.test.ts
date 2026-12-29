@@ -15,6 +15,9 @@ import { hashLocalCoverBlobAsync } from '../../../src/utils/localMetadataWorkerC
 import type * as LocalCoverBinaryStoreModule from '../../../src/services/localCoverBinaryStore';
 import {
     hasLocalCoverBinary,
+    isLocalCoverAndroidRuntimeSupported,
+    readLegacyOpfsLocalCoverBinary,
+    removeLegacyOpfsLocalCoverBinary,
     removeLocalCoverBinaries,
     removeLocalCoverBinary,
     writeLocalCoverBinary,
@@ -32,6 +35,9 @@ vi.mock('../../../src/services/localCoverBinaryStore', async importOriginal => {
     return {
         ...actual,
         hasLocalCoverBinary: vi.fn(),
+        isLocalCoverAndroidRuntimeSupported: vi.fn(),
+        readLegacyOpfsLocalCoverBinary: vi.fn(),
+        removeLegacyOpfsLocalCoverBinary: vi.fn(),
         removeLocalCoverBinaries: vi.fn(),
         removeLocalCoverBinary: vi.fn(),
         writeLocalCoverBinary: vi.fn(),
@@ -64,6 +70,9 @@ describe('localCoverAssetService', () => {
         await appDatabase.open();
         vi.mocked(hashLocalCoverBlobAsync).mockReset();
         vi.mocked(hasLocalCoverBinary).mockReset().mockResolvedValue(false);
+        vi.mocked(isLocalCoverAndroidRuntimeSupported).mockReset().mockReturnValue(false);
+        vi.mocked(readLegacyOpfsLocalCoverBinary).mockReset().mockResolvedValue(null);
+        vi.mocked(removeLegacyOpfsLocalCoverBinary).mockReset().mockResolvedValue(undefined);
         vi.mocked(removeLocalCoverBinaries).mockReset().mockResolvedValue(undefined);
         vi.mocked(removeLocalCoverBinary).mockReset().mockResolvedValue(undefined);
         vi.mocked(writeLocalCoverBinary).mockReset().mockImplementation(async (_assetId, blob) => ({
@@ -377,6 +386,59 @@ describe('localCoverAssetService', () => {
         expect(bulkDeleteSpy).toHaveBeenCalledTimes(1);
         expect(removeLocalCoverBinaries).toHaveBeenCalledTimes(1);
         expect(await appDatabase.local_cover_assets.count()).toBe(0);
+    });
+
+    it('migrates legacy backend=opfs covers into Android native storage and cleans up OPFS copies', async () => {
+        const assetId = `sha256:${'d'.repeat(64)}`;
+        const opfsCover = new Blob(['opfs-cover-bytes'], { type: 'image/jpeg' });
+        await appDatabase.local_cover_assets.put({
+            id: assetId,
+            backend: 'opfs',
+            mimeType: 'image/jpeg',
+            size: opfsCover.size,
+            createdAt: 100,
+            migratedAt: 100,
+        });
+        vi.mocked(isLocalCoverAndroidRuntimeSupported).mockReturnValue(true);
+        vi.mocked(hasLocalCoverBinary).mockResolvedValue(false);
+        vi.mocked(readLegacyOpfsLocalCoverBinary).mockResolvedValue(opfsCover);
+        vi.mocked(writeLocalCoverBinary).mockResolvedValue({
+            backend: 'android',
+            mimeType: 'image/jpeg',
+            size: opfsCover.size,
+        });
+
+        await migrateLegacyLocalCoverAssetsInBackground();
+
+        expect(readLegacyOpfsLocalCoverBinary).toHaveBeenCalledWith(assetId);
+        expect(writeLocalCoverBinary).toHaveBeenCalledWith(assetId, opfsCover);
+        expect(removeLegacyOpfsLocalCoverBinary).toHaveBeenCalledWith(assetId);
+        expect(await appDatabase.local_cover_assets.get(assetId)).toMatchObject({
+            id: assetId,
+            backend: 'android',
+            mimeType: 'image/jpeg',
+            size: opfsCover.size,
+        });
+    });
+
+    it('drops stale backend=opfs descriptors on Android when the OPFS copy is missing so playback can re-extract', async () => {
+        const assetId = `sha256:${'e'.repeat(64)}`;
+        await appDatabase.local_cover_assets.put({
+            id: assetId,
+            backend: 'opfs',
+            mimeType: 'image/png',
+            size: 128,
+            createdAt: 100,
+            migratedAt: 100,
+        });
+        vi.mocked(isLocalCoverAndroidRuntimeSupported).mockReturnValue(true);
+        vi.mocked(hasLocalCoverBinary).mockResolvedValue(false);
+        vi.mocked(readLegacyOpfsLocalCoverBinary).mockResolvedValue(null);
+
+        await migrateLegacyLocalCoverAssetsInBackground();
+
+        expect(writeLocalCoverBinary).not.toHaveBeenCalled();
+        expect(await appDatabase.local_cover_assets.get(assetId)).toBeUndefined();
     });
 });
 
