@@ -714,6 +714,7 @@ const PLUGIN_COLLABORATOR_FILES = [
     'PluginExportCacheCoordinator.kt',
     'PluginSourceAuthCoordinator.kt',
     'PluginSafLibraryHandler.kt',
+    'PluginLocalCoverHandler.kt',
 ] as const;
 
 const PLUGIN_DELEGATE_FIELD_TO_FILE: Readonly<Record<string, string>> = {
@@ -724,6 +725,7 @@ const PLUGIN_DELEGATE_FIELD_TO_FILE: Readonly<Record<string, string>> = {
     exportCacheCoordinator: 'PluginExportCacheCoordinator.kt',
     sourceAuthCoordinator: 'PluginSourceAuthCoordinator.kt',
     safLibraryHandler: 'PluginSafLibraryHandler.kt',
+    localCoverHandler: 'PluginLocalCoverHandler.kt',
 };
 
 /** Extracts a function body from a specific `FileName.kt` or `FileName.kt::ClassName.fnName` reference. */

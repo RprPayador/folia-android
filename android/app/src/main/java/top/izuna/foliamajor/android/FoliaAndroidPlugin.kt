@@ -16,6 +16,7 @@ import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
 import top.izuna.foliamajor.android.ai.AndroidAiHttpProxy
 import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
+import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
 import top.izuna.foliamajor.android.local.SafLocalLibraryClient
 import top.izuna.foliamajor.android.media.AudioInterruptionEvent
 import top.izuna.foliamajor.android.media.MediaPlaybackService
@@ -248,6 +249,7 @@ class FoliaAndroidPlugin : Plugin() {
     )
     internal val sourceAuthCoordinator = PluginSourceAuthCoordinator(runtime)
     internal val safLibraryHandler = PluginSafLibraryHandler(runtime)
+    internal val localCoverHandler = PluginLocalCoverHandler(runtime)
 
     internal val isDestroyed: AtomicBoolean get() = runtime.isDestroyed
     internal val aiExecutor: ThreadPoolExecutor get() = runtime.aiExecutor
@@ -288,6 +290,9 @@ class FoliaAndroidPlugin : Plugin() {
     internal var safLocalLibraryOverride: SafLocalLibraryClient?
         get() = safLibraryHandler.safLocalLibraryOverride
         set(value) { safLibraryHandler.safLocalLibraryOverride = value }
+    internal var localCoverStoreOverride: AndroidLocalCoverStore?
+        get() = localCoverHandler.localCoverStoreOverride
+        set(value) { localCoverHandler.localCoverStoreOverride = value }
     internal var soundCloudOAuthManagerOverride: SoundCloudOAuthManager?
         get() = sourceAuthCoordinator.soundCloudOAuthManagerOverride
         set(value) { sourceAuthCoordinator.soundCloudOAuthManagerOverride = value }
@@ -654,7 +659,7 @@ class FoliaAndroidPlugin : Plugin() {
         safLibraryHandler.emitLocalScanProgress(active, folderName, completedSongs, totalSongs)
 
     // -------------------------------------------------------------------------
-    // @PluginMethod (46) & @ActivityCallback (2) entry points
+    // @PluginMethod (51) & @ActivityCallback (2) entry points
     // -------------------------------------------------------------------------
 
     // --- Media domain (5) ---
@@ -808,4 +813,20 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun scanLocalDirectory(call: PluginCall) = safLibraryHandler.scanLocalDirectory(call)
+
+    // --- Local Cover Asset Store domain (5) ---
+    @PluginMethod
+    fun hasLocalCoverAsset(call: PluginCall) = localCoverHandler.hasLocalCoverAsset(call)
+
+    @PluginMethod
+    fun saveLocalCoverAsset(call: PluginCall) = localCoverHandler.saveLocalCoverAsset(call)
+
+    @PluginMethod
+    fun removeLocalCoverAsset(call: PluginCall) = localCoverHandler.removeLocalCoverAsset(call)
+
+    @PluginMethod
+    fun removeLocalCoverAssets(call: PluginCall) = localCoverHandler.removeLocalCoverAssets(call)
+
+    @PluginMethod
+    fun clearLocalCoverAssets(call: PluginCall) = localCoverHandler.clearLocalCoverAssets(call)
 }

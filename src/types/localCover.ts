@@ -3,7 +3,7 @@
 
 export type LocalCoverSourceKind = 'folder' | 'embedded';
 
-export type LocalCoverAssetBackend = 'electron' | 'opfs';
+export type LocalCoverAssetBackend = 'electron' | 'android' | 'opfs';
 
 export interface LocalCoverAsset {
   id: string;

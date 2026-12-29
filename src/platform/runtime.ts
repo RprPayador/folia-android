@@ -32,8 +32,11 @@ import {
     ANDROID_SOURCE_AUTH_REFRESHED_EVENT,
     ANDROID_SYSTEM_THEME_CHANGED_EVENT,
     buildAndroidLocalMediaUrl,
+    getAndroidLocalCoverBridge as getRawAndroidLocalCoverBridge,
     getAndroidNativePlugin,
+    hasAndroidLocalCoverBridge as hasRawAndroidLocalCoverBridge,
     hasAndroidLocalLibraryBridge as hasRawAndroidLocalLibraryBridge,
+    type AndroidLocalCoverNativeBridge,
 } from '../utils/android/nativePlugin';
 
 // Single source of truth for runtime platform detection and type-safe native bridge access.
@@ -120,6 +123,16 @@ export const resolveAndroidDevicePixelRatioCap = (): number => {
 /** True when the installed Android APK exposes the native SAF local music library bridge (never active in Electron). */
 export const hasAndroidLocalLibraryBridge = (): boolean => (
     isAndroidRuntime() && hasRawAndroidLocalLibraryBridge()
+);
+
+/** Returns the Android native local cover storage bridge, strictly gated by `isAndroidRuntime()` (never active in Electron). */
+export const getAndroidLocalCoverBridge = (): AndroidLocalCoverNativeBridge | null => (
+    isAndroidRuntime() ? getRawAndroidLocalCoverBridge() : null
+);
+
+/** True when the installed Android APK exposes the native local cover storage bridge (never active in Electron). */
+export const hasAndroidLocalCoverBridge = (): boolean => (
+    isAndroidRuntime() && hasRawAndroidLocalCoverBridge()
 );
 
 /** Same-origin native source API path on Android, strictly gated by `isAndroidRuntime()` (never active in Electron). */

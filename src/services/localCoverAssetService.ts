@@ -5,8 +5,11 @@ import { hashLocalCoverBlobAsync } from '../utils/localMetadataWorkerClient';
 import { appDatabase } from './appDatabase';
 import {
   hasLocalCoverBinary,
+  isLocalCoverAndroidRuntimeSupported,
   isValidLocalCoverAssetId,
   normalizeLocalCoverMimeType,
+  readLegacyOpfsLocalCoverBinary,
+  removeLegacyOpfsLocalCoverBinary,
   removeLocalCoverBinaries,
   removeLocalCoverBinary,
   writeLocalCoverBinary,
@@ -273,6 +276,60 @@ const migrateLegacySongRecords = async (
   return { attempted: legacySongs.length, migrated };
 };
 
+const migrateAndroidOpfsAssetRecords = async (
+  failedIds: Set<string>,
+  signal: AbortSignal,
+): Promise<LegacyMigrationBatchResult> => {
+  if (!isLocalCoverAndroidRuntimeSupported()) {
+    return { attempted: 0, migrated: 0 };
+  }
+  const opfsAssets = await appDatabase.local_cover_assets
+    .filter(record => record.backend === 'opfs' && !isBlob(record.blob) && !failedIds.has(record.id))
+    .limit(MIGRATION_BATCH_SIZE)
+    .toArray();
+  let migrated = 0;
+  for (const record of opfsAssets) {
+    try {
+      throwIfMigrationAborted(signal);
+      if (!isValidLocalCoverAssetId(record.id)) {
+        failedIds.add(record.id);
+        continue;
+      }
+      if (await hasLocalCoverBinary(record.id)) {
+        await appDatabase.local_cover_assets.put({
+          id: record.id,
+          mimeType: record.mimeType,
+          size: record.size,
+          createdAt: record.createdAt || Date.now(),
+          backend: 'android',
+          migratedAt: Date.now(),
+        });
+        await removeLegacyOpfsLocalCoverBinary(record.id).catch(() => undefined);
+        migrated += 1;
+        continue;
+      }
+      const opfsBlob = await readLegacyOpfsLocalCoverBinary(record.id);
+      if (!opfsBlob) {
+        // OPFS copy is already missing; drop the stale descriptor so playback can re-extract via SAF if available.
+        await appDatabase.local_cover_assets.delete(record.id);
+        failedIds.add(record.id);
+        continue;
+      }
+      const result = await writeLegacyBinary(record.id, opfsBlob, signal);
+      const descriptor = toDescriptor(record.id, result, record);
+      if (!descriptor) throw new Error('Android local cover binary storage is unavailable');
+      await appDatabase.local_cover_assets.put(descriptor);
+      await removeLegacyOpfsLocalCoverBinary(record.id).catch(() => undefined);
+      migrated += 1;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      failedIds.add(record.id);
+      console.warn(`[LocalCoverAsset] Android OPFS cover migration will retry later: ${record.id}`, error);
+    }
+  }
+  return { attempted: opfsAssets.length, migrated };
+};
+
 // Migrates bounded batches and leaves every failed Blob untouched for the next startup.
 export const migrateLegacyLocalCoverAssetsInBackground = (): Promise<void> => {
   if (migrationPromise) return migrationPromise;
@@ -281,15 +338,17 @@ export const migrateLegacyLocalCoverAssetsInBackground = (): Promise<void> => {
   const run = (async () => {
     const failedAssetIds = new Set<string>();
     const failedSongIds = new Set<string>();
+    const failedOpfsAssetIds = new Set<string>();
     let totalMigrated = 0;
     while (true) {
       throwIfMigrationAborted(controller.signal);
-      const [assets, songs] = await Promise.all([
+      const [assets, songs, androidOpfsAssets] = await Promise.all([
         migrateLegacyAssetRecords(failedAssetIds, controller.signal),
         migrateLegacySongRecords(failedSongIds, controller.signal),
+        migrateAndroidOpfsAssetRecords(failedOpfsAssetIds, controller.signal),
       ]);
-      totalMigrated += assets.migrated + songs.migrated;
-      if (assets.attempted === 0 && songs.attempted === 0) break;
+      totalMigrated += assets.migrated + songs.migrated + androidOpfsAssets.migrated;
+      if (assets.attempted === 0 && songs.attempted === 0 && androidOpfsAssets.attempted === 0) break;
       await yieldToBrowser();
     }
     if (totalMigrated > 0 && !controller.signal.aborted) {

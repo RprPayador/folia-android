@@ -86,4 +86,22 @@ describe('local cover runtime', () => {
     expect(previousSources).toEqual([COVER_URL, null]);
     expect(broken.getAttribute('src')).toBe(COVER_URL);
   });
+
+  it('skips service worker listener on Android while still retrying broken covers after OPFS migration', async () => {
+    vi.mocked(isLocalCoverWebRuntimeSupported).mockReturnValue(false);
+    vi.mocked(migrateLegacyLocalCoverAssetsInBackground).mockResolvedValueOnce(undefined);
+    const broken = addImage(COVER_URL);
+    const previousSources: Array<string | null> = [];
+    new MutationObserver(records => records.forEach(record => previousSources.push(record.oldValue)))
+      .observe(broken, { attributeFilter: ['src'], attributeOldValue: true });
+
+    initializeLocalCoverRuntime();
+    serviceWorker.dispatchEvent(new Event('controllerchange'));
+    // controllerchange alone must not trigger a retry when Web SW runtime is disabled.
+    expect(broken.getAttribute('src')).toBe(COVER_URL);
+
+    await flushMicrotasks();
+    expect(previousSources).toEqual([COVER_URL, null]);
+    expect(broken.getAttribute('src')).toBe(COVER_URL);
+  });
 });

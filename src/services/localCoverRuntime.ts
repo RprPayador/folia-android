@@ -3,7 +3,7 @@ import { migrateLegacyLocalCoverAssetsInBackground } from './localCoverAssetServ
 import { isLocalCoverAssetUrl } from './localCoverAssetUrl';
 
 // src/services/localCoverRuntime.ts
-// Re-requests local covers that failed before the Web resource route served them, then starts resumable legacy migration.
+// Re-requests local covers that failed before the Android/Web resource route served them, then starts resumable legacy migration.
 
 // Re-assigns the src of every rendered local cover that has not decoded, so the browser requests it again.
 const retryBrokenLocalCoverImages = (): void => {

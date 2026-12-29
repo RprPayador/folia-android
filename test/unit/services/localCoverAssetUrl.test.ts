@@ -46,4 +46,44 @@ describe('localCoverAssetUrl', () => {
         expect(getPreferredLocalSongCoverUrl(song({ localCoverAssetId: assetId, useOnlineCover: true, onlineMetadata })))
             .toBe(onlineMetadata.coverUrl);
     });
+
+    it('returns a same-origin /__folia_cover/ URL on Android when the native cover bridge is available', () => {
+        vi.stubGlobal('window', {
+            location: { protocol: 'https:', hostname: 'localhost' },
+            isSecureContext: true,
+            Capacitor: {
+                isNativePlatform: () => true,
+                getPlatform: () => 'android',
+                Plugins: {
+                    FoliaAndroid: {
+                        hasLocalCoverAsset: vi.fn(),
+                        saveLocalCoverAsset: vi.fn(),
+                        removeLocalCoverAsset: vi.fn(),
+                    },
+                },
+            },
+        });
+        vi.stubGlobal('navigator', { storage: { getDirectory: vi.fn() } });
+
+        expect(getLocalCoverAssetUrl(assetId)).toBe(`/__folia_cover/${encodeURIComponent(assetId)}`);
+        expect(getLocalCoverAssetUrl(assetId, 320)).toBe(`/__folia_cover/${encodeURIComponent(assetId)}?size=512`);
+        expect(getLocalCoverAssetUrl(assetId, 1024)).toBe(`/__folia_cover/${encodeURIComponent(assetId)}?size=1024`);
+    });
+
+    it('returns null on Android when the native cover bridge is missing even if OPFS exists', () => {
+        vi.stubGlobal('window', {
+            location: { protocol: 'https:', hostname: 'localhost' },
+            isSecureContext: true,
+            Capacitor: {
+                isNativePlatform: () => true,
+                getPlatform: () => 'android',
+                Plugins: {
+                    FoliaAndroid: {},
+                },
+            },
+        });
+        vi.stubGlobal('navigator', { storage: { getDirectory: vi.fn() } });
+
+        expect(getLocalCoverAssetUrl(assetId)).toBeNull();
+    });
 });
