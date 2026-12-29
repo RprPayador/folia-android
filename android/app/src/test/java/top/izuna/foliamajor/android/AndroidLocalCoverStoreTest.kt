@@ -273,7 +273,7 @@ class AndroidLocalCoverStoreTest {
                 if (sourceFile.name.startsWith(okDigest)) {
                     LocalCoverThumbnailResult(okThumbPayload, "image/webp")
                 } else {
-                    throw RuntimeException("simulated decoder failure")
+                    error("simulated decoder failure")
                 }
             },
         )

@@ -156,7 +156,7 @@ class PlaybackPowerLockPolicyTest {
     }
 
     @Test
-    fun shouldContinueWakeLockRenewalCoversPlayingBufferingAndPausedStates() {
+    fun shouldContinueWakeLockRenewalCoversPlayingAndPausedStates() {
         val leaseMs = PlaybackPowerLockPolicy.DEFAULT_WAKE_LOCK_LEASE_MS
         val heartbeatAt = 200_000L
 
@@ -199,8 +199,26 @@ class PlaybackPowerLockPolicyTest {
             ),
         )
 
-        // 纯缓冲态 + 心跳新鲜 + 未超 90 秒预算：允许续租
+        // 暂停且非缓冲态：始终返回 false
+        assertFalse(
+            PlaybackPowerLockPolicy.shouldContinueWakeLockRenewal(
+                isPlaying = false,
+                isBuffering = false,
+                nowElapsedMs = heartbeatAt + 1_000L,
+                lastHeartbeatAtElapsedMs = heartbeatAt,
+                leaseMs = leaseMs,
+                isNativeAudioActive = { true },
+            ),
+        )
+    }
+
+    @Test
+    fun shouldContinueWakeLockRenewalCoversBufferingBudgetAndHeartbeatExpiry() {
+        val leaseMs = PlaybackPowerLockPolicy.DEFAULT_WAKE_LOCK_LEASE_MS
+        val heartbeatAt = 200_000L
         val bufferingStart = heartbeatAt
+
+        // 纯缓冲态 + 心跳新鲜 + 未超 90 秒预算：允许续租
         assertTrue(
             PlaybackPowerLockPolicy.shouldContinueWakeLockRenewal(
                 isPlaying = false,
@@ -234,18 +252,6 @@ class PlaybackPowerLockPolicyTest {
                 lastHeartbeatAtElapsedMs = heartbeatAt,
                 leaseMs = leaseMs,
                 bufferingStartedAtElapsedMs = heartbeatAt + leaseMs - 1_000L,
-                isNativeAudioActive = { true },
-            ),
-        )
-
-        // 暂停且非缓冲态：始终返回 false
-        assertFalse(
-            PlaybackPowerLockPolicy.shouldContinueWakeLockRenewal(
-                isPlaying = false,
-                isBuffering = false,
-                nowElapsedMs = heartbeatAt + 1_000L,
-                lastHeartbeatAtElapsedMs = heartbeatAt,
-                leaseMs = leaseMs,
                 isNativeAudioActive = { true },
             ),
         )
