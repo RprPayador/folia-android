@@ -14,7 +14,6 @@ import { installSourceSwitchCommands } from './components/command-palette/source
 import { installSongNoteTagCommands } from './components/command-palette/songNoteTagCommandsInstaller';
 import { isModsBridgeAvailable } from './mods/ipc';
 import { registerWebSources } from './services/onlineMusic/web';
-import { noteFoliumFirstScreenMounted, startFoliumForMainWindow } from './mods/runtime/mainWindowStart';
 import { installNativeDragGuard } from './utils/nativeDragGuard';
 import { prewarmSavedVisualizer, prewarmVisualizersWhenIdle } from './components/visualizer/prewarmVisualizers';
 import { bootNavidromeServerPreset } from './services/navidromeServerPreset';
@@ -73,11 +72,22 @@ const isRemoteControl = isRemoteControlSurface;
 // window, so a client activated there would never be torn down.
 const isMainApp = isMainAppSurface;
 
+const importFoliumMainWindowStart = () => import('./mods/runtime/mainWindowStart');
+let foliumMainWindowStartPromise: ReturnType<typeof importFoliumMainWindowStart> | null = null;
+const loadFoliumMainWindowStart = () => {
+    foliumMainWindowStartPromise ??= importFoliumMainWindowStart();
+    return foliumMainWindowStartPromise;
+};
+
 // Its effect runs after the effects of everything inside it in the same commit, so by then every
 // mod `mount` of the first screen has returned: the moment the mods' start counts as over.
 const FirstScreenMounted: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     React.useEffect(() => {
-        noteFoliumFirstScreenMounted();
+        if (isModsBridgeAvailable()) {
+            void loadFoliumMainWindowStart().then(({ noteFoliumFirstScreenMounted }) => {
+                noteFoliumFirstScreenMounted();
+            });
+        }
         prewarmVisualizersWhenIdle();
     }, []);
     return <>{children}</>;
@@ -130,6 +140,7 @@ const bootFolium = async () => {
     if (!isMainApp || !isModsBridgeAvailable()) return;
     // 显式打开集合时关掉开着的模组首页页面；与 Home 挂没挂着无关，所以在这里装（见 foliumHomePageDismissal）。
     installFoliumHomePageDismissal();
+    const { startFoliumForMainWindow } = await loadFoliumMainWindowStart();
     await startFoliumForMainWindow({ firstScreenWaitMs: FIRST_SCREEN_MOD_WAIT_MS });
 };
 

@@ -1,5 +1,5 @@
 import { isModsBridgeAvailable, reportModsStartAlive, reportModsStartSettled } from '../ipc';
-import { foliumSourceClientsSettled, initFoliumClients, onFoliumClientStarted } from './clientLoader';
+import { foliumSourceClientsSettled, initFoliumClients, onFoliumClientStarted, reconcileFoliumClients } from './clientLoader';
 import { installFoliumSourceStatesSync } from './sourceStatesSync';
 import { installDefaultSourcePlaybackStop, installSourcesStoppingListener } from './sourceSwitches';
 import { setBuiltinSourcesSettled } from '@/services/onlineMusic/sourceReadiness';
@@ -14,6 +14,7 @@ import { installFoliumHostVisualizer } from './visualizer/hostVisualizer';
 import { installFoliumHostTheme } from './theme/hostTheme';
 import { restoreSavedFoliumSelections } from './missingEntries';
 import { startModUpdateCheck } from '../market/useModMarketStore';
+import { registerModsListReconciler } from '../useModsStore';
 import { useDesktopSettingsStore } from '@/stores/useDesktopSettingsStore';
 
 // src/mods/runtime/mainWindowStart.ts
@@ -83,6 +84,7 @@ export const noteFoliumFirstScreenMounted = () => markFirstScreenMounted();
 /** Starts the clients. Resolves when the first screen may be drawn: all are up, or the wait is over. */
 export const startFoliumForMainWindow = async ({ firstScreenWaitMs }: FoliumMainWindowStartOptions): Promise<void> => {
     if (!isModsBridgeAvailable()) return;
+    registerModsListReconciler((mods) => reconcileFoliumClients(mods, 'main'));
     installFoliumCommandPaletteSync();
     installFoliumHostEvents();
     installFoliumHostAccount();

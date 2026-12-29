@@ -24,7 +24,6 @@ import type {
     ModSetEnabledResult,
     ModStorageUsageResult,
 } from './types';
-import { reconcileFoliumClients } from './runtime/clientLoader';
 import { restoreSavedFoliumSelections } from './runtime/missingEntries';
 import { stopPlaybackOfSources } from './runtime/sourceSwitches';
 
@@ -156,6 +155,19 @@ export const useModsStore = create<ModsStoreState>((set, get) => ({
     },
 }));
 
+type ModsListReconciler = (mods: ModRuntimeInfo[]) => Promise<void> | void;
+
+let modsListReconciler: ModsListReconciler | null = null;
+
+/**
+ * Registers the runtime client reconciler invoked whenever the mod list changes.
+ * Installed by mainWindowStart.ts on Electron desktop so Android/web builds do not
+ * statically pull clientLoader.ts through useModsStore.
+ */
+export const registerModsListReconciler = (reconciler: ModsListReconciler | null): void => {
+    modsListReconciler = reconciler;
+};
+
 /*
  * Keep the Folium clients in lockstep with the mod list: any change to the list
  * (refresh / reload / enable / disable / install / main-process state push)
@@ -163,7 +175,7 @@ export const useModsStore = create<ModsStoreState>((set, get) => ({
  * it is enabled and disappear when it is disabled or removed.
  */
 useModsStore.subscribe((state, previous) => {
-    if (state.mods !== previous.mods) {
-        void reconcileFoliumClients(state.mods, 'main').then(restoreSavedFoliumSelections);
+    if (state.mods !== previous.mods && isModsBridgeAvailable() && modsListReconciler) {
+        void Promise.resolve(modsListReconciler(state.mods)).then(restoreSavedFoliumSelections);
     }
 });
