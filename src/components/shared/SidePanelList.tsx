@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useTransform } from 'framer-motion';
 import { X, Play, Plus, NotebookPen } from 'lucide-react';
 import { List as VirtualList } from 'react-window';
 import { useTranslation } from 'react-i18next';
@@ -49,6 +49,10 @@ export function SidePanelList<T>({
     const listContainerRef = useRef<HTMLDivElement>(null);
     const virtualListRef = useRef<any>(null);
     const bottomBarBottomPx = useSidePanelBottomPx();
+    const panelBottom = useTransform(
+        bottomBarBottomPx,
+        (px) => `calc(var(--folia-safe-bottom, 0px) + ${px}px)`,
+    );
 
     useAndroidBackDismiss(isOpen, onClose);
 
@@ -117,7 +121,7 @@ export function SidePanelList<T>({
                         top: 'calc(var(--folia-safe-top, 0px) + 96px)',
                         right: 'calc(var(--folia-safe-right, 0px) + 24px)',
                         maxWidth: 'calc(100vw - 3rem - var(--folia-safe-left, 0px) - var(--folia-safe-right, 0px))',
-                        bottom: bottomBarBottomPx,
+                        bottom: panelBottom,
                         boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.2)',
                         color: 'var(--text-primary)'
                     }}
@@ -136,8 +140,9 @@ export function SidePanelList<T>({
                             {headerActions}
                             <IconButton
                                 aria-label={t('ui.close')}
+                                data-side-panel-close="true"
                                 onClick={onClose}
-                                className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
+                                className="inline-flex items-center justify-center p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition-colors touch-manipulation [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
                             >
                                 <X size={18} aria-hidden="true" />
                             </IconButton>
@@ -200,7 +205,7 @@ export const TrackListItem = React.memo<{
                 aria-label={`${track.name} - ${artistName}`}
                 aria-current={isActive ? 'true' : undefined}
                 overlayClassName="rounded-lg"
-                className={`flex items-center gap-3 p-2 rounded-lg transition-colors w-full h-full ${
+                className={`flex items-center gap-3 p-2 rounded-lg transition-colors w-full h-full [@media(pointer:coarse)]:gap-2 [@media(pointer:coarse)]:py-1 ${
                     isUnavailable
                         ? 'opacity-40 cursor-not-allowed'
                         : isActive
@@ -243,7 +248,7 @@ export const TrackListItem = React.memo<{
                             e.stopPropagation();
                             onCollect();
                         }}
-                        className="relative z-10 p-2 ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100 transition-all shrink-0"
+                        className="relative z-10 inline-flex items-center justify-center p-2 ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 touch-manipulation transition-all shrink-0"
                         title={t('scratchpad.collect')}
                         aria-label={t('scratchpad.collect')}
                         data-track-action="collect"
@@ -259,9 +264,10 @@ export const TrackListItem = React.memo<{
                             e.stopPropagation();
                             onAddToQueue();
                         }}
-                        className="relative z-10 p-2 ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100 transition-all shrink-0"
+                        className="relative z-10 inline-flex items-center justify-center p-2 ml-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(pointer:coarse)]:opacity-100 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 touch-manipulation transition-all shrink-0"
                         title={t('navidrome.addToQueue')}
                         aria-label={t('navidrome.addToQueue')}
+                        data-track-action="add-to-queue"
                         style={{ color: 'var(--text-secondary)' }}
                     >
                         <Plus size={16} aria-hidden="true" />

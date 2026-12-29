@@ -154,7 +154,7 @@ function OrderDialogBody({ name, songs, isDaylight, onClose, onSave }: Props) {
         <>
             <Sheet isOpen isDaylight={isDaylight} onClose={onClose} size="l" body="fill"
                 title={ot('edit')}
-                subtitle={<span className="select-none">{name} · {ot('songCount', { count: songs.length })}</span>}
+                subtitle={<span className="block truncate select-none">{name} · {ot('songCount', { count: songs.length })}</span>}
                 closeDisabled={saving}
                 headerActions={<>
                     <HeaderIconButton label={`${ot('undo')}  ${MOD}Z`} disabled={!canUndo} onClick={() => walk(undoOrderDraft)}>
@@ -173,15 +173,18 @@ function OrderDialogBody({ name, songs, isDaylight, onClose, onSave }: Props) {
                     </SheetButton>
                 </>}
             >
-                <div inert={saving} className="flex min-h-0 flex-1 select-none flex-col gap-3">
-                    <div className="flex flex-wrap items-center gap-2">
+                <div inert={saving} data-playlist-order-dialog="true" className="flex min-h-0 flex-1 select-none flex-col gap-2.5 sm:gap-3">
+                    <div
+                        data-testid="playlist-order-toolbar"
+                        className="st-scroll flex shrink-0 flex-nowrap items-center gap-2 overflow-x-auto pb-0.5 md:flex-wrap md:overflow-visible md:pb-0"
+                    >
                         <button type="button" role="checkbox" aria-checked={allSelected ? true : selected.size > 0 ? 'mixed' : false}
                             disabled={draft.list.length === 0}
                             onClick={() => {
                                 anchor.current = null;
                                 setSelected(allSelected ? new Set() : new Set(draft.list.map(song => song.id)));
                             }}
-                            className="st-t-fast mr-auto flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors enabled:hover:bg-[var(--st-fill)] disabled:opacity-40"
+                            className="st-t-fast mr-auto flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-[13px] transition-colors enabled:hover:bg-[var(--st-fill)] disabled:opacity-40"
                         >
                             <OrderCheck checked={allSelected} mixed={selected.size > 0 && !allSelected} />
                             {selected.size > 0

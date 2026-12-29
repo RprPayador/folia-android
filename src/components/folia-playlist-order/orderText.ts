@@ -11,7 +11,7 @@ export const OrderNounContext = createContext<OrderNoun>('songs');
 
 /** 换成「歌单」说法的那几句（foliaPlaylistOrder 里有的 key）。 */
 const PLAYLIST_KEYS: ReadonlySet<string> = new Set([
-    'edit', 'list', 'songCount', 'dragSong', 'dragCount', 'insertBefore', 'insertHint', 'stageHint', 'listEmpty',
+    'edit', 'list', 'songCount', 'dragSong', 'dragCount', 'insertBefore', 'insertHint', 'stageHint', 'listEmpty', 'noItems',
     'finishStaging', 'selectedCount', 'sort', 'sortTitle', 'sortNotice', 'changed',
 ]);
 
