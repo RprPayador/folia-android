@@ -439,6 +439,7 @@ class FoliaAndroidPlugin : Plugin() {
     public override fun handleOnDestroy() {
         runtime.markDestroyed()
         exportCacheCoordinator.handleOnDestroy()
+        localCoverHandler.handleOnDestroy()
         sourceAuthCoordinator.cancelOAuthResumeTimeout()
         runtime.clearMainHandlerCallbacks()
         sourceAuthCoordinator.handleOnDestroy()

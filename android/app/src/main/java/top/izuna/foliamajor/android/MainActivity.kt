@@ -122,7 +122,9 @@ class MainActivity : BridgeActivity() {
     private val localMediaProxy: AndroidLocalMediaProxy by lazy {
         AndroidLocalMediaProxy.create(applicationContext, externalAudioStagingStore)
     }
+    private val localCoverStoreInitialized = AtomicBoolean(false)
     private val localCoverStore: AndroidLocalCoverStore by lazy {
+        localCoverStoreInitialized.set(true)
         AndroidLocalCoverStore.create(applicationContext)
     }
     private val externalAudioStagingExecutor: ThreadPoolExecutor = FoliaAndroidPlugin.createBoundedExecutor(
@@ -1184,6 +1186,9 @@ class MainActivity : BridgeActivity() {
         networkHostDelegate?.unregisterDataSaverReceiver()
         networkHostDelegate?.unregisterNetworkCallback()
         externalAudioStagingExecutor.shutdownNow()
+        if (localCoverStoreInitialized.get()) {
+            localCoverStore.close()
+        }
         MainActivityLifecycleCleanup.handleDestroy(
             cancelScopedRequests = { FoliaHttpClients.cancelByTag(httpScopeTag) },
             closeNeteaseBridge = { neteaseBridge.close() },
