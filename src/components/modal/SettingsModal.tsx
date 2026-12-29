@@ -1375,9 +1375,17 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             data-folia-keyboard-window="true"
             data-ponder-page-scope={activeTab === 'help' ? 'help-page' : 'settings-page'}
             className={isAndroid
-                ? `fixed inset-0 z-[100] flex items-center justify-center ${isWideSettingsLayout ? 'p-3 sm:p-4' : 'p-0'}`
+                ? `fixed inset-0 z-[100] flex items-center justify-center ${isWideSettingsLayout ? '' : 'p-0'}`
                 : 'fixed inset-0 z-[100] flex items-center justify-center px-4 py-8 sm:px-5 sm:py-12'}
-            style={{ backgroundColor: overlayBackground }}
+            style={isAndroid && isWideSettingsLayout
+                ? {
+                    backgroundColor: overlayBackground,
+                    paddingTop: 'calc(var(--folia-safe-top, 0px) + 12px)',
+                    paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
+                    paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 12px)',
+                    paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
+                }
+                : { backgroundColor: overlayBackground }}
             onMouseDown={handleOverlayMouseDown}
             onClick={(event) => handleBackdropClose(event, onClose)}
         >
@@ -1392,7 +1400,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 data-android-settings={isAndroid ? 'true' : undefined}
                 className={isAndroid
                     ? `st-window st-window-android relative overflow-hidden bg-[var(--st-win)] text-[color:var(--st-t1)] ${isWideSettingsLayout
-                        ? 'grid h-[calc(100dvh-24px)] max-h-[860px] w-[min(1040px,calc(100vw-32px))] grid-cols-[264px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] rounded-2xl shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)]'
+                        ? 'grid h-full max-h-[860px] w-full max-w-[1040px] grid-cols-[264px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] rounded-2xl shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)]'
                         : 'flex h-[100dvh] w-full flex-col rounded-none'}`
                     : 'st-window relative flex h-[90vh] w-full flex-col overflow-hidden rounded-2xl bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)] md:grid md:h-[86vh] md:w-[960px] md:grid-cols-[212px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]'}
                 style={{ outline: 'none', ...settingsTokens(isDaylight, theme), ...kitMotionTokens(reducedKitMotion) }}

@@ -60,12 +60,20 @@ vi.mock('framer-motion', async (importOriginal) => {
 });
 
 import StudioWindow, { StudioColumnBody } from '../../../src/components/shared/StudioWindow';
+import { AndroidCookieLoginDialog } from '../../../src/components/android/AndroidCookieLoginDialog';
+import { LocalFolderAccessPrompt } from '../../../src/components/local-folder-access/LocalFolderAccessPrompt';
+import { useLocalFolderAccessStore } from '../../../src/components/local-folder-access/localFolderAccessCheck';
+import { UserGuideModal } from '../../../src/components/modal/UserGuideModal';
 import { PageHeader } from '../../../src/components/modal/settings/kit/PageHeader';
 import { Tabs } from '../../../src/components/modal/settings/kit/Tabs';
 import { ThemeParkHeaderActions, ThemeParkHeaderSlot } from '../../../src/components/modal/theme-park/ThemeParkHeader';
 import SceneWindow from '../../../src/components/scenes/settings/SceneWindow';
 import VisPlaygroundSettingsPanel from '../../../src/components/visualizer/window/VisPlaygroundSettingsPanel';
 import type { VisualizerRegistryEntry } from '../../../src/components/visualizer/registry';
+import type { LibraryAccountController } from '../../../src/library/core/account/account.contract';
+import { omni } from '../../../src/services/onlineMusic/omni';
+import { useSettingsModalStore } from '../../../src/stores/useSettingsModalStore';
+import { useThemeSettingsStore } from '../../../src/stores/useThemeSettingsStore';
 import type { Theme } from '../../../src/types';
 
 const setAndroidRuntime = (enabled: boolean) => {
@@ -419,5 +427,178 @@ describe('Android fullscreen modal safe-area and narrow layout contracts', () =>
             expect(actionEl.style.paddingRight).toBe('');
             expect(actionEl.firstElementChild?.className).toContain('pr-3 sm:pr-4');
         }
+    });
+
+    it('constrains AndroidCookieLoginDialog to max-h-full with compact-height safe insets, fixed shrink-0 footer, and narrow-portrait placeholder sizing', async () => {
+        vi.spyOn(omni, 'getProviderLabel').mockReturnValue('SoundCloud');
+        vi.spyOn(omni, 'getLoginForm').mockReturnValue({
+            fields: [{ key: 'cookie', labelKey: 'cookie', placeholderKey: 'placeholder' }],
+        } as unknown as ReturnType<typeof omni.getLoginForm>);
+        vi.spyOn(omni, 'confirmsLoginInBrowser').mockReturnValue(true);
+
+        const account = {
+            submitFormLogin: vi.fn().mockResolvedValue({ outcome: 'signed-in' }),
+        } as unknown as LibraryAccountController;
+
+        // Short landscape (e.g. 844x390): tightens overlay inset to 8px and panel padding to p-4.
+        mockMatchMedia(query => query === '(max-height: 500px)');
+        await act(async () => {
+            root.render(React.createElement(AndroidCookieLoginDialog, {
+                isOpen: true,
+                providerId: 'soundcloud',
+                account,
+                isDaylight: false,
+                onClose: () => {},
+                onTriggerWebLogin: vi.fn(),
+            }));
+        });
+
+        const backdrop = document.body.querySelector<HTMLElement>('[data-testid="android-cookie-login-dialog"]');
+        expect(backdrop).not.toBeNull();
+        expect(backdrop?.style.paddingTop).toBe('calc(var(--folia-safe-top, 0px) + 8px)');
+        expect(backdrop?.style.paddingBottom).toBe('calc(var(--folia-safe-bottom, 0px) + 8px)');
+        expect(backdrop?.style.paddingLeft).toBe('calc(var(--folia-safe-left, 0px) + 8px)');
+        expect(backdrop?.style.paddingRight).toBe('calc(var(--folia-safe-right, 0px) + 8px)');
+
+        const panel = backdrop?.querySelector<HTMLElement>('[role="dialog"]');
+        expect(panel?.className).toContain('max-h-full');
+        expect(panel?.className).not.toContain('max-h-[calc(100dvh-2rem)]');
+        expect(panel?.className).toContain('p-4');
+
+        const scrollBody = panel?.querySelector<HTMLElement>('.overflow-y-auto');
+        const footer = panel?.querySelector<HTMLElement>('[data-testid="android-cookie-login-footer"]');
+        expect(scrollBody).not.toBeNull();
+        expect(footer).not.toBeNull();
+        expect(footer?.className).toContain('shrink-0');
+        // Footer must sit outside the scrolling body so Close and Submit never scroll out of view.
+        expect(scrollBody?.contains(footer ?? null)).toBe(false);
+
+        const form = scrollBody?.querySelector<HTMLFormElement>('form');
+        const submitBtn = footer?.querySelector<HTMLButtonElement>('button[type="submit"]');
+        expect(form?.id).toBeTruthy();
+        expect(submitBtn?.getAttribute('form')).toBe(form?.id);
+
+        const cookieInput = form?.querySelector<HTMLInputElement>('input[type="password"]');
+        expect(cookieInput?.className).toContain('placeholder:text-xs');
+
+        // Portrait (height > 500px): restores 16px overlay inset and p-5 sm:p-6 panel padding.
+        mockMatchMedia(() => false);
+        await act(async () => {
+            root.render(React.createElement(AndroidCookieLoginDialog, {
+                isOpen: true,
+                providerId: 'soundcloud',
+                account,
+                isDaylight: true,
+                onClose: () => {},
+                onTriggerWebLogin: vi.fn(),
+            }));
+        });
+        expect(backdrop?.style.paddingTop).toBe('calc(var(--folia-safe-top, 0px) + 16px)');
+        expect(panel?.className).toContain('p-5 sm:p-6');
+    });
+
+    it('applies --folia-safe-* overlay insets and h-full/w-full bounds to Android wide SettingsModal card without altering desktop', () => {
+        const settingsSource = readFileSync(resolve(process.cwd(), 'src/components/modal/SettingsModal.tsx'), 'utf8');
+        expect(settingsSource).toContain("paddingTop: 'calc(var(--folia-safe-top, 0px) + 12px)'");
+        expect(settingsSource).toContain("paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)'");
+        expect(settingsSource).toContain("paddingBottom: 'calc(var(--folia-safe-bottom, 0px) + 12px)'");
+        expect(settingsSource).toContain("paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)'");
+        expect(settingsSource).toContain('grid h-full max-h-[860px] w-full max-w-[1040px]');
+        expect(settingsSource).not.toContain('h-[calc(100dvh-24px)]');
+        expect(settingsSource).not.toContain('w-[min(1040px,calc(100vw-32px))]');
+    });
+
+    it('wires --folia-safe-* insets, --st-* surface tokens, max-h-full scrolling, and >=44px buttons into UserGuideModal', async () => {
+        useThemeSettingsStore.setState({ isDaylight: true });
+        useSettingsModalStore.setState({ isUserGuideModalOpen: true });
+        mockMatchMedia(query => query === '(max-height: 500px)');
+
+        await act(async () => {
+            root.render(React.createElement(UserGuideModal, { theme: null }));
+        });
+
+        const overlay = host.querySelector<HTMLElement>('[data-testid="ponder-onboarding"]');
+        expect(overlay).not.toBeNull();
+        expect(overlay?.getAttribute('role')).toBe('dialog');
+        expect(overlay?.getAttribute('aria-modal')).toBe('true');
+        expect(overlay?.getAttribute('aria-labelledby')).toBe('ponder-onboarding-title');
+        expect(overlay?.style.paddingTop).toBe('calc(var(--folia-safe-top, 0px) + 8px)');
+        expect(overlay?.style.paddingRight).toBe('calc(var(--folia-safe-right, 0px) + 8px)');
+        expect(overlay?.style.paddingBottom).toBe('calc(var(--folia-safe-bottom, 0px) + 8px)');
+        expect(overlay?.style.paddingLeft).toBe('calc(var(--folia-safe-left, 0px) + 8px)');
+
+        const panel = overlay?.firstElementChild as HTMLElement | null;
+        expect(panel?.className).toContain('max-h-full');
+        expect(panel?.className).toContain('overflow-y-auto');
+        expect(panel?.className).toContain('bg-[var(--st-win)]');
+        expect(panel?.className).toContain('border-[var(--st-line)]');
+        expect(panel?.className).not.toContain('bg-white');
+        expect(panel?.className).not.toContain('bg-[#18181b]');
+        expect(panel?.className).not.toContain('border-zinc-');
+        expect(panel?.style.getPropertyValue('--st-win')).toBe('#f3f3f4');
+        expect(panel?.style.getPropertyValue('--st-line')).toBeTruthy();
+
+        const openBtn = host.querySelector<HTMLButtonElement>('[data-testid="ponder-onboarding-open-button"]');
+        const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="ponder-onboarding-close-button"]');
+        expect(openBtn?.className).toContain('min-h-11');
+        expect(closeBtn?.className).toContain('min-h-11');
+
+        await act(async () => {
+            useSettingsModalStore.setState({ isUserGuideModalOpen: false });
+        });
+    });
+
+    it('wires --folia-safe-* insets, fixed shrink-0 footer, --st-* surface tokens, and >=44px buttons into LocalFolderAccessPrompt', async () => {
+        useThemeSettingsStore.setState({ isDaylight: false });
+        useLocalFolderAccessStore.setState({
+            isOpen: true,
+            rows: [
+                { rootFolderName: 'Albums', songCount: 12, result: null },
+                { rootFolderName: 'Singles', songCount: 5, result: 'restored' },
+            ],
+        });
+        mockMatchMedia(query => query === '(max-height: 500px)');
+
+        await act(async () => {
+            root.render(React.createElement(LocalFolderAccessPrompt, { theme: null }));
+        });
+
+        const panel = host.querySelector<HTMLElement>('[data-testid="local-folder-access-prompt"]');
+        expect(panel).not.toBeNull();
+        expect(panel?.getAttribute('role')).toBe('dialog');
+        expect(panel?.getAttribute('aria-modal')).toBe('true');
+        expect(panel?.getAttribute('aria-labelledby')).toBe('local-folder-access-title');
+
+        const overlay = panel?.parentElement as HTMLElement | null;
+        expect(overlay?.style.paddingTop).toBe('calc(var(--folia-safe-top, 0px) + 8px)');
+        expect(overlay?.style.paddingRight).toBe('calc(var(--folia-safe-right, 0px) + 8px)');
+        expect(overlay?.style.paddingBottom).toBe('calc(var(--folia-safe-bottom, 0px) + 8px)');
+        expect(overlay?.style.paddingLeft).toBe('calc(var(--folia-safe-left, 0px) + 8px)');
+
+        expect(panel?.className).toContain('max-h-full');
+        expect(panel?.className).not.toContain('max-h-[85vh]');
+        expect(panel?.className).toContain('bg-[var(--st-win)]');
+        expect(panel?.className).toContain('border-[var(--st-line)]');
+        expect(panel?.className).not.toContain('bg-white');
+        expect(panel?.className).not.toContain('bg-[#18181b]');
+        expect(panel?.className).not.toContain('border-zinc-');
+        expect(panel?.style.getPropertyValue('--st-win')).toBe('#1a1a1d');
+        expect(panel?.style.getPropertyValue('--st-line')).toBeTruthy();
+
+        const scrollBody = panel?.querySelector<HTMLElement>('.overflow-y-auto');
+        const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="local-folder-access-close"]');
+        expect(scrollBody).not.toBeNull();
+        expect(closeBtn).not.toBeNull();
+        expect(scrollBody?.contains(closeBtn ?? null)).toBe(false);
+        expect(closeBtn?.closest('.shrink-0')).not.toBeNull();
+        expect(closeBtn?.className).toContain('min-h-11');
+
+        const folderRow = host.querySelector<HTMLLIElement>('[data-folder="Albums"]');
+        const pickBtn = folderRow?.querySelector<HTMLButtonElement>('button');
+        expect(pickBtn?.className).toContain('min-h-11');
+
+        await act(async () => {
+            useLocalFolderAccessStore.setState({ isOpen: false, rows: [] });
+        });
     });
 });
