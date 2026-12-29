@@ -590,6 +590,7 @@ class SdkVersionBranchCoverageTest {
         val createdActions = mutableListOf<String>()
         var launchedCount = 0
         val plugin = FoliaAndroidPlugin().apply {
+            mainThreadPosterOverride = { it.run() }
             packageNameOverride = "top.izuna.foliamajor.android"
             settingsIntentFactory = { action ->
                 createdActions.add(action)

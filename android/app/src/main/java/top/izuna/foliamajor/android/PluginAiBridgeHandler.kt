@@ -55,6 +55,18 @@ internal class PluginAiBridgeHandler(
             try {
                 val status = resolveAiSecretStore().saveApiKey(keyName, apiKey, endpointUrl)
                 runtime.safeResolve(call, buildAiStatusPayload(status), "saveAiApiKey")
+            } catch (err: IllegalArgumentException) {
+                val safeMessage = AndroidAiHttpProxy.redactSecret(
+                    AndroidAiHttpProxy.redactSecret(err.message ?: "Invalid AI API key", apiKey),
+                    apiKey.trim(),
+                )
+                runtime.safeReject(
+                    call = call,
+                    message = safeMessage,
+                    err = err,
+                    operation = "saveAiApiKey",
+                    includeExceptionInReject = false,
+                )
             } catch (err: Exception) {
                 runtime.safeReject(call, "Failed to encrypt and save AI API key", err, "saveAiApiKey")
             }
@@ -113,20 +125,38 @@ internal class PluginAiBridgeHandler(
         )
 
         runtime.submitNetworkTask(call, "AI request cancelled") {
-            val res = resolveAiHttpProxy().execute(request)
-            if (runtime.isDestroyed.get() || res.errorCode == "cancelled") {
-                return@submitNetworkTask
+            try {
+                val res = resolveAiHttpProxy().execute(request)
+                if (runtime.isDestroyed.get() || res.errorCode == "cancelled") {
+                    return@submitNetworkTask
+                }
+                val payload = JSObject().apply {
+                    put("ok", res.ok)
+                    put("status", res.status)
+                    put("statusText", res.statusText)
+                    put("bodyText", res.bodyText)
+                    put("durationMs", res.durationMs)
+                    if (res.errorCode != null) put("errorCode", res.errorCode)
+                    if (res.errorMessage != null) put("errorMessage", res.errorMessage)
+                }
+                runtime.safeResolve(call, payload, "aiHttpRequest")
+            } catch (err: Exception) {
+                if (runtime.isDestroyed.get()) {
+                    return@submitNetworkTask
+                }
+                val rawMessage = err.message?.takeIf { it.isNotBlank() } ?: "AI request failed"
+                val safeMessage = AndroidAiHttpProxy.redactSecret(
+                    AndroidAiHttpProxy.redactSecret(rawMessage, draftApiKey),
+                    draftApiKey?.trim(),
+                )
+                runtime.safeReject(
+                    call = call,
+                    message = safeMessage,
+                    err = err,
+                    operation = "aiHttpRequest",
+                    includeExceptionInReject = false,
+                )
             }
-            val payload = JSObject().apply {
-                put("ok", res.ok)
-                put("status", res.status)
-                put("statusText", res.statusText)
-                put("bodyText", res.bodyText)
-                put("durationMs", res.durationMs)
-                if (res.errorCode != null) put("errorCode", res.errorCode)
-                if (res.errorMessage != null) put("errorMessage", res.errorMessage)
-            }
-            runtime.safeResolve(call, payload, "aiHttpRequest")
         }
     }
 }

@@ -407,19 +407,28 @@ internal class PluginSystemBridgeHandler(
             call.reject("Only valid HTTPS URLs may be opened externally")
             return
         }
-        val launchResult = externalUrlLauncherOverride?.invoke(rawUrl) ?: run {
-            val hostActivity = runtime.resolveActivity()
-            val launchContext = hostActivity?.takeIf { !it.isFinishing && !it.isDestroyed } ?: runtime.requireContext()
-            CustomTabsLauncher.openUrlDetailed(launchContext, rawUrl)
+        runtime.runOnMainThread(
+            onDestroyed = {
+                runtime.rejectCallSafelyIgnoringDestroyed(call, "Plugin is destroyed", "openExternalUrl")
+            },
+        ) {
+            try {
+                val launchResult = externalUrlLauncherOverride?.invoke(rawUrl) ?: run {
+                    val launchContext = runtime.resolveLaunchContext()
+                    CustomTabsLauncher.openUrlDetailed(launchContext, rawUrl)
+                }
+                val payload = JSObject().apply {
+                    put("launched", launchResult.launched)
+                    put("mode", launchResult.mode.wireValue)
+                    put("browserPackage", launchResult.browserPackage ?: JSObject.NULL)
+                    put("errorCode", launchResult.errorCode ?: JSObject.NULL)
+                    put("url", launchResult.url)
+                }
+                runtime.safeResolve(call, payload, "openExternalUrl")
+            } catch (err: Exception) {
+                runtime.safeReject(call, "Failed to open external URL", err, "openExternalUrl")
+            }
         }
-        val payload = JSObject().apply {
-            put("launched", launchResult.launched)
-            put("mode", launchResult.mode.wireValue)
-            put("browserPackage", launchResult.browserPackage ?: JSObject.NULL)
-            put("errorCode", launchResult.errorCode ?: JSObject.NULL)
-            put("url", launchResult.url)
-        }
-        call.resolve(payload)
     }
 
     fun buildSystemHealthPayload(snapshot: AndroidSystemHealthSnapshot): JSObject = JSObject().apply {
@@ -449,64 +458,74 @@ internal class PluginSystemBridgeHandler(
 
     fun openAppSettings(call: PluginCall) {
         val target = call.getString("target")?.trim()?.lowercase() ?: "app"
-        val pkgName = runtime.resolvePackageName()
-        val intent = when (target) {
-            "notification_channel" -> if (isAtLeastSdk(Build.VERSION_CODES.O, runtime.sdkIntProvider)) {
-                settingsIntentFactory(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
-                    putExtra(Settings.EXTRA_APP_PACKAGE, pkgName)
-                    putExtra(Settings.EXTRA_CHANNEL_ID, MediaPlaybackService.CHANNEL_ID)
-                }
-            } else {
-                settingsIntentFactory(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.fromParts("package", pkgName, null)
-                }
+        runtime.runOnMainThread(
+            onDestroyed = {
+                runtime.rejectCallSafelyIgnoringDestroyed(call, "Plugin is destroyed", "openAppSettings")
+            },
+        ) {
+            val pkgName = try {
+                runtime.resolvePackageName()
+            } catch (err: Exception) {
+                runtime.safeReject(call, "Failed to open Android system settings", err, "openAppSettings")
+                return@runOnMainThread
             }
-            "notifications" -> if (isAtLeastSdk(Build.VERSION_CODES.O, runtime.sdkIntProvider)) {
-                settingsIntentFactory(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                    putExtra(Settings.EXTRA_APP_PACKAGE, pkgName)
-                }
-            } else {
-                settingsIntentFactory(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.fromParts("package", pkgName, null)
-                }
-            }
-            "battery" -> settingsIntentFactory(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-            else -> settingsIntentFactory(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.fromParts("package", pkgName, null)
-            }
-        }.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            runtime.launchActivity(intent)
-            call.resolve()
-        } catch (primaryErr: Exception) {
-            runtime.logWarn("openAppSettings", "Primary settings screen failed for target=$target; attempting fallback", primaryErr)
-            // For notification_channel on API 26+, degrade to app notification settings first before app details.
-            if (target == "notification_channel" && isAtLeastSdk(Build.VERSION_CODES.O, runtime.sdkIntProvider)) {
-                try {
-                    val appNotificationFallback = settingsIntentFactory(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            val intent = when (target) {
+                "notification_channel" -> if (isAtLeastSdk(Build.VERSION_CODES.O, runtime.sdkIntProvider)) {
+                    settingsIntentFactory(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
                         putExtra(Settings.EXTRA_APP_PACKAGE, pkgName)
+                        putExtra(Settings.EXTRA_CHANNEL_ID, MediaPlaybackService.CHANNEL_ID)
+                    }
+                } else {
+                    settingsIntentFactory(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", pkgName, null)
+                    }
+                }
+                "notifications" -> if (isAtLeastSdk(Build.VERSION_CODES.O, runtime.sdkIntProvider)) {
+                    settingsIntentFactory(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, pkgName)
+                    }
+                } else {
+                    settingsIntentFactory(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", pkgName, null)
+                    }
+                }
+                "battery" -> settingsIntentFactory(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                else -> settingsIntentFactory(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", pkgName, null)
+                }
+            }.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                runtime.launchActivity(intent)
+                runtime.safeResolve(call)
+            } catch (primaryErr: Exception) {
+                runtime.logWarn("openAppSettings", "Primary settings screen failed for target=$target; attempting fallback", primaryErr)
+                // For notification_channel on API 26+, degrade to app notification settings first before app details.
+                if (target == "notification_channel" && isAtLeastSdk(Build.VERSION_CODES.O, runtime.sdkIntProvider)) {
+                    try {
+                        val appNotificationFallback = settingsIntentFactory(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                            putExtra(Settings.EXTRA_APP_PACKAGE, pkgName)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runtime.launchActivity(appNotificationFallback)
+                        runtime.safeResolve(call)
+                        return@runOnMainThread
+                    } catch (notifErr: Exception) {
+                        runtime.logWarn("openAppSettings", "App notification settings fallback failed; trying app details", notifErr)
+                    }
+                }
+                // Fallback to general app details if a vendor ROM removes battery or notification settings screens.
+                try {
+                    val fallback = settingsIntentFactory(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", pkgName, null)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    runtime.launchActivity(appNotificationFallback)
-                    call.resolve()
-                    return
-                } catch (notifErr: Exception) {
-                    runtime.logWarn("openAppSettings", "App notification settings fallback failed; trying app details", notifErr)
+                    runtime.launchActivity(fallback)
+                    runtime.safeResolve(call)
+                } catch (err: Exception) {
+                    runtime.safeReject(call, "Failed to open Android system settings", err, "openAppSettings")
                 }
-            }
-            // Fallback to general app details if a vendor ROM removes battery or notification settings screens.
-            try {
-                val fallback = settingsIntentFactory(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.fromParts("package", pkgName, null)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                runtime.launchActivity(fallback)
-                call.resolve()
-            } catch (err: Exception) {
-                runtime.logError("openAppSettings", "Failed to open Android system settings for target=$target", err)
-                call.reject("Failed to open Android system settings", err)
             }
         }
     }
@@ -518,20 +537,25 @@ internal class PluginSystemBridgeHandler(
             call.reject("Nothing to share")
             return
         }
-        try {
+        runtime.launchActivityOnMainThread(
+            onDestroyed = {
+                runtime.rejectCallSafelyIgnoringDestroyed(call, "Plugin is destroyed", "shareText")
+            },
+            onError = { err ->
+                runtime.safeReject(call, "Failed to launch Android share sheet", err, "shareText")
+            },
+            onLaunched = {
+                runtime.safeResolve(call)
+            },
+        ) {
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, text)
                 if (title.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, title)
             }
-            val chooser = (Intent.createChooser(sendIntent, title.ifEmpty { "Folia" }) ?: sendIntent).apply {
+            (Intent.createChooser(sendIntent, title.ifEmpty { "Folia" }) ?: sendIntent).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            runtime.launchActivity(chooser)
-            call.resolve()
-        } catch (err: Exception) {
-            runtime.logError("shareText", "Failed to launch Android share sheet", err)
-            call.reject("Failed to launch Android share sheet", err)
         }
     }
 

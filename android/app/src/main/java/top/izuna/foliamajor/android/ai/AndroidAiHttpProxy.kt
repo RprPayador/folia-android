@@ -102,6 +102,20 @@ class AndroidAiHttpProxy(
             if (text.isEmpty() || secret.isNullOrBlank()) return text
             return text.replace(secret, "[REDACTED]")
         }
+
+        internal fun isValidHeaderName(name: String): Boolean =
+            name.isNotEmpty() && name.all { it in '\u0021'..'\u007e' && it != ':' }
+
+        internal fun isValidHeaderValue(value: String): Boolean =
+            value.all { it == '\t' || it in '\u0020'..'\u007e' }
+
+        private fun redactSecrets(text: String, vararg secrets: String?): String {
+            var current = text
+            for (secret in secrets) {
+                current = redactSecret(current, secret)
+            }
+            return current
+        }
     }
 
     fun execute(req: AiProxyRequest): AiProxyResponse {
@@ -130,7 +144,24 @@ class AndroidAiHttpProxy(
             )
         }
 
-        val apiKey = resolveApiKey(req)
+        val apiKey = try {
+            resolveApiKey(req)
+        } catch (err: Exception) {
+            val safeMsg = redactSecrets(
+                err.message ?: err.javaClass.simpleName,
+                req.draftApiKey,
+                req.draftApiKey?.trim(),
+            )
+            return AiProxyResponse(
+                ok = false,
+                status = 0,
+                statusText = "",
+                bodyText = "",
+                durationMs = System.currentTimeMillis() - startedAt,
+                errorCode = "keystore-error",
+                errorMessage = safeMsg,
+            )
+        }
         if (apiKey.errorCode != null) {
             return AiProxyResponse(
                 ok = false,
@@ -143,60 +174,106 @@ class AndroidAiHttpProxy(
             )
         }
         val resolvedSecret = apiKey.value!!
-
-        val safeTimeout = req.timeoutMs.coerceIn(5_000L, 120_000L)
-        val client = baseClient.newBuilder()
-            .callTimeout(safeTimeout, TimeUnit.MILLISECONDS)
-            .readTimeout(safeTimeout, TimeUnit.MILLISECONDS)
-            .build()
-
-        val builder = Request.Builder().url(req.url.trim())
-        if (requestTag != null) {
-            builder.tag(requestTag)
-        }
-        for ((name, value) in req.headers) {
-            val lower = name.trim().lowercase()
-            // Prevent caller headers from overriding injected auth credentials.
-            if (lower == "authorization" || lower == "x-api-key" || lower == "x-goog-api-key" || lower.isEmpty()) {
-                continue
-            }
-            builder.header(name.trim(), value)
-        }
-
-        when (req.authScheme.trim().lowercase()) {
-            "bearer" -> builder.header("Authorization", "Bearer $resolvedSecret")
-            "x-api-key" -> builder.header("x-api-key", resolvedSecret)
-            "x-goog-api-key" -> builder.header("x-goog-api-key", resolvedSecret)
-            else -> return AiProxyResponse(
+        if (!AndroidKeystoreSecretStore.isValidApiKeyValue(resolvedSecret)) {
+            return AiProxyResponse(
                 ok = false,
                 status = 0,
                 statusText = "",
                 bodyText = "",
                 durationMs = System.currentTimeMillis() - startedAt,
-                errorCode = "invalid-auth-scheme",
-                errorMessage = "Unsupported authentication scheme",
+                errorCode = "invalid-api-key",
+                errorMessage = "API key contains invalid characters. Please re-enter a valid ASCII API key.",
             )
         }
 
-        if (method == "POST") {
-            val bodyStr = req.body ?: "{}"
-            builder.post(bodyStr.toRequestBody(JSON_MEDIA_TYPE))
-        } else {
-            builder.get()
+        val validatedHeaders = ArrayList<Pair<String, String>>(req.headers.size)
+        for ((rawName, value) in req.headers) {
+            val trimmedName = rawName.trim()
+            val lower = trimmedName.lowercase()
+            // Prevent caller headers from overriding injected auth credentials.
+            if (lower == "authorization" || lower == "x-api-key" || lower == "x-goog-api-key" || lower.isEmpty()) {
+                continue
+            }
+            if (!isValidHeaderName(trimmedName) || !isValidHeaderValue(value)) {
+                return AiProxyResponse(
+                    ok = false,
+                    status = 0,
+                    statusText = "",
+                    bodyText = "",
+                    durationMs = System.currentTimeMillis() - startedAt,
+                    errorCode = "invalid-header",
+                    errorMessage = "Request contains an invalid HTTP header",
+                )
+            }
+            validatedHeaders.add(trimmedName to value)
         }
 
-        val call = client.newCall(builder.build())
+        val safeTimeout = req.timeoutMs.coerceIn(5_000L, 120_000L)
+        var activeCall: okhttp3.Call? = null
         return try {
+            val client = baseClient.newBuilder()
+                .callTimeout(safeTimeout, TimeUnit.MILLISECONDS)
+                .readTimeout(safeTimeout, TimeUnit.MILLISECONDS)
+                .build()
+
+            val builder = Request.Builder().url(req.url.trim())
+            if (requestTag != null) {
+                builder.tag(requestTag)
+            }
+            for ((name, value) in validatedHeaders) {
+                builder.header(name, value)
+            }
+
+            when (req.authScheme.trim().lowercase()) {
+                "bearer" -> builder.header("Authorization", "Bearer $resolvedSecret")
+                "x-api-key" -> builder.header("x-api-key", resolvedSecret)
+                "x-goog-api-key" -> builder.header("x-goog-api-key", resolvedSecret)
+                else -> return AiProxyResponse(
+                    ok = false,
+                    status = 0,
+                    statusText = "",
+                    bodyText = "",
+                    durationMs = System.currentTimeMillis() - startedAt,
+                    errorCode = "invalid-auth-scheme",
+                    errorMessage = "Unsupported authentication scheme",
+                )
+            }
+
+            if (method == "POST") {
+                val bodyStr = req.body ?: "{}"
+                builder.post(bodyStr.toRequestBody(JSON_MEDIA_TYPE))
+            } else {
+                builder.get()
+            }
+
+            val call = client.newCall(builder.build())
+            activeCall = call
             call.execute().use { response ->
                 val bounded = readBoundedText(response.body, MAX_BODY_CHARS)
                 AiProxyResponse(
                     ok = response.isSuccessful,
                     status = response.code,
                     statusText = response.message,
-                    bodyText = redactSecret(bounded, resolvedSecret),
+                    bodyText = redactSecrets(bounded, resolvedSecret, req.draftApiKey, req.draftApiKey?.trim()),
                     durationMs = System.currentTimeMillis() - startedAt,
                 )
             }
+        } catch (err: IllegalArgumentException) {
+            val msg = redactSecrets(
+                err.message ?: "Invalid AI HTTP request",
+                resolvedSecret,
+                req.draftApiKey,
+                req.draftApiKey?.trim(),
+            )
+            AiProxyResponse(
+                ok = false,
+                status = 0,
+                statusText = "",
+                bodyText = "",
+                durationMs = System.currentTimeMillis() - startedAt,
+                errorCode = "invalid-request",
+                errorMessage = msg,
+            )
         } catch (err: SocketTimeoutException) {
             AiProxyResponse(
                 ok = false,
@@ -208,7 +285,7 @@ class AndroidAiHttpProxy(
                 errorMessage = "AI request timed out",
             )
         } catch (err: InterruptedIOException) {
-            val isCancelled = call.isCanceled() || Thread.currentThread().isInterrupted
+            val isCancelled = activeCall?.isCanceled() == true || Thread.currentThread().isInterrupted
             AiProxyResponse(
                 ok = false,
                 status = 0,
@@ -219,7 +296,7 @@ class AndroidAiHttpProxy(
                 errorMessage = if (isCancelled) "AI request cancelled" else "AI request timed out",
             )
         } catch (err: Exception) {
-            if (call.isCanceled()) {
+            if (activeCall?.isCanceled() == true) {
                 return AiProxyResponse(
                     ok = false,
                     status = 0,
@@ -230,7 +307,12 @@ class AndroidAiHttpProxy(
                     errorMessage = "AI request cancelled",
                 )
             }
-            val msg = redactSecret(err.message ?: err.javaClass.simpleName, resolvedSecret)
+            val msg = redactSecrets(
+                err.message ?: err.javaClass.simpleName,
+                resolvedSecret,
+                req.draftApiKey,
+                req.draftApiKey?.trim(),
+            )
             AiProxyResponse(
                 ok = false,
                 status = 0,

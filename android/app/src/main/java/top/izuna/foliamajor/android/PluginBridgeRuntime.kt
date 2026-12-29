@@ -12,6 +12,7 @@ import com.getcapacitor.Bridge
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
@@ -62,6 +63,7 @@ internal class PluginBridgeRuntime(
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val pendingMainThreadDestroyCallbacks = ConcurrentHashMap<Runnable, () -> Unit>()
     val isDestroyed = AtomicBoolean(false)
     val httpScopeTag = Any()
 
@@ -156,6 +158,21 @@ internal class PluginBridgeRuntime(
     } catch (err: Exception) {
         logWarn("resolveActivity", "Failed to access host Activity", err)
         null
+    }
+
+    /** 在当前调用线程（应为主线程）原子检查并返回仍存活的宿主 Activity；若为空或正在销毁则返回 null。 */
+    fun resolveLiveActivity(): Activity? =
+        resolveActivity()?.takeIf { !it.isFinishing && !it.isDestroyed }
+
+    /**
+     * 解析适合发起外部跳转的上下文：优先返回仍存活的宿主 Activity；若宿主 Activity 不可用或正在销毁，
+     * 降级至非 Activity 的 applicationContext，避免将失效 Activity 令牌传入外部启动器。
+     */
+    fun resolveLaunchContext(): Context {
+        val liveActivity = resolveLiveActivity()
+        if (liveActivity != null) return liveActivity
+        val ctx = requireContext()
+        return ctx.applicationContext ?: ctx
     }
 
     fun isActivityChangingConfigurations(): Boolean {
@@ -258,6 +275,23 @@ internal class PluginBridgeRuntime(
         } else {
             mainHandler.removeCallbacksAndMessages(null)
         }
+        if (isDestroyed.get()) {
+            val callbacks = ArrayList<() -> Unit>()
+            val iterator = pendingMainThreadDestroyCallbacks.entries.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (pendingMainThreadDestroyCallbacks.remove(entry.key, entry.value)) {
+                    callbacks.add(entry.value)
+                }
+            }
+            for (callback in callbacks) {
+                try {
+                    callback()
+                } catch (err: Exception) {
+                    logWarn("clearMainHandlerCallbacks", "Destroy fallback callback failed", err)
+                }
+            }
+        }
     }
 
     fun runOnMainThread(block: () -> Unit) {
@@ -270,6 +304,92 @@ internal class PluginBridgeRuntime(
             guarded.run()
         } else {
             postToMainHandler(guarded)
+        }
+    }
+
+    /**
+     * 将任务切换至主线程执行，并在插件已销毁或任务执行前进入销毁态（含清理主线程队列）时
+     * 确定性触发一次 [onDestroyed] 以结算挂起的 [PluginCall]。
+     */
+    fun runOnMainThread(
+        onDestroyed: () -> Unit,
+        block: () -> Unit,
+    ) {
+        val settled = AtomicBoolean(false)
+        val invokeDestroyed = {
+            if (settled.compareAndSet(false, true)) {
+                onDestroyed()
+            }
+        }
+        if (isDestroyed.get()) {
+            invokeDestroyed()
+            return
+        }
+        lateinit var guarded: Runnable
+        guarded = Runnable {
+            pendingMainThreadDestroyCallbacks.remove(guarded)
+            if (isDestroyed.get()) {
+                invokeDestroyed()
+                return@Runnable
+            }
+            if (settled.compareAndSet(false, true)) {
+                block()
+            }
+        }
+        if (isOnMainThread()) {
+            guarded.run()
+        } else {
+            pendingMainThreadDestroyCallbacks[guarded] = invokeDestroyed
+            if (isDestroyed.get()) {
+                pendingMainThreadDestroyCallbacks.remove(guarded)
+                invokeDestroyed()
+                return
+            }
+            try {
+                postToMainHandler(guarded)
+            } catch (err: Exception) {
+                pendingMainThreadDestroyCallbacks.remove(guarded)
+                logError("runOnMainThread", "Failed to post runnable to main thread", err)
+                invokeDestroyed()
+            }
+        }
+    }
+
+    /**
+     * 在主线程安全执行普通 Activity 启动，统一处理销毁态兜底结算与启动异常回调。
+     */
+    fun launchActivityOnMainThread(
+        onDestroyed: () -> Unit,
+        onError: (Exception) -> Unit,
+        onLaunched: () -> Unit = {},
+        intentBuilder: () -> Intent,
+    ) {
+        runOnMainThread(onDestroyed = onDestroyed) {
+            try {
+                launchActivity(intentBuilder())
+                onLaunched()
+            } catch (err: Exception) {
+                onError(err)
+            }
+        }
+    }
+
+    /**
+     * 在主线程安全执行带结果回调的 Activity 启动（如 SAF 目录/文件选择器），统一处理销毁态兜底结算与异常回调。
+     */
+    fun launchActivityForResultOnMainThread(
+        call: PluginCall,
+        intent: Intent,
+        callbackName: String,
+        onDestroyed: () -> Unit,
+        onError: (Exception) -> Unit,
+    ) {
+        runOnMainThread(onDestroyed = onDestroyed) {
+            try {
+                launchActivityForResult(call, intent, callbackName)
+            } catch (err: Exception) {
+                onError(err)
+            }
         }
     }
 
@@ -390,6 +510,7 @@ internal class PluginBridgeRuntime(
         message: String,
         err: Exception? = null,
         operation: String = "safeReject",
+        includeExceptionInReject: Boolean = true,
     ) {
         if (err != null) {
             logError(operation, message, err)
@@ -398,7 +519,7 @@ internal class PluginBridgeRuntime(
         }
         if (isDestroyed.get()) return
         try {
-            if (err != null) {
+            if (err != null && includeExceptionInReject) {
                 call.reject(message, err)
             } else {
                 call.reject(message)
@@ -449,8 +570,21 @@ internal class PluginBridgeRuntime(
         }
         return try {
             executor.execute {
-                if (isDestroyed.get()) return@execute
-                task()
+                if (isDestroyed.get()) {
+                    if (call != null) {
+                        logWarn(operation, "Rejected queued task because plugin is destroyed")
+                        rejectCallSafelyIgnoringDestroyed(call, rejectedMessage, operation)
+                    }
+                    return@execute
+                }
+                try {
+                    task()
+                } catch (err: Exception) {
+                    logError(operation, "Uncaught exception in executor task", err)
+                    if (call != null) {
+                        rejectCallSafelyIgnoringDestroyed(call, rejectedMessage, operation)
+                    }
+                }
             }
             true
         } catch (err: RejectedExecutionException) {
@@ -476,7 +610,11 @@ internal class PluginBridgeRuntime(
                     onRejected?.invoke()
                     return@execute
                 }
-                task()
+                try {
+                    task()
+                } catch (err: Exception) {
+                    logError("submitBackgroundTask", "Uncaught exception in background IO task", err)
+                }
             }
             true
         } catch (err: RejectedExecutionException) {
@@ -500,7 +638,11 @@ internal class PluginBridgeRuntime(
                     onRejected?.invoke()
                     return@execute
                 }
-                task()
+                try {
+                    task()
+                } catch (err: Exception) {
+                    logError("submitStagedExportTask", "Uncaught exception in staged export task", err)
+                }
             }
             true
         } catch (err: RejectedExecutionException) {

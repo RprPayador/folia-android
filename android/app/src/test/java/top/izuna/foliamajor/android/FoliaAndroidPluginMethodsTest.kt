@@ -1576,4 +1576,106 @@ class FoliaAndroidPluginMethodsTest {
             MediaPlaybackService.frontendBridgeReady = previousReady
         }
     }
+
+    @Test
+    fun externalLaunchMethodsDispatchToMainThreadAndSettleDeterministicallyOnDestroy() {
+        val posted = ArrayList<Runnable>()
+        val isMainThread = AtomicBoolean(false)
+        val plugin = FoliaAndroidPlugin().apply {
+            isOnMainThreadOverride = { isMainThread.get() }
+            mainThreadPosterOverride = { posted.add(it) }
+            mainThreadClearOverride = { posted.clear() }
+            packageNameOverride = "top.izuna.foliamajor.android"
+            uriParserOverride = { raw -> if (raw.isEmpty()) null else TestUri(raw) }
+        }
+
+        val safLaunchedOnMain = AtomicBoolean(false)
+        val urlLaunchedOnMain = AtomicBoolean(false)
+        val settingsLaunchedOnMain = AtomicBoolean(false)
+        val shareLaunchedOnMain = AtomicBoolean(false)
+
+        plugin.startActivityForResultOverride = { _, _, _ ->
+            safLaunchedOnMain.set(isMainThread.get())
+        }
+        plugin.externalUrlLauncherOverride = { url ->
+            urlLaunchedOnMain.set(isMainThread.get())
+            BrowserLaunchResult(
+                launched = true,
+                mode = BrowserLaunchMode.CUSTOM_TABS,
+                browserPackage = "com.android.chrome",
+                errorCode = null,
+                url = url,
+            )
+        }
+        val activityLaunchCount = AtomicInteger(0)
+        plugin.startActivityOverride = {
+            if (activityLaunchCount.incrementAndGet() == 1) {
+                settingsLaunchedOnMain.set(isMainThread.get())
+            } else {
+                shareLaunchedOnMain.set(isMainThread.get())
+            }
+        }
+
+        try {
+            // 1. Invoke all 4 methods from background thread -> none executes synchronously, all post to main thread.
+            val pickCall = CapturingPluginCall("pickLocalDirectory")
+            val urlCall = CapturingPluginCall("openExternalUrl", JSObject().put("url", "https://folia.example/help"))
+            val settingsCall = CapturingPluginCall("openAppSettings", JSObject().put("target", "notifications"))
+            val shareCall = CapturingPluginCall("shareText", JSObject().put("text", "Hello Folia"))
+
+            plugin.pickLocalDirectory(pickCall)
+            plugin.openExternalUrl(urlCall)
+            plugin.openAppSettings(settingsCall)
+            plugin.shareText(shareCall)
+
+            assertEquals(4, posted.size)
+            assertFalse(safLaunchedOnMain.get())
+            assertFalse(urlLaunchedOnMain.get())
+            assertFalse(settingsLaunchedOnMain.get())
+            assertFalse(shareLaunchedOnMain.get())
+            assertEquals(0, urlCall.resolveCount.get())
+            assertEquals(0, settingsCall.resolveCount.get())
+            assertEquals(0, shareCall.resolveCount.get())
+
+            // Drain posted runnables on main thread -> all 4 execute on main thread and resolve.
+            isMainThread.set(true)
+            val toRun = ArrayList(posted)
+            posted.clear()
+            toRun.forEach { it.run() }
+
+            assertTrue(safLaunchedOnMain.get())
+            assertTrue(urlLaunchedOnMain.get())
+            assertTrue(settingsLaunchedOnMain.get())
+            assertTrue(shareLaunchedOnMain.get())
+            assertEquals(1, urlCall.resolveCount.get())
+            assertEquals(1, settingsCall.resolveCount.get())
+            assertEquals(1, shareCall.resolveCount.get())
+
+            // 2. Invoke all 4 methods from background thread, then destroy before main-thread drain -> deterministic settlement.
+            isMainThread.set(false)
+            val pickDestroyCall = CapturingPluginCall("pickLocalDirectory")
+            val urlDestroyCall = CapturingPluginCall("openExternalUrl", JSObject().put("url", "https://folia.example/help"))
+            val settingsDestroyCall = CapturingPluginCall("openAppSettings", JSObject().put("target", "app"))
+            val shareDestroyCall = CapturingPluginCall("shareText", JSObject().put("text", "Hello Folia"))
+
+            plugin.pickLocalDirectory(pickDestroyCall)
+            plugin.openExternalUrl(urlDestroyCall)
+            plugin.openAppSettings(settingsDestroyCall)
+            plugin.shareText(shareDestroyCall)
+            assertEquals(4, posted.size)
+
+            plugin.handleOnDestroy()
+
+            assertEquals(1, pickDestroyCall.resolveCount.get())
+            assertEquals("failed", pickDestroyCall.resolvedData.get()?.getString("status"))
+            assertEquals("picker-failed", pickDestroyCall.resolvedData.get()?.getString("reason"))
+            assertEquals(1, urlDestroyCall.rejectCount.get())
+            assertEquals(1, settingsDestroyCall.rejectCount.get())
+            assertEquals(1, shareDestroyCall.rejectCount.get())
+        } finally {
+            if (!plugin.isDestroyed.get()) {
+                plugin.handleOnDestroy()
+            }
+        }
+    }
 }

@@ -946,4 +946,147 @@ class AndroidAiBridgeTest {
         assertEquals("short ok", AndroidAiHttpProxy.readBoundedText("short ok".toResponseBody("text/plain".toMediaType()), 64))
         assertEquals("12345", AndroidAiHttpProxy.readBoundedText("123456789".toResponseBody("text/plain".toMediaType()), 5))
     }
+
+    @Test
+    fun saveApiKeyRejectsInvalidHeaderCharactersWithoutLeakingSecret() {
+        val (store, raw) = createSecretStore()
+        val badKeys = listOf(
+            "sk-zero-width-\u200B-secret",
+            "sk-chinese-punct-：-secret",
+            "sk-newline-\n-secret",
+            "sk-crlf-\r\n-secret",
+            "sk-control-\u0007-secret",
+            "sk-tab-\t-secret",
+            "sk-del-\u007f-secret",
+        )
+
+        for (badKey in badKeys) {
+            try {
+                store.saveApiKey(AndroidKeystoreSecretStore.KEY_OPENAI, badKey, "https://api.openai.com/v1")
+                fail("Expected IllegalArgumentException for invalid API key")
+            } catch (err: IllegalArgumentException) {
+                assertFalse(
+                    "Validation error must never echo raw API key",
+                    err.message.orEmpty().contains(badKey),
+                )
+                assertFalse(
+                    "Validation error must never echo key prefix",
+                    err.message.orEmpty().contains("sk-"),
+                )
+            }
+        }
+        assertTrue("Invalid keys must not be persisted to storage", raw.backing.isEmpty())
+        assertFalse(store.getStatus().openaiConfigured)
+    }
+
+    @Test
+    fun httpProxyRejectsInvalidKeysHeadersAndKeystoreFailuresWithoutCrashing() {
+        val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
+        val cipher = InMemoryAesGcmCipher(keyGen.generateKey())
+        val storage = MapStorage()
+        val store = AndroidKeystoreSecretStore(storage, cipher)
+
+        var networkHits = 0
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                networkHits += 1
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"ok":true}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+        val proxy = AndroidAiHttpProxy(store, client)
+
+        // 1. Draft API keys containing zero-width, Chinese punctuation, or newline return structured invalid-api-key.
+        val badDraftKeys = listOf(
+            "sk-draft-\u200B-zero-width",
+            "sk-draft-中文标点，密钥",
+            "sk-draft-line1\nline2",
+        )
+        for (badDraft in badDraftKeys) {
+            val res = proxy.execute(
+                AiProxyRequest(
+                    method = "POST",
+                    url = "https://api.openai.com/v1/chat/completions",
+                    body = "{}",
+                    authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                    authScheme = "bearer",
+                    endpointUrl = "https://api.openai.com/v1",
+                    draftApiKey = badDraft,
+                ),
+            )
+            assertFalse(res.ok)
+            assertEquals("invalid-api-key", res.errorCode)
+            assertFalse(res.errorMessage.orEmpty().contains(badDraft))
+        }
+
+        // 2. Legacy invalid key already persisted before upgrade is safely rejected without crashing.
+        val legacyBadKey = "sk-legacy-\u200B-saved-secret"
+        storage.putString("enc_openai_api_key", cipher.encrypt(legacyBadKey))
+        storage.putString("openai_api_key_endpoint", "https://api.openai.com")
+        val legacyRes = proxy.execute(
+            AiProxyRequest(
+                method = "POST",
+                url = "https://api.openai.com/v1/chat/completions",
+                body = "{}",
+                authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                authScheme = "bearer",
+                endpointUrl = "https://api.openai.com/v1",
+            ),
+        )
+        assertFalse(legacyRes.ok)
+        assertEquals("invalid-api-key", legacyRes.errorCode)
+        assertFalse(legacyRes.errorMessage.orEmpty().contains(legacyBadKey))
+
+        // 3. Invalid custom header names and values return invalid-header before hitting OkHttp.
+        val invalidHeaderCases = listOf(
+            mapOf("X-Bad Header" to "ok"),
+            mapOf("X-Bad:Name" to "ok"),
+            mapOf("X-中文-Header" to "ok"),
+            mapOf("X-Custom" to "line1\r\nX-Injected: evil"),
+            mapOf("X-Custom" to "zero-width-\u200B-value"),
+            mapOf("X-Custom" to "中文标点—值"),
+        )
+        for (badHeaders in invalidHeaderCases) {
+            val res = proxy.execute(
+                AiProxyRequest(
+                    method = "POST",
+                    url = "https://api.openai.com/v1/chat/completions",
+                    headers = badHeaders,
+                    body = "{}",
+                    authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                    authScheme = "bearer",
+                    endpointUrl = "https://api.openai.com/v1",
+                    draftApiKey = "sk-valid-ascii-key-12345",
+                ),
+            )
+            assertFalse(res.ok)
+            assertEquals("invalid-header", res.errorCode)
+        }
+
+        // 4. Keystore read throwing an unexpected exception returns structured keystore-error without crashing.
+        val failingStorage = object : KeyValueStorage {
+            override fun getString(key: String): String? = throw IllegalStateException("Keystore backend unavailable")
+            override fun putString(key: String, value: String) = Unit
+            override fun remove(key: String) = Unit
+        }
+        val failingProxy = AndroidAiHttpProxy(AndroidKeystoreSecretStore(failingStorage, cipher), client)
+        val keystoreRes = failingProxy.execute(
+            AiProxyRequest(
+                method = "POST",
+                url = "https://api.openai.com/v1/chat/completions",
+                body = "{}",
+                authSlot = AndroidKeystoreSecretStore.KEY_OPENAI,
+                authScheme = "bearer",
+                endpointUrl = "https://api.openai.com/v1",
+            ),
+        )
+        assertFalse(keystoreRes.ok)
+        assertEquals("keystore-error", keystoreRes.errorCode)
+        assertEquals(0, networkHits)
+    }
 }

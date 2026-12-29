@@ -265,6 +265,7 @@ class AndroidSystemHealthTest {
     fun pluginOpenAppSettingsSupportsNotificationChannelWithApiGateAndFallbackChain() {
         val createdIntents = mutableListOf<RecordingIntent>()
         val plugin = FoliaAndroidPlugin().apply {
+            mainThreadPosterOverride = { it.run() }
             packageNameOverride = "top.izuna.foliamajor.android"
             settingsIntentFactory = { action ->
                 RecordingIntent(action).also { createdIntents.add(it) }
