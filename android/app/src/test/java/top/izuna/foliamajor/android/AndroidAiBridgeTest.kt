@@ -1090,23 +1090,7 @@ class AndroidAiBridgeTest {
         assertEquals(0, networkHits)
     }
 
-    @Test
-    fun aiHttpProxyHeaderBoundsInvalidMethodAuthHeaderStrippingAndInvalidAuthScheme() {
-        // 1. Direct boundary checks for isValidHeaderName / isValidHeaderValue.
-        assertFalse(AndroidAiHttpProxy.isValidHeaderName(""))
-        assertFalse(AndroidAiHttpProxy.isValidHeaderName("X-Bad:Name"))
-        assertFalse(AndroidAiHttpProxy.isValidHeaderName("X Bad"))
-        assertFalse(AndroidAiHttpProxy.isValidHeaderName("X-\u001f-Ctrl"))
-        assertFalse(AndroidAiHttpProxy.isValidHeaderName("X-\u007f-Del"))
-        assertTrue(AndroidAiHttpProxy.isValidHeaderName("!~X-Valid_Header-1"))
-
-        assertTrue(AndroidAiHttpProxy.isValidHeaderValue(""))
-        assertTrue(AndroidAiHttpProxy.isValidHeaderValue("value\twith\ttabs"))
-        assertTrue(AndroidAiHttpProxy.isValidHeaderValue("\u0020visible-ascii-\u007e"))
-        assertFalse(AndroidAiHttpProxy.isValidHeaderValue("bad\u001fctrl"))
-        assertFalse(AndroidAiHttpProxy.isValidHeaderValue("bad\u007fdel"))
-        assertFalse(AndroidAiHttpProxy.isValidHeaderValue("bad\r\nheader"))
-
+    private fun createRecordingAiHttpProxy(): Pair<AndroidAiHttpProxy, MutableList<okhttp3.Request>> {
         val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
         val cipher = InMemoryAesGcmCipher(keyGen.generateKey())
         val storage = MapStorage()
@@ -1126,9 +1110,30 @@ class AndroidAiBridgeTest {
                     .build()
             })
             .build()
-        val proxy = AndroidAiHttpProxy(secretStore, client)
+        return AndroidAiHttpProxy(secretStore, client) to capturedRequests
+    }
 
-        // 2. Unsupported HTTP methods return invalid-method with zero network hits.
+    @Test
+    fun aiHttpProxyValidatesHeaderNameAndValueCharacterBounds() {
+        assertFalse(AndroidAiHttpProxy.isValidHeaderName(""))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderName("X-Bad:Name"))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderName("X Bad"))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderName("X-\u001f-Ctrl"))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderName("X-\u007f-Del"))
+        assertTrue(AndroidAiHttpProxy.isValidHeaderName("!~X-Valid_Header-1"))
+
+        assertTrue(AndroidAiHttpProxy.isValidHeaderValue(""))
+        assertTrue(AndroidAiHttpProxy.isValidHeaderValue("value\twith\ttabs"))
+        assertTrue(AndroidAiHttpProxy.isValidHeaderValue("\u0020visible-ascii-\u007e"))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderValue("bad\u001fctrl"))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderValue("bad\u007fdel"))
+        assertFalse(AndroidAiHttpProxy.isValidHeaderValue("bad\r\nheader"))
+    }
+
+    @Test
+    fun aiHttpProxyRejectsUnsupportedMethodsAndAuthSchemesWithoutNetworkCalls() {
+        val (proxy, capturedRequests) = createRecordingAiHttpProxy()
+
         for (badMethod in listOf("PUT", "DELETE", "PATCH")) {
             val res = proxy.execute(
                 AiProxyRequest(
@@ -1146,7 +1151,6 @@ class AndroidAiBridgeTest {
         }
         assertEquals(0, capturedRequests.size)
 
-        // 3. Unsupported auth schemes return invalid-auth-scheme with zero network hits.
         for (badScheme in listOf("basic", "", "   ")) {
             val res = proxy.execute(
                 AiProxyRequest(
@@ -1163,8 +1167,12 @@ class AndroidAiBridgeTest {
             assertEquals("invalid-auth-scheme", res.errorCode)
         }
         assertEquals(0, capturedRequests.size)
+    }
 
-        // 4. Caller-supplied auth headers (mixed case) and blank header names are stripped; only proxy-injected credential is sent.
+    @Test
+    fun aiHttpProxyStripsCallerAuthHeadersAndBlankHeaderNamesBeforeSending() {
+        val (proxy, capturedRequests) = createRecordingAiHttpProxy()
+
         val strippedRes = proxy.execute(
             AiProxyRequest(
                 method = "POST",

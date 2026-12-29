@@ -267,8 +267,7 @@ class MainActivityNetworkHostDelegateTest {
         assertEquals(1, emittedSnapshots.size)
     }
 
-    @Test
-    fun networkCallbackOnAvailableCapabilitiesChangedAndOnLostDriveTrackerAndCleanup() {
+    private inner class NetworkCallbackHarness {
         val tracker = NetworkTransitionTracker()
         val cm = allocateJvmStub(ConnectivityManager::class.java)
         val net1 = allocateJvmStub(Network::class.java)
@@ -283,7 +282,7 @@ class MainActivityNetworkHostDelegateTest {
         var evictCount = 0
         var activeMetered = false
         var restrictStatus = ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED
-        var capturedCallback: ConnectivityManager.NetworkCallback? = null
+        private var capturedCallback: ConnectivityManager.NetworkCallback? = null
 
         val delegate = MainActivityNetworkHostDelegate(
             networkTracker = tracker,
@@ -306,90 +305,109 @@ class MainActivityNetworkHostDelegateTest {
                     else -> null
                 }
             },
+            readActiveNetworkMeteredOverride = { activeMetered },
+            readRestrictBackgroundStatusOverride = { restrictStatus },
+            registerDefaultNetworkCallbackOverride = { _, cb -> capturedCallback = cb },
+        ).apply {
             readNetworkHandleOverride = { target ->
                 when {
                     target === net1 -> 101L
                     target === net2 -> 202L
                     else -> 0L
                 }
-            },
+            }
             classifyCapabilitiesOverride = { caps ->
                 when {
                     caps === wifiCaps -> Triple(true, true, NetworkTransportKind.WIFI)
                     caps === cellCaps -> Triple(true, true, NetworkTransportKind.CELLULAR)
                     else -> Triple(false, false, NetworkTransportKind.NONE)
                 }
-            },
+            }
             resolveMeteredOverride = { caps, fallbackMetered ->
                 when {
                     caps === wifiCaps -> false
                     caps === cellCaps -> true
                     else -> fallbackMetered
                 }
-            },
-            readActiveNetworkMeteredOverride = { activeMetered },
-            readRestrictBackgroundStatusOverride = { restrictStatus },
-            registerDefaultNetworkCallbackOverride = { _, cb -> capturedCallback = cb },
-        )
+            }
+        }
 
-        delegate.registerNetworkCallback()
-        val callback = capturedCallback!!
-        assertFalse(tracker.current().connected)
+        fun registerAndGetCallback(): ConnectivityManager.NetworkCallback {
+            delegate.registerNetworkCallback()
+            return requireNotNull(capturedCallback)
+        }
+    }
+
+    @Test
+    fun networkCallbackOnAvailableHandlesNullCapabilitiesFallbackAndWifiTransition() {
+        val harness = NetworkCallbackHarness()
+        val callback = harness.registerAndGetCallback()
+        assertFalse(harness.tracker.current().connected)
 
         // 1. onAvailable with caps == null falls back to connected=true, transport=OTHER, activeMetered=true.
-        activeMetered = true
-        net1Caps = null
-        callback.onAvailable(net1)
-        assertEquals(1, emittedSnapshots.size)
-        assertTrue(emittedSnapshots.last().connected)
-        assertFalse(emittedSnapshots.last().validated)
-        assertEquals(NetworkTransportKind.OTHER, emittedSnapshots.last().transport)
-        assertEquals(101L, emittedSnapshots.last().networkHandle)
-        assertTrue(emittedSnapshots.last().metered)
-        assertEquals("available", emittedSnapshots.last().reason)
-        assertEquals(1, evictCount)
-        assertTrue(abortedHandles.isEmpty())
+        harness.activeMetered = true
+        harness.net1Caps = null
+        callback.onAvailable(harness.net1)
+        assertEquals(1, harness.emittedSnapshots.size)
+        assertTrue(harness.emittedSnapshots.last().connected)
+        assertFalse(harness.emittedSnapshots.last().validated)
+        assertEquals(NetworkTransportKind.OTHER, harness.emittedSnapshots.last().transport)
+        assertEquals(101L, harness.emittedSnapshots.last().networkHandle)
+        assertTrue(harness.emittedSnapshots.last().metered)
+        assertEquals("available", harness.emittedSnapshots.last().reason)
+        assertEquals(1, harness.evictCount)
+        assertTrue(harness.abortedHandles.isEmpty())
 
         // 2. onAvailable with valid Wi-Fi capabilities transitions transport and clears metered.
-        net1Caps = wifiCaps
-        callback.onAvailable(net1)
-        assertEquals(2, emittedSnapshots.size)
-        assertEquals(NetworkTransportKind.WIFI, emittedSnapshots.last().transport)
-        assertTrue(emittedSnapshots.last().validated)
-        assertFalse(emittedSnapshots.last().metered)
-        assertEquals(1, abortedHandles.size)
-        assertEquals(101L, abortedHandles.last())
-        assertEquals(2, evictCount)
+        harness.net1Caps = harness.wifiCaps
+        callback.onAvailable(harness.net1)
+        assertEquals(2, harness.emittedSnapshots.size)
+        assertEquals(NetworkTransportKind.WIFI, harness.emittedSnapshots.last().transport)
+        assertTrue(harness.emittedSnapshots.last().validated)
+        assertFalse(harness.emittedSnapshots.last().metered)
+        assertEquals(1, harness.abortedHandles.size)
+        assertEquals(101L, harness.abortedHandles.last())
+        assertEquals(2, harness.evictCount)
+    }
 
-        // 3. onCapabilitiesChanged switching to metered cellular on new handle aborts old streams & evicts.
-        restrictStatus = ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
-        callback.onCapabilitiesChanged(net2, cellCaps)
-        assertEquals(3, emittedSnapshots.size)
-        assertEquals(NetworkTransportKind.CELLULAR, emittedSnapshots.last().transport)
-        assertEquals(202L, emittedSnapshots.last().networkHandle)
-        assertTrue(emittedSnapshots.last().metered)
-        assertTrue(emittedSnapshots.last().dataSaver)
-        assertEquals("capabilities", emittedSnapshots.last().reason)
-        assertEquals(2, abortedHandles.size)
-        assertEquals(202L, abortedHandles.last())
-        assertEquals(3, evictCount)
+    @Test
+    fun networkCallbackOnCapabilitiesChangedAndOnLostHandleActiveAndSupersededHandles() {
+        val harness = NetworkCallbackHarness()
+        val callback = harness.registerAndGetCallback()
+        harness.net1Caps = harness.wifiCaps
+        callback.onAvailable(harness.net1)
+        assertEquals(1, harness.emittedSnapshots.size)
+        assertEquals(1, harness.evictCount)
 
-        // 4. onLost for superseded handle (net1) is ignored without aborting or notifying.
-        callback.onLost(net1)
-        assertEquals(3, emittedSnapshots.size)
-        assertEquals(2, abortedHandles.size)
-        assertEquals(3, evictCount)
-        assertTrue(tracker.current().connected)
+        // 1. onCapabilitiesChanged switching to metered cellular on new handle aborts old streams & evicts.
+        harness.restrictStatus = ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+        callback.onCapabilitiesChanged(harness.net2, harness.cellCaps)
+        assertEquals(2, harness.emittedSnapshots.size)
+        assertEquals(NetworkTransportKind.CELLULAR, harness.emittedSnapshots.last().transport)
+        assertEquals(202L, harness.emittedSnapshots.last().networkHandle)
+        assertTrue(harness.emittedSnapshots.last().metered)
+        assertTrue(harness.emittedSnapshots.last().dataSaver)
+        assertEquals("capabilities", harness.emittedSnapshots.last().reason)
+        assertEquals(1, harness.abortedHandles.size)
+        assertEquals(202L, harness.abortedHandles.last())
+        assertEquals(2, harness.evictCount)
 
-        // 5. onLost for active handle (net2) transitions offline, aborts streams, evicts idle connections, and notifies.
-        callback.onLost(net2)
-        assertEquals(4, emittedSnapshots.size)
-        assertFalse(emittedSnapshots.last().connected)
-        assertEquals(NetworkTransportKind.NONE, emittedSnapshots.last().transport)
-        assertEquals(0L, emittedSnapshots.last().networkHandle)
-        assertEquals("lost", emittedSnapshots.last().reason)
-        assertEquals(3, abortedHandles.size)
-        assertEquals(0L, abortedHandles.last())
-        assertEquals(4, evictCount)
+        // 2. onLost for superseded handle (net1) is ignored without aborting or notifying.
+        callback.onLost(harness.net1)
+        assertEquals(2, harness.emittedSnapshots.size)
+        assertEquals(1, harness.abortedHandles.size)
+        assertEquals(2, harness.evictCount)
+        assertTrue(harness.tracker.current().connected)
+
+        // 3. onLost for active handle (net2) transitions offline, aborts streams, evicts idle connections, and notifies.
+        callback.onLost(harness.net2)
+        assertEquals(3, harness.emittedSnapshots.size)
+        assertFalse(harness.emittedSnapshots.last().connected)
+        assertEquals(NetworkTransportKind.NONE, harness.emittedSnapshots.last().transport)
+        assertEquals(0L, harness.emittedSnapshots.last().networkHandle)
+        assertEquals("lost", harness.emittedSnapshots.last().reason)
+        assertEquals(2, harness.abortedHandles.size)
+        assertEquals(0L, harness.abortedHandles.last())
+        assertEquals(3, harness.evictCount)
     }
 }

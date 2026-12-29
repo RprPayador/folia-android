@@ -1132,8 +1132,9 @@ class AndroidSourceProxyTest {
             baseClient = slowRedirectClient,
             streamRedirectHopTimeoutMs = 100L,
             streamNegotiationDeadlineMs = 150L,
-            nowMs = { fakeNowMs.get() },
-        )
+        ).apply {
+            nowMs = { fakeNowMs.get() }
+        }
         val timedOutStream = deadlineProxy.openStreamMedia("https://t4.bcbits.com/stream/start/mp3-128/1")
         assertFalse(timedOutStream.ok)
         assertEquals(504, timedOutStream.status)

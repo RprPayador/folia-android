@@ -422,8 +422,8 @@ class AndroidSourceHttpProxy(
     private val currentNetworkHandleProvider: () -> Long = { 0L },
     private val isDataSaverEnabled: () -> Boolean = { false },
     private val isAppInForeground: () -> Boolean = { true },
-    private val nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
 ) {
+    internal var nowMs: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) }
     private class ActiveMediaStream(
         val id: Long,
         val generation: Long,

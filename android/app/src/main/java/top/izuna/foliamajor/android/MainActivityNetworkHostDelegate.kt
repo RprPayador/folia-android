@@ -27,9 +27,6 @@ internal class MainActivityNetworkHostDelegate(
     private val readRestrictBackgroundStatusOverride: ((ConnectivityManager) -> Int)? = null,
     private val readActiveNetworkOverride: ((ConnectivityManager) -> Network?)? = null,
     private val readNetworkCapabilitiesOverride: ((ConnectivityManager, Network) -> NetworkCapabilities?)? = null,
-    private val readNetworkHandleOverride: ((Network) -> Long)? = null,
-    private val classifyCapabilitiesOverride: ((NetworkCapabilities?) -> Triple<Boolean, Boolean, NetworkTransportKind>)? = null,
-    private val resolveMeteredOverride: ((NetworkCapabilities?, Boolean) -> Boolean)? = null,
     private val registerDefaultNetworkCallbackOverride: ((ConnectivityManager, ConnectivityManager.NetworkCallback) -> Unit)? = null,
     private val unregisterNetworkCallbackOverride: ((ConnectivityManager, ConnectivityManager.NetworkCallback) -> Unit)? = null,
     private val logWarn: (tag: String, message: String, error: Throwable) -> Unit = { tag, msg, err ->
@@ -70,6 +67,9 @@ internal class MainActivityNetworkHostDelegate(
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var dataSaverReceiver: BroadcastReceiver? = null
+    internal var readNetworkHandleOverride: ((Network) -> Long)? = null
+    internal var classifyCapabilitiesOverride: ((NetworkCapabilities?) -> Triple<Boolean, Boolean, NetworkTransportKind>)? = null
+    internal var resolveMeteredOverride: ((NetworkCapabilities?, Boolean) -> Boolean)? = null
 
     internal val isNetworkCallbackRegistered: Boolean
         get() = networkCallback != null
