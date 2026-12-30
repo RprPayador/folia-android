@@ -13,6 +13,7 @@ import top.izuna.foliamajor.android.LocalInterceptResponse
 import top.izuna.foliamajor.android.SdkIntProvider
 import top.izuna.foliamajor.android.isAtLeastSdk
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -20,7 +21,17 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Semaphore
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.withLock
 
 private const val TAG = "FoliaLocalCoverStore"
 
@@ -44,17 +55,26 @@ data class LocalCoverThumbnailResult(
     val mimeType: String = "image/webp",
 )
 
+private data class ThumbnailSourceSnapshot(
+    val clearEpoch: Long,
+    val digestVersion: Long,
+    val updatedAt: Long,
+    val size: Long,
+)
+
 /**
  * Content-addressed local cover binary store on Android backed by app-private `filesDir/local-cover-assets`.
  * Enforces strict `sha256:<64-hex>` IDs, MIME allowlist, canonical path confinement (API 24+),
- * atomic writes, lazy bounded 512/1024 WebP thumbnail generation, and `/__folia_cover/` request serving.
+ * atomic writes, async bounded 512/1024 WebP thumbnail generation with non-blocking original fallback,
+ * and `/__folia_cover/` request serving.
  */
 class AndroidLocalCoverStore(
     private val rootDir: File,
     private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val thumbnailGenerator: ((File, Int) -> LocalCoverThumbnailResult?)? = null,
-) {
+    private val thumbnailQueueCapacity: Int = DEFAULT_THUMBNAIL_QUEUE_CAPACITY,
+) : Closeable {
     companion object {
         const val LOCAL_COVER_PATH_PREFIX = "/__folia_cover/"
         const val LOCAL_COVER_DIR_NAME = "local-cover-assets"
@@ -62,6 +82,12 @@ class AndroidLocalCoverStore(
 
         private const val THUMBNAIL_QUALITY = 82
         private const val MAX_CONCURRENT_THUMBNAIL_JOBS = 2
+        private const val DEFAULT_THUMBNAIL_QUEUE_CAPACITY = 64
+        private const val THUMBNAIL_KEEP_ALIVE_SECONDS = 30L
+        private const val MAX_NO_SCALE_CACHE_ENTRIES = 4096
+        private const val COMMIT_LOCK_STRIPE_COUNT = 64
+        private const val CACHE_CONTROL_IMMUTABLE = "public, max-age=31536000, immutable"
+        private const val CACHE_CONTROL_NO_STORE = "no-store"
 
         val ALLOWED_THUMBNAIL_SIZES: Set<Int> = setOf(512, 1024)
         val ALLOWED_MIME_TYPES: Set<String> = setOf(
@@ -74,8 +100,7 @@ class AndroidLocalCoverStore(
         )
 
         private val ASSET_ID_REGEX = Regex("^sha256:([0-9a-f]{64})$")
-        private val thumbnailLocks = ConcurrentHashMap<String, Any>()
-        private val thumbnailSemaphore = Semaphore(MAX_CONCURRENT_THUMBNAIL_JOBS)
+        private val thumbnailThreadSeq = AtomicInteger(0)
 
         fun create(context: Context): AndroidLocalCoverStore = AndroidLocalCoverStore(
             rootDir = File(context.applicationContext.filesDir, LOCAL_COVER_DIR_NAME),
@@ -147,6 +172,48 @@ class AndroidLocalCoverStore(
             } else {
                 "https://localhost"
             }
+        }
+    }
+
+    private val closed = AtomicBoolean(false)
+    private val thumbnailExecutorRef = AtomicReference<ThreadPoolExecutor?>(null)
+    private val inFlightThumbnails = ConcurrentHashMap.newKeySet<String>()
+    private val noScaleNeededVersions = ConcurrentHashMap<String, ThumbnailSourceSnapshot>()
+    private val clearEpoch = AtomicLong(0L)
+    private val digestVersions = ConcurrentHashMap<String, AtomicLong>()
+    private val mutationLock = ReentrantReadWriteLock()
+    private val commitStripes = Array(COMMIT_LOCK_STRIPE_COUNT) { Any() }
+    private val pendingThumbnailTasks = AtomicInteger(0)
+    private val thumbnailIdleLock = Object()
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        val executor = thumbnailExecutorRef.getAndSet(null)
+        val dropped = executor?.shutdownNow().orEmpty()
+        if (dropped.isNotEmpty()) {
+            val remaining = pendingThumbnailTasks.addAndGet(-dropped.size)
+            if (remaining <= 0) {
+                pendingThumbnailTasks.set(0)
+                synchronized(thumbnailIdleLock) {
+                    thumbnailIdleLock.notifyAll()
+                }
+            }
+        }
+        inFlightThumbnails.clear()
+        noScaleNeededVersions.clear()
+    }
+
+    internal fun awaitPendingThumbnails(timeoutMs: Long = 5_000L): Boolean {
+        val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        synchronized(thumbnailIdleLock) {
+            while (pendingThumbnailTasks.get() > 0) {
+                val remainingNanos = deadlineNanos - System.nanoTime()
+                if (remainingNanos <= 0L) return false
+                val waitMs = remainingNanos / 1_000_000L
+                val waitNanos = (remainingNanos % 1_000_000L).toInt()
+                thumbnailIdleLock.wait(waitMs, waitNanos)
+            }
+            return true
         }
     }
 
@@ -238,11 +305,14 @@ class AndroidLocalCoverStore(
         try {
             writeBytesAtomic(tempData, bytes)
             writeBytesAtomic(tempMeta, descriptorJson.toByteArray(StandardCharsets.UTF_8))
-            for (thumbSize in ALLOWED_THUMBNAIL_SIZES) {
-                thumbnailFileFor(parsed.digest, thumbSize)?.delete()
+            withDigestMutationLock(parsed.digest) {
+                bumpDigestVersion(parsed.digest)
+                for (thumbSize in ALLOWED_THUMBNAIL_SIZES) {
+                    thumbnailFileFor(parsed.digest, thumbSize)?.delete()
+                }
+                replaceFile(tempData, dataFile)
+                replaceFile(tempMeta, metaFile)
             }
-            replaceFile(tempData, dataFile)
-            replaceFile(tempMeta, metaFile)
         } finally {
             if (tempData.exists()) tempData.delete()
             if (tempMeta.exists()) tempMeta.delete()
@@ -261,10 +331,13 @@ class AndroidLocalCoverStore(
 
     fun remove(assetId: String): Boolean {
         val parsed = parseAssetId(assetId) ?: return false
-        dataFileFor(parsed.digest)?.delete()
-        metaFileFor(parsed.digest)?.delete()
-        for (thumbSize in ALLOWED_THUMBNAIL_SIZES) {
-            thumbnailFileFor(parsed.digest, thumbSize)?.delete()
+        withDigestMutationLock(parsed.digest) {
+            bumpDigestVersion(parsed.digest)
+            dataFileFor(parsed.digest)?.delete()
+            metaFileFor(parsed.digest)?.delete()
+            for (thumbSize in ALLOWED_THUMBNAIL_SIZES) {
+                thumbnailFileFor(parsed.digest, thumbSize)?.delete()
+            }
         }
         return true
     }
@@ -285,10 +358,13 @@ class AndroidLocalCoverStore(
         return removedCount
     }
 
-    fun clear(): Boolean {
-        if (!rootDir.exists()) return true
+    fun clear(): Boolean = mutationLock.writeLock().withLock {
+        clearEpoch.incrementAndGet()
+        digestVersions.clear()
+        noScaleNeededVersions.clear()
+        if (!rootDir.exists()) return@withLock true
         val deleted = rootDir.deleteRecursively()
-        return deleted || !rootDir.exists()
+        deleted || !rootDir.exists()
     }
 
     internal fun handleRequest(
@@ -365,14 +441,21 @@ class AndroidLocalCoverStore(
         )
 
         val requestedSize = parseThumbnailSize(FoliaBridgeWebViewClient.extractEncodedQueryParam(encodedQuery, "size"))
-        val thumbnailFile = if (requestedSize != null) {
-            getOrCreateThumbnail(descriptor, requestedSize)
-        } else {
-            null
+        var targetFile = descriptor.dataFile
+        var targetMimeType = descriptor.mimeType
+        var cacheControl = CACHE_CONTROL_IMMUTABLE
+
+        if (requestedSize != null) {
+            val thumbFile = thumbnailFileFor(descriptor.digest, requestedSize)
+            if (thumbFile != null && thumbFile.isFile && thumbFile.length() > 0L) {
+                targetFile = thumbFile
+                targetMimeType = "image/webp"
+            } else if (!isNoScaleNeeded(descriptor, requestedSize)) {
+                enqueueThumbnailGeneration(descriptor, requestedSize)
+                cacheControl = CACHE_CONTROL_NO_STORE
+            }
         }
 
-        val targetFile = thumbnailFile ?: descriptor.dataFile
-        val targetMimeType = if (thumbnailFile != null) "image/webp" else descriptor.mimeType
         val targetLength = targetFile.length()
         if (!targetFile.isFile || targetLength <= 0L) {
             return LocalInterceptResponse(
@@ -391,7 +474,7 @@ class AndroidLocalCoverStore(
         }
 
         val headers = LinkedHashMap<String, String>().apply {
-            put("Cache-Control", "public, max-age=31536000, immutable")
+            put("Cache-Control", cacheControl)
             put("Content-Type", targetMimeType)
             put("Content-Length", targetLength.toString())
             put("X-Content-Type-Options", "nosniff")
@@ -412,50 +495,171 @@ class AndroidLocalCoverStore(
         )
     }
 
-    private fun getOrCreateThumbnail(descriptor: StoredLocalCoverDescriptor, requestedSize: Int): File? {
-        val thumbFile = thumbnailFileFor(descriptor.digest, requestedSize) ?: return null
-        if (thumbFile.isFile && thumbFile.length() > 0L) {
-            return thumbFile
-        }
-        val lockKey = "${rootDir.path}:${descriptor.digest}:$requestedSize"
-        val lock = thumbnailLocks.computeIfAbsent(lockKey) { Any() }
-        return synchronized(lock) {
-            if (thumbFile.isFile && thumbFile.length() > 0L) {
-                return@synchronized thumbFile
-            }
-            var acquired = false
-            try {
-                thumbnailSemaphore.acquire()
-                acquired = true
-                if (thumbFile.isFile && thumbFile.length() > 0L) {
-                    return@synchronized thumbFile
-                }
-                val generated = if (thumbnailGenerator != null) {
-                    thumbnailGenerator.invoke(descriptor.dataFile, requestedSize)
-                } else {
-                    generateDefaultWebpThumbnail(descriptor.dataFile, requestedSize)
-                } ?: return@synchronized null
-                if (generated.bytes.isEmpty()) return@synchronized null
+    private fun thumbnailTaskKey(digest: String, requestedSize: Int): String =
+        "${rootDir.path}:$digest:$requestedSize"
 
-                val nonce = UUID.randomUUID().toString()
-                val tempThumb = resolveConfinedFile("${descriptor.digest}.bin.$requestedSize.webp.$nonce.tmp")
-                    ?: return@synchronized null
-                try {
-                    writeBytesAtomic(tempThumb, generated.bytes)
-                    replaceFile(tempThumb, thumbFile)
-                } finally {
-                    if (tempThumb.exists()) tempThumb.delete()
-                }
-                if (thumbFile.isFile && thumbFile.length() > 0L) thumbFile else null
-            } catch (err: Exception) {
-                Log.w(TAG, "[AndroidLocalCoverStore] Thumbnail generation failed (${err.javaClass.simpleName})")
-                null
-            } finally {
-                if (acquired) {
-                    thumbnailSemaphore.release()
-                }
-                thumbnailLocks.remove(lockKey, lock)
+    private fun currentDigestVersion(digest: String): Long =
+        digestVersions[digest]?.get() ?: 0L
+
+    private fun snapshotOf(descriptor: StoredLocalCoverDescriptor): ThumbnailSourceSnapshot =
+        ThumbnailSourceSnapshot(
+            clearEpoch = clearEpoch.get(),
+            digestVersion = currentDigestVersion(descriptor.digest),
+            updatedAt = descriptor.updatedAt,
+            size = descriptor.size,
+        )
+
+    private fun isNoScaleNeeded(descriptor: StoredLocalCoverDescriptor, requestedSize: Int): Boolean {
+        val taskKey = thumbnailTaskKey(descriptor.digest, requestedSize)
+        val cached = noScaleNeededVersions[taskKey] ?: return false
+        return cached == snapshotOf(descriptor)
+    }
+
+    private fun markNoScaleNeeded(taskKey: String, snapshot: ThumbnailSourceSnapshot) {
+        if (noScaleNeededVersions.size >= MAX_NO_SCALE_CACHE_ENTRIES) {
+            noScaleNeededVersions.clear()
+        }
+        noScaleNeededVersions[taskKey] = snapshot
+    }
+
+    private fun bumpDigestVersion(digest: String) {
+        digestVersions.computeIfAbsent(digest) { AtomicLong(0L) }.incrementAndGet()
+        for (thumbSize in ALLOWED_THUMBNAIL_SIZES) {
+            noScaleNeededVersions.remove(thumbnailTaskKey(digest, thumbSize))
+        }
+    }
+
+    private fun <T> withDigestMutationLock(digest: String, block: () -> T): T =
+        mutationLock.readLock().withLock {
+            val stripe = commitStripes[(digest.hashCode() and Int.MAX_VALUE) % commitStripes.size]
+            synchronized(stripe) {
+                block()
             }
+        }
+
+    private fun isSnapshotStillCurrent(
+        descriptor: StoredLocalCoverDescriptor,
+        expected: ThumbnailSourceSnapshot,
+    ): Boolean {
+        if (closed.get()) return false
+        if (clearEpoch.get() != expected.clearEpoch) return false
+        if (currentDigestVersion(descriptor.digest) != expected.digestVersion) return false
+        val current = readDescriptor(descriptor.id) ?: return false
+        return current.updatedAt == expected.updatedAt && current.size == expected.size
+    }
+
+    private fun createThumbnailExecutor(): ThreadPoolExecutor {
+        val capacity = maxOf(1, thumbnailQueueCapacity)
+        val lowPriority = maxOf(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 2)
+        return ThreadPoolExecutor(
+            MAX_CONCURRENT_THUMBNAIL_JOBS,
+            MAX_CONCURRENT_THUMBNAIL_JOBS,
+            THUMBNAIL_KEEP_ALIVE_SECONDS,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(capacity),
+            ThreadFactory { runnable ->
+                Thread(runnable, "folia-local-cover-thumb-${thumbnailThreadSeq.incrementAndGet()}").apply {
+                    isDaemon = true
+                    priority = lowPriority
+                }
+            },
+        ).apply {
+            allowCoreThreadTimeOut(true)
+        }
+    }
+
+    private fun getOrCreateThumbnailExecutor(): ThreadPoolExecutor? {
+        if (closed.get()) return null
+        thumbnailExecutorRef.get()?.let { return it }
+        val created = createThumbnailExecutor()
+        return if (thumbnailExecutorRef.compareAndSet(null, created)) {
+            if (closed.get()) {
+                if (thumbnailExecutorRef.compareAndSet(created, null)) {
+                    created.shutdownNow()
+                }
+                null
+            } else {
+                created
+            }
+        } else {
+            created.shutdownNow()
+            thumbnailExecutorRef.get()
+        }
+    }
+
+    private fun enqueueThumbnailGeneration(descriptor: StoredLocalCoverDescriptor, requestedSize: Int) {
+        if (closed.get()) return
+        val executor = getOrCreateThumbnailExecutor() ?: return
+        val taskKey = thumbnailTaskKey(descriptor.digest, requestedSize)
+        if (!inFlightThumbnails.add(taskKey)) return
+
+        val expectedSnapshot = snapshotOf(descriptor)
+        pendingThumbnailTasks.incrementAndGet()
+        try {
+            executor.execute {
+                try {
+                    generateAndPersistThumbnail(descriptor, requestedSize, taskKey, expectedSnapshot)
+                } finally {
+                    inFlightThumbnails.remove(taskKey)
+                    if (pendingThumbnailTasks.decrementAndGet() <= 0) {
+                        synchronized(thumbnailIdleLock) {
+                            thumbnailIdleLock.notifyAll()
+                        }
+                    }
+                }
+            }
+        } catch (err: RejectedExecutionException) {
+            inFlightThumbnails.remove(taskKey)
+            if (pendingThumbnailTasks.decrementAndGet() <= 0) {
+                synchronized(thumbnailIdleLock) {
+                    thumbnailIdleLock.notifyAll()
+                }
+            }
+            Log.d(TAG, "[AndroidLocalCoverStore] Thumbnail warm-up skipped (${err.javaClass.simpleName})")
+        }
+    }
+
+    private fun generateAndPersistThumbnail(
+        descriptor: StoredLocalCoverDescriptor,
+        requestedSize: Int,
+        taskKey: String,
+        expectedSnapshot: ThumbnailSourceSnapshot,
+    ) {
+        if (!isSnapshotStillCurrent(descriptor, expectedSnapshot)) return
+        val thumbFile = thumbnailFileFor(descriptor.digest, requestedSize) ?: return
+        if (thumbFile.isFile && thumbFile.length() > 0L) return
+
+        try {
+            val generated = if (thumbnailGenerator != null) {
+                thumbnailGenerator.invoke(descriptor.dataFile, requestedSize)
+            } else {
+                generateDefaultWebpThumbnail(descriptor.dataFile, requestedSize)
+            }
+            if (generated == null) {
+                withDigestMutationLock(descriptor.digest) {
+                    if (isSnapshotStillCurrent(descriptor, expectedSnapshot)) {
+                        markNoScaleNeeded(taskKey, expectedSnapshot)
+                    }
+                }
+                return
+            }
+            if (generated.bytes.isEmpty()) return
+
+            val nonce = UUID.randomUUID().toString()
+            val tempThumb = resolveConfinedFile("${descriptor.digest}.bin.$requestedSize.webp.$nonce.tmp")
+                ?: return
+            try {
+                writeBytesAtomic(tempThumb, generated.bytes)
+                withDigestMutationLock(descriptor.digest) {
+                    if (isSnapshotStillCurrent(descriptor, expectedSnapshot)) {
+                        replaceFile(tempThumb, thumbFile)
+                    }
+                }
+            } finally {
+                if (tempThumb.exists()) tempThumb.delete()
+            }
+        } catch (err: Exception) {
+            Log.w(TAG, "[AndroidLocalCoverStore] Thumbnail generation failed (${err.javaClass.simpleName})")
         }
     }
 
