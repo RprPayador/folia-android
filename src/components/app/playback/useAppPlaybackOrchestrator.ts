@@ -318,7 +318,9 @@ export const useAppPlaybackOrchestrator = ({
     const effectiveLoopMode: StageLoopMode = shownLoopMode(loopMode, isFmMode);
 
     const getTargetPlaybackVolume = useCallback(() => (isMuted ? 0 : volume), [isMuted, volume]);
-    const persistLastPlaybackCache = useCallback(persistPlaybackCache, []);
+    const persistLastPlaybackCache = useCallback(async (song: SongResult | null, queue: SongResult[]): Promise<void> => {
+        await persistPlaybackCache(song, queue);
+    }, []);
 
     const syncOutputGain = useCallback((targetVolume: number, smoothing = 0.015) => {
         const clampedVolume = clampMediaVolume(targetVolume);
