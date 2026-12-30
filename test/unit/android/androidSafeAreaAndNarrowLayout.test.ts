@@ -70,6 +70,7 @@ import { Tabs } from '../../../src/components/modal/settings/kit/Tabs';
 import { ThemeParkHeaderActions, ThemeParkHeaderSlot } from '../../../src/components/modal/theme-park/ThemeParkHeader';
 import SceneWindow from '../../../src/components/scenes/settings/SceneWindow';
 import VisPlaygroundSettingsPanel from '../../../src/components/visualizer/window/VisPlaygroundSettingsPanel';
+import { SampleBox } from '../../../src/components/visualizer/window/VisPlaygroundSampleStage';
 import type { VisualizerRegistryEntry } from '../../../src/components/visualizer/registry';
 import type { LibraryAccountController } from '../../../src/library/core/account/account.contract';
 import { omni } from '../../../src/services/onlineMusic/omni';
@@ -432,6 +433,9 @@ describe('Android fullscreen modal safe-area and narrow layout contracts', () =>
         const actionsPortrait = host.querySelectorAll<HTMLElement>('.st-tabs-action');
         expect(stripsPortrait.length).toBe(2);
         expect(actionsPortrait.length).toBe(2);
+        expect(stripsPortrait[0]?.dataset.density).toBe('default');
+        expect(stripsPortrait[1]?.dataset.density).toBe('compact');
+        expect(actionsPortrait[1]?.className).toContain('pl-2');
         for (const strip of stripsPortrait) {
             expect(strip.style.paddingLeft).toContain('--folia-safe-left');
         }
@@ -656,5 +660,61 @@ describe('Android fullscreen modal safe-area and narrow layout contracts', () =>
         await act(async () => {
             useLocalFolderAccessStore.setState({ isOpen: false, rows: [] });
         });
+    });
+
+    it('widens SampleBox on Android portrait only when portraitWide is enabled, preserving ThemeParkPreview default ratio', async () => {
+        const origWidth = window.innerWidth;
+        const origHeight = window.innerHeight;
+        Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+        Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true });
+        setAndroidRuntime(true);
+
+        try {
+            await act(async () => {
+                root.render(React.createElement(
+                    React.Fragment,
+                    null,
+                    React.createElement(
+                        SampleBox,
+                        {
+                            room: 'min-h-[160px] flex-1',
+                            className: 'sample-default',
+                            children: React.createElement('div', null, 'ThemePark'),
+                        },
+                    ),
+                    React.createElement(
+                        SampleBox,
+                        {
+                            room: 'min-h-[160px] flex-1',
+                            portraitWide: true,
+                            className: 'sample-wide',
+                            children: React.createElement('div', null, 'VisPlayground'),
+                        },
+                    ),
+                ));
+            });
+
+            const defaultBox = host.querySelector<HTMLElement>('.sample-default');
+            const wideBox = host.querySelector<HTMLElement>('.sample-wide');
+            expect(defaultBox?.dataset.portraitWide).toBeUndefined();
+            expect(defaultBox?.style.aspectRatio).toBe('1.45');
+            expect(defaultBox?.parentElement?.className).not.toContain('min-h-[220px]');
+
+            expect(wideBox?.dataset.portraitWide).toBe('true');
+            expect(wideBox?.style.aspectRatio).toBe('1.75');
+            expect(wideBox?.parentElement?.className).toContain('min-h-[220px]');
+
+            // Landscape viewport leaves both using raw aspect ratio with no portrait-wide override.
+            Object.defineProperty(window, 'innerWidth', { value: 844, configurable: true });
+            Object.defineProperty(window, 'innerHeight', { value: 390, configurable: true });
+            await act(async () => {
+                window.dispatchEvent(new Event('resize'));
+            });
+            expect(wideBox?.dataset.portraitWide).toBeUndefined();
+            expect(wideBox?.parentElement?.className).not.toContain('min-h-[220px]');
+        } finally {
+            Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true });
+            Object.defineProperty(window, 'innerHeight', { value: origHeight, configurable: true });
+        }
     });
 });

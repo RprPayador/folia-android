@@ -1691,7 +1691,11 @@ html[data-android-app='true'] .st-window .st-swatch[aria-pressed='true'] .st-swa
         0 0 0 3.5px var(--st-t1);
 }
 
-/* 行内 Info 说明按钮与 Toggle 开关：保持原有 18px / 40x24px 视觉尺寸，外扩 44x44px 透明点击盒且不撑高行高。 */
+/* 行内 Info 说明按钮与 Toggle 开关：保持原有 18px / 40x24px 视觉尺寸，外扩 44x44px 透明点击盒且不撑高行高或引发右缘溢出。 */
+html[data-android-app='true'] .st-window .st-row .st-row-label[data-has-note='true'] {
+    padding-right: 13px;
+}
+
 html[data-android-app='true'] .st-window .st-row .st-info-btn {
     position: relative;
     z-index: 1;
@@ -1699,7 +1703,7 @@ html[data-android-app='true'] .st-window .st-row .st-info-btn {
     height: 44px;
     min-width: 44px;
     min-height: 44px;
-    margin: -13px;
+    margin: -13px -13px -13px -7px;
     touch-action: manipulation;
 }
 
@@ -1747,6 +1751,14 @@ html[data-android-app='true'] .st-window [role='tablist'] button {
     text-align: center;
     font-size: 14px;
     touch-action: manipulation;
+}
+
+html[data-android-app='true'] .st-window .st-tabs-strip[data-density='compact'] .st-tab-btn {
+    padding-left: 4px;
+    padding-right: 4px;
+    margin-left: 0;
+    margin-right: 0;
+    font-size: 13px;
 }
 
 html[data-android-app='true'] .st-window header nav button,

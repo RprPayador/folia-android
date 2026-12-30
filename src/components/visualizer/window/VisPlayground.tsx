@@ -487,6 +487,7 @@ const VisPlayground: React.FC<VisPlaygroundProps> = ({
             <SampleBox
                 ref={previewBoxRef}
                 room="min-h-[160px] flex-1"
+                portraitWide
                 className="relative overflow-hidden rounded-xl shadow-[0_0_0_1px_var(--st-line)]"
                 style={{ backgroundColor: previewTheme.backgroundColor }}
             >

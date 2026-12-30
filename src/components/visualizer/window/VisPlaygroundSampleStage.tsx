@@ -26,6 +26,8 @@ type SampleBoxProps = {
     room: string;
     className: string;
     style?: React.CSSProperties;
+    /** Opt-in wide portrait stage on Android phones (used by VisPlayground without altering ThemeParkPreview). */
+    portraitWide?: boolean;
     /** The box itself (the live preview and the still-clock pulse measure it). */
     ref?: React.Ref<HTMLDivElement>;
     children: React.ReactNode;
@@ -35,15 +37,22 @@ type SampleBoxProps = {
  * The sample's box: the shape of the app's window, as large as its room allows, centred there. The
  * room is a size container, so its size comes from its parent, never from the box in it.
  */
-export const SampleBox: React.FC<SampleBoxProps> = ({ room, className, style, ref, children }) => {
+export const SampleBox: React.FC<SampleBoxProps> = ({ room, className, style, portraitWide = false, ref, children }) => {
     const { width, height } = useWindowSize();
     // On Android portrait phones, mirroring 9:19.5 inside a compact top stage shrinks the card to a narrow strip
     // where preview chrome collides; clamping the sample box ratio keeps the preview full-width and legible.
     const rawRatio = width / Math.max(1, height);
-    const ratio = isAndroidRuntime() && rawRatio < 1 ? Math.max(rawRatio, 1.45) : rawRatio;
+    const isAndroidPortrait = isAndroidRuntime() && rawRatio < 1;
+    const isPortraitWide = isAndroidPortrait && portraitWide;
+    const ratio = isAndroidPortrait ? Math.max(rawRatio, isPortraitWide ? 1.75 : 1.45) : rawRatio;
     return (
-        <div className={`grid place-items-center [container-type:size] ${room}`}>
-            <div ref={ref} className={className} style={{ ...style, aspectRatio: `${ratio}`, width: `min(100cqw, 100cqh * ${ratio})` }}>
+        <div className={`grid place-items-center [container-type:size] ${room}${isPortraitWide ? ' min-h-[220px]' : ''}`}>
+            <div
+                ref={ref}
+                data-portrait-wide={isPortraitWide ? 'true' : undefined}
+                className={className}
+                style={{ ...style, aspectRatio: `${ratio}`, width: `min(100cqw, 100cqh * ${ratio})` }}
+            >
                 {children}
             </div>
         </div>
