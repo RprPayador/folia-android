@@ -501,7 +501,7 @@ export interface AndroidScannedAudioTrack {
     album?: string;
     trackNumber?: number;
     discNumber?: number;
-    hasEmbeddedCover: boolean;
+    hasEmbeddedCover?: boolean;
 }
 
 export interface AndroidScannedLyricRecord {

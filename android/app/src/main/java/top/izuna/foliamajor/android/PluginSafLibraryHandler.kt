@@ -257,7 +257,7 @@ internal class PluginSafLibraryHandler(
             }
         }
 
-        runtime.submitIoTask(call = call, rejectedMessage = "Plugin is destroyed") {
+        runtime.submitSafScanTask(call = call, rejectedMessage = "Plugin is destroyed") {
             var activeFolder = rootFolderName.orEmpty()
             var lastCompleted = 0
             var lastTotal = 0
@@ -274,7 +274,7 @@ internal class PluginSafLibraryHandler(
                     lastTotal = total
                     emitLocalScanProgress(true, folder, completed, total)
                 }
-                if (runtime.isDestroyed.get()) return@submitIoTask
+                if (runtime.isDestroyed.get()) return@submitSafScanTask
                 emitLocalScanProgress(false, result.rootFolderName, result.audioTracks.size, result.audioTracks.size)
 
                 val filesArr = JSArray()
@@ -309,7 +309,7 @@ internal class PluginSafLibraryHandler(
                         if (track.album != null) put("album", track.album)
                         if (track.trackNumber != null) put("trackNumber", track.trackNumber)
                         if (track.discNumber != null) put("discNumber", track.discNumber)
-                        put("hasEmbeddedCover", track.hasEmbeddedCover)
+                        if (track.hasEmbeddedCover != null) put("hasEmbeddedCover", track.hasEmbeddedCover)
                     })
                 }
 

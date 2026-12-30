@@ -21,6 +21,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Collections
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -32,11 +33,13 @@ class AndroidSafLocalLibraryTest {
         private val picture: ByteArray? = null,
         private val pictureError: Throwable? = null,
         private val closeError: Throwable? = null,
+        private val onExtractEmbeddedPicture: () -> Unit = {},
         private val onClose: () -> Unit = {},
     ) : SafAudioMetadataSession {
         override fun extractMetadata(keyCode: Int): String? = tags[keyCode]
 
         override fun extractEmbeddedPicture(): ByteArray? {
+            onExtractEmbeddedPicture()
             pictureError?.let { throw it }
             return picture
         }
@@ -65,7 +68,7 @@ class AndroidSafLocalLibraryTest {
 
         val takenUris = mutableListOf<String>()
         val releasedUris = mutableListOf<String>()
-        val metadataOpenCalls = mutableListOf<String>()
+        val metadataOpenCalls: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
         override fun parseUri(uriString: String): Uri {
             val trimmed = uriString.trim()
@@ -270,6 +273,7 @@ class AndroidSafLocalLibraryTest {
         )
 
         val closedCount = AtomicInteger(0)
+        val embeddedPictureCalls = AtomicInteger(0)
         val trackAUri = backend.buildDocumentUriUsingTree(treeUri, "doc_a_track").toString()
         val trackBUri = backend.buildDocumentUriUsingTree(treeUri, "doc_b_track").toString()
 
@@ -286,6 +290,7 @@ class AndroidSafLocalLibraryTest {
                     MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER to "2/2",
                 ),
                 picture = byteArrayOf(1, 2, 3),
+                onExtractEmbeddedPicture = { embeddedPictureCalls.incrementAndGet() },
                 onClose = { closedCount.incrementAndGet() },
             )
         }
@@ -299,6 +304,7 @@ class AndroidSafLocalLibraryTest {
                 ),
                 pictureError = IllegalStateException("corrupt art"),
                 closeError = RuntimeException("ignore close failure"),
+                onExtractEmbeddedPicture = { embeddedPictureCalls.incrementAndGet() },
                 onClose = { closedCount.incrementAndGet() },
             )
         }
@@ -332,14 +338,15 @@ class AndroidSafLocalLibraryTest {
         assertEquals("Midnight", trackA.album)
         assertEquals(1, trackA.trackNumber)
         assertEquals(2, trackA.discNumber)
-        assertTrue(trackA.hasEmbeddedCover)
+        assertNull(trackA.hasEmbeddedCover)
 
         val trackB = result.audioTracks[1]
         assertEquals(0L, trackB.durationMs)
         assertEquals(0, trackB.bitrate)
         assertNull(trackB.title)
         assertNull(trackB.trackNumber)
-        assertFalse(trackB.hasEmbeddedCover)
+        assertNull(trackB.hasEmbeddedCover)
+        assertEquals(0, embeddedPictureCalls.get())
         assertEquals(2, closedCount.get())
     }
 
@@ -417,7 +424,7 @@ class AndroidSafLocalLibraryTest {
         assertFalse(track.reused)
         assertEquals(0L, track.durationMs)
         assertNull(track.title)
-        assertFalse(track.hasEmbeddedCover)
+        assertNull(track.hasEmbeddedCover)
     }
 
     @Test
@@ -525,7 +532,8 @@ class AndroidSafLocalLibraryTest {
             // Expected
         }
 
-        // Cancel during metadata extraction after first track
+        // Cancel during metadata extraction after first track (sequential mode for deterministic count)
+        val sequentialLibrary = AndroidSafLocalLibrary(backend, metadataConcurrency = 1)
         val cancelled = AtomicBoolean(false)
         val firstTrackUri = backend.buildDocumentUriUsingTree(treeUri, "doc_1").toString()
         backend.metadataSessionsByUri[firstTrackUri] = {
@@ -534,7 +542,7 @@ class AndroidSafLocalLibraryTest {
         }
 
         try {
-            library.scanTree(treeUriString, isCancelled = { cancelled.get() })
+            sequentialLibrary.scanTree(treeUriString, isCancelled = { cancelled.get() })
             fail("Expected CancellationException during metadata extraction")
         } catch (_: CancellationException) {
             // Expected

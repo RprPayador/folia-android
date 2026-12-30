@@ -260,6 +260,7 @@ class FoliaAndroidPlugin : Plugin() {
     internal val aiExecutor: ThreadPoolExecutor get() = runtime.aiExecutor
     internal val pluginIoExecutor: ThreadPoolExecutor get() = runtime.pluginIoExecutor
     internal val stagedExportExecutor: ThreadPoolExecutor get() = runtime.stagedExportExecutor
+    internal val safScanExecutor: ThreadPoolExecutor get() = runtime.safScanExecutor
 
     // -------------------------------------------------------------------------
     // Backward-compatible test override hooks (46 internal var proxies).
