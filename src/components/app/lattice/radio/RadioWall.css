@@ -526,8 +526,36 @@
     .lattice-radio .lattice-chrome-time { font-size: 11px; }
     .lattice-root .lattice-radio .lattice-poster.is-expanded .lattice-poster-copy { top: 56px; right: 72px; bottom: auto; left: 20px; }
     .lattice-radio .lattice-poster-controls { right: 14px; bottom: 18px; left: 18px; }
-    .lattice-radio .lattice-lyrics { top: 104px; right: 16px; bottom: 96px; left: 16px; }
+    .lattice-radio .lattice-lyrics {
+        top: 120px;
+        right: 16px;
+        bottom: 104px;
+        left: 16px;
+        mask-image: linear-gradient(180deg, transparent 0%, #000 18px, #000 100%);
+        -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 18px, #000 100%);
+    }
     .lattice-root .lattice-radio .lattice-poster.is-expanded .lattice-lyric-metadata { top: 56px; right: 72px; left: 20px; }
+}
+
+/* Android 与粗指针设备：电台墙主控按钮与进度滑块维持至少 44×44px 触控热区，窄屏收紧间距确保 6 枚按钮不裁切。 */
+html[data-android-app='true'] .lattice-root .lattice-radio .lattice-chrome button { width: 44px; height: 44px; }
+html[data-android-app='true'] .lattice-radio .lattice-chrome-transport { min-height: 44px; }
+html[data-android-app='true'] .lattice-radio .lattice-progress input[type=range] { height: 44px; }
+
+@media (max-width: 640px) {
+    html[data-android-app='true'] .lattice-radio .lattice-chrome-actions { gap: 2px; }
+    html[data-android-app='true'] .lattice-radio .lattice-chrome-transport { gap: 2px; }
+}
+
+@media (pointer: coarse) {
+    .lattice-root .lattice-radio .lattice-chrome button { width: 44px; height: 44px; }
+    .lattice-radio .lattice-chrome-transport { min-height: 44px; }
+    .lattice-radio .lattice-progress input[type=range] { height: 44px; }
+}
+
+@media (pointer: coarse) and (max-width: 640px) {
+    .lattice-radio .lattice-chrome-actions { gap: 2px; }
+    .lattice-radio .lattice-chrome-transport { gap: 2px; }
 }
 
 :root[data-reduce-motion~='lattice'] .lattice-radio,
