@@ -594,6 +594,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const columns = resolveAndroidGridColumns(viewport.width, viewport.height, isSplitOpen, viewport.fold, useLeftRail);
 
     const mobileStreamingPanelRef = useRef<HTMLDivElement | null>(null);
+    const mobileStreamingPanelId = useId();
     const mobileStreamingTitleId = useId();
     const isMobileStreamingDrawerOpen = !useLeftRail && activeSection === 'streaming' && isMobileStreamingMenuOpen;
     const handleCloseMobileStreamingMenu = useCallback(() => {
@@ -1207,8 +1208,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     <button
                                         type="button"
                                         data-testid="android-mobile-streaming-menu-trigger"
-                                        aria-haspopup="menu"
+                                        aria-haspopup="dialog"
                                         aria-expanded={isMobileStreamingMenuOpen}
+                                        aria-controls={isMobileStreamingDrawerOpen ? mobileStreamingPanelId : undefined}
                                         onClick={toggleMobileStreamingMenuOpen}
                                         className={`android-home-trigger${isMobileStreamingMenuOpen ? ' is-open' : ''}`}
                                     >
@@ -1217,6 +1219,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                         </span>
                                         <ChevronDown
                                             size={16}
+                                            aria-hidden="true"
                                             className={`shrink-0 transition-transform duration-150 ${
                                                 isMobileStreamingMenuOpen ? 'rotate-180' : ''
                                             }`}
@@ -1309,6 +1312,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 />
                                 <div
                                     ref={mobileStreamingPanelRef}
+                                    id={mobileStreamingPanelId}
                                     role="dialog"
                                     aria-modal="true"
                                     aria-labelledby={mobileStreamingTitleId}

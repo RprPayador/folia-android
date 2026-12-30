@@ -859,12 +859,31 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
                 root.render(renderHome());
             });
 
-            // Mobile portrait streaming header preserves a unique semantic <h1> wrapping the menu trigger button.
+            // Mobile portrait streaming header preserves a unique semantic <h1> wrapping the dialog drawer trigger button.
             const h1s = container.querySelectorAll('h1');
             expect(h1s.length).toBe(1);
             const trigger = h1s[0].querySelector('[data-testid="android-mobile-streaming-menu-trigger"]') as HTMLButtonElement | null;
             expect(trigger).not.toBeNull();
-            expect(trigger?.getAttribute('aria-haspopup')).toBe('menu');
+            expect(trigger?.getAttribute('aria-haspopup')).toBe('dialog');
+            expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+            expect(trigger?.getAttribute('aria-controls')).toBeNull();
+
+            await act(async () => {
+                trigger?.click();
+            });
+            const drawerPanel = container.querySelector('[data-testid="android-mobile-streaming-panel"]') as HTMLElement | null;
+            expect(drawerPanel).not.toBeNull();
+            expect(drawerPanel?.getAttribute('role')).toBe('dialog');
+            expect(drawerPanel?.getAttribute('aria-modal')).toBe('true');
+            expect(drawerPanel?.id).toBeTruthy();
+            expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+            expect(trigger?.getAttribute('aria-controls')).toBe(drawerPanel?.id);
+
+            await act(async () => {
+                trigger?.click();
+            });
+            expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+            expect(trigger?.getAttribute('aria-controls')).toBeNull();
 
             // Mini-player play/pause button uses standard action aria-labels.
             const miniPlayer = container.querySelector('[data-testid="android-mini-player"]') as HTMLElement;

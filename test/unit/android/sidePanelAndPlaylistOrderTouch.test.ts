@@ -524,6 +524,67 @@ describe('PlaylistOrderLists Pointer drag & FoliaPlaylistOrderDialog step button
         }
     });
 
+    it('keeps SongRow checkbox selection and insert button as siblings without nested interactive controls', async () => {
+        Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, value: 240 });
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: 400 });
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, value: 240 });
+
+        const onToggle = vi.fn();
+        const onInsert = vi.fn();
+        const draft: OrderDraft = {
+            list: [makeSong('a', 'Alpha'), makeSong('b', 'Beta')],
+            staged: [makeSong('s1', 'Staged')],
+        };
+
+        try {
+            root = createRoot(container as HTMLDivElement);
+            await act(async () => {
+                root?.render(React.createElement(PlaylistOrderLists, {
+                    draft,
+                    selected: new Set<string>(['a']),
+                    onToggle,
+                    onMove: vi.fn(),
+                    onInsert,
+                }));
+            });
+
+            // No <button> may be nested inside a role="checkbox" container (WCAG 2.2 SC 4.1.2 / axe nested-interactive).
+            expect(container?.querySelectorAll('[role="checkbox"] button').length).toBe(0);
+
+            const row0 = container?.querySelector<HTMLElement>('[data-order-index="0"]');
+            const checkbox0 = row0?.querySelector<HTMLElement>('[role="checkbox"]');
+            const insertBtn0 = row0?.querySelector<HTMLButtonElement>('button[aria-label="localPlaylistOrder.insertBefore"]');
+            expect(checkbox0).not.toBeNull();
+            expect(insertBtn0).not.toBeNull();
+            expect(checkbox0?.contains(insertBtn0 as Node)).toBe(false);
+            expect(checkbox0?.getAttribute('aria-checked')).toBe('true');
+            expect(checkbox0?.getAttribute('tabindex')).toBe('0');
+
+            // Clicking or pressing Space/Enter on the checkbox toggles selection (including Shift range selection).
+            await act(async () => {
+                checkbox0?.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+            });
+            expect(onToggle).toHaveBeenCalledWith('a', 0, true);
+
+            await act(async () => {
+                checkbox0?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
+            });
+            expect(onToggle).toHaveBeenCalledWith('a', 0, false);
+
+            // Clicking the sibling insert button invokes onInsert without triggering onToggle.
+            onToggle.mockClear();
+            await act(async () => {
+                insertBtn0?.click();
+            });
+            expect(onInsert).toHaveBeenCalledWith(0);
+            expect(onToggle).not.toHaveBeenCalled();
+        } finally {
+            Reflect.deleteProperty(HTMLElement.prototype, 'clientHeight');
+            Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+            Reflect.deleteProperty(HTMLElement.prototype, 'offsetHeight');
+        }
+    });
+
     it('enforces 44px Android touch targets for lattice section menu, playlist order drag handle, and SidePanelList in android.css', () => {
         const androidCss = fs.readFileSync(
             path.resolve(process.cwd(), 'src/components/android/android.css'),
