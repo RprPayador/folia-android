@@ -171,7 +171,9 @@
 }
 
 .lattice-sections-list button:focus-visible {
-    outline: none;
+    outline: 2px solid var(--lattice-poster-ink);
+    outline-offset: -2px;
+    box-shadow: none;
     background: color-mix(in srgb, var(--lattice-poster-ink) 10%, transparent);
 }
 

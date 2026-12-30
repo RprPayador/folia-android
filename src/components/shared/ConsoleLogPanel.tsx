@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import { useMenuKeyboardNav } from '../../hooks/useMenuKeyboardNav';
 import {
     clearConsoleLog,
     formatConsoleLog,
@@ -72,8 +73,10 @@ const MenuRow: React.FC<{
 }> = ({ label, count, isOn, onClick, isDaylight }) => (
     <button
         type="button"
+        role="menuitemcheckbox"
+        aria-checked={isOn}
         onClick={onClick}
-        className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors ${isDaylight ? 'hover:bg-black/[0.06]' : 'hover:bg-white/[0.08]'} ${isOn ? '' : 'opacity-45'}`}
+        className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:shadow-none ${isDaylight ? 'hover:bg-black/[0.06] focus-visible:bg-black/[0.08] focus-visible:outline-zinc-900' : 'hover:bg-white/[0.08] focus-visible:bg-white/[0.12] focus-visible:outline-white'} ${isOn ? '' : 'opacity-45'}`}
     >
         <span aria-hidden="true" className="w-3 shrink-0 text-center">{isOn ? '✓' : ''}</span>
         <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -95,28 +98,30 @@ const FilterMenu: React.FC<{
     isDaylight: boolean;
     children: React.ReactNode;
 }> = ({ label, summary, isDaylight, children }) => {
+    const menuId = useId();
     const [at, setAt] = useState<{ top: number; left: number; width: number } | null>(null);
     const buttonRef = useRef<HTMLButtonElement>(null);
     const sheetRef = useRef<HTMLDivElement>(null);
+    const isOpen = at !== null;
 
     const place = () => {
         const box = buttonRef.current?.getBoundingClientRect();
         if (box) setAt({ top: box.bottom + 4, left: box.left, width: Math.max(box.width, 176) });
     };
 
+    const { menuProps, triggerProps } = useMenuKeyboardNav({
+        isOpen,
+        menuRef: sheetRef,
+        triggerRef: buttonRef,
+        onOpen: place,
+        onClose: () => setAt(null),
+    });
+
     // Anything that moves the button moves the menu out from under it, and a menu floating beside
     // its own control is worse than one that is not there. Closing is the honest response.
     useEffect(() => {
         if (!at) return;
         const close = () => setAt(null);
-        // Escape closes the menu and goes no further: the window the panel sits in (the settings
-        // window, the debug overlay) listens for the same key and would close with it.
-        const onKey = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape') return;
-            event.preventDefault();
-            event.stopPropagation();
-            close();
-        };
         // A module list runs past its own height, so the menu scrolls too - and it is listening in
         // CAPTURE, which means its own wheel arrives here before the list has moved a pixel. Only a
         // scroll of something BEHIND the menu can take the button out from under it.
@@ -127,12 +132,9 @@ const FilterMenu: React.FC<{
         // Capture, so a scroll inside the modal body counts as well as one on the window.
         window.addEventListener('scroll', onScroll, true);
         window.addEventListener('resize', close);
-        // Capture, so the key is taken before any host hears it.
-        window.addEventListener('keydown', onKey, true);
         return () => {
             window.removeEventListener('scroll', onScroll, true);
             window.removeEventListener('resize', close);
-            window.removeEventListener('keydown', onKey, true);
         };
     }, [at]);
 
@@ -149,8 +151,10 @@ const FilterMenu: React.FC<{
                 ref={buttonRef}
                 type="button"
                 onClick={() => (at ? setAt(null) : place())}
+                onKeyDown={triggerProps.onKeyDown}
                 aria-haspopup="menu"
-                aria-expanded={at !== null}
+                aria-expanded={isOpen}
+                aria-controls={isOpen ? menuId : undefined}
                 className={`flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1 text-[10px] uppercase tracking-[0.14em] transition-colors ${frameClass}`}
             >
                 <span className="truncate">{label}</span>
@@ -166,7 +170,10 @@ const FilterMenu: React.FC<{
                     <div className="fixed inset-0 z-[999]" onMouseDown={() => setAt(null)} />
                     <div
                         ref={sheetRef}
+                        id={menuId}
                         role="menu"
+                        aria-label={label}
+                        onKeyDown={menuProps.onKeyDown}
                         className={`fixed z-[1000] max-h-[16rem] overflow-y-auto overscroll-contain rounded-lg border p-1 ${sheetClass}`}
                         style={{ top: at.top, left: at.left, minWidth: at.width }}
                     >
@@ -370,15 +377,17 @@ export const ConsoleLogPanel: React.FC<ConsoleLogPanelProps> = ({
                         <div className="flex gap-1 px-1 pb-1">
                             <button
                                 type="button"
+                                role="menuitem"
                                 onClick={() => setHiddenScopes(new Set())}
-                                className={`flex-1 rounded px-2 py-1 text-[10px] uppercase tracking-[0.14em] ${isDaylight ? 'bg-black/[0.05] hover:bg-black/[0.09]' : 'bg-white/[0.07] hover:bg-white/[0.12]'}`}
+                                className={`flex-1 rounded px-2 py-1 text-[10px] uppercase tracking-[0.14em] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:shadow-none ${isDaylight ? 'bg-black/[0.05] hover:bg-black/[0.09] focus-visible:outline-zinc-900' : 'bg-white/[0.07] hover:bg-white/[0.12] focus-visible:outline-white'}`}
                             >
                                 All
                             </button>
                             <button
                                 type="button"
+                                role="menuitem"
                                 onClick={() => setHiddenScopes(new Set(scopeCounts.map(([scope]) => scope)))}
-                                className={`flex-1 rounded px-2 py-1 text-[10px] uppercase tracking-[0.14em] ${isDaylight ? 'bg-black/[0.05] hover:bg-black/[0.09]' : 'bg-white/[0.07] hover:bg-white/[0.12]'}`}
+                                className={`flex-1 rounded px-2 py-1 text-[10px] uppercase tracking-[0.14em] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:shadow-none ${isDaylight ? 'bg-black/[0.05] hover:bg-black/[0.09] focus-visible:outline-zinc-900' : 'bg-white/[0.07] hover:bg-white/[0.12] focus-visible:outline-white'}`}
                             >
                                 None
                             </button>

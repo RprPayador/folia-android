@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAndroidBackDismiss } from '../../../hooks/useAndroidBackDismiss';
+import { useMenuKeyboardNav } from '../../../hooks/useMenuKeyboardNav';
 import { hasBlockingAndroidBackOverlay } from '../../shared/androidBackGuards';
 import { summaryOfSection } from './exploreWall';
 import type { WallSection } from './wallLayout';
@@ -23,7 +24,9 @@ type LatticeSectionFinderProps = {
 
 export default function LatticeSectionFinder({ sections, current, onChoose }: LatticeSectionFinderProps) {
     const { t } = useTranslation();
+    const menuId = useId();
     const [isOpen, setIsOpen] = useState(false);
+    const [focusMenuOnOpen, setFocusMenuOnOpen] = useState(false);
     const pillRef = useRef<HTMLButtonElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
 
@@ -47,34 +50,46 @@ export default function LatticeSectionFinder({ sections, current, onChoose }: La
         return true;
     });
 
+    const { menuProps, triggerProps } = useMenuKeyboardNav({
+        isOpen: isOpen && Boolean(section),
+        menuRef: listRef,
+        triggerRef: pillRef,
+        onOpen: () => {
+            setFocusMenuOnOpen(true);
+            setIsOpen(true);
+        },
+        onClose: () => setIsOpen(false),
+        initialFocusSelector: '[aria-current="true"]',
+        focusOnOpen: focusMenuOnOpen,
+    });
+
     if (!section) return null;
 
-    // Escape, with the focus on the pill or in the list, closes the list and nothing else.
-    const closeOnEscape = (event: KeyboardEvent<HTMLElement>) => {
-        if (event.key !== 'Escape' || !isOpen) return;
-        event.preventDefault();
-        event.stopPropagation();
-        setIsOpen(false);
-        pillRef.current?.focus({ preventScroll: true });
-    };
     const position = `${current + 1}/${sections.length}`;
     const name = section.heading ? `${position} · ${section.heading}` : position;
 
     return (
         <>
             <button ref={pillRef} type="button" className="lattice-back lattice-sections-pill"
-                aria-haspopup="menu" aria-expanded={isOpen}
+                aria-haspopup="menu" aria-expanded={isOpen} aria-controls={isOpen ? menuId : undefined}
                 aria-label={`${t('home.latticeSections')}: ${name}`} title={t('home.latticeSections')}
                 onMouseDown={event => event.preventDefault()}
-                onClick={() => setIsOpen(open => !open)}
-                onKeyDown={closeOnEscape}>
+                onClick={event => {
+                    const nextOpen = !isOpen;
+                    if (nextOpen) {
+                        setFocusMenuOnOpen(event.detail === 0);
+                    }
+                    setIsOpen(nextOpen);
+                }}
+                onKeyDown={triggerProps.onKeyDown}>
                 <span className="lattice-sections-name">{name}</span>
                 <ChevronDown size={16} />
             </button>
             {isOpen && (
-                <div ref={listRef} className="lattice-sections-list" role="menu" aria-label={t('home.latticeSections')} onKeyDown={closeOnEscape}>
+                <div ref={listRef} id={menuId} className="lattice-sections-list" role="menu" aria-label={t('home.latticeSections')} onKeyDown={menuProps.onKeyDown}>
                     {sections.map((entry, index) => (
                         <button key={`${index}:${entry.key}`} type="button" role="menuitem"
+                            aria-current={index === current ? 'true' : undefined}
                             className={index === current ? 'is-current' : ''}
                             onMouseDown={event => event.preventDefault()}
                             onClick={() => {
