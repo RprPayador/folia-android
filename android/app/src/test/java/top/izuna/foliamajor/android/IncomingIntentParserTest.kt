@@ -138,6 +138,78 @@ class IncomingIntentParserTest {
     }
 
     @Test
+    fun parsesPlayDeepLinkTrackIdCaseInsensitivelyAndRespectsIdPriority() {
+        val camelCase = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?source=netease&trackId=186016",
+            ),
+        )
+        val camelPayload = (camelCase as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("deeplink", camelPayload.kind)
+        assertEquals("play", camelPayload.route)
+        assertEquals("netease", camelPayload.sourceId)
+        assertEquals("186016", camelPayload.trackId)
+
+        val lowerCase = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?trackid=netease:186016",
+            ),
+        )
+        val lowerPayload = (lowerCase as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("play", lowerPayload.route)
+        assertNull(lowerPayload.sourceId)
+        assertEquals("netease:186016", lowerPayload.trackId)
+
+        val upperCase = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?TRACKID=186016",
+            ),
+        )
+        val upperPayload = (upperCase as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("play", upperPayload.route)
+        assertEquals("186016", upperPayload.trackId)
+
+        val idTakesPriority = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?source=netease&id=111&trackId=222",
+            ),
+        )
+        val priorityPayload = (idTakesPriority as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("111", priorityPayload.trackId)
+
+        val blankIdFallsBackToTrackId = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?source=netease&id=%20%20&trackId=222",
+            ),
+        )
+        val fallbackPayload = (blankIdFallsBackToTrackId as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("222", fallbackPayload.trackId)
+
+        val encodedAndPadded = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?trackId=%20netease%3A186016%20",
+            ),
+        )
+        val encodedPayload = (encodedAndPadded as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("netease:186016", encodedPayload.trackId)
+
+        val blankTrackId = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?trackId=%20%20",
+            ),
+        )
+        val blankPayload = (blankTrackId as ParsedIncomingIntent.ExternalIntent).payload
+        assertNull(blankPayload.trackId)
+    }
+
+    @Test
     fun parsesExternalAudioViewIntentsAndGenericShareIntents() {
         val stagedUri = "folia-external-audio://staged/0123456789abcdef0123456789abcdef"
         val audio = IncomingIntentParser.parse(
