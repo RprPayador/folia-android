@@ -58,6 +58,22 @@ describe('loadAllFavoriteAlbums', () => {
         expect(getUserAlbums).toHaveBeenCalledTimes(1);
     });
 
+    it('continues paging across empty filtered pages when hasMore is true and nextOffset advances', async () => {
+        const getUserAlbums = vi.fn()
+            .mockResolvedValueOnce({ items: [], hasMore: true, nextOffset: 50 })
+            .mockResolvedValueOnce({ items: [], hasMore: true, nextOffset: 100 })
+            .mockResolvedValueOnce({ items: [album('a', 1), album('a', 2)], hasMore: false, nextOffset: 120 });
+
+        const albums = await loadAllFavoriteAlbums({ getUserAlbums }, 'user-a');
+
+        expect(albums.map(item => item.id)).toEqual(['a-album-1', 'a-album-2']);
+        expect(getUserAlbums.mock.calls.map(call => call[1])).toEqual([
+            { limit: FAVORITE_ALBUMS_PAGE_SIZE, offset: 0 },
+            { limit: FAVORITE_ALBUMS_PAGE_SIZE, offset: 50 },
+            { limit: FAVORITE_ALBUMS_PAGE_SIZE, offset: 100 },
+        ]);
+    });
+
     it('requests no further pages once the read is no longer current', async () => {
         const getUserAlbums = pagedAlbums('a', 120);
         let current = true;
