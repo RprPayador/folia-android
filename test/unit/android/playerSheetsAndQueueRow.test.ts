@@ -123,6 +123,49 @@ describe('Android player bottom sheets and QueueDrawerRow behavioral tests', () 
             });
             expect(onClose).toHaveBeenCalledTimes(2);
         });
+
+        it('closes on Escape and restores focus to opener via built-in useDialogA11y without caller panelRef', async () => {
+            const opener = document.createElement('button');
+            opener.type = 'button';
+            opener.textContent = 'Open sheet';
+            document.body.appendChild(opener);
+            opener.focus();
+
+            const onClose = vi.fn();
+            const renderSheet = async (isOpen: boolean) => {
+                await act(async () => {
+                    root.render(
+                        React.createElement(AndroidPlayerBottomSheet, {
+                            isOpen,
+                            sheetKey: 'a11y-sheet',
+                            testId: 'a11y-sheet-panel',
+                            titleId: 'a11y-sheet-title',
+                            title: 'A11y Sheet',
+                            closeLabel: 'Close',
+                            onClose,
+                            isDaylight: false,
+                            isCompactLandscape: false,
+                            reduceMicroMotion: true,
+                            children: React.createElement('button', { type: 'button' }, 'Inner action'),
+                        }),
+                    );
+                });
+            };
+
+            await renderSheet(true);
+            const dialog = container.querySelector('[data-testid="a11y-sheet-panel"]') as HTMLDivElement;
+            expect(dialog).not.toBeNull();
+            expect(dialog.contains(document.activeElement)).toBe(true);
+
+            await act(async () => {
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            });
+            expect(onClose).toHaveBeenCalledTimes(1);
+
+            await renderSheet(false);
+            expect(document.activeElement).toBe(opener);
+            opener.remove();
+        });
     });
 
     describe('LyricStyleSheet', () => {

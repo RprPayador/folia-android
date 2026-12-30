@@ -4,7 +4,6 @@ import { List, useListRef } from 'react-window';
 import type { SongResult } from '../../../types';
 import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
 import { computeAndroidQueueListHeight } from '../../../utils/android/viewport';
-import { useDialogA11y } from '../../shared/useDialogA11y';
 import { AndroidPlayerBottomSheet } from './AndroidPlayerBottomSheet';
 import { QueueDrawerRow, type QueueDrawerRowProps } from './QueueDrawerRow';
 import { useSafeAreaBottomPx } from '../androidVirtualLayout';
@@ -36,17 +35,10 @@ export const PlayQueueSheet: FC<PlayQueueSheetProps> = ({
     onPlaySong,
 }) => {
     const { t } = useTranslation();
-    const panelRef = useRef<HTMLDivElement>(null);
     const titleId = useId();
     const queueListRef = useListRef(null);
     const playQueueRef = useRef(playQueue);
     playQueueRef.current = playQueue;
-
-    useDialogA11y({
-        isOpen,
-        panelRef,
-        onClose,
-    });
 
     const currentSongKey = currentSong ? getPlaybackSongKey(currentSong) : null;
 
@@ -89,7 +81,6 @@ export const PlayQueueSheet: FC<PlayQueueSheetProps> = ({
             sheetKey="android-queue-sheet"
             testId="android-queue-sheet"
             dragHandleTestId="android-queue-drag-handle"
-            panelRef={panelRef}
             titleId={titleId}
             title={`${t('android.actions.queue')} (${playQueue.length})`}
             closeLabel={t('android.actions.close')}

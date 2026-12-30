@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { motion, useIsPresent } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import type { PlayerChromeVisibilityMode, RemoteControlSnapshot } from '../../types/remoteControl';
 import { RemoteActionButtons } from './RemoteActionButtons';
@@ -10,6 +10,7 @@ import { formatRemoteSize, RemoteSizeView } from './RemoteSizeRows';
 import { REMOTE_NO_DRAG_STYLE, sendRemoteCommand } from './remoteWindowBridge';
 import type { RemoteExportChoices } from './useRemoteExportChoices';
 import { useRovingTablist } from '../../hooks/useRovingTablist';
+import { useDialogA11y } from '../shared/useDialogA11y';
 import './RemoteSheet.css';
 
 // src/components/remote/RemoteSheet.tsx
@@ -45,7 +46,15 @@ const RemoteSheet: React.FC<RemoteSheetProps> = ({
     onClose,
 }) => {
     const { t } = useTranslation();
+    const panelRef = useRef<HTMLDivElement>(null);
+    const isPresent = useIsPresent();
     const [isSizeOpen, setIsSizeOpen] = useState(false);
+
+    useDialogA11y({
+        isOpen: isPresent,
+        panelRef,
+        onClose,
+    });
     const exportBusy = isRemoteExportBusy(snapshot.exportState.status);
     const hasModActions = Boolean(snapshot.remoteActions?.items.length);
     // A size is not changed under a running recording, so the size view closes when one starts.
@@ -69,6 +78,11 @@ const RemoteSheet: React.FC<RemoteSheetProps> = ({
 
     return (
         <motion.div
+            ref={panelRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('a11y.remoteSheetTabs')}
+            tabIndex={-1}
             className="remote-sheet"
             initial={{ opacity: 0, y: reduceMotion ? 0 : 4 }}
             animate={{ opacity: 1, y: 0 }}
