@@ -67,6 +67,9 @@ jobs:
       - name: Run typecheck
         run: npm run typecheck
 
+      - name: Check Electron typecheck ratchet
+        run: npm run typecheck:electron:ratchet -- ${{ github.event_name == 'pull_request' && '--base HEAD^1 --require-base' || '--no-base' }}
+
       - name: Build and verify Vercel API
         run: |
           npm run build:vercel-api
