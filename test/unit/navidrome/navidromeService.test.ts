@@ -8,6 +8,7 @@ import {
     navidromeApi,
     refreshNavidromeServerProfile,
     saveNavidromeConfig,
+    saveNavidromeServerProfile,
     subscribeNavidromeConfigChanges,
     type NavidromeSubsonicError,
 } from '@/services/navidromeService';
@@ -458,5 +459,51 @@ describe('navidromeService structured error handling', () => {
         unsubscribe();
         saveNavidromeConfig(config);
         expect(listener).toHaveBeenCalledTimes(2);
+    });
+
+    it('clears cached server profile when switching serverUrl or username, and keeps it on same-server password update', () => {
+        const storage = new Map<string, string>();
+        vi.stubGlobal('localStorage', {
+            getItem: (key: string) => storage.get(key) ?? null,
+            setItem: (key: string, value: string) => { storage.set(key, String(value)); },
+            removeItem: (key: string) => { storage.delete(key); },
+        });
+
+        const serverProfile = {
+            fetchedAt: 100,
+            serverVersion: '0.58.0',
+            openSubsonic: true,
+            openSubsonicExtensions: [],
+            capabilities: {
+                openSubsonic: true,
+                extensionVersions: {},
+                supportsApiKeyAuthentication: false,
+                supportsFormPost: false,
+                supportsPlaybackReport: false,
+                supportsSongLyrics: false,
+                supportsTranscoding: false,
+            },
+            user: { username: 'folio' },
+            musicFolders: [],
+            license: null,
+        };
+
+        saveNavidromeConfig({ serverUrl: 'https://server-a.test', username: 'folio', passwordHash: 'pw1' });
+        saveNavidromeServerProfile(serverProfile);
+        expect(getCachedNavidromeServerProfile()?.serverVersion).toBe('0.58.0');
+
+        // Same server + username (ignoring trailing slash / case) with a new password keeps the cached profile.
+        saveNavidromeConfig({ serverUrl: 'HTTPS://SERVER-A.TEST///', username: 'folio', passwordHash: 'pw2' });
+        expect(getCachedNavidromeServerProfile()?.serverVersion).toBe('0.58.0');
+
+        // Switching username clears cached server profile.
+        saveNavidromeConfig({ serverUrl: 'https://server-a.test', username: 'other-user', passwordHash: 'pw2' });
+        expect(getCachedNavidromeServerProfile()).toBeNull();
+
+        // Restore profile, then switch serverUrl -> clears cached server profile.
+        saveNavidromeServerProfile(serverProfile);
+        expect(getCachedNavidromeServerProfile()?.serverVersion).toBe('0.58.0');
+        saveNavidromeConfig({ serverUrl: 'https://server-b.test', username: 'other-user', passwordHash: 'pw2' });
+        expect(getCachedNavidromeServerProfile()).toBeNull();
     });
 });

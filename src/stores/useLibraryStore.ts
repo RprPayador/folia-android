@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import type React from 'react';
-import { isNavidromeEnabled } from '../services/navidromeService';
 
 // src/stores/useLibraryStore.ts
 // Library-side state: whether Navidrome is on and which of its songs are starred. (The
@@ -23,7 +22,7 @@ const resolveNext = <T,>(next: React.SetStateAction<T>, previous: T): T => (
 );
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
-    navidromeEnabled: isNavidromeEnabled(),
+    navidromeEnabled: false,
     starredNavidromeSongIds: new Set(),
 
     setNavidromeEnabledState: (next) => set({ navidromeEnabled: resolveNext(next, get().navidromeEnabled) }),
