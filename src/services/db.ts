@@ -15,15 +15,20 @@ import {
   getBrowserCacheUsageByCategory,
   getCacheKeysByPrefix,
   hasCacheEntry,
+  putCacheEntries,
   putCacheEntry,
   readCacheEntriesByKey,
+  readCacheEntriesByKeys,
   readCacheEntriesByPrefix,
   readCacheEntry,
+  readCacheKeysByPrefix as readCacheKeysByPrefixFromRepository,
   removeCacheEntries,
   removeCacheEntriesByPrefix,
   removeCacheEntry,
   type CacheCategory,
+  type CacheEntryRecord,
   type CacheTableName,
+  type CacheWriteEntry,
 } from './repositories/cacheRepository';
 import {
   readLocalSong,
@@ -104,6 +109,33 @@ export const hasInCache = async (key: string): Promise<boolean> => {
   } catch {
     return false;
   }
+};
+
+export const saveManyToCache = async (entries: readonly CacheWriteEntry[]): Promise<void> => {
+    await putCacheEntries(entries);
+};
+
+export const getManyFromCache = async <T = unknown>(
+    keys: readonly string[],
+): Promise<Map<string, CacheEntryRecord<T>>> => {
+    try {
+        return await readCacheEntriesByKeys<T>(keys);
+    } catch (error) {
+        console.error('[DB] Cache batch read failed', error);
+        return new Map();
+    }
+};
+
+export const readCacheKeysByPrefix = async (
+    prefix: string,
+    tableNames?: readonly CacheTableName[],
+): Promise<string[]> => {
+    try {
+        return await readCacheKeysByPrefixFromRepository(prefix, tableNames);
+    } catch (error) {
+        console.error('[DB] Cache key prefix scan failed', error);
+        return [];
+    }
 };
 
 export const getCacheEntriesByPrefix = async <T>(prefix: string): Promise<Array<{ key: string; data: T; timestamp: number }>> => {

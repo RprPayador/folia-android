@@ -8736,9 +8736,6 @@
     }
   },
   "src/services/sync/syncRepository.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "dedicatus/restricted-apis": {
       "count": 2
     }

@@ -99,14 +99,48 @@ const resolveAudioLastAccessedAt = (entry: StoredCacheEntry): number => {
 
 const getTable = (name: CacheTableName): Table<StoredCacheEntry, string> => appDatabase[name];
 
+export interface CacheEntryRecord<T = unknown> {
+    key: string;
+    data: T;
+    timestamp: number;
+}
+
+export interface CacheWriteEntry {
+    key: string;
+    data: unknown;
+}
+
+const buildStoredCacheEntry = (key: string, data: unknown, now: number): StoredCacheEntry => {
+    const entry: StoredCacheEntry = { key, data, timestamp: now };
+    if (isAudioCacheKey(key)) {
+        entry.size = resolveBlobSize(data);
+        entry.lastAccessedAt = now;
+    }
+    return entry;
+};
+
 export const putCacheEntry = async (key: string, data: unknown): Promise<void> => {
-  const now = Date.now();
-  const entry: StoredCacheEntry = { key, data, timestamp: now };
-  if (isAudioCacheKey(key)) {
-    entry.size = resolveBlobSize(data);
-    entry.lastAccessedAt = now;
-  }
+  const entry = buildStoredCacheEntry(key, data, Date.now());
   await getTable(getCacheTableName(key)).put(entry);
+};
+
+export const putCacheEntries = async (entries: readonly CacheWriteEntry[]): Promise<void> => {
+    if (entries.length === 0) return;
+    const now = Date.now();
+    const rowsByTable = new Map<CacheTableName, StoredCacheEntry[]>();
+    for (const item of entries) {
+        const tableName = getCacheTableName(item.key);
+        const row = buildStoredCacheEntry(item.key, item.data, now);
+        const bucket = rowsByTable.get(tableName);
+        if (bucket) {
+            bucket.push(row);
+        } else {
+            rowsByTable.set(tableName, [row]);
+        }
+    }
+    await Promise.all(
+        Array.from(rowsByTable.entries(), ([tableName, rows]) => getTable(tableName).bulkPut(rows)),
+    );
 };
 
 /** Refreshes an existing `audio_*` entry's LRU timestamp (and backfills `size` when supplied). */
@@ -297,6 +331,101 @@ export const readCacheEntriesByPrefix = <T>(prefix: string) =>
  * of them all held the page for up to 58 ms; fifty at a time, for 7-11 ms, in the same total time.
  */
 const ROWS_PER_READ = 50;
+
+const yieldToEventLoop = (): Promise<void> => new Promise(resolve => {
+    setTimeout(resolve, 0);
+});
+
+export const readCacheKeysByPrefix = async (
+    prefix: string,
+    tableNames: readonly CacheTableName[] = CACHE_TABLE_NAMES,
+): Promise<string[]> => {
+    if (tableNames.length === 0) return [];
+    const perTable = await Promise.all(
+        tableNames.map(name => getTable(name).where('key').startsWith(prefix).primaryKeys()),
+    );
+    return Array.from(new Set(perTable.flat().map(String)));
+};
+
+export const readCacheEntriesByKeys = async <T = unknown>(
+    keys: readonly string[],
+): Promise<Map<string, CacheEntryRecord<T>>> => {
+    const result = new Map<string, CacheEntryRecord<T>>();
+    const uniqueKeys = Array.from(new Set(keys));
+    if (uniqueKeys.length === 0) return result;
+
+    const keysByTable = new Map<CacheTableName, string[]>();
+    for (const key of uniqueKeys) {
+        const tableName = getCacheTableName(key);
+        const bucket = keysByTable.get(tableName);
+        if (bucket) {
+            bucket.push(key);
+        } else {
+            keysByTable.set(tableName, [key]);
+        }
+    }
+
+    const legacyKeysByTargetTable = new Map<CacheTableName, string[]>();
+    let batchCount = 0;
+
+    for (const [tableName, tableKeys] of keysByTable.entries()) {
+        const table = getTable(tableName);
+        for (let start = 0; start < tableKeys.length; start += ROWS_PER_READ) {
+            if (batchCount > 0) await yieldToEventLoop();
+            batchCount += 1;
+            const chunk = tableKeys.slice(start, start + ROWS_PER_READ);
+            const rows = await table.bulkGet(chunk);
+            for (let index = 0; index < chunk.length; index += 1) {
+                const key = chunk[index];
+                const row = rows[index];
+                if (row) {
+                    result.set(row.key, {
+                        key: row.key,
+                        data: row.data as T,
+                        timestamp: typeof row.timestamp === 'number' ? row.timestamp : 0,
+                    });
+                } else if (tableName !== 'api_cache' && movedOutOfApiCache(key)) {
+                    const legacyBucket = legacyKeysByTargetTable.get(tableName);
+                    if (legacyBucket) {
+                        legacyBucket.push(key);
+                    } else {
+                        legacyKeysByTargetTable.set(tableName, [key]);
+                    }
+                }
+            }
+        }
+    }
+
+    for (const [targetTableName, legacyKeys] of legacyKeysByTargetTable.entries()) {
+        const migratedRows: StoredCacheEntry[] = [];
+        for (let start = 0; start < legacyKeys.length; start += ROWS_PER_READ) {
+            if (batchCount > 0) await yieldToEventLoop();
+            batchCount += 1;
+            const chunk = legacyKeys.slice(start, start + ROWS_PER_READ);
+            const rows = await appDatabase.api_cache.bulkGet(chunk);
+            for (const legacy of rows) {
+                if (!legacy) continue;
+                migratedRows.push(legacy);
+                result.set(legacy.key, {
+                    key: legacy.key,
+                    data: legacy.data as T,
+                    timestamp: typeof legacy.timestamp === 'number' ? legacy.timestamp : 0,
+                });
+            }
+        }
+
+        if (migratedRows.length > 0) {
+            const targetTable = getTable(targetTableName);
+            const migratedAt = Date.now();
+            await appDatabase.transaction('rw', targetTable, appDatabase.api_cache, async () => {
+                await targetTable.bulkPut(migratedRows.map(legacy => ({ ...legacy, timestamp: migratedAt })));
+                await appDatabase.api_cache.bulkDelete(migratedRows.map(legacy => legacy.key));
+            });
+        }
+    }
+
+    return result;
+};
 
 export const readCacheEntriesByKey = async <T>(
   predicate: (key: string) => boolean,
