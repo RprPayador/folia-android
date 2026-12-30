@@ -8369,9 +8369,6 @@
     }
   },
   "src/services/lucideIconResolver.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 1
-    },
     "@typescript-eslint/no-deprecated": {
       "count": 2
     },
@@ -10025,11 +10022,6 @@
       "count": 2
     }
   },
-  "test/unit/analysis/vocalStemRun.test.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 2
-    }
-  },
   "test/unit/appleMusic/appleMusicProvider.test.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 5
@@ -10059,9 +10051,6 @@
     }
   },
   "test/unit/appleMusic/nativeSpawn.test.ts": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
-    },
     "@typescript-eslint/no-unused-vars": {
       "count": 3
     }
@@ -10089,19 +10078,6 @@
   "test/unit/command-palette/commandRegistry.test.ts": {
     "@stylistic/indent": {
       "count": 3
-    },
-    "@typescript-eslint/no-floating-promises": {
-      "count": 40
-    }
-  },
-  "test/unit/command-palette/filterViewSurface.test.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 4
-    }
-  },
-  "test/unit/command-palette/fmModePicker.test.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 2
     }
   },
   "test/unit/discordPresence.test.ts": {
@@ -10152,15 +10128,7 @@
       "count": 1
     }
   },
-  "test/unit/electron/hifiMpvRuntimeInstaller.test.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    }
-  },
   "test/unit/electron/hifiMpvSession.test.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 6
-    },
     "@typescript-eslint/no-unused-vars": {
       "count": 3
     }
@@ -10353,9 +10321,6 @@
   "test/unit/explore/useRecentPlaysRecorder.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 1
     }
   },
   "test/unit/hifi/hifiEngine.test.ts": {
@@ -10393,19 +10358,11 @@
     }
   },
   "test/unit/hifi/useHifiGaplessPreload.test.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 2
-    },
     "@typescript-eslint/consistent-type-imports": {
       "count": 3
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 3
-    }
-  },
-  "test/unit/hifi/useHifiMediaSessionKeepAlive.test.ts": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 2
     }
   },
   "test/unit/hifi/useHifiOutputProbe.test.ts": {
@@ -10439,14 +10396,6 @@
   "test/unit/hooks/useLyricApiPublisher.test.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 1
-    }
-  },
-  "test/unit/hooks/usePersonalFmModeController.test.ts": {
-    "react-hooks/rules-of-hooks": {
-      "count": 1
     }
   },
   "test/unit/library/app/bravaisLibraryActive.test.ts": {
@@ -10455,9 +10404,6 @@
     }
   },
   "test/unit/library/app/libraryAccountPort.test.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 12
-    },
     "@typescript-eslint/no-unused-vars": {
       "count": 2
     }
@@ -10480,11 +10426,6 @@
   "test/unit/library/core/onlinePaginationCompatibility.test.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 2
-    }
-  },
-  "test/unit/library/core/providerAccountController.test.ts": {
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
     }
   },
   "test/unit/library/core/useArtistView.test.ts": {
@@ -10592,9 +10533,6 @@
   "test/unit/mod-system/foliumHomeTabs.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
-    },
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
     }
   },
   "test/unit/mod-system/foliumOmni.test.ts": {
@@ -10613,9 +10551,6 @@
     }
   },
   "test/unit/mod-system/foliumSecrets.test.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 1
-    },
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
     }
@@ -10627,11 +10562,6 @@
   },
   "test/unit/mod-system/modStorageUsage.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    }
-  },
-  "test/unit/navigation/homeStageEntry.test.ts": {
-    "@typescript-eslint/await-thenable": {
       "count": 1
     }
   },
@@ -10676,9 +10606,6 @@
   "test/unit/onlineMusic/omniAccountMoments.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
-    },
-    "@typescript-eslint/no-floating-promises": {
-      "count": 5
     }
   },
   "test/unit/onlineMusic/omniAudioFailure.test.ts": {
@@ -10738,9 +10665,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 2
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 2
     }
   },
   "test/unit/playback/currentSongPlaySong.test.ts": {
@@ -10749,9 +10673,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 3
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 2
     }
   },
   "test/unit/playback/currentSongRestoreRoutes.test.ts": {
@@ -10759,9 +10680,6 @@
       "count": 1
     },
     "@typescript-eslint/no-unused-vars": {
-      "count": 9
-    },
-    "react-hooks/rules-of-hooks": {
       "count": 9
     }
   },
@@ -10771,9 +10689,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 2
     }
   },
   "test/unit/playback/handoffExternalPlayback.test.ts": {
@@ -10782,9 +10697,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 4
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 1
     }
   },
   "test/unit/playback/libraryPlaybackFailureNotice.test.ts": {
@@ -10798,9 +10710,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 1
     }
   },
   "test/unit/playback/playGiveUpHifiTrack.test.ts": {
@@ -10809,9 +10718,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 2
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 3
     }
   },
   "test/unit/playback/playSongMovedToOtherEngine.test.ts": {
@@ -10820,9 +10726,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 2
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 3
     }
   },
   "test/unit/playback/playbackTransportController.test.ts": {
@@ -10836,9 +10739,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 1
     }
   },
   "test/unit/playback/queueAddInARow.test.ts": {
@@ -10847,9 +10747,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 2
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 1
     }
   },
   "test/unit/playback/queueReplaceLibraryRaces.test.ts": {
@@ -10858,9 +10755,6 @@
     },
     "@typescript-eslint/no-unused-vars": {
       "count": 2
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 3
     }
   },
   "test/unit/playback/queueReplaceRaces.test.ts": {
@@ -10868,9 +10762,6 @@
       "count": 1
     },
     "@typescript-eslint/no-unused-vars": {
-      "count": 2
-    },
-    "react-hooks/rules-of-hooks": {
       "count": 2
     }
   },
@@ -10882,32 +10773,15 @@
   "test/unit/playback/stageHifiSnapshot.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 1
-    }
-  },
-  "test/unit/playback/transcodeAutoplayIntent.test.ts": {
-    "react-hooks/rules-of-hooks": {
-      "count": 1
     }
   },
   "test/unit/playback/usePlaybackReporter.test.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 3
-    },
-    "react-hooks/rules-of-hooks": {
-      "count": 1
     }
   },
   "test/unit/playback/usePlaybackTransportFade.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-misused-promises": {
-      "count": 1
-    },
-    "react-hooks/rules-of-hooks": {
       "count": 1
     }
   },
@@ -10941,11 +10815,6 @@
   },
   "test/unit/qishui/explore.test.ts": {
     "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    }
-  },
-  "test/unit/qishui/fm.test.ts": {
-    "@typescript-eslint/no-floating-promises": {
       "count": 1
     }
   },

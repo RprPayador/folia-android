@@ -214,7 +214,7 @@ afterEach(() => {
     resetPlaybackStore();
 });
 
-function mount({ address = false } = {}) {
+function Mount({ address = false } = {}) {
     const refs = usePlaybackRuntimeRefs();
     const watch = watchCurrentSong(refs.currentSongRef, address ? refs : undefined);
     env.note = watch.note;
@@ -239,6 +239,7 @@ function mount({ address = false } = {}) {
     } as never);
     return { refs, watch, library, setIsLyricsLoading, persistLastPlaybackCache };
 }
+const mount = Mount;
 
 const deferred = () => {
     let resolve!: () => void;

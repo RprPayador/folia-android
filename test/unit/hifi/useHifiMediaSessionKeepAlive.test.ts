@@ -34,7 +34,7 @@ const { useHifiMprisStatusStore } = await import('@/components/hifi/useHifiMpris
 
 const keepAliveElement = () => document.querySelector<HTMLAudioElement>(`audio[${KEEP_ALIVE_ATTRIBUTE}]`);
 
-let playSpy: ReturnType<typeof vi.fn>;
+let playSpy: ReturnType<typeof vi.fn<() => Promise<void>>>;
 let pauseSpy: ReturnType<typeof vi.fn>;
 let createObjectURL: ReturnType<typeof vi.fn>;
 let revokeObjectURL: ReturnType<typeof vi.fn>;

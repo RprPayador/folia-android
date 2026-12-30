@@ -129,7 +129,7 @@ const reportedPayload = (call: number) => gate.sendPlaybackReport.mock.calls[cal
 let cleanups: Array<() => void> = [];
 const audioRef: { current: Deck | null } = { current: null };
 
-const render = (currentSong: SongResult | null, activeDeck = 'A') => {
+const Render = (currentSong: SongResult | null, activeDeck = 'A') => {
     cleanups.forEach(cleanup => cleanup());
     runtime.cursor = 0;
     runtime.effects.length = 0;
@@ -138,6 +138,7 @@ const render = (currentSong: SongResult | null, activeDeck = 'A') => {
         .map(effect => effect())
         .filter((cleanup): cleanup is () => void => typeof cleanup === 'function');
 };
+const render = Render;
 
 describe('usePlaybackReporter', () => {
     let deck: Deck;

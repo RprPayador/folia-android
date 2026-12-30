@@ -5,8 +5,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
     ESLINT_SUPPRESSIONS_FILE,
+    checkProductionSuppressionQuotas,
     extractRegisteredCodes,
     forbiddenProductionSuppressions,
+    forbiddenTestSuppressions,
     suppressionGrowthWithTransfers,
 } from '../baseline.mjs';
 import { ESLINT_RULE_CODES } from '../codes.mjs';
@@ -335,7 +337,7 @@ export async function runEslint(root, context = {}) {
         });
     }
 
-    // 生产目录高风险规则零抑制门禁：无论是否指定 --base 或经由拆文件搬家，只要存在即报 D001 阻断。
+    // 生产目录与测试目录高风险规则零抑制门禁：无论是否指定 --base 或经由拆文件搬家，只要存在即报 D001 阻断。
     const forbiddenKeys = new Set();
     for (const entry of forbiddenProductionSuppressions(suppressions)) {
         const key = `D001:${entry.file}:${entry.rule}`;
@@ -345,6 +347,42 @@ export async function runEslint(root, context = {}) {
             file: ESLINT_SUPPRESSIONS_FILE,
             message: `生产目录禁止抑制高风险规则：${entry.file} 的 ${entry.rule} 记有 ${entry.count} 条（该规则在生产目录实行零抑制，请修掉违规而不是登记它）`,
             key,
+        });
+    }
+    for (const entry of forbiddenTestSuppressions(suppressions)) {
+        const key = `D001:${entry.file}:${entry.rule}`;
+        forbiddenKeys.add(key);
+        fresh.push({
+            code: 'D001',
+            file: ESLINT_SUPPRESSIONS_FILE,
+            message: `测试目录禁止抑制高风险规则：${entry.file} 的 ${entry.rule} 记有 ${entry.count} 条（该规则在 test/ 实行零抑制，请修掉违规而不是登记它）`,
+            key,
+        });
+    }
+
+    // 生产目录不安全类型（6 条规则）与 react-hooks/exhaustive-deps 的只降不升配额上限检查。
+    const quotaResult = checkProductionSuppressionQuotas(suppressions);
+    const quotaLabel = item => {
+        const category = item.category === 'unsafeTypes' ? '不安全类型' : 'react-hooks/exhaustive-deps';
+        if (item.scope === 'total') return `${category}总计`;
+        if (item.scope === 'rule') return `${category}规则 ${item.name}`;
+        return `${category}目录 ${item.name}`;
+    };
+    for (const item of quotaResult.exceeded) {
+        fresh.push({
+            code: 'D001',
+            file: ESLINT_SUPPRESSIONS_FILE,
+            message: `生产目录抑制超出配额上限：${quotaLabel(item)}当前 ${item.actual} 条，超过上限 ${item.limit} 条（请修掉违规而不是新增或转移抑制）`,
+            key: `D001:quota:${item.category}:${item.scope}:${item.name}`,
+        });
+    }
+    for (const item of quotaResult.underQuota) {
+        fresh.push({
+            code: 'D002',
+            level: 'notice',
+            file: ESLINT_SUPPRESSIONS_FILE,
+            message: `生产目录抑制已低于配额上限：${quotaLabel(item)}当前 ${item.actual} 条（上限 ${item.limit} 条），建议同步下调 dev/dedicatus/baseline.mjs 中的 PROD_SUPPRESSION_QUOTAS`,
+            key: `D002:quota:${item.category}:${item.scope}:${item.name}`,
         });
     }
 

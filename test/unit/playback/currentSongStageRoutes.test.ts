@@ -102,7 +102,7 @@ afterEach(() => {
 });
 
 /** One "render" of the hook, with the stores as they are now. */
-function mount() {
+function Mount() {
     const refs = usePlaybackRuntimeRefs();
     const watch = watchCurrentSong(refs.currentSongRef);
     env.note = watch.note;
@@ -121,6 +121,7 @@ function mount() {
     } as never);
     return { refs, watch, stage };
 }
+const mount = Mount;
 
 const lyricsEntry = (session: unknown) => handoffOf({ status: { activeEntryKind: 'lyrics', lyricsSession: session } as never });
 /** What clearing the surface writes, with the key as given. */

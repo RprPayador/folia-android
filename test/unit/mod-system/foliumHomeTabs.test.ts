@@ -290,7 +290,7 @@ describe('dismissing an open page from outside Home', () => {
         const navigateToHome = vi.fn();
         type Tab = 'playlist' | 'albums' | 'local';
         const run = (tab: Tab, selectHomeViewTab: (tab: Tab) => void) => {
-            createHomeTabCommand(tab, '', '', []).execute('', {
+            void createHomeTabCommand(tab, '', '', []).execute('', {
                 navigation: { selectHomeViewTab, navigateToHome },
             } as unknown as CommandPaletteContext);
         };

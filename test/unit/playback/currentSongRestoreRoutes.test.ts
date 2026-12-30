@@ -253,8 +253,12 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
+const RunPlaybackRuntimeRefs = () => usePlaybackRuntimeRefs();
+const RunSessionRestore = (params: Parameters<typeof useSessionRestoreController>[0]) => useSessionRestoreController(params);
+const RunWindowHandoff = (params: Parameters<typeof useElectronWindowPlaybackHandoff>[0]) => useElectronWindowPlaybackHandoff(params);
+
 function watchWithRefs({ address = false } = {}) {
-    const refs = usePlaybackRuntimeRefs();
+    const refs = RunPlaybackRuntimeRefs();
     const watch = watchCurrentSong(refs.currentSongRef, address ? refs : undefined);
     env.note = label => { watch.note(label); env.reached(label); };
     env.detail = label => { watch.detail(label); env.reached(label); };
@@ -419,7 +423,7 @@ describe('restoring the last session and the current song', () => {
     const restoreLastSession = (refs: ReturnType<typeof usePlaybackRuntimeRefs>, setLyrics: (lyrics: unknown) => void) => {
         env.cache.set('last_song', onlineSong);
         env.cache.set('last_queue', [onlineSong, otherSong]);
-        useSessionRestoreController({
+        RunSessionRestore({
             blobUrlRef: refs.blobUrlRef,
             currentOnlineAudioUrlFetchedAtRef: refs.currentOnlineAudioUrlFetchedAtRef,
             setLyrics,
@@ -606,7 +610,7 @@ describe('the handoff to a rebuilt window and the current song', () => {
             duringTheRead?.();
             return handoffOf(snapshot);
         } } });
-        useElectronWindowPlaybackHandoff({
+        RunWindowHandoff({
             isElectronWindow: true,
             navigateToPlayer: vi.fn(),
             audioRef: refs.audioRef,
@@ -1125,7 +1129,7 @@ describe('the handoff to a rebuilt window when the song cannot be fetched again'
             currentSong: onlineSong, lyrics: null, cachedCoverUrl: null, audioSrc: 'https://audio.test/old', playQueue: [onlineSong],
             isFmMode: false, playerState: PlayerState.PAUSED, currentTime: 12, duration: 100, currentLineIndex: -1,
         }) } });
-        useElectronWindowPlaybackHandoff({
+        RunWindowHandoff({
             isElectronWindow: true, navigateToPlayer: vi.fn(), audioRef: refs.audioRef, mainPlaybackSnapshotRef: { current: null },
             stageStatus: null, stageSource: null, stageLyricsClockRef: { current: {} }, nowPlayingTrack: null, nowPlayingLyricPayload: null,
             nowPlayingPaused: true, nowPlayingProgressMs: 0, nowPlayingProgressQuality: 'coarse', getNowPlayingDisplayTime: () => 0,
@@ -1165,7 +1169,7 @@ describe('a whole-queue write while the last session is read', () => {
             replacePlayQueue(modQueue, false);
         };
         const persistLastPlaybackCache = vi.fn(async (_song: SongResult | null, _queue: SongResult[]) => undefined);
-        useSessionRestoreController({
+        RunSessionRestore({
             blobUrlRef: refs.blobUrlRef,
             currentOnlineAudioUrlFetchedAtRef: refs.currentOnlineAudioUrlFetchedAtRef,
             setLyrics,
@@ -1301,7 +1305,7 @@ describe('a sign-out of a platform while the last session is restored', () => {
         };
         // The App's save is a wait of the restore too (the rebuilt local snapshot is saved before the song is current).
         const persistLastPlaybackCache = vi.fn(async (_song: SongResult | null, _queue: SongResult[]) => { env.reached('persist'); });
-        useSessionRestoreController({
+        RunSessionRestore({
             blobUrlRef: refs.blobUrlRef,
             currentOnlineAudioUrlFetchedAtRef: refs.currentOnlineAudioUrlFetchedAtRef,
             setLyrics,
@@ -1578,7 +1582,7 @@ describe('a local or Navidrome restore on the HiFi route', () => {
             const { refs, watch, setLyrics } = watchWithRefs();
             vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
             vi.stubGlobal('window', { electron: { consumeWindowPlaybackHandoff: async () => (snapshot ? handoffOf(snapshot) : null) } });
-            const handoff = useElectronWindowPlaybackHandoff({
+            const handoff = RunWindowHandoff({
                 isElectronWindow: true, navigateToPlayer: vi.fn(), audioRef: { current: { currentTime: audioTime } }, mainPlaybackSnapshotRef: { current: null },
                 stageStatus: null, stageSource: null, stageLyricsClockRef: { current: {} }, nowPlayingTrack: null, nowPlayingLyricPayload: null,
                 nowPlayingPaused: true, nowPlayingProgressMs: 0, nowPlayingProgressQuality: 'coarse', getNowPlayingDisplayTime: () => 0,
@@ -1636,7 +1640,7 @@ describe('a new window with nothing to restore stops what an earlier window left
             const { refs, setLyrics } = watchWithRefs();
             if (lastSong) env.cache.set('last_song', lastSong);
             env.reached = wait => { if (wait === 'cache last_song') duringTheRead?.(); };
-            useSessionRestoreController({
+            RunSessionRestore({
                 blobUrlRef: refs.blobUrlRef,
                 currentOnlineAudioUrlFetchedAtRef: refs.currentOnlineAudioUrlFetchedAtRef,
                 setLyrics,
@@ -1714,7 +1718,7 @@ describe('a new window with nothing to restore stops what an earlier window left
                 },
                 ...(hifiSnapshot ? { hifi: { getSnapshot: hifiSnapshot } } : {}),
             } });
-            useElectronWindowPlaybackHandoff({
+            RunWindowHandoff({
                 isElectronWindow: true, navigateToPlayer: vi.fn(), audioRef: refs.audioRef, mainPlaybackSnapshotRef: { current: null },
                 stageStatus: null, stageSource: null, stageLyricsClockRef: { current: {} }, nowPlayingTrack: null, nowPlayingLyricPayload: null,
                 nowPlayingPaused: true, nowPlayingProgressMs: 0, nowPlayingProgressQuality: 'coarse', getNowPlayingDisplayTime: () => 0,

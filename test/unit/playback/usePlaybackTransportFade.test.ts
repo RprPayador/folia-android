@@ -55,7 +55,7 @@ type FakeAudio = {
     currentSrc: string;
     currentTime: number;
     pause: ReturnType<typeof vi.fn>;
-    play: ReturnType<typeof vi.fn>;
+    play: ReturnType<typeof vi.fn<() => Promise<void>>>;
 };
 
 let graph: FakeFadeGraph;
@@ -75,22 +75,25 @@ const advance = (seconds: number) => {
     }
 };
 
-const buildTransport = () => usePlaybackTransportController({
-    stageActiveEntryKind: null,
-    isNowPlayingStageActive: false,
-    audioRef: { current: audio as unknown as HTMLAudioElement },
-    audioContextRef: { current: graph.context },
-    stageLyricsClockRef: { current: { startTimeSec: 0, endTimeSec: 0, baseTimeSec: 0, startedAtMs: null } },
-    setupAudioAnalyzer: vi.fn(),
-    syncOutputGain: syncOutputGain as (targetVolume: number, smoothing?: number) => void,
-    getTargetPlaybackVolume: () => 0.8,
-    shouldRefreshCurrentOnlineAudioSource: () => false,
-    recoverOnlinePlaybackSource: vi.fn(async () => ({ recovered: false as const })),
-    getSyntheticStageLyricsTime: () => 0,
-    syncStageLyricsClock: vi.fn(),
-    pauseDuringTransition: pauseDuringTransition as () => boolean,
-    isTransitionAudible: isTransitionAudible as () => boolean,
-});
+const buildTransport = () => {
+    const Harness = () => usePlaybackTransportController({
+        stageActiveEntryKind: null,
+        isNowPlayingStageActive: false,
+        audioRef: { current: audio as unknown as HTMLAudioElement },
+        audioContextRef: { current: graph.context },
+        stageLyricsClockRef: { current: { startTimeSec: 0, endTimeSec: 0, baseTimeSec: 0, startedAtMs: null } },
+        setupAudioAnalyzer: vi.fn(),
+        syncOutputGain: syncOutputGain as (targetVolume: number, smoothing?: number) => void,
+        getTargetPlaybackVolume: () => 0.8,
+        shouldRefreshCurrentOnlineAudioSource: () => false,
+        recoverOnlinePlaybackSource: vi.fn(async () => ({ recovered: false as const })),
+        getSyntheticStageLyricsTime: () => 0,
+        syncStageLyricsClock: vi.fn(),
+        pauseDuringTransition: pauseDuringTransition as () => boolean,
+        isTransitionAudible: isTransitionAudible as () => boolean,
+    });
+    return Harness();
+};
 
 beforeEach(() => {
     vi.useFakeTimers();

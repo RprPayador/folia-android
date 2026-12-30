@@ -251,7 +251,7 @@ describe('mpv session: spawn and load', () => {
         const harness = createHarness();
         expect(harness.spawnFn).not.toHaveBeenCalled();
         const first = await loadAndStart(harness, localRequest('local:a#1'), 1);
-        expect((await first).ok).toBe(true);
+        expect(first.ok).toBe(true);
 
         expect(harness.spawnFn).toHaveBeenCalledTimes(1);
         const [path, args, options] = harness.spawnFn.mock.calls[0];
@@ -264,7 +264,7 @@ describe('mpv session: spawn and load', () => {
         expect(harness.mpv().commands('observe_property').map(command => command[2])).toEqual([...OBSERVED_PROPERTIES]);
 
         const second = await loadAndStart(harness, localRequest('local:b#2'), 2);
-        expect((await second).ok).toBe(true);
+        expect(second.ok).toBe(true);
         expect(harness.spawnFn).toHaveBeenCalledTimes(1);
     });
 
@@ -990,7 +990,7 @@ describe('mpv session: stop and exit', () => {
         await vi.advanceTimersByTimeAsync(2000);
         expect(first.kill).not.toHaveBeenCalled();
         const result = await loadAndStart(harness, localRequest('local:b#2'), 1);
-        expect((await result).ok).toBe(true);
+        expect(result.ok).toBe(true);
         expect(harness.spawnFn).toHaveBeenCalledTimes(2);
     });
 
@@ -1125,7 +1125,7 @@ describe('mpv session: crashes', () => {
         expect(harness.bridge.revoke).toHaveBeenCalledWith('tok1');
 
         const result = await loadAndStart(harness, localRequest('local:b#2'), 1);
-        expect((await result).ok).toBe(true);
+        expect(result.ok).toBe(true);
         expect(harness.spawnFn).toHaveBeenCalledTimes(2);
         expect(harness.lastState()).toMatchObject({ status: 'playing', errorCode: null });
 
@@ -1182,7 +1182,7 @@ describe('mpv session: crashes', () => {
         }
         expect(harness.lastState().circuitOpen).toBe(false);
         const result = await loadAndStart(harness, localRequest('local:b#9'), 1);
-        expect((await result).ok).toBe(true);
+        expect(result.ok).toBe(true);
     });
 });
 
@@ -1352,7 +1352,7 @@ describe('mpv session: only devices mpv lists reach it', () => {
         const harness = deviceHarness();
         await harness.session.configure(config('alsa/plughw:CARD=Gone,DEV=0'));
         const result = await loadAndStart(harness, localRequest('local:a#1'), 1);
-        expect((await result).ok).toBe(true);
+        expect(result.ok).toBe(true);
         expect(harness.mpv().commands('set_property').filter(command => command[1] === 'audio-device')).toEqual([]);
         expect(deviceListReads(harness)).toHaveLength(1);
         expect(harness.logWarn).toHaveBeenCalledWith('[HiFi] ignoring an audio device that is not in the device list: "alsa/plughw:CARD=Gone,DEV=0"');
