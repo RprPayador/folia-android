@@ -114,7 +114,14 @@ export interface NeteaseBackendStatus {
     updatedAt?: number;
 }
 
+const ANDROID_LOCAL_BRIDGE_PREFIX = '/__folia_source_api/';
+
 const getWebApiBase = (): string => (neteaseEnv().web?.apiBase ?? '').trim().replace(/\/$/, '');
+
+const isNeteaseAndroidBridgeBase = (base: string): boolean => base.startsWith(ANDROID_LOCAL_BRIDGE_PREFIX);
+
+/** Android 本地桥接模式（通过 WebView 同源拦截路径请求原生 NeteaseBridge）。 */
+export const isNeteaseAndroidBridge = (): boolean => !isNeteaseDesktop() && isNeteaseAndroidBridgeBase(getWebApiBase());
 
 /** 网页版配置的远端 API 地址（自检与诊断报告用）；桌面版走内嵌后端，返回 null。 */
 export const getNeteaseRemoteApiBase = (): string | null => (isNeteaseDesktop() ? null : getWebApiBase() || null);
@@ -292,7 +299,7 @@ const eitherSignal = (caller: AbortSignal | null | undefined, limit: AbortSignal
     return controller.signal;
 };
 
-const setAnonymousCookie = (value: string | null): void => {
+export const setAnonymousCookie = (value: string | null): void => {
     neteaseEnv().pageStore('netease').set('anonymous_cookie', value);
 };
 
@@ -328,21 +335,27 @@ const fetchWithCreds = async (endpoint: string, options: RequestInit = {}, limit
     // or `credentials: 'include'` if the server allows it.
 
     const storedCookie = readNeteaseCookie();
+    const isLoginOrStatusEndpoint =
+        endpoint.startsWith('/login') ||
+        endpoint.startsWith('/user/account') ||
+        endpoint.startsWith('/logout');
+    const isAndroidLocalBridge = isNeteaseAndroidBridgeBase(base);
 
     let cookieToUse = storedCookie;
 
     if (!cookieToUse) {
-        const isLoginOrStatusEndpoint =
-            endpoint.startsWith('/login') ||
-      endpoint.startsWith('/user/account') ||
-      endpoint.startsWith('/logout');
-
         if (!isLoginOrStatusEndpoint) {
             let anonCookie = readNeteaseAnonymousCookie();
             if (!anonCookie && !endpoint.startsWith('/register/anonimous')) {
                 try {
                     // The registration is part of the request it is made for: it gets the same limit.
-                    const register = (signal?: AbortSignal): Promise<unknown> => fetch(`${base}/register/anonimous?timestamp=${Date.now()}`, signal ? { signal } : undefined).then(r => r.json());
+                    const register = (signal?: AbortSignal): Promise<unknown> => fetch(
+                        `${base}/register/anonimous?timestamp=${Date.now()}`,
+                        {
+                            ...(isAndroidLocalBridge ? { credentials: 'omit' as const } : {}),
+                            ...(signal ? { signal } : {}),
+                        },
+                    ).then(r => r.json());
                     const anonRes = await (limit === 'online' ? withOnlineRequestLimit(register, NETEASE_ONLINE_REQUEST_LIMIT_MS) : register());
                     const anonRecord = asNeteaseRecord(anonRes);
                     if (typeof anonRecord?.cookie === 'string' && anonRecord.cookie) {
@@ -363,11 +376,17 @@ const fetchWithCreds = async (endpoint: string, options: RequestInit = {}, limit
         finalUrl = `${finalUrl}${sep}cookie=${encodeURIComponent(cookieToUse)}`;
     }
 
+    // Logged-out status/logout probes on the Android local bridge must omit WebView cookies
+    // so stale WebView session tokens cannot bleed into the intercepted request.
+    const credentials: RequestCredentials = !storedCookie && isLoginOrStatusEndpoint && isAndroidLocalBridge
+        ? 'omit'
+        : 'include';
+
     const target = endpoint.split('?')[0];
     const send = async (signal?: AbortSignal) => {
         let res: Response;
         try {
-            res = await fetch(finalUrl, { ...defaultOptions, credentials: 'include', ...(signal ? { signal: eitherSignal(options.signal, signal) } : {}) });
+            res = await fetch(finalUrl, { ...defaultOptions, credentials, ...(signal ? { signal: eitherSignal(options.signal, signal) } : {}) });
         } catch (error) {
             // The API itself could not be reached (the local backend has exited, a remote API is down): not a
             // failure of NetEase's. The error names the route, keeps the fetch's own error as its cause, and
