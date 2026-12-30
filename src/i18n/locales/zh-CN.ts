@@ -547,6 +547,7 @@ export default {
     "queueSaved": "已存为歌单「{{name}}」",
     "queueSaveFailed": "歌单没能保存",
     "queueDragHandle": "拖动排序",
+    "queueMoreActions": "更多操作",
     "queueMoveUp": "上移一位",
     "queueMoveDown": "下移一位",
     "queueMoved": "已移到第 {{position}} 首",

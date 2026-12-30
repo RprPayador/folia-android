@@ -547,6 +547,7 @@ export default {
     "queueSaved": "Saved as the playlist “{{name}}”",
     "queueSaveFailed": "Couldn’t save the playlist",
     "queueDragHandle": "Drag to reorder",
+    "queueMoreActions": "More actions",
     "queueMoveUp": "Move up",
     "queueMoveDown": "Move down",
     "queueMoved": "Moved to position {{position}}",

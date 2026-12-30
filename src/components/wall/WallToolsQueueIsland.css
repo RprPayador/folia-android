@@ -6,6 +6,7 @@
    要等下一次布局才对。 */
 
 .lattice-tools-island {
+    position: relative;
     display: flex;
     width: var(--wall-tools-panel-width);
     min-height: 112px;
@@ -447,7 +448,232 @@
 .lattice-tools-island-row-action svg { width: 14px; height: 14px; }
 
 @media (hover: none) {
-    .lattice-tools-island-row-actions { display: flex; }
+    .lattice-tools-island:not([data-queue-touch]) .lattice-tools-island-row-actions { display: flex; }
+}
+
+/* —— 矮横屏并排模式：浮岛在面板左侧展开，高度受限于栈顶可用空间 —— */
+@media (max-height: 520px) and (orientation: landscape) and (min-width: 640px) {
+    .lattice-tools-island {
+        flex: 0 1 auto;
+        width: min(var(--wall-tools-panel-width), calc(100vw - var(--wall-tools-panel-width) - 56px));
+        max-height: var(--wall-tools-stack-max-height, calc(100dvh - var(--wall-tools-bottom, 24px) - 56px - var(--wall-tools-top-reserve, 8px)));
+    }
+}
+
+/* —— 触屏 / Android 密度（data-queue-touch）：全控件热区 >= 44px，行尾收敛为单枚「更多」按钮与锚定菜单 —— */
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-header {
+    height: 48px;
+    padding: 0 4px 0 14px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-header-row {
+    gap: 2px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-heading {
+    font-size: 13px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-input {
+    height: 36px;
+    font-size: 13px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-header-action {
+    min-width: 44px;
+    height: 44px;
+    padding: 0 10px;
+    border-radius: 11px;
+    font-size: 12px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-header-action svg {
+    width: 18px;
+    height: 18px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-search {
+    top: calc(50% - 22px);
+    height: 44px;
+    border-radius: 14px 14px 8px 8px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-search > svg {
+    width: 16px;
+    height: 16px;
+    margin-left: 12px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-search-input {
+    font-size: 13px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-search-close {
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    border-radius: 10px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-search-close::after {
+    inset: 0;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-search-close svg {
+    width: 16px;
+    height: 16px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-handle {
+    width: 44px;
+    height: 44px;
+    opacity: 0.55;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-handle svg {
+    width: 16px;
+    height: 16px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-song {
+    height: 48px;
+    min-height: 44px;
+    padding: 0 6px 0 2px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-name {
+    font-size: 13.5px;
+}
+
+.lattice-tools-island[data-queue-touch] .lattice-tools-island-artist {
+    font-size: 11.5px;
+}
+
+.lattice-tools-island-row-more {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    flex: none;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    opacity: 0.72;
+    transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.lattice-tools-island-row-more svg {
+    width: 18px;
+    height: 18px;
+}
+
+.lattice-tools-island-row-more:hover,
+.lattice-tools-island-row-more:focus-visible,
+.lattice-tools-island-row-more[aria-expanded='true'] {
+    background: rgb(255 255 255 / 12%);
+    opacity: 1;
+}
+
+.lattice-tools.is-daylight .lattice-tools-island-row-more:hover,
+.lattice-tools.is-daylight .lattice-tools-island-row-more:focus-visible,
+.lattice-tools.is-daylight .lattice-tools-island-row-more[aria-expanded='true'] {
+    background: rgb(0 0 0 / 8%);
+}
+
+.lattice-tools-island-row.is-dragging .lattice-tools-island-row-more {
+    display: none;
+}
+
+/* —— 触屏行「更多」锚定弹出菜单 —— */
+
+.lattice-tools-island-menu-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    background: rgb(0 0 0 / 24%);
+}
+
+.lattice-tools.is-daylight .lattice-tools-island-menu-backdrop {
+    background: rgb(42 35 27 / 12%);
+}
+
+.lattice-tools-island-menu {
+    position: absolute;
+    right: 8px;
+    z-index: 5;
+    display: flex;
+    min-width: 184px;
+    max-width: calc(100% - 16px);
+    max-height: calc(100% - 12px);
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+    border-radius: 14px;
+    background: rgb(24 24 29 / 96%);
+    box-shadow: 0 14px 36px rgb(0 0 0 / 48%);
+}
+
+.lattice-tools.is-daylight .lattice-tools-island-menu {
+    background: rgb(250 248 244 / 98%);
+    box-shadow: 0 14px 36px rgb(42 35 27 / 22%);
+}
+
+.lattice-tools-island-menu-item {
+    display: flex;
+    width: 100%;
+    min-height: 44px;
+    align-items: center;
+    gap: 10px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: inherit;
+    font-size: 13px;
+    font-weight: 550;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.lattice-tools-island-menu-item svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    opacity: 0.78;
+}
+
+.lattice-tools-island-menu-item:hover:not(:disabled),
+.lattice-tools-island-menu-item:focus-visible {
+    background: rgb(255 255 255 / 12%);
+}
+
+.lattice-tools.is-daylight .lattice-tools-island-menu-item:hover:not(:disabled),
+.lattice-tools.is-daylight .lattice-tools-island-menu-item:focus-visible {
+    background: rgb(0 0 0 / 8%);
+}
+
+.lattice-tools-island-menu-item:disabled {
+    opacity: 0.35;
+    cursor: default;
+    pointer-events: none;
+}
+
+@supports not (color: color-mix(in srgb, #000, #fff)) {
+    .lattice-tools-island-menu {
+        border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    .lattice-tools.is-daylight .lattice-tools-island-menu {
+        border-color: rgba(28, 25, 23, 0.14);
+    }
 }
 
 /* —— 幽灵行：跟着指针走（位置由 useQueueDragReorder 直接写 transform）—— */
