@@ -1238,7 +1238,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             maxBufferingLockMs = BUFFERING_LOCK_BUDGET_MS,
         )
 
-    private fun onAudioInterruptionObserved(event: AudioInterruptionEvent) {
+    internal fun onAudioInterruptionObserved(event: AudioInterruptionEvent) {
         if (!isAliveForUpdates()) return
         audioInterruptionListener?.invoke(event)
         audioInterruptionObserver?.syncLegacyModePolling()
@@ -1284,7 +1284,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
-    private val controlActionReceiver = object : BroadcastReceiver() {
+    internal val controlActionReceiver: BroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
             if (action == ACTION_CLEAR) {
