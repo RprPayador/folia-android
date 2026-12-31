@@ -34,6 +34,8 @@ import {
     type AndroidBridgeCallbacksSnapshot,
     type AndroidBridgeRuntime,
     type AndroidBridgeSharedRefs,
+    type AndroidPushMediaStateOptions,
+    type AndroidSyncedMediaStructure,
     type UseAndroidNativeBridgeOptions,
 } from './android-bridge/bridgeContext';
 import {
@@ -170,7 +172,10 @@ export const useAndroidNativeBridge = ({
         resolvedIsFmMode,
     );
     const resolvedCanShuffleQueue = canShuffleQueue ?? (!resolvedIsFmMode && playQueue.length > 1);
-    const queueMembersKey = playQueue.map(song => resolveSongMediaId(song)).sort().join('|');
+    const queueMembersKey = useMemo(
+        () => playQueue.map(song => resolveSongMediaId(song)).sort().join('|'),
+        [playQueue],
+    );
     const [isQueueShuffled, setIsQueueShuffled] = useState(false);
     const shuffledQueueMembersKeyRef = useRef<string | null>(null);
     useEffect(() => {
@@ -198,7 +203,7 @@ export const useAndroidNativeBridge = ({
         || hasCollectionStack
     );
 
-    const pushMediaStateRef = useRef<((overridePositionSec?: number, options?: { progressOnly?: boolean }) => void) | null>(null);
+    const pushMediaStateRef = useRef<((overridePositionSec?: number, options?: AndroidPushMediaStateOptions) => void) | null>(null);
     const stopPositionSyncTimerRef = useRef<(() => void) | null>(null);
     const dismissalControllerRef = useRef<AndroidDismissalController | null>(null);
     if (!dismissalControllerRef.current) {
@@ -207,7 +212,7 @@ export const useAndroidNativeBridge = ({
     const [dismissalRecoveryTick, setDismissalRecoveryTick] = useState(0);
     const lastCloseGenerationRef = useRef<number>(0);
     const localCoverCacheRef = useRef<{ rawCover: string; dataUrl: string } | null>(null);
-    const lastSyncedMediaStructureRef = useRef<{ mediaId: string; coverUrl: string; queueSignature: string } | null>(null);
+    const lastSyncedMediaStructureRef = useRef<AndroidSyncedMediaStructure | null>(null);
     const syncSystemBarAppearanceRef = useRef<(() => void) | null>(null);
     const handledMediaSeqsRef = useRef<Set<number>>(new Set());
     const handledSourceAuthSeqsRef = useRef<Set<number>>(new Set());

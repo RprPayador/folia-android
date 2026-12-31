@@ -747,11 +747,6 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         kotlinTopLevelResponseAnchor: /safeResolve\s*\(\s*call\s*,\s*JSObject\s*\(\s*\)\s*\.apply/,
         nestedResponseObjects: [
             {
-                tsPropertyPath: 'files',
-                kotlinSourceRef: 'scanLocalDirectory',
-                kotlinBlockAnchor: /filesArr\.put\(/,
-            },
-            {
                 tsPropertyPath: 'audioTracks',
                 kotlinSourceRef: 'scanLocalDirectory',
                 kotlinBlockAnchor: /tracksArr\.put\(/,
@@ -769,17 +764,6 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
             },
         ],
         enumConstraints: [
-            {
-                tsTarget: 'response',
-                tsPropertyPath: 'files.kind',
-                kotlinExtractor: {
-                    mode: 'enumClass',
-                    file: 'local/AndroidLocalLibraryHelper.kt',
-                    enumName: 'LocalFileKind',
-                    // `.foliaignore` (`IGNORE_FILE`) is filtered out before emitting `files` in AndroidSafLocalLibrary.
-                    excludeValues: ['ignore'],
-                },
-            },
             {
                 tsTarget: 'response',
                 tsPropertyPath: 'lyrics.kind',

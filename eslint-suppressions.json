@@ -8201,7 +8201,7 @@
       "count": 1
     },
     "dedicatus/log-module-prefix": {
-      "count": 13
+      "count": 9
     }
   },
   "src/services/dbTypes.ts": {
@@ -8711,9 +8711,6 @@
     }
   },
   "src/services/sync/syncRepository.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "dedicatus/restricted-apis": {
       "count": 2
     }

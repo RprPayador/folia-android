@@ -23,10 +23,8 @@
     <ID>ComplexCondition:FoliaBridgeWebViewClient.kt$FoliaBridgeWebViewClient.Companion$sourceHttpProxy != null &amp;&amp; (host == "localhost" || host == "127.0.0.1") &amp;&amp; (path == LYRIC_PROXY_PATH || path == SOURCE_MEDIA_PROXY_PATH || path == SOURCE_API_MEDIA_PROXY_PATH)</ID>
     <ID>ComplexCondition:FoliaBridgeWebViewClient.kt$FoliaBridgeWebViewClient.Companion$trimmed.isEmpty() || trimmed == "about:blank" || trimmed.startsWith("javascript:") || trimmed.startsWith("data:")</ID>
     <ID>ComplexCondition:MainActivity.kt$MainActivity$view.paddingLeft != 0 || view.paddingTop != 0 || view.paddingRight != 0 || view.paddingBottom != plan.decorBottomPaddingPx</ID>
-    <ID>ComplexCondition:MediaArtworkLoader.kt$MediaArtworkLoader.&lt;no name provided&gt;$shouldTriggerCacheFallback &amp;&amp; !call.isCanceled() &amp;&amp; isAlive() &amp;&amp; url == currentCoverUrl()</ID>
     <ID>ComplexCondition:MediaPlaybackService.kt$MediaPlaybackService$!handled &amp;&amp; actionListener == null &amp;&amp; !isPlaybackActive &amp;&amp; pendingResumeCommand == null &amp;&amp; isAliveForUpdates()</ID>
     <ID>ComplexCondition:MediaPlaybackService.kt$MediaPlaybackService.Companion$running.isAliveForUpdates() &amp;&amp; !dismissedByUser &amp;&amp; (running.isForeground || running.isPlaybackActive)</ID>
-    <ID>ComplexCondition:MediaPlaybackService.kt$MediaPlaybackService.Companion$running.isAliveForUpdates() &amp;&amp; !dismissedByUser &amp;&amp; running.isPlaybackActive &amp;&amp; !running.isForeground</ID>
     <ID>ComplexCondition:MediaStateSyncCoordinator.kt$MediaStateSyncCoordinator$!request.structuralChange &amp;&amp; !request.revalidateQueueArtwork &amp;&amp; !request.refreshMetadataArtworkUri &amp;&amp; !request.forceQueueSync &amp;&amp; !request.forceMetadataSync</ID>
     <ID>ComplexCondition:MediaStateSyncCoordinator.kt$MediaStateSyncCoordinator$queueToSync.isNotEmpty() &amp;&amp; (request.trackChanged || request.queueInputChanged || request.forceQueueSync)</ID>
     <ID>ComplexCondition:NeteaseBridge.kt$NeteaseBridge$allowAnonFallback &amp;&amp; !out.containsKey("MUSIC_U") &amp;&amp; !out.containsKey("MUSIC_A") &amp;&amp; cachedAnonToken.isNotEmpty()</ID>
@@ -245,7 +243,6 @@
     <ID>LongParameterList:AndroidSourceHttpProxy.kt$AndroidSourceHttpProxy$( private val secretStore: AndroidSourceSecretStore, val registry: SourceProxyRegistry = SourceProxyRegistry(), private val baseClient: OkHttpClient = defaultClient(), private val oauthTokenRefresher: ((sourceId: String, failedToken: String?) -&gt; Boolean)? = null, private val authCookieResolver: ((sourceId: String, failedToken: String?) -&gt; AuthCookieResolution?)? = null, private val coverClient: OkHttpClient? = null, maxConcurrentCoverFetches: Int = DEFAULT_MAX_CONCURRENT_COVER_FETCHES, private val coverAcquireTimeoutMs: Long = DEFAULT_COVER_ACQUIRE_TIMEOUT_MS, private val streamRedirectHopTimeoutMs: Long = DEFAULT_STREAM_REDIRECT_HOP_TIMEOUT_MS, private val streamNegotiationDeadlineMs: Long = DEFAULT_STREAM_NEGOTIATION_DEADLINE_MS, private val streamBodyReadTimeoutMs: Long = DEFAULT_STREAM_BODY_READ_TIMEOUT_MS, private val requestTag: Any? = null, private val isNetworkOnline: () -&gt; Boolean = { true }, private val currentNetworkHandleProvider: () -&gt; Long = { 0L }, private val isDataSaverEnabled: () -&gt; Boolean = { false }, private val isAppInForeground: () -&gt; Boolean = { true }, )</ID>
     <ID>LongParameterList:AndroidStagedExportServer.kt$AndroidStagedExportServer$( private val cacheDir: File, val sessionId: String = AndroidFileExportHelper.generateExportId(16), val token: String = AndroidFileExportHelper.generateExportId(32), val maxBytes: Long = AndroidFileExportHelper.MAX_EXPORT_PAYLOAD_BYTES, private val sessionTimeoutMs: Long = DEFAULT_SESSION_TIMEOUT_MS, private val socketReadTimeoutMs: Int = DEFAULT_SOCKET_READ_TIMEOUT_MS, private val maxNonUploadConnections: Int = DEFAULT_MAX_NON_UPLOAD_CONNECTIONS, private val onSessionClosed: ((sessionId: String, completed: Boolean) -&gt; Unit)? = null, )</ID>
     <ID>LongParameterList:AudioInterruptionObserver.kt$AudioInterruptionObserver$( context: Context?, private val mainHandler: Handler?, private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER, serviceGeneration: Long = 0L, private val isAppPlaybackActive: () -&gt; Boolean = { false }, private val expectedAppMediaStreamCount: () -&gt; Int = { AudioInterruptionPolicy.DEFAULT_APP_MEDIA_STREAM_QUOTA }, private val clock: () -&gt; Long = { System.currentTimeMillis() }, private val legacyModePollIntervalMs: Long = LEGACY_AUDIO_MODE_POLL_INTERVAL_MS, private val conflictConfirmDebounceMs: Long = CONFLICT_CONFIRM_DEBOUNCE_MS, private val onEvent: (AudioInterruptionEvent) -&gt; Unit, )</ID>
-    <ID>LongParameterList:ExternalAudioStagingStore.kt$ExternalAudioStagingStore$( private val cacheDir: File, val maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES, val maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES, val maxFileCount: Int = DEFAULT_MAX_FILE_COUNT, private val metadataExtractor: (File) -&gt; ExtractedExternalAudioMetadata = { file -&gt; extractMetadataWithMediaMetadataRetriever(file) }, private val coverExtractor: (File) -&gt; ByteArray? = { file -&gt; extractEmbeddedCoverWithMediaMetadataRetriever(file) }, private val clockMs: () -&gt; Long = { System.currentTimeMillis() }, private val idGenerator: () -&gt; String = ::generateStagedId, private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER, private val warningLogger: (String) -&gt; Unit = DEFAULT_WARNING_LOGGER, )</ID>
     <ID>LongParameterList:FoldablePostureState.kt$FoldablePostureState.Companion$( featureLeftPx: Int, featureTopPx: Int, featureRightPx: Int, featureBottomPx: Int, webViewLeftInWindowPx: Int, webViewTopInWindowPx: Int, webViewWidthPx: Int, webViewHeightPx: Int, density: Float, state: FoldFeatureState, orientation: FoldOrientation, isSeparating: Boolean, occlusionType: FoldOcclusionType = FoldOcclusionType.NONE, )</ID>
     <ID>LongParameterList:FoliaAndroidPlugin.kt$FoliaAndroidPlugin$( action: String, positionMs: Long?, mediaId: String? = null, query: String? = null, mediaFocus: String? = null, title: String? = null, artist: String? = null, album: String? = null, repeatMode: String? = null, shuffleMode: String? = null, )</ID>
     <ID>LongParameterList:FoliaAndroidPlugin.kt$FoliaAndroidPlugin.Companion$( seq: Long, action: String, positionMs: Long?, closeGeneration: Long? = null, mediaId: String? = null, query: String? = null, mediaFocus: String? = null, title: String? = null, artist: String? = null, album: String? = null, repeatMode: String? = null, shuffleMode: String? = null, )</ID>
@@ -363,7 +360,6 @@
     <ID>NestedBlockDepth:SoundCloudOAuthManager.kt$SoundCloudOAuthManager$fun refreshAndGetCookie(failedToken: String? = null): AuthCookieResolution</ID>
     <ID>NestedBlockDepth:SystemGestureExclusionState.kt$SystemGestureExclusionPlanner$fun plan( cssRects: List&lt;CssExclusionRect&gt;, viewWidthPx: Int, viewHeightPx: Int, density: Float, scale: Float = density, ): List&lt;ExclusionRectPx&gt;</ID>
     <ID>NewLineAtEndOfFile:ExternalAudioStagingStoreTest.kt$top.izuna.foliamajor.android.ExternalAudioStagingStoreTest.kt</ID>
-    <ID>NewLineAtEndOfFile:MainActivityLifecycleCoordinator.kt$top.izuna.foliamajor.android.MainActivityLifecycleCoordinator.kt</ID>
     <ID>ReturnCount:AndroidAiHttpProxy.kt$AndroidAiHttpProxy$fun execute(req: AiProxyRequest): AiProxyResponse</ID>
     <ID>ReturnCount:AndroidAiHttpProxy.kt$AndroidAiHttpProxy.Companion$fun isAllowedAiUrl(rawUrl: String): Boolean</ID>
     <ID>ReturnCount:AndroidLocalLibraryHelper.kt$AndroidLocalLibraryHelper$fun classifyFileKind(fileName: String): LocalFileKind</ID>
@@ -379,7 +375,6 @@
     <ID>ReturnCount:IncomingIntentParser.kt$IncomingIntentParser$fun parse( input: IncomingIntentInput?, oauthCallbackMatcher: (rawUrl: String, expectedRedirectUri: String) -&gt; Boolean = { rawUrl, expected -&gt; SoundCloudOAuthManager.isCallbackUrl(rawUrl, expected) }, verificationLinkExtractor: (String?) -&gt; DetectedVerificationLink? = { SourceWebLoginPolicy.extractVerificationLink(it) }, nextSeq: () -&gt; Long = { 1L }, ): ParsedIncomingIntent</ID>
     <ID>ReturnCount:IncomingIntentParser.kt$IncomingIntentParser$private fun parseActionView( input: IncomingIntentInput, oauthCallbackMatcher: (rawUrl: String, expectedRedirectUri: String) -&gt; Boolean, nextSeq: () -&gt; Long, ): ParsedIncomingIntent</ID>
     <ID>ReturnCount:MainActivityExternalAudioCoordinator.kt$MainActivityExternalAudioCoordinator$fun extractCandidateIntent( input: ExternalAudioIntentExtractInput, mimeTypeResolver: (rawUri: String) -&gt; String? = { null }, ): ExtractedExternalAudioIntent?</ID>
-    <ID>ReturnCount:MediaArtworkLoader.kt$MediaArtworkLoader.&lt;no name provided&gt;$override fun onResponse(call: Call, response: Response)</ID>
     <ID>ReturnCount:MediaPlaybackService.kt$MediaPlaybackService$internal fun handleControlAction( rawAction: String, requestedPosMs: Long? = null, requestedMediaId: String? = null, requestedSearch: VoiceSearchRequest? = null, requestedMode: String? = null, )</ID>
     <ID>ReturnCount:MediaPlaybackService.kt$MediaPlaybackService.&lt;no name provided&gt;$override fun onMediaButtonEvent(mediaButtonEvent: Intent?): Boolean</ID>
     <ID>ReturnCount:NeteaseBridge.kt$NeteaseBridge$private fun handlePlaylistTrackAll( query: Map&lt;String, String&gt;, cookies: MutableMap&lt;String, String&gt;, accountFp: String, bypassCache: Boolean, ): BridgeResponse</ID>
@@ -410,6 +405,61 @@
     <ID>ThrowsCount:PluginBridgeRuntimeAndCoordinatorsTest.kt$PluginBridgeRuntimeAndCoordinatorsTest$@Test fun systemBridgeHandlerLogsFallbacksAndScrubsSensitiveUrlAndClipboard()</ID>
     <ID>ThrowsCount:SoundCloudOAuthResilienceTest.kt$SoundCloudOAuthResilienceTest$@Test fun browserPackageResolverAndCustomTabsLauncherEmitSanitizedWarningsOnFailures()</ID>
     <ID>ThrowsCount:SourceWebViewLoginDialogLifecycleTest.kt$SourceWebViewLoginDialogLifecycleTest$@Test fun cookieReaderFlusherExceptionsAndRejectionResetStateWithoutCrashing()</ID>
+    <ID>TooGenericExceptionCaught:AndroidAiHttpProxy.kt$AndroidAiHttpProxy$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:AndroidFileExportHelper.kt$AndroidFileExportHelper$err: Throwable</ID>
+    <ID>TooGenericExceptionCaught:AndroidKeystoreSecretStore.kt$AndroidKeystoreAesGcmCipher$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:AndroidKeystoreSecretStore.kt$AndroidKeystoreAesGcmCipher$regenErr: Exception</ID>
+    <ID>TooGenericExceptionCaught:AndroidKeystoreSecretStore.kt$AndroidKeystoreAesGcmCipher$retryErr: Exception</ID>
+    <ID>TooGenericExceptionCaught:AndroidKeystoreSecretStore.kt$AndroidKeystoreSecretStore.Companion$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:AndroidKeystoreSecretStore.kt$InMemoryAesGcmCipher$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:AndroidLocalCoverStore.kt$AndroidLocalCoverStore$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:AndroidLocalLibraryHelper.kt$RangedInputStream$err: Throwable</ID>
+    <ID>TooGenericExceptionCaught:AndroidLocalMediaProxy.kt$AndroidContentResolverMediaDataSource$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:AndroidLocalMediaProxy.kt$AndroidLocalMediaProxy$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:AndroidSafLocalLibrary.kt$AndroidContentResolverSafBackend$err: Throwable</ID>
+    <ID>TooGenericExceptionCaught:AndroidSafLocalLibrary.kt$AndroidSafLocalLibrary$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:AndroidSourceHttpProxy.kt$AndroidSourceHttpProxy$closeErr: Exception</ID>
+    <ID>TooGenericExceptionCaught:AndroidSourceHttpProxy.kt$AndroidSourceHttpProxy$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:AndroidSourceHttpProxy.kt$BoundedProxyInputStream$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:AndroidSourceHttpProxy.kt$RangeAwareProxyInputStream$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:ExternalAudioStagingStore.kt$ExternalAudioStagingStore$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:ExternalAudioStagingStore.kt$ExternalAudioStagingStore$err: Throwable</ID>
+    <ID>TooGenericExceptionCaught:ExternalAudioStagingStore.kt$ExternalAudioStagingStore.Companion$err: Throwable</ID>
+    <ID>TooGenericExceptionCaught:ExternalAudioStagingStore.kt$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:FoliaBridgeWebViewClient.kt$FoliaBridgeWebViewClient.Companion$err: Throwable</ID>
+    <ID>TooGenericExceptionCaught:MainActivityFoldablePostureDelegate.kt$MainActivityFoldablePostureDelegate$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:MainActivityNetworkHostDelegate.kt$MainActivityNetworkHostDelegate$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:MainActivityThemeHostDelegate.kt$MainActivityThemeHostDelegate$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:MediaArtworkLoader.kt$MediaArtworkLoader$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:MediaArtworkLoader.kt$MediaArtworkLoader.Companion$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:MediaBrowserTreeBuilder.kt$MediaBrowserTreeBuilder$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:MediaPlaybackService.kt$MediaPlaybackService$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:MediaPlaybackService.kt$MediaPlaybackService$notifyErr: Exception</ID>
+    <ID>TooGenericExceptionCaught:MediaPlaybackService.kt$MediaPlaybackService.Companion$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:MediaStateSyncCoordinator.kt$MediaStateSyncCoordinator$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:NeteaseBridge.kt$NeteaseBridge$err: Throwable</ID>
+    <ID>TooGenericExceptionCaught:PlaybackPowerLockPolicy.kt$PlaybackPowerLockPolicy$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:PlaybackWakeLockController.kt$PlaybackWakeLockController$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:PluginAiBridgeHandler.kt$PluginAiBridgeHandler$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:PluginBridgeRuntime.kt$PluginBridgeRuntime$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:PluginBridgeRuntime.kt$PluginBridgeRuntime$rejectErr: Exception</ID>
+    <ID>TooGenericExceptionCaught:PluginBridgeRuntime.kt$PluginBridgeRuntime$resolveErr: Exception</ID>
+    <ID>TooGenericExceptionCaught:PluginExportCacheCoordinator.kt$PluginExportCacheCoordinator$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:PluginLocalCoverHandler.kt$PluginLocalCoverHandler$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:PluginMediaBridgeHandler.kt$PluginMediaBridgeHandler$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:PluginSafLibraryHandler.kt$PluginSafLibraryHandler$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:PluginSourceAuthCoordinator.kt$PluginSourceAuthCoordinator$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:PluginSystemBridgeHandler.kt$PluginSystemBridgeHandler$coerceErr: Exception</ID>
+    <ID>TooGenericExceptionCaught:PluginSystemBridgeHandler.kt$PluginSystemBridgeHandler$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:PluginSystemBridgeHandler.kt$PluginSystemBridgeHandler$notifErr: Exception</ID>
+    <ID>TooGenericExceptionCaught:PluginSystemBridgeHandler.kt$PluginSystemBridgeHandler$primaryErr: Exception</ID>
+    <ID>TooGenericExceptionCaught:SoundCloudOAuthManager.kt$BrowserPackageResolver$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:SoundCloudOAuthManager.kt$CustomTabsLauncher$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:SoundCloudOAuthManager.kt$SoundCloudOAuthManager$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:SoundCloudOAuthManager.kt$SoundCloudOAuthManager.Companion$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:SourceWebLoginPolicy.kt$SourceWebLoginPolicy$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:SourceWebViewLoginDialog.kt$SourceWebViewLoginDialog$err: Exception</ID>
+    <ID>TooGenericExceptionCaught:SourceWebViewLoginDialog.kt$SourceWebViewLoginDialog$err: Throwable</ID>
     <ID>TooGenericExceptionThrown:AndroidSafLocalLibraryTest.kt$AndroidSafLocalLibraryTest$throw RuntimeException("setDataSource failed")</ID>
     <ID>TooGenericExceptionThrown:ExternalAudioStagingStoreTest.kt$ExternalAudioStagingStoreTest.&lt;no name provided&gt;$throw RuntimeException("bad-media")</ID>
     <ID>TooGenericExceptionThrown:ExternalAudioStagingStoreTest.kt$ExternalAudioStagingStoreTest.&lt;no name provided&gt;$throw RuntimeException("cover-read-failed")</ID>

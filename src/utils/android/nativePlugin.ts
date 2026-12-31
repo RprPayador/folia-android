@@ -474,16 +474,6 @@ export interface AndroidLocalDirectoryReleaseResult {
     released: boolean;
 }
 
-export interface AndroidScannedFileRecord {
-    name: string;
-    relativePath: string;
-    kind: 'audio' | 'lyric' | 'translationLyric' | 'cover' | 'other';
-    size: number;
-    lastModified: number;
-    documentUri: string;
-    mimeType: string;
-}
-
 export interface AndroidScannedAudioTrack {
     documentUri: string;
     fileName: string;
@@ -537,7 +527,6 @@ export interface AndroidLocalScanResult {
     relevantFileCount: number;
     ignoreRuleCount: number;
     unreadablePaths: string[];
-    files: AndroidScannedFileRecord[];
     audioTracks: AndroidScannedAudioTrack[];
     lyrics: AndroidScannedLyricRecord[];
     covers: AndroidScannedCoverRecord[];

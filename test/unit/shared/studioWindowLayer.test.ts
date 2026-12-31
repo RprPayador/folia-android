@@ -203,6 +203,12 @@ describe('Android StudioWindow responsive header, preview clearance, hotspots, a
         expect(buttons.length).toBe(3);
         for (const button of buttons) {
             expect(button.className).toContain('min-h-[44px]');
+            expect(button.className).not.toContain('rounded-[24px]');
+            expect(button.className).not.toContain(' border ');
+            const badge = button.querySelector<HTMLSpanElement>('[data-hotspot-badge]');
+            expect(badge).not.toBeNull();
+            expect(badge?.className).toContain('whitespace-nowrap');
+            expect(badge?.className).toContain('truncate');
         }
     });
 
@@ -253,7 +259,11 @@ describe('Android StudioWindow responsive header, preview clearance, hotspots, a
         expect(strip.dataset.canScrollLeft).toBe('false');
         expect(strip.dataset.canScrollRight).toBe('true');
         expect(host.querySelector('[data-tabs-fade="left"]')).toBeNull();
-        expect(host.querySelector('[data-tabs-fade="right"]')).not.toBeNull();
+        const rightFade = host.querySelector<HTMLElement>('[data-tabs-fade="right"]');
+        expect(rightFade).not.toBeNull();
+        expect(rightFade?.className).toContain('w-10');
+        expect(rightFade?.className).toContain('md:w-7');
+        expect(rightFade?.className).toContain('via-[var(--st-win)]/80');
 
         // Scroll to middle -> both left and right fades visible
         scrollLeft = 60;
@@ -262,7 +272,10 @@ describe('Android StudioWindow responsive header, preview clearance, hotspots, a
         });
         expect(strip.dataset.canScrollLeft).toBe('true');
         expect(strip.dataset.canScrollRight).toBe('true');
-        expect(host.querySelector('[data-tabs-fade="left"]')).not.toBeNull();
+        const leftFade = host.querySelector<HTMLElement>('[data-tabs-fade="left"]');
+        expect(leftFade).not.toBeNull();
+        expect(leftFade?.className).toContain('w-8');
+        expect(leftFade?.className).toContain('md:w-6');
         expect(host.querySelector('[data-tabs-fade="right"]')).not.toBeNull();
 
         // Scroll to end -> only left fade visible
@@ -286,5 +299,72 @@ describe('Android StudioWindow responsive header, preview clearance, hotspots, a
         expect(strip.dataset.canScrollRight).toBe('false');
         expect(host.querySelector('[data-tabs-fade="left"]')).toBeNull();
         expect(host.querySelector('[data-tabs-fade="right"]')).toBeNull();
+    });
+
+    it('supports compact density on Tabs without changing default density and centers active overflowing tabs', async () => {
+        const tabs = [
+            { id: 'visualizer', label: 'Style' },
+            { id: 'background', label: 'Background' },
+            { id: 'common', label: 'General' },
+            { id: 'subtitle', label: 'Subtitle' },
+            { id: 'global', label: 'Global' },
+        ];
+
+        await act(async () => {
+            root.render(React.createElement(Tabs, {
+                tabs,
+                activeId: 'visualizer',
+                onSelect: () => {},
+                action: React.createElement('button', { type: 'button' }, 'Default'),
+            }));
+        });
+
+        const defaultStrip = host.querySelector<HTMLElement>('.st-tabs-strip')!;
+        const defaultAction = host.querySelector<HTMLElement>('.st-tabs-action')!;
+        expect(defaultStrip.dataset.density).toBe('default');
+        expect(defaultStrip.className).toContain('gap-3');
+        expect(defaultStrip.className).toContain('md:gap-[22px]');
+        expect(defaultAction.className).toContain('pl-3');
+
+        await act(async () => {
+            root.render(React.createElement(Tabs, {
+                tabs,
+                activeId: 'visualizer',
+                onSelect: () => {},
+                density: 'compact',
+                action: React.createElement('button', { type: 'button' }, 'Default'),
+            }));
+        });
+
+        const compactStrip = host.querySelector<HTMLElement>('.st-tabs-strip')!;
+        const compactAction = host.querySelector<HTMLElement>('.st-tabs-action')!;
+        expect(compactStrip.dataset.density).toBe('compact');
+        expect(compactStrip.className).toContain('gap-1.5');
+        expect(compactAction.className).toContain('pl-2');
+
+        // Simulate overflow and switch activeId to trailing tab -> strip scrolls to center it within bounds.
+        let scrollLeft = 0;
+        Object.defineProperty(compactStrip, 'scrollLeft', {
+            get: () => scrollLeft,
+            set: (value: number) => { scrollLeft = value; },
+            configurable: true,
+        });
+        Object.defineProperty(compactStrip, 'clientWidth', { get: () => 220, configurable: true });
+        Object.defineProperty(compactStrip, 'scrollWidth', { get: () => 360, configurable: true });
+        const buttons = Array.from(compactStrip.querySelectorAll<HTMLButtonElement>('.st-tab-btn'));
+        Object.defineProperty(buttons[4], 'offsetLeft', { get: () => 300, configurable: true });
+        Object.defineProperty(buttons[4], 'offsetWidth', { get: () => 56, configurable: true });
+
+        await act(async () => {
+            root.render(React.createElement(Tabs, {
+                tabs,
+                activeId: 'global',
+                onSelect: () => {},
+                density: 'compact',
+                action: React.createElement('button', { type: 'button' }, 'Default'),
+            }));
+        });
+
+        expect(scrollLeft).toBe(140);
     });
 });

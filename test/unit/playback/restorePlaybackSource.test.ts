@@ -54,7 +54,9 @@ vi.mock('@/services/coverCache', () => ({
 vi.mock('@/services/db', () => ({
     getLocalSongs: vi.fn(async () => []),
     removeFromCache: vi.fn(async () => undefined),
+    removeFromCacheResult: vi.fn(async () => ({ ok: true })),
     saveToCache: vi.fn(async () => undefined),
+    saveToCacheResult: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock('@/services/localMusicService', () => ({
     ensureLocalSongCoverAsset: vi.fn(),
@@ -80,7 +82,7 @@ import { askForSong, dropPlaysOfProvider, startRestore } from '@/components/app/
 import { onlineFailureOf } from '@/services/onlineMusic/failure/onlineFailureCase';
 import type { OnlineFailureCaseId, OnlineFailureDetail } from '@/types/onlineMusic';
 import { installPlaybackFailedListener } from '@/services/hostExtensionHooks';
-import { getLocalSongs, removeFromCache } from '@/services/db';
+import { getLocalSongs, removeFromCacheResult } from '@/services/db';
 import { ensureLocalSongCoverAsset, getAudioFromLocalSong } from '@/services/localMusicService';
 import { getLocalLibraryCatalogSnapshot } from '@/services/localLibraryEntityRepository';
 import { getNavidromeConfig } from '@/services/navidromeService';
@@ -416,8 +418,8 @@ describe('restorePlaybackSourceForSong (local)', () => {
         })).resolves.toBe('failed');
 
         expect(getLocalSongs).not.toHaveBeenCalled();
-        expect(removeFromCache).toHaveBeenCalledWith('last_song');
-        expect(removeFromCache).toHaveBeenCalledWith('last_queue');
+        expect(removeFromCacheResult).toHaveBeenCalledWith('last_song');
+        expect(removeFromCacheResult).toHaveBeenCalledWith('last_queue');
         expect(setStatusMsgMock).not.toHaveBeenCalled();
         expect(listener).not.toHaveBeenCalled();
     });

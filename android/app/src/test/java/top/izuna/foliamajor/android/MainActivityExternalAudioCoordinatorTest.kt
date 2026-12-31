@@ -568,4 +568,45 @@ class MainActivityExternalAudioCoordinatorTest {
         assertEquals(MainActivity.TAG, debugLogs[1].first)
         assertTrue(debugLogs[1].second.contains("Invalid URI"))
     }
+
+    @Test
+    fun handleIncomingExternalAudioPreflightAcceptsLenientContentUrisWithSpacesBracketsAndCjk() {
+        val uris = listOf(
+            "content://com.example.files/external/[FLAC] 周杰伦 - 晴天 (Live).flac",
+            "content://com.tencent.mm.external.fileprovider/attachment/02 + Bonus [24bit].mp3",
+        )
+        val seq = AtomicLong(10L)
+        val stagedUris = mutableListOf<String>()
+        val delivered = mutableListOf<ExternalIntentPayload>()
+
+        MainActivityExternalAudioCoordinator.handleIncomingExternalAudio(
+            action = IncomingIntentParser.ACTION_SEND_MULTIPLE,
+            mimeType = "audio/*",
+            candidateUris = uris,
+            nextSeq = { seq.incrementAndGet() },
+            onClearConsumedIntent = {},
+            activeProtectedIdsProvider = { emptySet() },
+            stageUri = { rawUri, _, _ ->
+                stagedUris.add(rawUri)
+                val idx = stagedUris.size
+                ExternalAudioStageResult.Success(
+                    entry = stagedEntry(
+                        id = "lenient_id_000$idx",
+                        displayName = rawUri.substringAfterLast('/'),
+                        mimeType = if (rawUri.endsWith(".flac")) "audio/flac" else "audio/mpeg",
+                    ),
+                    file = File("/tmp/lenient_$idx.audio"),
+                )
+            },
+            executeAsync = { it.run() },
+            runOnUiThread = { it.run() },
+            isHostDestroyedOrFinishing = { false },
+            onDeliverPayload = { delivered.add(it) },
+        )
+
+        assertEquals(uris, stagedUris)
+        assertEquals(1, delivered.size)
+        assertEquals(IncomingIntentParser.KIND_AUDIO, delivered[0].kind)
+        assertEquals(2, delivered[0].audioItems?.size)
+    }
 }

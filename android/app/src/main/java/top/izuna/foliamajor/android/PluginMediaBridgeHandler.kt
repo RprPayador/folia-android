@@ -803,16 +803,22 @@ internal class PluginMediaBridgeHandler(
         val remainingMs = (deadlineMs - runtime.currentTimeMs()).coerceAtLeast(0L)
         try {
             val dispatcher = sleepTimerSetDispatcherOverride
-            if (dispatcher != null) {
+            val scheduled = if (dispatcher != null) {
                 dispatcher.invoke(deadlineMs, remainingMs, token)
+                true
             } else {
                 MediaPlaybackService.dispatchSetSleepTimer(
                     deadlineWallMs = deadlineMs,
                     remainingMs = remainingMs,
                     token = token,
+                    context = runtime.resolveBridgeContext(),
                 )
             }
-            call.resolve()
+            if (scheduled) {
+                call.resolve()
+            } else {
+                call.reject("Failed to schedule native sleep timer")
+            }
         } catch (err: Exception) {
             runtime.logError("setSleepTimer", "Failed to schedule native sleep timer", err)
             call.reject("Failed to schedule native sleep timer", err)
@@ -825,7 +831,7 @@ internal class PluginMediaBridgeHandler(
             if (canceller != null) {
                 canceller.invoke()
             } else {
-                MediaPlaybackService.dispatchCancelSleepTimer()
+                MediaPlaybackService.dispatchCancelSleepTimer(runtime.resolveBridgeContext())
             }
             call.resolve()
         } catch (err: Exception) {

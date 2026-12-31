@@ -29,7 +29,9 @@ complexity:
 
 exceptions:
   TooGenericExceptionCaught:
-    active: false
+    active: true
+    excludes:
+      - '**/src/test/**'
   SwallowedException:
     active: true
     ignoredExceptionTypes:
@@ -37,9 +39,6 @@ exceptions:
       - 'MalformedURLException'
       - 'NumberFormatException'
       - 'ParseException'
-      - 'SecurityException'
-      - 'IllegalArgumentException'
-      - 'IllegalStateException'
 
 naming:
   FunctionNaming:

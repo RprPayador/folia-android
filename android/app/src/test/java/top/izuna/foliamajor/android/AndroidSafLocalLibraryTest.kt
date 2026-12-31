@@ -309,6 +309,7 @@ class AndroidSafLocalLibraryTest {
         assertEquals(treeUriString, result.treeUri)
         assertEquals("Music", result.rootFolderName)
         assertEquals(5, result.relevantFileCount)
+        assertEquals(result.audioTracks.size + result.lyrics.size + result.covers.size, result.relevantFileCount)
         assertEquals(0, result.ignoreRuleCount)
         assertTrue(result.unreadablePaths.isEmpty())
 

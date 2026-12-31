@@ -1,6 +1,7 @@
-import type { FC, ReactNode, RefObject } from 'react';
+import { useRef, type FC, type ReactNode, type RefObject } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X } from 'lucide-react';
+import { useDialogA11y } from '../../shared/useDialogA11y';
 
 // Shared bottom-sheet shell unifying backdrop, drag handle, safe-area inset, and landscape height cap across player sheets.
 
@@ -9,7 +10,7 @@ export interface AndroidPlayerBottomSheetProps {
     sheetKey: string;
     testId: string;
     dragHandleTestId?: string;
-    panelRef: RefObject<HTMLDivElement | null>;
+    panelRef?: RefObject<HTMLDivElement | null>;
     titleId: string;
     title: ReactNode;
     closeLabel: string;
@@ -38,6 +39,15 @@ export const AndroidPlayerBottomSheet: FC<AndroidPlayerBottomSheetProps> = ({
     maxWidthClass = 'sm:max-w-lg',
     children,
 }) => {
+    const internalPanelRef = useRef<HTMLDivElement>(null);
+    const resolvedPanelRef = panelRef ?? internalPanelRef;
+
+    useDialogA11y({
+        isOpen,
+        panelRef: resolvedPanelRef,
+        onClose,
+    });
+
     const backdropTransition = { duration: reduceMicroMotion ? 0 : 0.2, ease: 'easeOut' as const };
     const panelTransition = { duration: reduceMicroMotion ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] as const };
     const maxHeightClass = isCompactLandscape
@@ -64,7 +74,7 @@ export const AndroidPlayerBottomSheet: FC<AndroidPlayerBottomSheetProps> = ({
                         onClick={onClose}
                     />
                     <motion.div
-                        ref={panelRef}
+                        ref={resolvedPanelRef}
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby={titleId}

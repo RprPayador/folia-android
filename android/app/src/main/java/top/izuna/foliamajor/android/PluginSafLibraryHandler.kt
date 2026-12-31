@@ -277,19 +277,6 @@ internal class PluginSafLibraryHandler(
                 if (runtime.isDestroyed.get()) return@submitHeavyIoTask
                 emitLocalScanProgress(false, result.rootFolderName, result.audioTracks.size, result.audioTracks.size)
 
-                val filesArr = JSArray()
-                for (file in result.files) {
-                    filesArr.put(JSObject().apply {
-                        put("name", file.name)
-                        put("relativePath", file.relativePath)
-                        put("kind", file.kind)
-                        put("size", file.size)
-                        put("lastModified", file.lastModified)
-                        put("documentUri", file.documentUri)
-                        put("mimeType", file.mimeType)
-                    })
-                }
-
                 val tracksArr = JSArray()
                 for (track in result.audioTracks) {
                     tracksArr.put(JSObject().apply {
@@ -351,7 +338,6 @@ internal class PluginSafLibraryHandler(
                         put("relevantFileCount", result.relevantFileCount)
                         put("ignoreRuleCount", result.ignoreRuleCount)
                         put("unreadablePaths", unreadableArr)
-                        put("files", filesArr)
                         put("audioTracks", tracksArr)
                         put("lyrics", lyricsArr)
                         put("covers", coversArr)

@@ -1,8 +1,7 @@
-import { useId, useMemo, useRef, type FC } from 'react';
+import { useId, useMemo, type FC } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SongResult } from '../../../types';
 import type { AudioQualityPreference } from '../../../types/onlineMusic';
-import { useDialogA11y } from '../../shared/useDialogA11y';
 import { resolveAndroidQualityPickerState } from '../androidLikeState';
 import { AndroidPlayerBottomSheet } from './AndroidPlayerBottomSheet';
 
@@ -30,14 +29,7 @@ export const AudioQualitySheet: FC<AudioQualitySheetProps> = ({
     onAudioQualityChange,
 }) => {
     const { t } = useTranslation();
-    const panelRef = useRef<HTMLDivElement>(null);
     const titleId = useId();
-
-    useDialogA11y({
-        isOpen,
-        panelRef,
-        onClose,
-    });
 
     const qualityPicker = useMemo(
         () => resolveAndroidQualityPickerState(currentSong, audioQuality),
@@ -49,7 +41,6 @@ export const AudioQualitySheet: FC<AudioQualitySheetProps> = ({
             isOpen={isOpen}
             sheetKey="android-quality-picker-sheet"
             testId="android-quality-sheet"
-            panelRef={panelRef}
             titleId={titleId}
             title={
                 qualityPicker.providerLabel

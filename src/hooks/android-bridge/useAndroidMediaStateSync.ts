@@ -7,11 +7,17 @@ import { getNavidromeConfig } from '../../services/navidromeService';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl, getSongDurationMs } from '../../services/onlineMusic/songMetadata';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import type {
+    AndroidMediaQueueItemPayload,
     AndroidMediaRepeatMode,
     AndroidMediaShuffleMode,
     AndroidMediaStatePayload,
 } from '../../platform/runtime';
-import type { AndroidBridgeRuntime, AndroidBridgeSharedRefs } from './bridgeContext';
+import type {
+    AndroidBridgeRuntime,
+    AndroidBridgeSharedRefs,
+    AndroidPushMediaStateOptions,
+    AndroidSyncedMediaStructure,
+} from './bridgeContext';
 import {
     ANDROID_QUEUE_INLINE_COVER_CONCURRENCY,
     buildAndroidMediaQueuePayload,
@@ -30,6 +36,34 @@ import {
 // Synchronizes active track metadata, artwork, queue window, and playback progress heartbeats to Android MediaPlaybackService.
 
 const POSITION_SYNC_INTERVAL_MS = 10000;
+
+interface QueueSnapshot {
+    queue: AndroidMediaQueueItemPayload[];
+    queueSignature: string;
+}
+
+const buildQueueSnapshotPayload = (
+    playQueue: SongResult[],
+    currentSong: SongResult,
+    unknownArtistLabel: string,
+    inlineCoverCache: BoundedInlineCoverCache,
+    navidromeServerUrl: string | null,
+): QueueSnapshot => {
+    const queue = buildAndroidMediaQueuePayload(
+        playQueue,
+        currentSong,
+        unknownArtistLabel,
+        undefined,
+        {
+            inlineCoverByKey: inlineCoverCache.toReadonlyMap(),
+            navidromeServerUrl,
+        },
+    );
+    const queueSignature = queue
+        .map(item => `${item.mediaId}|${item.title}|${item.artist}|${item.album}|${fingerprintAndroidCoverValue(item.coverUrl ?? '')}|${item.durationMs ?? 0}|${item.requiresNetwork ? 1 : 0}`)
+        .join('\n');
+    return { queue, queueSignature };
+};
 
 export interface UseAndroidMediaStateSyncParams {
     runtime: AndroidBridgeRuntime;
@@ -78,7 +112,18 @@ export const useAndroidMediaStateSync = ({
     storeAudioSrc,
     dismissalRecoveryTick,
 }: UseAndroidMediaStateSyncParams): void => {
+    const getDisplayAudioElementRef = useRef(getDisplayAudioElement);
+    getDisplayAudioElementRef.current = getDisplayAudioElement;
     const inlineCoverCacheRef = useRef<BoundedInlineCoverCache | null>(null);
+    const inlineCoverVersionRef = useRef(0);
+    const cachedQueueSnapshotRef = useRef<{
+        currentSong: SongResult;
+        playQueue: SongResult[];
+        unknownArtistLabel: string;
+        navidromeServerUrl: string | null;
+        inlineCoverVersion: number;
+        snapshot: QueueSnapshot;
+    } | null>(null);
 
     // Push track metadata and playback state to Android 14 MediaPlaybackService.
     // Mirror live playback state and artwork to native MediaPlaybackService.
@@ -100,6 +145,8 @@ export const useAndroidMediaStateSync = ({
             refs.stopPositionSyncTimerRef.current = null;
             refs.localCoverCacheRef.current = null;
             inlineCoverCache.clear();
+            inlineCoverVersionRef.current += 1;
+            cachedQueueSnapshotRef.current = null;
             refs.lastSyncedMediaStructureRef.current = null;
             if (!isPlaybackHydrated) {
                 return undefined;
@@ -133,6 +180,7 @@ export const useAndroidMediaStateSync = ({
                 resolvedCoverUrl = refs.localCoverCacheRef.current.dataUrl;
                 if (currentCoverCacheKey) {
                     inlineCoverCache.set(currentCoverCacheKey, resolvedCoverUrl);
+                    inlineCoverVersionRef.current += 1;
                 }
             } else {
                 needsCurrentCoverResolve = true;
@@ -142,30 +190,49 @@ export const useAndroidMediaStateSync = ({
         }
 
         const mediaId = resolveSongMediaId(currentSong);
-        const buildQueueSnapshot = () => {
-            const nextQueue = buildAndroidMediaQueuePayload(
+        const title = currentSong.name || 'Folia';
+        const normalizedTitle = title.trim() ? title : 'Folia';
+        const artist = getSongArtistLabel(currentSong) || unknownArtistLabel;
+        const album = getSongAlbumLabel(currentSong) || '';
+
+        const getOrBuildQueueSnapshot = (forceRebuild = false): QueueSnapshot => {
+            const cached = cachedQueueSnapshotRef.current;
+            if (
+                !forceRebuild
+                && cached
+                && cached.currentSong === currentSong
+                && cached.playQueue === playQueue
+                && cached.unknownArtistLabel === unknownArtistLabel
+                && cached.navidromeServerUrl === navidromeServerUrl
+                && cached.inlineCoverVersion === inlineCoverVersionRef.current
+            ) {
+                return cached.snapshot;
+            }
+            const snapshot = buildQueueSnapshotPayload(
                 playQueue,
                 currentSong,
                 unknownArtistLabel,
-                undefined,
-                {
-                    inlineCoverByKey: inlineCoverCache.toReadonlyMap(),
-                    navidromeServerUrl,
-                },
+                inlineCoverCache,
+                navidromeServerUrl,
             );
-            const nextQueueSignature = nextQueue
-                .map(item => `${item.mediaId}|${item.title}|${item.artist}|${item.album}|${fingerprintAndroidCoverValue(item.coverUrl ?? '')}|${item.durationMs ?? 0}|${item.requiresNetwork ? 1 : 0}`)
-                .join('\n');
-            return { queue: nextQueue, queueSignature: nextQueueSignature };
+            cachedQueueSnapshotRef.current = {
+                currentSong,
+                playQueue,
+                unknownArtistLabel,
+                navidromeServerUrl,
+                inlineCoverVersion: inlineCoverVersionRef.current,
+                snapshot,
+            };
+            return snapshot;
         };
-        let { queue, queueSignature } = buildQueueSnapshot();
+        let { queue, queueSignature } = getOrBuildQueueSnapshot();
 
         let lastStatePushAtMs = 0;
 
-        const pushState = (overridePositionSec?: number, options?: { progressOnly?: boolean }) => {
+        const pushState = (overridePositionSec?: number, options?: AndroidPushMediaStateOptions) => {
             if (dismissalController.getState() !== 'none') return;
             lastStatePushAtMs = Date.now();
-            const displayAudioEl = getDisplayAudioElement?.() ?? audioRef?.current;
+            const displayAudioEl = getDisplayAudioElementRef.current?.() ?? audioRef?.current;
             const signalPos = currentTime.get();
             const audioPos = displayAudioEl?.currentTime;
             const audioDur = displayAudioEl?.duration;
@@ -192,18 +259,23 @@ export const useAndroidMediaStateSync = ({
             const activeMediaStreamCount = isPlaying || isBuffering
                 ? (isShowingTail ? 2 : 1)
                 : 0;
+            const forceFullSync = Boolean(options?.forceFullSync);
             const coverFingerprint = fingerprintAndroidCoverValue(resolvedCoverUrl);
             const prevSynced = refs.lastSyncedMediaStructureRef.current;
-            const isSameSyncedTrack = prevSynced !== null && prevSynced.mediaId === mediaId;
-            const omitCover = Boolean(options?.progressOnly && isSameSyncedTrack && prevSynced.coverUrl === coverFingerprint);
-            const omitQueue = Boolean(options?.progressOnly && isSameSyncedTrack && prevSynced.queueSignature === queueSignature);
+            const isSameSyncedTrack = prevSynced !== null
+                && prevSynced.mediaId === mediaId
+                && prevSynced.title === normalizedTitle
+                && prevSynced.artist === artist
+                && prevSynced.album === album;
+            const omitCover = !forceFullSync && isSameSyncedTrack && prevSynced.coverUrl === coverFingerprint;
+            const omitQueue = !forceFullSync && isSameSyncedTrack && prevSynced.queueSignature === queueSignature;
             const payload: AndroidMediaStatePayload = {
-                title: currentSong.name || 'Folia',
-                artist: getSongArtistLabel(currentSong) || unknownArtistLabel,
-                album: getSongAlbumLabel(currentSong) || '',
+                title,
+                artist,
+                album,
                 isPlaying,
                 isBuffering,
-                pendingNetworkRecovery: Boolean(pendingNetworkRecovery && !isPlaying && !isBuffering),
+                pendingNetworkRecovery: pendingNetworkRecovery && !isPlaying && !isBuffering,
                 activeMediaStreamCount,
                 requiresNetwork,
                 mediaId,
@@ -221,12 +293,21 @@ export const useAndroidMediaStateSync = ({
             if (refs.lastCloseGenerationRef.current > 0) {
                 payload.closeAckGeneration = refs.lastCloseGenerationRef.current;
             }
-            refs.lastSyncedMediaStructureRef.current = {
+            const nextSyncedStructure: AndroidSyncedMediaStructure = {
                 mediaId,
+                title: normalizedTitle,
+                artist,
+                album,
                 coverUrl: coverFingerprint,
                 queueSignature,
             };
-            void plugin.updateMediaState(payload).catch((error: unknown) => console.warn('[AndroidBridge] Failed to sync media state', error));
+            refs.lastSyncedMediaStructureRef.current = nextSyncedStructure;
+            void plugin.updateMediaState(payload).catch((error: unknown) => {
+                if (refs.lastSyncedMediaStructureRef.current === nextSyncedStructure) {
+                    refs.lastSyncedMediaStructureRef.current = null;
+                }
+                console.warn('[AndroidBridge] Failed to sync media state', error);
+            });
         };
 
         let cancelled = false;
@@ -241,11 +322,12 @@ export const useAndroidMediaStateSync = ({
                 if (isStale()) return;
                 if (currentCoverCacheKey) {
                     inlineCoverCache.set(currentCoverCacheKey, dataUrl);
+                    inlineCoverVersionRef.current += 1;
                 }
                 refs.localCoverCacheRef.current = { rawCover, dataUrl };
                 if (dataUrl && dismissalController.getState() === 'none') {
                     resolvedCoverUrl = dataUrl;
-                    ({ queue, queueSignature } = buildQueueSnapshot());
+                    ({ queue, queueSignature } = getOrBuildQueueSnapshot(true));
                     pushState();
                 }
             });
@@ -269,6 +351,7 @@ export const useAndroidMediaStateSync = ({
                     const dataUrl = await resolveAndroidLocalCoverDataUrl(target.rawCover, { signal });
                     if (isStale()) return;
                     inlineCoverCache.set(target.cacheKey, dataUrl);
+                    inlineCoverVersionRef.current += 1;
                     if (dataUrl) {
                         resolvedAnyAdjacentCover = true;
                     }
@@ -277,12 +360,12 @@ export const useAndroidMediaStateSync = ({
             void Promise.all(Array.from({ length: workerCount }, () => runWorker())).then(() => {
                 if (isStale() || !resolvedAnyAdjacentCover) return;
                 if (dismissalController.getState() !== 'none') return;
-                ({ queue, queueSignature } = buildQueueSnapshot());
+                ({ queue, queueSignature } = getOrBuildQueueSnapshot(true));
                 pushState();
             });
         }
 
-        const displayAudioEl = getDisplayAudioElement?.() ?? audioRef?.current;
+        const displayAudioEl = getDisplayAudioElementRef.current?.() ?? audioRef?.current;
         const handleAudioSeeked = () => {
             if (!displayAudioEl || dismissalController.getState() !== 'none') return;
             const nextPos = displayAudioEl.currentTime;
@@ -337,5 +420,5 @@ export const useAndroidMediaStateSync = ({
                 refs.stopPositionSyncTimerRef.current = null;
             }
         };
-    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, effectiveRepeatMode, effectiveShuffleMode, getDisplayAudioElement, isBuffering, isPlaybackHydrated, isPlaying, isShowingTail, pendingNetworkRecovery, playQueue, refs, runtime, storeAudioSrc, unknownArtistLabel]);
+    }, [activeDeck, audioRef, cachedCoverUrl, currentSong, currentTime, dismissalRecoveryTick, duration, effectiveIsPlaying, effectiveRepeatMode, effectiveShuffleMode, isBuffering, isPlaybackHydrated, isPlaying, isShowingTail, pendingNetworkRecovery, playQueue, refs, runtime, storeAudioSrc, unknownArtistLabel]);
 };

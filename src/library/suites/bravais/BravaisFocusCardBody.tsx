@@ -1,7 +1,8 @@
-import React, { useState, type MouseEvent } from 'react';
+import React, { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Check, Maximize2, MoreHorizontal, Pause, Play, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { WallTitle } from '../../../components/wall/WallTitle';
+import { useAndroidBackDismiss } from '../../../hooks/useAndroidBackDismiss';
 import { PlayerState } from '../../../types';
 import { selectDisplayPlayerState, usePlaybackStore } from '../../../stores/usePlaybackStore';
 import { resolvePlaybackSurface, usePlaybackEntryViewStore } from '../../../stores/usePlaybackEntryViewStore';
@@ -66,6 +67,52 @@ const BravaisFocusCardBody: React.FC<BravaisFocusCardBodyProps> = ({ slotKey, it
     // B7：右上角「⋯」——条目动作（声明 ∩ 控制器能力，由 surface 给出；没有就不显示）。
     const menu = actions.menuFor(item.key);
     const [isMenuOpen, setIsMenuOpen] = useState(false);
+    const anchorRef = useRef<HTMLSpanElement>(null);
+    const moreButtonRef = useRef<HTMLButtonElement>(null);
+    const menuOpen = isMenuOpen && menu.length > 0;
+
+    useEffect(() => {
+        setIsMenuOpen(false);
+    }, [item.key]);
+
+    useEffect(() => {
+        if (menu.length === 0 && isMenuOpen) {
+            setIsMenuOpen(false);
+        }
+    }, [isMenuOpen, menu.length]);
+
+    // Android 返回键优先收起聚焦卡操作菜单，避免直接穿透触发下层聚焦卡收起。
+    useAndroidBackDismiss(menuOpen, () => {
+        setIsMenuOpen(false);
+    });
+
+    // 菜单展开时：外部 pointerdown 收起；Escape 优先收起并阻止墙面 window 监听，焦点在菜单内时交回触发按钮。
+    useEffect(() => {
+        if (!menuOpen) return undefined;
+        const onPointerDown = (event: PointerEvent) => {
+            if (event.target instanceof Node && anchorRef.current?.contains(event.target)) return;
+            setIsMenuOpen(false);
+        };
+        const onKeyDown = (event: globalThis.KeyboardEvent) => {
+            if (event.key !== 'Escape' || event.defaultPrevented) return;
+            event.preventDefault();
+            const active = document.activeElement;
+            const shouldRestoreFocus = !active
+                || active === document.body
+                || (active instanceof Node && Boolean(anchorRef.current?.contains(active)));
+            setIsMenuOpen(false);
+            if (shouldRestoreFocus) {
+                moreButtonRef.current?.focus({ preventScroll: true });
+            }
+        };
+        document.addEventListener('pointerdown', onPointerDown, true);
+        document.addEventListener('keydown', onKeyDown);
+        return () => {
+            document.removeEventListener('pointerdown', onPointerDown, true);
+            document.removeEventListener('keydown', onKeyDown);
+        };
+    }, [menuOpen]);
+
     const toggles = current && actions.togglesCurrent;
     const isPlaying = usePlaybackStore(state => toggles && selectDisplayPlayerState(state) === PlayerState.PLAYING);
     const entersLattice = usePlaybackEntryViewStore(state => resolvePlaybackSurface(state.playbackEntryView) === 'lattice');
@@ -77,19 +124,20 @@ const BravaisFocusCardBody: React.FC<BravaisFocusCardBodyProps> = ({ slotKey, it
         <>
         <BravaisTileQuickActions slotKey={slotKey} item={item} actions={actions} beside={menu.length > 0 ? 'more' : undefined} />
         {menu.length > 0 && (
-            <span className="bravais-focus-more">
+            <span ref={anchorRef} className="bravais-focus-more">
                 <button
+                    ref={moreButtonRef}
                     type="button"
                     className="bravais-chrome-button bravais-focus-more-toggle"
                     data-bravais-action="more"
-                    aria-expanded={isMenuOpen}
+                    aria-expanded={menuOpen}
                     aria-label={t('libraryBravaisCollection.more')}
                     title={t('libraryBravaisCollection.more')}
                     onClick={handled(() => setIsMenuOpen(open => !open))}
                 >
                     <MoreHorizontal aria-hidden />
                 </button>
-                {isMenuOpen && (
+                {menuOpen && (
                     <span className="bravais-focus-menu" role="menu" data-bravais-focus-menu={item.key}>
                         {menu.map(entry => (
                             <button

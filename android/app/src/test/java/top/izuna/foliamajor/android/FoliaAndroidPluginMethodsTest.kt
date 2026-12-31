@@ -29,7 +29,6 @@ import top.izuna.foliamajor.android.local.SafDirectoryInfo
 import top.izuna.foliamajor.android.local.SafLocalLibraryClient
 import top.izuna.foliamajor.android.local.SafLyricFileEntry
 import top.izuna.foliamajor.android.local.SafScanResult
-import top.izuna.foliamajor.android.local.SafSnapshotFileEntry
 import top.izuna.foliamajor.android.media.AudioInterruptionEvent
 import top.izuna.foliamajor.android.media.AudioInterruptionKind
 import top.izuna.foliamajor.android.media.AudioInterruptionPhase
@@ -1122,9 +1121,6 @@ class FoliaAndroidPluginMethodsTest {
                     relevantFileCount = 3,
                     ignoreRuleCount = ignoredFolderPaths.size,
                     unreadablePaths = listOf("Music/locked"),
-                    files = listOf(
-                        SafSnapshotFileEntry("01.flac", "Music/01.flac", "audio", 1024L, 100L, "$treeUriString/doc/1", "audio/flac"),
-                    ),
                     audioTracks = listOf(
                         SafAudioTrackEntry(
                             documentUri = "$treeUriString/doc/1",
@@ -1249,7 +1245,7 @@ class FoliaAndroidPluginMethodsTest {
             assertEquals(3, scanPayload?.getInt("relevantFileCount"))
             assertEquals(1, scanPayload?.getInt("ignoreRuleCount"))
             assertEquals(1, scanPayload?.getJSONArray("unreadablePaths")?.length())
-            assertEquals(1, scanPayload?.getJSONArray("files")?.length())
+            assertFalse("scanLocalDirectory must not serialize redundant files array", scanPayload?.has("files") == true)
             assertEquals(1, scanPayload?.getJSONArray("audioTracks")?.length())
             assertEquals(1, scanPayload?.getJSONArray("lyrics")?.length())
             assertEquals(1, scanPayload?.getJSONArray("covers")?.length())

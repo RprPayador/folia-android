@@ -40,7 +40,8 @@ import { useAppOverlaysModel } from './components/app/overlays/useAppOverlaysMod
 import { TrackEndCountdownHost } from './components/app/overlays/now-playing-toast/TrackEndCountdownHost';
 import { useCollectionNavigationStore } from './stores/useCollectionNavigationStore';
 import { usePlayerPanelModel } from './components/app/player-panel/usePlayerPanelModel';
-import { PlayerState } from './types';
+import { PlayerState, type LocalSong, type SongResult } from './types';
+import type { OmniCollection } from './types/onlineMusic';
 import { omni } from './services/onlineMusic/omni';
 import { registerExternalAudioSongs } from './services/externalAudioRegistry';
 import { canShuffleQueue } from './utils/playbackNeighbors';
@@ -51,7 +52,8 @@ import { selectAccountSyncPending, useLibraryAccountProviders, useLibraryAccount
 import { syncAccountData } from './components/login/syncAccountData';
 import { resolveActiveProviderSummary } from './library/core/account/accountRules';
 import type { WindowPlaybackHandoffRestoreStatus } from './components/app/playback/restore/useElectronWindowPlaybackHandoff';
-import { useAndroidNativeBridge } from './hooks/useAndroidNativeBridge';
+import AndroidNativeBridgeHost from './components/android/AndroidNativeBridgeHost';
+import { useStableCallbacks } from './hooks/useStableCallbacks';
 import {
     isAndroidRuntime as detectAndroidRuntime,
     isElectronRuntime,
@@ -269,53 +271,89 @@ export default function App() {
         stageController: playback.stageController,
     });
 
-    const sessionStateHydrated = usePlaybackStore(state => state.sessionStateHydrated);
-    // Android Capacitor container: syncs Foreground MediaPlaybackService, lockscreen controls, safe areas, and back presses.
-    useAndroidNativeBridge({
-        currentSong: playback.displaySong,
-        cachedCoverUrl: playback.displayCoverUrl ?? playback.cachedCoverUrl,
-        playerState: playback.displayPlayerState,
-        duration: playback.displayDuration,
-        currentTime,
-        audioRef: playback.runtimeRefs.audioRef,
-        getDisplayAudioElement: playback.automix.getDisplayElement,
-        activeDeck: playback.automix.activeDeck,
-        isShowingTail: playback.isShowingTail,
-        isPlaybackHydrated: sessionStateHydrated,
-        unknownArtistLabel: t('player.unknownArtist'),
-        currentView,
-        isDaylight,
-        backgroundColor: surface.appStyle['--bg-color'],
-        onNavigateHome: navigateToHome,
-        onNavigateToPlayer: navigateToPlayer,
-        onNavigateBackFromLattice: navigateBackFromLattice,
-        onPlayExternalAudio: async (song, queue) => {
+    const appCallbacks = useStableCallbacks({
+        androidPlayExternalAudio: async (song: LocalSong, queue?: LocalSong[]) => {
             const externalQueue = queue && queue.length > 0 ? queue : [song];
             registerExternalAudioSongs(externalQueue);
             await playback.libraryPlayback.onPlayLocalSong(song, externalQueue, { shouldNavigateToPlayer: true });
         },
-        onPlaySong: song => playback.queueController.playSong(song),
-        onCloseOverlay: () => {
+        androidPlaySong: (song: SongResult) => playback.queueController.playSong(song),
+        androidCloseOverlay: () => {
             if (useLoginWindowStore.getState().isOpen) { closeLoginWindow(); return true; }
             if (useSettingsModalStore.getState().settingsModalState.isOpen) { useSettingsModalStore.getState().closeSettings(); return true; }
             if (currentView === 'home' && useCollectionNavigationStore.getState().snapshot?.stack.length) { navigation.backCollection(); return true; }
             if (useSearchNavigationStore.getState().isSearchOpen) { navigation.closeSearchView(); return true; }
             return useAndroidUiStore.getState().closeTopOverlay(currentView);
         },
-        onPlay: () => playback.transportCommandRefs.mediaSessionPlayRef.current(),
-        onPause: options => playback.transportCommandRefs.mediaSessionPauseRef.current(options),
-        onPrev: () => playback.transportCommandRefs.mediaSessionPrevRef.current(),
-        onNext: () => playback.transportCommandRefs.mediaSessionNextRef.current(),
-        onSeek: timeSec => {
+        androidPlay: () => playback.transportCommandRefs.mediaSessionPlayRef.current(),
+        androidPause: (options?: { immediate?: boolean }) => playback.transportCommandRefs.mediaSessionPauseRef.current(options),
+        androidPrev: () => playback.transportCommandRefs.mediaSessionPrevRef.current(),
+        androidNext: () => playback.transportCommandRefs.mediaSessionNextRef.current(),
+        androidSeek: (timeSec: number) => {
             const displayEl = playback.automix.getDisplayElement() ?? playback.runtimeRefs.audioRef.current;
             const rawDuration = displayEl && Number.isFinite(displayEl.duration) && displayEl.duration > 0 ? displayEl.duration : playback.displayDuration;
             playback.seekMainAudioRef.current(Number.isFinite(rawDuration) && rawDuration > 0 ? Math.min(Math.max(0, timeSec), rawDuration) : Math.max(0, timeSec));
         },
-        loopMode: playback.effectiveLoopMode,
-        isFmMode: playback.isFmMode,
-        canShuffleQueue: canShuffleQueue(playback.playQueue.length, playback.isFmMode, playback.stageController.isNowPlayingStageActive),
-        onSetLoopMode: handleSetLoopMode,
-        onShuffleQueue: playback.queueController.shuffleQueue,
+        homePlaySong: (...args: Parameters<typeof playback.queueController.playSong>) => {
+            void playback.queueController.playSong(...args);
+        },
+        homeAddLocalSongToQueue: (...args: Parameters<typeof playback.libraryPlayback.handleLocalQueueAdd>) => {
+            void playback.libraryPlayback.handleLocalQueueAdd(...args);
+        },
+        panelAlbumSelect: (...args: Parameters<typeof surface.handlePlayerPanelAlbumSelect>) => {
+            void surface.handlePlayerPanelAlbumSelect(...args);
+        },
+        panelArtistSelect: (...args: Parameters<typeof surface.handlePlayerPanelArtistSelect>) => {
+            void surface.handlePlayerPanelArtistSelect(...args);
+        },
+        handleLike: () => {
+            void playback.libraryPlayback.handleLike();
+        },
+        toggleTransparentModeWithHandoff: (...args: Parameters<typeof surface.toggleTransparentModeWithHandoff>) => {
+            void surface.toggleTransparentModeWithHandoff(...args);
+        },
+        updateLocalLyrics: (...args: Parameters<typeof playback.libraryPlayback.handleUpdateLocalLyrics>) => {
+            void playback.libraryPlayback.handleUpdateLocalLyrics(...args);
+        },
+        changeLyricsSource: (...args: Parameters<typeof playback.libraryPlayback.handleChangeLyricsSource>) => {
+            void playback.libraryPlayback.handleChangeLyricsSource(...args);
+        },
+        importOnlineLyrics: (...args: Parameters<typeof playback.libraryPlayback.handleImportOnlineLyrics>) => {
+            void playback.libraryPlayback.handleImportOnlineLyrics(...args);
+        },
+        changeOnlineLyricsSource: (...args: Parameters<typeof playback.libraryPlayback.handleChangeOnlineLyricsSource>) => {
+            void playback.libraryPlayback.handleChangeOnlineLyricsSource(...args);
+        },
+        clearOnlineLyricsState: () => {
+            void playback.libraryPlayback.handleClearOnlineLyricsState();
+        },
+        handleFmTrash: () => {
+            void playback.interactionBridge.handleFmTrash();
+        },
+        handleNextTrack: () => {
+            void playback.queueController.handleNextTrack();
+        },
+        panelPlaySong: (song: SongResult, queue?: SongResult[]) => {
+            void playback.queueController.playSong(song, queue);
+        },
+        searchOverlaySubmit: (...args: Parameters<typeof playback.queueController.handleSearchOverlaySubmit>) => {
+            void playback.queueController.handleSearchOverlaySubmit(...args);
+        },
+        searchResultArtistOpen: (...args: Parameters<typeof surface.handleSearchResultArtistOpen>) => {
+            void surface.handleSearchResultArtistOpen(...args);
+        },
+        searchResultAlbumOpen: (...args: Parameters<typeof surface.handleSearchResultAlbumOpen>) => {
+            void surface.handleSearchResultAlbumOpen(...args);
+        },
+        toggleLocalLike: () => {
+            void playback.libraryPlayback.handleToggleLocalFavorite();
+        },
+        latticePlaySong: (song: SongResult, queue: SongResult[], asFm: boolean) => {
+            void playback.queueController.playSong(song, queue, asFm, { shouldNavigateToPlayer: false });
+        },
+        latticeOpenCollection: (collection: OmniCollection) => {
+            surface.openHomeCollection(createOnlineGridViewCollection(collection, activeProviderId));
+        },
     });
 
     const palette = useAppCommandPaletteOrchestrator({
@@ -402,7 +440,7 @@ export default function App() {
     const homeModel = useHomeModel({
         account: accountController,
         activeProvider,
-        playSong: (song, queue, isFm) => { void playback.queueController.playSong(song, queue, isFm); },
+        playSong: appCallbacks.homePlaySong,
         navigateToPlayer,
         navigateToLattice,
         togglePlayback: playback.interactionBridge.togglePlay,
@@ -416,7 +454,7 @@ export default function App() {
         localPlaylists: playback.libraryPlayback.localPlaylists,
         onRefreshLocalPlaylists: playback.libraryPlayback.loadFoliaPlaylists,
         onRefreshLocalSongs: playback.libraryPlayback.onRefreshLocalSongs,
-        onAddLocalSongToQueue: (song) => { void playback.libraryPlayback.handleLocalQueueAdd(song); },
+        onAddLocalSongToQueue: appCallbacks.homeAddLocalSongToQueue,
         localMusicState: navigation.localMusicState,
         setLocalMusicState: navigation.setLocalMusicState,
         onAddNavidromeSongsToQueue: playback.queueMutations.addNavidromeSongsToQueue,
@@ -444,11 +482,11 @@ export default function App() {
         navigateToLattice,
         handleDirectHomeFromPanel: surface.handleDirectHomeFromPanel,
         currentSong: surface.playerDisplayCurrentSong,
-        handleAlbumSelect: (song, album) => { void surface.handlePlayerPanelAlbumSelect(song, album); },
-        handleArtistSelect: (song, artist) => { void surface.handlePlayerPanelArtistSelect(song, artist); },
+        handleAlbumSelect: appCallbacks.panelAlbumSelect,
+        handleArtistSelect: appCallbacks.panelArtistSelect,
         effectiveLoopMode: playback.effectiveLoopMode,
         toggleLoop: playback.interactionBridge.toggleLoop,
-        handleLike: () => { void playback.libraryPlayback.handleLike(); },
+        handleLike: appCallbacks.handleLike,
         generateAITheme: palette.generateCurrentSongTheme,
         isGeneratingTheme,
         canGenerateAITheme: palette.canGenerateAITheme,
@@ -458,20 +496,20 @@ export default function App() {
         hasCustomTheme: themeController.hasCustomTheme,
         themeSourceModel: themeController.themeSourceModel,
         handleResetTheme: themeController.handleResetTheme,
-        toggleTransparentModeWithHandoff: (enabled) => { void surface.toggleTransparentModeWithHandoff(enabled); },
+        toggleTransparentModeWithHandoff: appCallbacks.toggleTransparentModeWithHandoff,
         handleManualMatchOnline: playback.libraryPlayback.openLyricMatch,
-        handleUpdateLocalLyrics: (song, nextLyrics) => { void playback.libraryPlayback.handleUpdateLocalLyrics(song, nextLyrics); },
-        handleChangeLyricsSource: (source) => { void playback.libraryPlayback.handleChangeLyricsSource(source); },
-        handleImportOnlineLyrics: (song, nextLyrics) => { void playback.libraryPlayback.handleImportOnlineLyrics(song, nextLyrics); },
-        handleChangeOnlineLyricsSource: (source) => { void playback.libraryPlayback.handleChangeOnlineLyricsSource(source); },
+        handleUpdateLocalLyrics: appCallbacks.updateLocalLyrics,
+        handleChangeLyricsSource: appCallbacks.changeLyricsSource,
+        handleImportOnlineLyrics: appCallbacks.importOnlineLyrics,
+        handleChangeOnlineLyricsSource: appCallbacks.changeOnlineLyricsSource,
         handleMatchOnlineLyrics: playback.libraryPlayback.openLyricMatch,
-        handleClearOnlineLyricsState: () => { void playback.libraryPlayback.handleClearOnlineLyricsState(); },
+        handleClearOnlineLyricsState: appCallbacks.clearOnlineLyricsState,
         handleLyricTimelineOffsetChange: playback.handleLyricTimelineOffsetChange,
         handleChangeReplayGainMode: playback.interactionBridge.handleChangeReplayGainMode,
         fmModeLabel: playback.personalFmSelectionLabel,
         handleOpenFmModePicker: palette.handleOpenFmModePicker,
-        handleFmTrash: () => { void playback.interactionBridge.handleFmTrash(); },
-        handleNextTrack: () => { void playback.queueController.handleNextTrack(); },
+        handleFmTrash: appCallbacks.handleFmTrash,
+        handleNextTrack: appCallbacks.handleNextTrack,
         handlePrevTrack: playback.queueController.handlePrevTrack,
         togglePlay: playback.interactionBridge.togglePlay,
         handlePreviewVolume: playback.handlePreviewVolume,
@@ -479,7 +517,7 @@ export default function App() {
         openCommandPalette: palette.commandPalette.open,
         isCommandPaletteOpen: palette.commandPalette.isOpen,
         playQueue: surface.playerDisplayQueue,
-        playSong: (song, queue) => { void playback.queueController.playSong(song, queue); },
+        playSong: appCallbacks.panelPlaySong,
         queueScrollRef,
         shuffleQueue: playback.queueController.shuffleQueue,
         removeQueueSong: playback.queueMutations.removeQueueSong,
@@ -500,12 +538,12 @@ export default function App() {
     const appOverlaysModel = useAppOverlaysModel({
         theme,
         closeSearchView: navigation.closeSearchView,
-        handleSearchOverlaySubmit: (query, source) => { void playback.queueController.handleSearchOverlaySubmit(query, source); },
+        handleSearchOverlaySubmit: appCallbacks.searchOverlaySubmit,
         handleSearchLoadMore: playback.queueController.handleSearchLoadMore,
         handleSearchResultPlay: playback.queueController.handleSearchResultPlay,
         handleSearchResultAddToQueue: playback.queueController.handleSearchResultAddToQueue,
-        handleSearchResultArtistOpen: (track, artistName, artistId, entityId) => { void surface.handleSearchResultArtistOpen(track, artistName, artistId, entityId); },
-        handleSearchResultAlbumOpen: (track, albumName, albumId, entityId) => { void surface.handleSearchResultAlbumOpen(track, albumName, albumId, entityId); },
+        handleSearchResultArtistOpen: appCallbacks.searchResultArtistOpen,
+        handleSearchResultAlbumOpen: appCallbacks.searchResultAlbumOpen,
         handleSearchResultCollectionOpen: surface.handleSearchResultCollectionOpen,
         resolveSearchResultDisplay: surface.resolveSearchResultDisplay,
         hasLocalSongs: playback.libraryPlayback.localSongs.length > 0,
@@ -525,9 +563,9 @@ export default function App() {
         onStagePlayerSeek: publishStagePlayerPlaybackUpdate,
         isNowPlayingStageActive: playback.stageController.isNowPlayingStageActive,
         handlePrevTrack: playback.queueController.handlePrevTrack,
-        handleNextTrack: () => { void playback.queueController.handleNextTrack(); },
+        handleNextTrack: appCallbacks.handleNextTrack,
         shuffleQueue: playback.queueController.shuffleQueue,
-        handleLike: () => { void playback.libraryPlayback.handleLike(); },
+        handleLike: appCallbacks.handleLike,
         isDisplaySongLiked: palette.isDisplaySongLiked,
         invokeCommandById: palette.commandPalette.invokeCommandById,
         canInvokeCommandById: palette.commandPalette.canInvokeCommandById,
@@ -576,6 +614,24 @@ export default function App() {
         settingsDialog,
     });
 
+    const latticeControls = useMemo(() => ({
+        playback: palette.commandPaletteContext.playback,
+        loopMode: playback.effectiveLoopMode,
+        invokeCommandById: palette.commandPalette.invokeCommandById,
+        canInvokeCommandById: palette.commandPalette.canInvokeCommandById,
+        fmDislike: appCallbacks.handleFmTrash,
+        isStageActive: playback.stageController.isNowPlayingStageActive,
+        disabled: playback.isNowPlayingControlDisabled,
+    }), [
+        palette.commandPaletteContext.playback,
+        playback.effectiveLoopMode,
+        palette.commandPalette.invokeCommandById,
+        palette.commandPalette.canInvokeCommandById,
+        appCallbacks.handleFmTrash,
+        playback.stageController.isNowPlayingStageActive,
+        playback.isNowPlayingControlDisabled,
+    ]);
+
     const { wallHandoff } = surface;
 
     return (
@@ -583,6 +639,38 @@ export default function App() {
             {...surface.appShellProps}
             audioElement={playback.audioElement}
         >
+            {/* Android Capacitor container: syncs Foreground MediaPlaybackService, lockscreen controls, safe areas, and back presses. */}
+            <AndroidNativeBridgeHost
+                currentSong={playback.displaySong}
+                cachedCoverUrl={playback.displayCoverUrl ?? playback.cachedCoverUrl}
+                playerState={playback.displayPlayerState}
+                duration={playback.displayDuration}
+                currentTime={currentTime}
+                audioRef={playback.runtimeRefs.audioRef}
+                getDisplayAudioElement={playback.automix.getDisplayElement}
+                activeDeck={playback.automix.activeDeck}
+                isShowingTail={playback.isShowingTail}
+                unknownArtistLabel={t('player.unknownArtist')}
+                currentView={currentView}
+                isDaylight={isDaylight}
+                backgroundColor={surface.appStyle['--bg-color']}
+                onNavigateHome={navigateToHome}
+                onNavigateToPlayer={navigateToPlayer}
+                onNavigateBackFromLattice={navigateBackFromLattice}
+                onPlayExternalAudio={appCallbacks.androidPlayExternalAudio}
+                onPlaySong={appCallbacks.androidPlaySong}
+                onCloseOverlay={appCallbacks.androidCloseOverlay}
+                onPlay={appCallbacks.androidPlay}
+                onPause={appCallbacks.androidPause}
+                onPrev={appCallbacks.androidPrev}
+                onNext={appCallbacks.androidNext}
+                onSeek={appCallbacks.androidSeek}
+                loopMode={playback.effectiveLoopMode}
+                isFmMode={playback.isFmMode}
+                canShuffleQueue={canShuffleQueue(playback.playQueue.length, playback.isFmMode, playback.stageController.isNowPlayingStageActive)}
+                onSetLoopMode={handleSetLoopMode}
+                onShuffleQueue={playback.queueController.shuffleQueue}
+            />
             {/* 首页层、Lattice 与两面墙共用的右下角工具按钮（WallToolsDock：交接时按钮节点不重建）。 */}
             <WallToolsDockHost host={palette.wallToolsHost}>
                 {/* Home Mount Point */}
@@ -643,15 +731,7 @@ export default function App() {
                         >
                             <Suspense fallback={wallHandoff.active ? null : <div className="absolute inset-0 bg-[#070707]" />}>
                                 <Lattice
-                                    controls={{
-                                        playback: palette.commandPaletteContext.playback,
-                                        loopMode: playback.effectiveLoopMode,
-                                        invokeCommandById: palette.commandPalette.invokeCommandById,
-                                        canInvokeCommandById: palette.commandPalette.canInvokeCommandById,
-                                        fmDislike: () => { void playback.interactionBridge.handleFmTrash(); },
-                                        isStageActive: playback.stageController.isNowPlayingStageActive,
-                                        disabled: playback.isNowPlayingControlDisabled,
-                                    }}
+                                    controls={latticeControls}
                                     lyrics={palette.commandPaletteContext.shared.lyrics}
                                     lyricTheme={surface.visualizerTheme}
                                     lyricSubtitleTheme={surface.visualizerSubtitleTheme}
@@ -667,16 +747,12 @@ export default function App() {
                                     onBack={navigateBackFromLattice}
                                     onGoHome={navigateToHome}
                                     onOpenPlayer={navigateToPlayer}
-                                    onPlaySong={(song, queue, asFm) => {
-                                        void playback.queueController.playSong(song, queue, asFm, { shouldNavigateToPlayer: false });
-                                    }}
+                                    onPlaySong={appCallbacks.latticePlaySong}
                                     onTogglePlayback={playback.interactionBridge.togglePlay}
                                     onSeek={playback.seekMainAudio}
                                     exploreProviderId={activeProviderId}
                                     exploreAccountId={String(homeModel.surfaceProps.user?.id ?? '')}
-                                    onOpenCollection={collection => surface.openHomeCollection(
-                                        createOnlineGridViewCollection(collection, activeProviderId),
-                                    )}
+                                    onOpenCollection={appCallbacks.latticeOpenCollection}
                                 />
                             </Suspense>
                         </motion.div>
@@ -818,7 +894,7 @@ export default function App() {
                         onRemoteTransitionSeek={playback.seekDuringTransition}
                         isTrackTransitionAudible={playback.automix.isTransitionAudible}
                         isLiked={palette.isDisplaySongLiked}
-                        onLike={() => { void playback.libraryPlayback.handleLike(); }}
+                        onLike={appCallbacks.handleLike}
                         remoteQueueActions={palette.wallToolsHost}
                         playQueue={playback.playQueue}
                         displayCoverUrl={playback.displayCoverUrl}
@@ -886,7 +962,7 @@ export default function App() {
                                 onSeek={playback.seekMainAudio}
                                 onToggleLoop={playerPanelModel.panelProps.playback.onToggleLoop}
                                 onToggleLike={playerPanelModel.panelProps.playback.onLike}
-                                onToggleLocalLike={() => { void playback.libraryPlayback.handleToggleLocalFavorite(); }}
+                                onToggleLocalLike={appCallbacks.toggleLocalLike}
                                 onToggleCloudLike={playback.libraryPlayback.handleToggleCloudLike}
                                 onVisualizerModeChange={playerPanelModel.panelProps.playback.onVisualizerModeChange}
                                 onAudioQualityChange={playerPanelModel.panelProps.account.onAudioQualityChange}
