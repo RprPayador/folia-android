@@ -444,6 +444,7 @@ class FoliaAndroidPlugin : Plugin() {
         sourceAuthCoordinator.cancelOAuthResumeTimeout()
         runtime.clearMainHandlerCallbacks()
         sourceAuthCoordinator.handleOnDestroy()
+        localCoverHandler.close()
         val isConfigChange = runtime.isActivityChangingConfigurations()
         if (activeInstance === this) {
             if (!isConfigChange) {
