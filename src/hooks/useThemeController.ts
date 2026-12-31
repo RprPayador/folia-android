@@ -38,6 +38,7 @@ import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { setStatusMessage as setStatusMsg } from '../stores/useStatusMessageStore';
 import { endThemeOverrideForUserChoice, useThemeOverrideStore } from '../stores/useThemeOverrideStore';
+import { getStoredBoolean, readStoredJson, removeStoredKey, setStoredBoolean, setStoredJson } from '../stores/storagePrimitives';
 import { useStableCallbacks } from './useStableCallbacks';
 
 type StatusSetter = Dispatch<SetStateAction<StatusMessage | null>>;
@@ -104,27 +105,22 @@ const isValidTheme = (value: unknown): value is Theme => {
 };
 
 const readStoredCustomTheme = (): DualTheme | null => {
-    const saved = localStorage.getItem(CUSTOM_DUAL_THEME_KEY);
-    if (!saved) {
+    const raw = readStoredJson(CUSTOM_DUAL_THEME_KEY);
+    if (!raw || typeof raw !== 'object') {
+        return null;
+    }
+    const parsed = raw as Partial<DualTheme>;
+    if (!isValidTheme(parsed.light) || !isValidTheme(parsed.dark)) {
         return null;
     }
 
-    try {
-        const parsed = JSON.parse(saved) as Partial<DualTheme>;
-        if (!isValidTheme(parsed.light) || !isValidTheme(parsed.dark)) {
-            return null;
-        }
-
-        return applyStoredAnimationIntensityToDualTheme(sanitizeCustomDualTheme({
-            light: parsed.light,
-            dark: parsed.dark,
-        }));
-    } catch {
-        return null;
-    }
+    return applyStoredAnimationIntensityToDualTheme(sanitizeCustomDualTheme({
+        light: parsed.light,
+        dark: parsed.dark,
+    }));
 };
 
-const readStoredCustomPreferred = () => localStorage.getItem(CUSTOM_THEME_PREFERRED_KEY) === 'true';
+const readStoredCustomPreferred = () => getStoredBoolean(CUSTOM_THEME_PREFERRED_KEY, false);
 
 const getSelectedDualTheme = (dualTheme: DualTheme, isDaylight: boolean) => (
     isDaylight ? dualTheme.light : dualTheme.dark
@@ -292,14 +288,14 @@ export function useThemeController({
 
     useEffect(() => {
         if (customTheme) {
-            localStorage.setItem(CUSTOM_DUAL_THEME_KEY, JSON.stringify(customTheme));
+            setStoredJson(CUSTOM_DUAL_THEME_KEY, customTheme);
         } else {
-            localStorage.removeItem(CUSTOM_DUAL_THEME_KEY);
+            removeStoredKey(CUSTOM_DUAL_THEME_KEY);
         }
     }, [customTheme]);
 
     useEffect(() => {
-        localStorage.setItem(CUSTOM_THEME_PREFERRED_KEY, String(isCustomThemePreferred && !!customTheme));
+        setStoredBoolean(CUSTOM_THEME_PREFERRED_KEY, isCustomThemePreferred && !!customTheme);
     }, [customTheme, isCustomThemePreferred]);
 
     useEffect(() => {

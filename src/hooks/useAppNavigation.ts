@@ -25,6 +25,7 @@ import { useAppViewStore } from '../stores/useAppViewStore';
 import type { AppView, LatticeSource } from '../stores/useAppViewStore';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { resolvePlaybackSurface, usePlaybackEntryViewStore, type PlaybackEntryView } from '../stores/usePlaybackEntryViewStore';
+import { getStoredBoolean, readStoredString, setStoredString } from '../stores/storagePrimitives';
 
 // src/hooks/useAppNavigation.ts
 
@@ -129,7 +130,7 @@ export const isStartupLatticeDeferred = ({
 const STARTUP_LATTICE_RESTORE_WINDOW_MS = 10000;
 
 const getStartupView = (): ViewState => resolveStartupView({
-    openPlayerOnLaunch: localStorage.getItem(OPEN_PLAYER_ON_LAUNCH_KEY) === 'true',
+    openPlayerOnLaunch: getStoredBoolean(OPEN_PLAYER_ON_LAUNCH_KEY, false),
     playbackEntryView: usePlaybackEntryViewStore.getState().playbackEntryView,
     queueLength: usePlaybackStore.getState().playQueue.length,
 });
@@ -153,17 +154,13 @@ export function useAppNavigation() {
     const [navidromeFocusedAlbumIndex, setNavidromeFocusedAlbumIndex] = useState(0);
     const [localMusicState, setLocalMusicState] = useState<LocalMusicNavigationState>(() => {
         let savedRow = 0;
-        try {
-            const saved = localStorage.getItem(LOCAL_MUSIC_LAST_ROW_KEY);
-            if (saved !== null) {
-                const parsed = parseInt(saved, 10);
-                // 以前的第 3 行是「歌单」，本地歌单并进 Folia 之后没有了：存着 3 的落回文件夹（0）。
-                if (!isNaN(parsed) && parsed >= 0 && parsed <= 2) {
-                    savedRow = parsed;
-                }
+        const saved = readStoredString(LOCAL_MUSIC_LAST_ROW_KEY);
+        if (saved !== null) {
+            const parsed = parseInt(saved, 10);
+            // 以前的第 3 行是「歌单」，本地歌单并进 Folia 之后没有了：存着 3 的落回文件夹（0）。
+            if (!isNaN(parsed) && parsed >= 0 && parsed <= 2) {
+                savedRow = parsed;
             }
-        } catch (e) {
-            console.warn('[useAppNavigation] Failed to restore local music last row:', e);
         }
         return {
             activeRow: savedRow as LocalMusicNavigationState['activeRow'],
@@ -178,11 +175,7 @@ export function useAppNavigation() {
     });
 
     useEffect(() => {
-        try {
-            localStorage.setItem(LOCAL_MUSIC_LAST_ROW_KEY, localMusicState.activeRow.toString());
-        } catch (e) {
-            console.warn('[useAppNavigation] Failed to save local music last row:', e);
-        }
+        setStoredString(LOCAL_MUSIC_LAST_ROW_KEY, localMusicState.activeRow.toString());
     }, [localMusicState.activeRow]);
 
     /** 折叠往返 / 跳层的历史后退已经落地（popstate）或等不来了：放开压栈与跳层。 */
@@ -198,7 +191,7 @@ export function useAppNavigation() {
     }, [finishCollectionTraversal]);
 
     const restoreHistoryState = useCallback((state: NavigationHistoryState) => {
-        localStorage.setItem(LAST_APP_VIEW_KEY, state.view);
+        setStoredString(LAST_APP_VIEW_KEY, state.view);
         // Before the view: the wall reads what it shows when it is put up.
         if (state.view === 'lattice') useAppViewStore.getState().setLatticeSource(state.latticeSource ?? 'queue');
         setCurrentView(state.view);
@@ -277,7 +270,7 @@ export function useAppNavigation() {
             deferredLatticeTimer = null;
         };
         const startupOptions = {
-            openPlayerOnLaunch: localStorage.getItem(OPEN_PLAYER_ON_LAUNCH_KEY) === 'true',
+            openPlayerOnLaunch: getStoredBoolean(OPEN_PLAYER_ON_LAUNCH_KEY, false),
             playbackEntryView: usePlaybackEntryViewStore.getState().playbackEntryView,
         };
         if (initialView === 'player' && isStartupLatticeDeferred(startupOptions)) {

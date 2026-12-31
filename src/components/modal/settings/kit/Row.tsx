@@ -91,7 +91,7 @@ export const Row: React.FC<RowProps> = ({ option, label, notice, hint, note, sub
             data-sub={sub || undefined}
             data-testid={testId}
             onClick={isLink && !disabled ? openLink : undefined}
-            className={`st-row relative flex min-h-14 flex-wrap items-center gap-x-6 py-2.5 pr-4 ${sub ? 'pl-10' : 'pl-4'}${isLink && !disabled ? ' st-t-fast cursor-pointer transition-colors hover:bg-[var(--st-fill)]' : ''}`}
+            className={`st-row relative flex min-h-14 flex-wrap items-center gap-x-6 gap-y-2 py-2.5 pr-4 ${sub ? 'pl-10' : 'pl-4'}${isLink && !disabled ? ' st-t-fast cursor-pointer transition-colors hover:bg-[var(--st-fill)]' : ''}`}
         >
             <RowNamingContext.Provider value={naming}>
                 {isLink && (
@@ -133,7 +133,7 @@ export const Row: React.FC<RowProps> = ({ option, label, notice, hint, note, sub
                                     aria-expanded={noteOpen}
                                     aria-controls={noteOpen ? noteId : undefined}
                                     onClick={() => setNoteOpen(open => !open)}
-                                    className={`st-info-btn st-t-fast grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full transition-colors hover:text-[color:var(--st-t1)] ${noteOpen ? 'text-[color:var(--st-t1)]' : 'text-[color:var(--st-t3)]'}`}
+                                    className={`st-info-btn st-t-fast relative z-[1] -my-0.5 grid h-6 w-6 min-h-6 min-w-6 shrink-0 place-items-center rounded-full transition-colors hover:text-[color:var(--st-t1)] ${noteOpen ? 'text-[color:var(--st-t1)]' : 'text-[color:var(--st-t3)]'}`}
                                 >
                                     <Info size={15} />
                                 </button>

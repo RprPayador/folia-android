@@ -249,9 +249,10 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const streamingMultiSourceLayout = useAndroidUiStore(state => state.streamingMultiSourceLayout);
     const expandedCarouselSectionId = useAndroidUiStore(state => state.expandedCarouselSectionId);
     const setExpandedCarouselSectionId = useAndroidUiStore(state => state.setExpandedCarouselSectionId);
-    const isMobileStreamingMenuOpen = useAndroidUiStore(state => state.isMobileStreamingMenuOpen);
-    const setMobileStreamingMenuOpen = useAndroidUiStore(state => state.setMobileStreamingMenuOpen);
-    const toggleMobileStreamingMenuOpen = useAndroidUiStore(state => state.toggleMobileStreamingMenuOpen);
+    const [isMobileStreamingMenuOpen, setMobileStreamingMenuOpen] = useState(false);
+    const toggleMobileStreamingMenuOpen = useCallback(() => {
+        setMobileStreamingMenuOpen(prev => !prev);
+    }, []);
     const selectedCollection = useAndroidUiStore(state => state.selectedCollection);
     const setSelectedCollection = useAndroidUiStore(state => state.setSelectedCollection);
     const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
@@ -548,7 +549,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         } else {
             openLoginWindow(targetProviderId, anchor ?? undefined);
         }
-    }, [setCookieDialogOpen, setMobileStreamingMenuOpen]);
+    }, [setCookieDialogOpen]);
 
     const handleLogoutSource = useCallback(async (targetProviderId: OnlineProviderId) => {
         await account.logout(targetProviderId);
@@ -594,11 +595,18 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const columns = resolveAndroidGridColumns(viewport.width, viewport.height, isSplitOpen, viewport.fold, useLeftRail);
 
     const mobileStreamingPanelRef = useRef<HTMLDivElement | null>(null);
+    const mobileStreamingPanelId = useId();
     const mobileStreamingTitleId = useId();
     const isMobileStreamingDrawerOpen = !useLeftRail && activeSection === 'streaming' && isMobileStreamingMenuOpen;
     const handleCloseMobileStreamingMenu = useCallback(() => {
         setMobileStreamingMenuOpen(false);
-    }, [setMobileStreamingMenuOpen]);
+    }, []);
+
+    useEffect(() => {
+        if (useLeftRail || activeSection !== 'streaming' || !isInteractive) {
+            setMobileStreamingMenuOpen(false);
+        }
+    }, [activeSection, isInteractive, useLeftRail]);
 
     useDialogA11y({
         isOpen: isMobileStreamingDrawerOpen && isInteractive,
@@ -1207,8 +1215,9 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                     <button
                                         type="button"
                                         data-testid="android-mobile-streaming-menu-trigger"
-                                        aria-haspopup="menu"
+                                        aria-haspopup="dialog"
                                         aria-expanded={isMobileStreamingMenuOpen}
+                                        aria-controls={isMobileStreamingDrawerOpen ? mobileStreamingPanelId : undefined}
                                         onClick={toggleMobileStreamingMenuOpen}
                                         className={`android-home-trigger${isMobileStreamingMenuOpen ? ' is-open' : ''}`}
                                     >
@@ -1217,6 +1226,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                         </span>
                                         <ChevronDown
                                             size={16}
+                                            aria-hidden="true"
                                             className={`shrink-0 transition-transform duration-150 ${
                                                 isMobileStreamingMenuOpen ? 'rotate-180' : ''
                                             }`}
@@ -1309,6 +1319,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
                                 />
                                 <div
                                     ref={mobileStreamingPanelRef}
+                                    id={mobileStreamingPanelId}
                                     role="dialog"
                                     aria-modal="true"
                                     aria-labelledby={mobileStreamingTitleId}

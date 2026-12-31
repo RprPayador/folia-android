@@ -130,7 +130,6 @@ export const useAndroidNativeBridge = ({
     const isQualityPickerOpen = useAndroidUiStore(state => state.isQualityPickerOpen);
     const isCommandPaletteOpen = useAndroidUiStore(state => state.isCommandPaletteOpen);
     const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
-    const isMobileStreamingMenuOpen = useAndroidUiStore(state => state.isMobileStreamingMenuOpen);
     const selectedCollection = useAndroidUiStore(state => state.selectedCollection);
     const expandedCarouselSectionId = useAndroidUiStore(state => state.expandedCarouselSectionId);
     const keepScreenOn = useAndroidUiStore(state => state.keepScreenOn);
@@ -195,7 +194,7 @@ export const useAndroidNativeBridge = ({
     const isBuffering = isLoadingToPlay && !isPlaying;
     const effectiveIsPlaying = isPlaying || isBuffering;
     const isOverlayOpen = isQueueSheetOpen || isStylePickerOpen || isQualityPickerOpen || isCommandPaletteOpen
-        || isCookieDialogOpen || isMobileStreamingMenuOpen || isLoginWindowOpen || isSettingsModalOpen || isSearchOpen
+        || isCookieDialogOpen || isLoginWindowOpen || isSettingsModalOpen || isSearchOpen
         || isAddToPlaylistOpen || isUserGuideModalOpen || isPonderOpen || isPlaybackEntryViewPromptOpen
         || isLocalFolderAccessOpen || openDialogCount > 0;
     const hasHomeSubView = currentView === 'home' && (

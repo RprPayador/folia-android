@@ -1,4 +1,10 @@
 import { DualTheme, Theme } from '../types';
+import {
+    getStoredBoolean,
+    readStoredString,
+    setStoredBoolean,
+    setStoredString,
+} from '../stores/storagePrimitives';
 
 // Shared helpers for persisted theme preferences and applied theme selection.
 
@@ -18,8 +24,6 @@ const THEME_AUTO_SWITCH_KEY = 'theme_auto_switch_enabled';
 const THEME_AUTO_GENERATE_KEY = 'theme_auto_generate_enabled';
 const LAST_APPLIED_THEME_POINTER_KEY = 'last_applied_theme_pointer';
 
-const isBrowser = () => typeof window !== 'undefined';
-
 export const isThemeAnimationIntensity = (value: unknown): value is ThemeAnimationIntensity => (
     value === 'calm' || value === 'normal' || value === 'chaotic'
 );
@@ -33,37 +37,21 @@ export const isThemeGenerationSource = (value: unknown): value is ThemeGeneratio
 );
 
 export const readStoredThemeGenerationSource = (): ThemeGenerationSource => {
-    if (!isBrowser()) {
-        return 'ai';
-    }
-
-    const storedValue = window.localStorage.getItem(THEME_GENERATION_SOURCE_KEY);
+    const storedValue = readStoredString(THEME_GENERATION_SOURCE_KEY);
     return isThemeGenerationSource(storedValue) ? storedValue : 'ai';
 };
 
 export const saveStoredThemeGenerationSource = (value: ThemeGenerationSource) => {
-    if (!isBrowser()) {
-        return;
-    }
-
-    window.localStorage.setItem(THEME_GENERATION_SOURCE_KEY, value);
+    setStoredString(THEME_GENERATION_SOURCE_KEY, value);
 };
 
 export const readStoredAnimationIntensity = (): ThemeAnimationIntensity => {
-    if (!isBrowser()) {
-        return 'normal';
-    }
-
-    const storedValue = window.localStorage.getItem(THEME_ANIMATION_INTENSITY_KEY);
+    const storedValue = readStoredString(THEME_ANIMATION_INTENSITY_KEY);
     return isThemeAnimationIntensity(storedValue) ? storedValue : 'normal';
 };
 
 export const saveStoredAnimationIntensity = (value: ThemeAnimationIntensity) => {
-    if (!isBrowser()) {
-        return;
-    }
-
-    window.localStorage.setItem(THEME_ANIMATION_INTENSITY_KEY, value);
+    setStoredString(THEME_ANIMATION_INTENSITY_KEY, value);
 };
 
 export const applyStoredAnimationIntensityToTheme = (theme: Theme): Theme => ({
@@ -76,36 +64,20 @@ export const applyStoredAnimationIntensityToDualTheme = (dualTheme: DualTheme): 
     dark: applyStoredAnimationIntensityToTheme(dualTheme.dark),
 });
 
-export const readStoredThemeAutoSwitchEnabled = () => {
-    if (!isBrowser()) {
-        return true;
-    }
-
-    return window.localStorage.getItem(THEME_AUTO_SWITCH_KEY) !== 'false';
-};
+export const readStoredThemeAutoSwitchEnabled = () => (
+    readStoredString(THEME_AUTO_SWITCH_KEY) !== 'false'
+);
 
 export const saveStoredThemeAutoSwitchEnabled = (enabled: boolean) => {
-    if (!isBrowser()) {
-        return;
-    }
-
-    window.localStorage.setItem(THEME_AUTO_SWITCH_KEY, String(enabled));
+    setStoredBoolean(THEME_AUTO_SWITCH_KEY, enabled);
 };
 
-export const readStoredThemeAutoGenerateEnabled = () => {
-    if (!isBrowser()) {
-        return false;
-    }
-
-    return window.localStorage.getItem(THEME_AUTO_GENERATE_KEY) === 'true';
-};
+export const readStoredThemeAutoGenerateEnabled = () => (
+    getStoredBoolean(THEME_AUTO_GENERATE_KEY, false)
+);
 
 export const saveStoredThemeAutoGenerateEnabled = (enabled: boolean) => {
-    if (!isBrowser()) {
-        return;
-    }
-
-    window.localStorage.setItem(THEME_AUTO_GENERATE_KEY, String(enabled));
+    setStoredBoolean(THEME_AUTO_GENERATE_KEY, enabled);
 };
 
 export const resolveCustomThemePreferenceChange = (
@@ -159,18 +131,10 @@ export const resolveSongThemeAutoGenerateChange = (
 );
 
 export const readStoredLastAppliedThemePointer = (): LastAppliedThemePointer => {
-    if (!isBrowser()) {
-        return 'default';
-    }
-
-    const storedValue = window.localStorage.getItem(LAST_APPLIED_THEME_POINTER_KEY);
+    const storedValue = readStoredString(LAST_APPLIED_THEME_POINTER_KEY);
     return isLastAppliedThemePointer(storedValue) ? storedValue : 'default';
 };
 
 export const saveStoredLastAppliedThemePointer = (pointer: LastAppliedThemePointer) => {
-    if (!isBrowser()) {
-        return;
-    }
-
-    window.localStorage.setItem(LAST_APPLIED_THEME_POINTER_KEY, pointer);
+    setStoredString(LAST_APPLIED_THEME_POINTER_KEY, pointer);
 };

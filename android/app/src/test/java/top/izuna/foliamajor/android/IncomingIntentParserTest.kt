@@ -138,6 +138,78 @@ class IncomingIntentParserTest {
     }
 
     @Test
+    fun parsesPlayDeepLinkTrackIdCaseInsensitivelyAndRespectsIdPriority() {
+        val camelCase = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?source=netease&trackId=186016",
+            ),
+        )
+        val camelPayload = (camelCase as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("deeplink", camelPayload.kind)
+        assertEquals("play", camelPayload.route)
+        assertEquals("netease", camelPayload.sourceId)
+        assertEquals("186016", camelPayload.trackId)
+
+        val lowerCase = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?trackid=netease:186016",
+            ),
+        )
+        val lowerPayload = (lowerCase as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("play", lowerPayload.route)
+        assertNull(lowerPayload.sourceId)
+        assertEquals("netease:186016", lowerPayload.trackId)
+
+        val upperCase = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?TRACKID=186016",
+            ),
+        )
+        val upperPayload = (upperCase as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("play", upperPayload.route)
+        assertEquals("186016", upperPayload.trackId)
+
+        val idTakesPriority = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?source=netease&id=111&trackId=222",
+            ),
+        )
+        val priorityPayload = (idTakesPriority as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("111", priorityPayload.trackId)
+
+        val blankIdFallsBackToTrackId = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?source=netease&id=%20%20&trackId=222",
+            ),
+        )
+        val fallbackPayload = (blankIdFallsBackToTrackId as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("222", fallbackPayload.trackId)
+
+        val encodedAndPadded = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?trackId=%20netease%3A186016%20",
+            ),
+        )
+        val encodedPayload = (encodedAndPadded as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("netease:186016", encodedPayload.trackId)
+
+        val blankTrackId = IncomingIntentParser.parse(
+            IncomingIntentInput(
+                action = Intent.ACTION_VIEW,
+                dataUri = "folia://play?trackId=%20%20",
+            ),
+        )
+        val blankPayload = (blankTrackId as ParsedIncomingIntent.ExternalIntent).payload
+        assertNull(blankPayload.trackId)
+    }
+
+    @Test
     fun parsesExternalAudioViewIntentsAndGenericShareIntents() {
         val stagedUri = "folia-external-audio://staged/0123456789abcdef0123456789abcdef"
         val audio = IncomingIntentParser.parse(
@@ -549,5 +621,46 @@ class IncomingIntentParserTest {
         assertEquals(IncomingIntentParser.KIND_VOICE_SEARCH, fallbackPayload.kind)
         assertEquals(512, fallbackPayload.query?.length)
         assertEquals(512, fallbackPayload.title?.length)
+    }
+
+    @Test
+    fun handlesLenientDeepLinksAndContentUriFallbacksWhileRejectingControlChars() {
+        val parseView = { uri: String -> IncomingIntentParser.parse(IncomingIntentInput(Intent.ACTION_VIEW, dataUri = uri)) }
+        val search = (parseView("folia://search?q=周杰伦 晴天 [Live]") as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals(IncomingIntentParser.KIND_DEEPLINK, search.kind)
+        assertEquals("search", search.route)
+        assertEquals("周杰伦 晴天 [Live]", search.query)
+
+        val play = (parseView("folia://play?source=local&id=track [01] 晴天") as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("track [01] 晴天", play.trackId)
+
+        val open = (parseView("folia://open/我的 歌单 [FLAC]") as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("我的 歌单 [flac]", open.target)
+
+        assertTrue(parseView("folia://auth/soundcloud/callback?code=a b") is ParsedIncomingIntent.Ignored)
+        val unknown = (parseView("folia://unknown-host?q=周杰伦 晴天") as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("unsupported_deeplink", unknown.reason)
+        assertTrue(parseView("folia://search?q=bad\r\ninject") is ParsedIncomingIntent.Ignored)
+        assertTrue(parseView("folia://search?q=bad\u0000null") is ParsedIncomingIntent.Ignored)
+
+        val viewUri = "content://com.example.files/external/[FLAC] 周杰伦 - 晴天 (Live).flac"
+        val viewInput = IncomingIntentInput(Intent.ACTION_VIEW, dataUri = viewUri, mimeType = "application/octet-stream")
+        val viewPayload = (IncomingIntentParser.parse(viewInput) as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals(IncomingIntentParser.KIND_AUDIO, viewPayload.kind)
+        assertEquals("[FLAC] 周杰伦 - 晴天 (Live).flac", viewPayload.displayName)
+
+        val sendUri = "content://com.tencent.mm.external.fileprovider/attachment/01 + Track [Hi-Res].mp3"
+        val sendInput = IncomingIntentInput(Intent.ACTION_SEND, mimeType = "application/octet-stream", extraStreamUris = listOf(sendUri))
+        val sendPayload = (IncomingIntentParser.parse(sendInput) as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals("01 + Track [Hi-Res].mp3", sendPayload.displayName)
+
+        val multiInput = IncomingIntentInput(
+            action = Intent.ACTION_SEND_MULTIPLE,
+            mimeType = "audio/*",
+            extraStreamUris = listOf(viewUri, sendUri, "content://com.example.files/external/%2e%2e/secret.mp3"),
+        )
+        val multiPayload = (IncomingIntentParser.parse(multiInput) as ParsedIncomingIntent.ExternalIntent).payload
+        assertEquals(2, multiPayload.audioItems?.size)
+        assertEquals(1, multiPayload.skippedCount)
     }
 }

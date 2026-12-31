@@ -14,6 +14,9 @@ import {
 import { useMediaSessionBridge } from '@/hooks/useMediaSessionBridge';
 import { usePlaybackAudioBridge } from '@/components/app/playback/bridges/usePlaybackAudioBridge';
 import { usePlaybackTransportController } from '@/components/app/playback/bridges/usePlaybackTransportController';
+import { applyMainAudioSeek, consumeLoadedMetadataResumeTime } from '@/components/app/playback/seekAndMetadataResume';
+import { usePlaybackQueueOperations } from '@/components/app/playback/start/usePlaybackQueueOperations';
+import { useAudioSettingsStore } from '@/stores/useAudioSettingsStore';
 import {
     noteExplicitPauseIntent,
     playbackFade,
@@ -237,6 +240,108 @@ describe('useAndroidNativeBridge notification controls and background lifecycle'
         expect(onSeek).toHaveBeenCalledWith(65.5);
         expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
             positionMs: 65_500,
+        }));
+    });
+
+    it('keeps Android media notification progress synced when native seekTo occurs before loadedmetadata and clamps to real duration', async () => {
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        const { plugin, listeners } = installNativePlugin();
+
+        const audioEl = document.createElement('audio');
+        let readyState = 0;
+        let audioTime = 0;
+        let audioDuration = Number.NaN;
+        Object.defineProperty(audioEl, 'readyState', {
+            get: () => readyState,
+            configurable: true,
+        });
+        Object.defineProperty(audioEl, 'currentTime', {
+            get: () => audioTime,
+            set: (v: number) => { audioTime = v; },
+            configurable: true,
+        });
+        Object.defineProperty(audioEl, 'duration', {
+            get: () => audioDuration,
+            configurable: true,
+        });
+
+        const pendingResumeTimeRef = { current: null as number | null };
+        const timeSignal = motionValue(0);
+        const audioRef = { current: audioEl as HTMLAudioElement | null };
+
+        // Simulate orchestrator's onLoadedMetadata listener attached before bridge's useEffect listener.
+        audioEl.addEventListener('loadedmetadata', () => {
+            consumeLoadedMetadataResumeTime({
+                audioElement: audioEl,
+                pendingResumeTimeRef,
+                setCurrentTime: nextTime => timeSignal.set(nextTime),
+            });
+        });
+
+        function Probe({ durationSec }: { durationSec: number }) {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PLAYING,
+                duration: durationSec,
+                currentTime: timeSignal,
+                audioRef,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(() => Promise.resolve()),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(() => Promise.resolve()),
+                onSeek: (targetSec) => {
+                    applyMainAudioSeek({
+                        audioElement: audioEl,
+                        time: targetSec,
+                        pendingResumeTimeRef,
+                        setCurrentTime: nextTime => timeSignal.set(nextTime),
+                    });
+                },
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe, { durationSec: 0 }));
+            await Promise.resolve();
+        });
+
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            const event: AndroidMediaActionEvent = { seq: 11, action: 'seekTo', positionMs: 150_000 };
+            window.dispatchEvent(new CustomEvent(ANDROID_MEDIA_ACTION_EVENT, { detail: event }));
+            for (const fn of listeners.mediaAction ?? []) {
+                fn(event);
+            }
+            await Promise.resolve();
+        });
+
+        expect(pendingResumeTimeRef.current).toBe(150);
+        expect(timeSignal.get()).toBe(150);
+        expect(audioTime).toBe(0);
+
+        // Metadata arrives with a shorter actual duration (120s); progress clamps to 119.75s instead of resetting to 0.
+        plugin.updateMediaState.mockClear();
+        readyState = HTMLMediaElement.HAVE_METADATA;
+        audioDuration = 120;
+        await act(async () => {
+            audioEl.dispatchEvent(new Event('loadedmetadata'));
+            await Promise.resolve();
+        });
+
+        expect(audioTime).toBe(119.75);
+        expect(timeSignal.get()).toBe(119.75);
+        expect(pendingResumeTimeRef.current).toBeNull();
+        expect(plugin.updateMediaState).toHaveBeenCalledWith(expect.objectContaining({
+            durationMs: 120_000,
+            positionMs: 119_750,
         }));
     });
 
@@ -2045,6 +2150,82 @@ describe('useAndroidNativeBridge display-deck alignment and unified seek delegat
             repeatMode: 'off',
             shuffleMode: 'none',
         }));
+    });
+
+    it('persists the shuffled queue when Android native setShuffleMode(all) triggers default shuffleQueue', async () => {
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        const { plugin, listeners } = installPlugin();
+
+        const songB: SongResult = { ...sampleSong, id: 10087, name: '晴天', sourceRef: { kind: 'online', providerId: 'netease', mediaId: '10087' } };
+        const songC: SongResult = { ...sampleSong, id: 10088, name: '稻香', sourceRef: { kind: 'online', providerId: 'netease', mediaId: '10088' } };
+        useAudioSettingsStore.setState({ shuffleRoundNoRepeat: false });
+        usePlaybackStore.setState({
+            activePlaybackContext: 'main',
+            currentSong: sampleSong,
+            playQueue: [sampleSong, songB, songC],
+            isFmMode: false,
+            playerState: PlayerState.PLAYING,
+        });
+        vi.spyOn(Math, 'random').mockReturnValue(0);
+
+        const persistLastPlaybackCache = vi.fn(async () => undefined);
+        const timeSignal = motionValue(0);
+
+        function Probe() {
+            const playQueue = usePlaybackStore(state => state.playQueue);
+            const currentSong = usePlaybackStore(state => state.currentSong);
+            const { shuffleQueue } = usePlaybackQueueOperations({
+                isNowPlayingStageActive: false,
+                persistLastPlaybackCache,
+                mainPlaybackSnapshotRef: { current: null },
+                playSong: vi.fn(async () => undefined),
+            });
+
+            useAndroidNativeBridge({
+                currentSong,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PLAYING,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(() => Promise.resolve()),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(() => Promise.resolve()),
+                onSeek: vi.fn(),
+                loopMode: 'all',
+                isFmMode: false,
+                canShuffleQueue: playQueue.length > 1,
+                onShuffleQueue: shuffleQueue,
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe));
+            await Promise.resolve();
+        });
+
+        plugin.updateMediaState.mockClear();
+        await act(async () => {
+            const event: AndroidMediaActionEvent = { seq: 601, action: 'setShuffleMode', shuffleMode: 'all' };
+            window.dispatchEvent(new CustomEvent(ANDROID_MEDIA_ACTION_EVENT, { detail: event }));
+            for (const fn of listeners.mediaAction ?? []) {
+                fn(event);
+            }
+            await Promise.resolve();
+        });
+
+        const nextQueue = usePlaybackStore.getState().playQueue;
+        expect(nextQueue[0]?.id).toBe(sampleSong.id);
+        expect(nextQueue.map(item => item.id).slice().sort()).toEqual([10086, 10087, 10088]);
+        expect(persistLastPlaybackCache).toHaveBeenCalledTimes(1);
+        expect(persistLastPlaybackCache).toHaveBeenCalledWith(sampleSong, nextQueue);
     });
 
     it('omits unchanged coverUrl and queue across non-structural state changes and avoids rebuilding queue payload', async () => {
