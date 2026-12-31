@@ -8,9 +8,10 @@ import type { BravaisHomeSeam, BravaisHomeTool, BravaisHomeToolId } from '../../
 import { BravaisSeamCollectionMenu } from '../../../src/library/suites/bravais/BravaisSeamCollection';
 import type { BravaisSeamCollection as BravaisSeamCollectionModel } from '../../../src/library/suites/bravais/bravaisSeamModels';
 import BravaisListPanel, { type BravaisPanelActions } from '../../../src/library/suites/bravais/BravaisListPanel';
+import BravaisFocusCardBody, { type BravaisFocusCardActions } from '../../../src/library/suites/bravais/BravaisFocusCardBody';
 import { useBravaisStageAndroidBack } from '../../../src/library/suites/bravais/BravaisStage';
 import type { BravaisBackStep } from '../../../src/library/suites/bravais/bravaisBack';
-import type { BravaisLayer } from '../../../src/library/suites/bravais/bravaisLayer';
+import type { BravaisItem, BravaisLayer } from '../../../src/library/suites/bravais/bravaisLayer';
 import { LocalTrackSortMenu } from '../../../src/components/shared/LocalTrackSortMenu';
 import { useLoginWindowStore } from '../../../src/components/login/loginWindowStore';
 import { useSettingsModalStore } from '../../../src/stores/useSettingsModalStore';
@@ -401,6 +402,151 @@ describe('Android back stack for Bravais menus, LocalTrackSortMenu, and BravaisL
             expect(lowerCollectionBack).toHaveBeenCalledTimes(3);
         } finally {
             unregisterCollection();
+        }
+    });
+
+    it('dismisses BravaisFocusCardBody menu via Android back, outside pointerdown, and Escape with focus restoration', async () => {
+        const lowerFocusBack = vi.fn(() => true);
+        const unregisterLower = registerAndroidBackHandler(lowerFocusBack);
+
+        let menuEntries = [
+            { id: 'save-playlist', label: 'Save to playlist' },
+            { id: 'remove', label: 'Remove', danger: true },
+        ];
+        const actions: BravaisFocusCardActions = {
+            play: vi.fn(),
+            enqueue: vi.fn(),
+            canCollect: () => false,
+            collect: vi.fn(),
+            canSaveToPlaylist: () => false,
+            saveToPlaylist: vi.fn(),
+            canOpenAlbum: () => false,
+            openAlbum: vi.fn(),
+            canOpenArtist: () => false,
+            openArtist: vi.fn(),
+            menuFor: () => menuEntries,
+            runMenu: vi.fn(),
+            hover: vi.fn(),
+            togglesCurrent: false,
+        };
+        const makeItem = (key: string): BravaisItem => ({
+            key,
+            kind: 'track',
+            title: 'Focus Song',
+            subtitle: 'Artist A',
+            artists: ['Artist A'],
+            album: 'Album A',
+            durationLabel: '3:45',
+        } as unknown as BravaisItem);
+
+        const renderBody = async (itemKey = 'track:1') => {
+            await act(async () => {
+                root?.render(React.createElement(BravaisFocusCardBody, {
+                    slotKey: itemKey,
+                    item: makeItem(itemKey),
+                    queued: false,
+                    current: false,
+                    titleWidth: 280,
+                    actions,
+                }));
+            });
+        };
+
+        try {
+            const baseCount = getAndroidBackHandlerCount();
+            root = createRoot(container as HTMLDivElement);
+            await renderBody('track:1');
+            expect(getAndroidBackHandlerCount()).toBe(baseCount);
+
+            const moreBtn = container?.querySelector<HTMLButtonElement>('.bravais-focus-more-toggle');
+            expect(moreBtn).not.toBeNull();
+
+            // 1. Open menu -> Android back closes menu first without triggering lower focus-card handler.
+            await act(async () => {
+                moreBtn?.click();
+            });
+            expect(container?.querySelector('[data-bravais-focus-menu="track:1"]')).not.toBeNull();
+            expect(getAndroidBackHandlerCount()).toBe(baseCount + 1);
+
+            let handled = false;
+            await act(async () => {
+                handled = runAndroidBackHandlers();
+            });
+            expect(handled).toBe(true);
+            expect(container?.querySelector('[data-bravais-focus-menu="track:1"]')).toBeNull();
+            expect(lowerFocusBack).not.toHaveBeenCalled();
+            expect(getAndroidBackHandlerCount()).toBe(baseCount);
+
+            // Second back press falls through to lower focus-card handler.
+            expect(runAndroidBackHandlers()).toBe(true);
+            expect(lowerFocusBack).toHaveBeenCalledTimes(1);
+
+            // 2. Inside pointerdown keeps menu open; outside pointerdown closes menu.
+            await act(async () => {
+                moreBtn?.click();
+            });
+            const menuEl = container?.querySelector<HTMLElement>('[data-bravais-focus-menu="track:1"]');
+            expect(menuEl).not.toBeNull();
+
+            await act(async () => {
+                menuEl?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            });
+            expect(container?.querySelector('[data-bravais-focus-menu="track:1"]')).not.toBeNull();
+
+            await act(async () => {
+                document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+            });
+            expect(container?.querySelector('[data-bravais-focus-menu="track:1"]')).toBeNull();
+
+            // 3. Escape closes menu, calls preventDefault(), and restores focus to trigger button.
+            await act(async () => {
+                moreBtn?.click();
+            });
+            const firstItem = container?.querySelector<HTMLButtonElement>('[data-bravais-action="save-playlist"]');
+            expect(firstItem).not.toBeNull();
+            firstItem?.focus();
+            expect(document.activeElement).toBe(firstItem);
+
+            const escEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+            await act(async () => {
+                document.dispatchEvent(escEvent);
+            });
+            expect(escEvent.defaultPrevented).toBe(true);
+            expect(container?.querySelector('[data-bravais-focus-menu="track:1"]')).toBeNull();
+            expect(document.activeElement).toBe(moreBtn);
+
+            // 4. Clicking a menu item executes actions.runMenu and closes menu.
+            await act(async () => {
+                moreBtn?.click();
+            });
+            const dangerItem = container?.querySelector<HTMLButtonElement>('[data-bravais-action="remove"]');
+            expect(dangerItem).not.toBeNull();
+            await act(async () => {
+                dangerItem?.click();
+            });
+            expect(actions.runMenu).toHaveBeenCalledTimes(1);
+            expect(actions.runMenu).toHaveBeenCalledWith('track:1', 'remove');
+            expect(container?.querySelector('[data-bravais-focus-menu="track:1"]')).toBeNull();
+
+            // 5. Switching item.key or emptying menu resets open state and unregisters Android back handler.
+            await act(async () => {
+                moreBtn?.click();
+            });
+            expect(getAndroidBackHandlerCount()).toBe(baseCount + 1);
+            await renderBody('track:2');
+            expect(container?.querySelector('[data-bravais-focus-menu]')).toBeNull();
+            expect(getAndroidBackHandlerCount()).toBe(baseCount);
+
+            await act(async () => {
+                container?.querySelector<HTMLButtonElement>('.bravais-focus-more-toggle')?.click();
+            });
+            expect(getAndroidBackHandlerCount()).toBe(baseCount + 1);
+            menuEntries = [];
+            await renderBody('track:2');
+            expect(container?.querySelector('[data-bravais-focus-menu]')).toBeNull();
+            expect(getAndroidBackHandlerCount()).toBe(baseCount);
+        } finally {
+            unregisterLower();
         }
     });
 });

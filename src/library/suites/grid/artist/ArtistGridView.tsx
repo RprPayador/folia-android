@@ -1,5 +1,5 @@
 import { useWindowButtonsAtTopLeft } from '../../../../hooks/useWindowButtonsAtTopLeft';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion, useMotionValue, AnimatePresence, useDragControls, useIsPresent } from 'framer-motion';
 import { ChevronLeft, ListMusic, ListPlus, RefreshCw } from 'lucide-react';
 import GridPanelToggleIndicator from '../shared/GridPanelToggleIndicator';
@@ -52,6 +52,7 @@ import { useHexContainerSize } from '../shared/useHexContainerSize';
 import { useHexViewportMotion } from '../shared/useHexViewportMotion';
 import { useHexKeyboardNavigation } from '../shared/useHexKeyboardNavigation';
 import { CollectionListItem, SidePanelList } from '../../../../components/shared/SidePanelList';
+import { useDialogA11y } from '../../../../components/shared/useDialogA11y';
 import { IconButton } from '../../../../components/shared/IconButton';
 import { GridListSearchButton } from '../../../../components/shared/GridListSearchButton';
 import { useGridCommandFilter } from '../../../../hooks/useGridCommandFilter';
@@ -449,6 +450,9 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
     ]);
 
     const [showFullBio, setShowFullBio] = useState(false);
+    const bioDialogRef = useRef<HTMLDivElement>(null);
+    const bioDialogTitleId = useId();
+    const closeBioDialog = useCallback(() => setShowFullBio(false), []);
     const [showSidePanel, setShowSidePanel] = useState(false);
     const [showCutInPanel, setShowCutInPanel] = useState(false);
     // 筛选词在浏览会话里（换 suite 不丢）；会话里已有筛选时首次可交互就把筛选框带出来。
@@ -472,6 +476,12 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
     });
 
     const artistInfo = snapshot?.detail ?? null;
+    const isBioDialogOpen = Boolean(showFullBio && artistInfo?.description);
+    useDialogA11y({
+        isOpen: isBioDialogOpen,
+        panelRef: bioDialogRef,
+        onClose: closeBioDialog,
+    });
     const topSongs = artistView.topSongs;
     const status = snapshot?.status ?? 'idle';
     const loading = status === 'idle' || status === 'loading';
@@ -1309,33 +1319,42 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
 
             {/* Biography Full Text Modal */}
             <AnimatePresence>
-                {showFullBio && artistInfo?.description && (
+                {isBioDialogOpen && artistInfo?.description && (
                     <motion.div
+                        role="presentation"
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
-                        onClick={() => setShowFullBio(false)}
-                        className="absolute inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-2xl p-4"
+                        onClick={closeBioDialog}
+                        className="absolute inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-2xl p-4 pt-[calc(1rem+var(--folia-safe-top,0px))] pb-[calc(1rem+var(--folia-safe-bottom,0px))]"
                     >
                         <motion.div
+                            ref={bioDialogRef}
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby={bioDialogTitleId}
+                            tabIndex={-1}
                             initial={{ scale: 0.95, y: 15 }}
                             animate={{ scale: 1, y: 0 }}
                             exit={{ scale: 0.95, y: 15 }}
                             transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
                             onClick={(e) => e.stopPropagation()}
-                            className={`max-w-xl w-full max-h-[70vh] rounded-3xl p-8 flex flex-col shadow-2xl text-left relative overflow-hidden ${cardBg}`}
+                            className={`max-w-xl w-full max-h-[min(70dvh,calc(100dvh-2rem-var(--folia-safe-top,0px)-var(--folia-safe-bottom,0px)))] rounded-3xl p-8 flex flex-col shadow-2xl text-left relative overflow-hidden outline-none ${cardBg}`}
                         >
                             <button
-                                onClick={() => setShowFullBio(false)}
-                                className="absolute top-6 right-6 opacity-40 hover:opacity-100 rounded-full bg-white/5 p-1 transition-colors cursor-pointer"
+                                type="button"
+                                aria-label={t('ui.close')}
+                                title={t('ui.close')}
+                                onClick={closeBioDialog}
+                                className="absolute top-4 right-4 flex h-11 w-11 items-center justify-center opacity-60 hover:opacity-100 rounded-full bg-white/5 transition-colors cursor-pointer"
                                 style={{ color: 'var(--text-primary)' }}
                             >
-                                ✕
+                                <span aria-hidden="true">✕</span>
                             </button>
 
-                            <div className="mb-4">
+                            <div className="mb-4 pr-12">
                                 <span className="text-[10px] uppercase tracking-widest font-bold opacity-40">Biography</span>
-                                <h3 className="text-2xl font-bold mt-1" style={{ color: 'var(--text-primary)' }}>
+                                <h3 id={bioDialogTitleId} className="text-2xl font-bold mt-1" style={{ color: 'var(--text-primary)' }}>
                                     {artistInfo.name}
                                 </h3>
                                 {artistInfo.aliases?.[0] && (
@@ -1343,7 +1362,7 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
                                 )}
                             </div>
 
-                            <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 leading-relaxed text-sm opacity-80 break-words whitespace-pre-wrap">
+                            <div className="flex-1 overflow-y-auto overscroll-contain custom-scrollbar pr-2 leading-relaxed text-sm opacity-80 break-words whitespace-pre-wrap">
                                 {artistInfo.description}
                             </div>
                         </motion.div>

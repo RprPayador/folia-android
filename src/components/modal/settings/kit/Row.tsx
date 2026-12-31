@@ -91,7 +91,7 @@ export const Row: React.FC<RowProps> = ({ option, label, notice, hint, note, sub
             data-sub={sub || undefined}
             data-testid={testId}
             onClick={isLink && !disabled ? openLink : undefined}
-            className={`st-row relative flex min-h-14 flex-wrap items-center gap-x-6 py-2.5 pr-4 ${sub ? 'pl-10' : 'pl-4'}${isLink && !disabled ? ' st-t-fast cursor-pointer transition-colors hover:bg-[var(--st-fill)]' : ''}`}
+            className={`st-row relative flex min-h-14 flex-wrap items-center gap-x-6 gap-y-2 py-2.5 pr-4 ${sub ? 'pl-10' : 'pl-4'}${isLink && !disabled ? ' st-t-fast cursor-pointer transition-colors hover:bg-[var(--st-fill)]' : ''}`}
         >
             <RowNamingContext.Provider value={naming}>
                 {isLink && (
@@ -115,14 +115,14 @@ export const Row: React.FC<RowProps> = ({ option, label, notice, hint, note, sub
                         <span>{notice}</span>
                     </div>
                 ) : text ? (
-                    <div className="relative min-w-0 flex-[1_1_140px]">
-                        <div className="flex items-center gap-1.5 text-sm leading-5 text-[color:var(--st-t1)]">
-                            <span id={naming.labelId} className={`min-w-0${disabled ? ' opacity-40' : ''}`}>{text}</span>
+                    <div className="st-row-label relative min-w-0 flex-[1_1_140px]" data-has-note={note ? 'true' : undefined}>
+                        <div className="text-sm leading-5 text-[color:var(--st-t1)]">
+                            <span id={naming.labelId} className={disabled ? 'opacity-40' : undefined}>{text}</span>
                             {tag && (
-                                <span className="shrink-0 rounded bg-[var(--st-fill)] px-1.5 text-[11px] leading-[18px] text-[color:var(--st-t2)]">{tag}</span>
+                                <span className="ml-1.5 inline-flex items-center align-middle rounded bg-[var(--st-fill)] px-1.5 text-[11px] leading-[18px] text-[color:var(--st-t2)]">{tag}</span>
                             )}
                             {notHere && (
-                                <span className="shrink-0 rounded bg-[var(--st-fill)] px-1.5 text-[11px] leading-[18px] text-[color:var(--st-t2)]">
+                                <span className="ml-1.5 inline-flex items-center align-middle rounded bg-[var(--st-fill)] px-1.5 text-[11px] leading-[18px] text-[color:var(--st-t2)]">
                                     {t('options.settingsDesktopOnly')}
                                 </span>
                             )}
@@ -133,7 +133,7 @@ export const Row: React.FC<RowProps> = ({ option, label, notice, hint, note, sub
                                     aria-expanded={noteOpen}
                                     aria-controls={noteOpen ? noteId : undefined}
                                     onClick={() => setNoteOpen(open => !open)}
-                                    className={`st-info-btn st-t-fast grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full transition-colors hover:text-[color:var(--st-t1)] ${noteOpen ? 'text-[color:var(--st-t1)]' : 'text-[color:var(--st-t3)]'}`}
+                                    className={`st-info-btn st-t-fast relative z-[1] -my-0.5 ml-1.5 inline-grid h-6 w-6 min-h-6 min-w-6 place-items-center rounded-full align-middle transition-colors hover:text-[color:var(--st-t1)] ${noteOpen ? 'text-[color:var(--st-t1)]' : 'text-[color:var(--st-t3)]'}`}
                                 >
                                     <Info size={15} />
                                 </button>

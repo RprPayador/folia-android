@@ -26,16 +26,6 @@ data class SafDirectoryInfo(
     val readable: Boolean,
 )
 
-data class SafSnapshotFileEntry(
-    val name: String,
-    val relativePath: String,
-    val kind: String,
-    val size: Long,
-    val lastModified: Long,
-    val documentUri: String,
-    val mimeType: String,
-)
-
 data class SafAudioTrackEntry(
     val documentUri: String,
     val fileName: String,
@@ -81,7 +71,6 @@ data class SafScanResult(
     val relevantFileCount: Int,
     val ignoreRuleCount: Int,
     val unreadablePaths: List<String>,
-    val files: List<SafSnapshotFileEntry>,
     val audioTracks: List<SafAudioTrackEntry>,
     val lyrics: List<SafLyricFileEntry>,
     val covers: List<SafCoverFileEntry>,
@@ -603,7 +592,6 @@ class AndroidSafLocalLibrary internal constructor(
         val rootFolderName = rootFolderNameOverride?.trim()?.takeIf { it.isNotEmpty() }
             ?: resolveTreeDisplayName(treeUri)
 
-        val snapshotFiles = ArrayList<SafSnapshotFileEntry>()
         val pendingAudios = ArrayList<PendingAudioFile>()
         val lyrics = ArrayList<SafLyricFileEntry>()
         val covers = ArrayList<SafCoverFileEntry>()
@@ -709,17 +697,6 @@ class AndroidSafLocalLibrary internal constructor(
 
                 val docUri = backend.buildDocumentUriUsingTree(treeUri, child.documentId)
                 val resolvedMime = AndroidLocalLibraryHelper.guessMimeType(child.name, child.mimeType)
-                snapshotFiles.add(
-                    SafSnapshotFileEntry(
-                        name = child.name,
-                        relativePath = entryPath,
-                        kind = kind.wireValue,
-                        size = child.size,
-                        lastModified = child.lastModified,
-                        documentUri = docUri.toString(),
-                        mimeType = resolvedMime,
-                    ),
-                )
 
                 when (kind) {
                     LocalFileKind.AUDIO -> {
@@ -822,10 +799,9 @@ class AndroidSafLocalLibrary internal constructor(
         return SafScanResult(
             treeUri = treeUriString,
             rootFolderName = rootFolderName,
-            relevantFileCount = snapshotFiles.size,
+            relevantFileCount = audioTracks.size + lyrics.size + covers.size,
             ignoreRuleCount = ignoreRuleCount,
             unreadablePaths = unreadablePaths,
-            files = snapshotFiles,
             audioTracks = audioTracks,
             lyrics = lyrics,
             covers = covers,

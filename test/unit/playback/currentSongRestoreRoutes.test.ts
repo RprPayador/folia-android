@@ -79,8 +79,11 @@ vi.mock('zustand', async importOriginal => {
 vi.mock('@/i18n/config', () => ({ default: { t: (key: string) => key, on: () => {}, language: 'en' } }));
 vi.mock('@/services/db', () => ({
     getFromCache: async (key: string) => { env.reached(`cache ${key}`); return env.cache.get(key) ?? null; },
+    getFromCacheResult: async (key: string) => { env.reached(`cache ${key}`); return { ok: true, value: env.cache.get(key) ?? null }; },
     saveToCache: async () => {},
+    saveToCacheResult: async () => ({ ok: true }),
     removeFromCache: async () => {},
+    removeFromCacheResult: async () => ({ ok: true }),
     getLocalSongs: async () => { env.reached('library'); return env.songs; },
 }));
 vi.mock('@/services/coverCache', () => ({

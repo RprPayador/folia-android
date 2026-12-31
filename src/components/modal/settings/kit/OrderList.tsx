@@ -142,7 +142,7 @@ export const OrderList = <T extends string>({ items, onChange }: OrderListProps<
                                 event.stopPropagation();
                                 moveBy(id, -1, 'prev');
                             }}
-                            className="flex h-5 w-5 items-center justify-center rounded text-[color:var(--st-t3)] outline-none transition-colors hover:bg-[var(--st-fill2)] hover:text-[color:var(--st-t1)] focus-visible:ring-2 focus-visible:ring-[var(--st-accent)] disabled:pointer-events-none disabled:opacity-30"
+                            className="flex h-6 w-6 min-h-6 min-w-6 items-center justify-center rounded text-[color:var(--st-t3)] outline-none transition-colors hover:bg-[var(--st-fill2)] hover:text-[color:var(--st-t1)] focus-visible:ring-2 focus-visible:ring-[var(--st-accent)] disabled:pointer-events-none disabled:opacity-30"
                         >
                             <ChevronLeft aria-hidden size={13} />
                         </button>
@@ -157,7 +157,7 @@ export const OrderList = <T extends string>({ items, onChange }: OrderListProps<
                                 event.stopPropagation();
                                 moveBy(id, 1, 'next');
                             }}
-                            className="flex h-5 w-5 items-center justify-center rounded text-[color:var(--st-t3)] outline-none transition-colors hover:bg-[var(--st-fill2)] hover:text-[color:var(--st-t1)] focus-visible:ring-2 focus-visible:ring-[var(--st-accent)] disabled:pointer-events-none disabled:opacity-30"
+                            className="flex h-6 w-6 min-h-6 min-w-6 items-center justify-center rounded text-[color:var(--st-t3)] outline-none transition-colors hover:bg-[var(--st-fill2)] hover:text-[color:var(--st-t1)] focus-visible:ring-2 focus-visible:ring-[var(--st-accent)] disabled:pointer-events-none disabled:opacity-30"
                         >
                             <ChevronRight aria-hidden size={13} />
                         </button>

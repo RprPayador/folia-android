@@ -26,6 +26,14 @@ const dbState = vi.hoisted(() => ({
 const dbMocks = vi.hoisted(() => ({
     getLocalSong: vi.fn((id: string) => Promise.resolve(dbState.songs.get(id))),
     getLocalSongs: vi.fn(() => Promise.resolve(Array.from(dbState.songs.values()))),
+    getLocalSongsByIds: vi.fn((ids: readonly string[]) => {
+        const result: LocalSong[] = [];
+        for (const id of new Set(ids)) {
+            const song = dbState.songs.get(id);
+            if (song) result.push(song);
+        }
+        return Promise.resolve(result);
+    }),
     saveLocalSong: vi.fn((song: LocalSong) => {
         dbState.songs.set(song.id, song);
         return Promise.resolve();
@@ -92,6 +100,7 @@ vi.mock('@/services/localCoverAssetService', () => ({
 }));
 
 import {
+    buildSnapshotTreeFromScanResult,
     cleanupAndroidLocalRootIfUnused,
     ensureAndroidLocalSongCoverAsset,
     fetchAndroidLocalSongBlob,
@@ -296,7 +305,6 @@ describe('androidLocalMusicBridge', () => {
                     relevantFileCount: 0,
                     ignoreRuleCount: 0,
                     unreadablePaths: [],
-                    files: [],
                     audioTracks: [],
                     lyrics: [],
                     covers: [],
@@ -337,7 +345,6 @@ describe('androidLocalMusicBridge', () => {
                     relevantFileCount: 1,
                     ignoreRuleCount: 0,
                     unreadablePaths: [],
-                    files: [],
                     audioTracks: [{
                         documentUri: `${req.treeUri}/document/a`,
                         fileName: '01.flac',
@@ -411,14 +418,6 @@ describe('androidLocalMusicBridge', () => {
                         relevantFileCount: 5,
                         ignoreRuleCount: 0,
                         unreadablePaths: [],
-                        files: [
-                            { name: '01.flac', relativePath: 'Music/Album/01.flac', kind: 'audio', size: 2048, lastModified: 100, documentUri: DOC_URI_1, mimeType: 'audio/flac' },
-                            { name: 'Artist B - Fallback Title.mp3', relativePath: 'Music/Album/Artist B - Fallback Title.mp3', kind: 'audio', size: 1024, lastModified: 200, documentUri: DOC_URI_2, mimeType: '' },
-                            { name: '01.lrc', relativePath: 'Music/Album/01.lrc', kind: 'lyric', size: 20, lastModified: 100, documentUri: lrcDocUri, mimeType: 'text/plain' },
-                            { name: '01.t.lrc', relativePath: 'Music/Album/01.t.lrc', kind: 'translationLyric', size: 15, lastModified: 100, documentUri: transDocUri, mimeType: 'text/plain' },
-                            { name: 'cover.jpg', relativePath: 'Music/Album/cover.jpg', kind: 'cover', size: 10, lastModified: 100, documentUri: jpgCoverUri, mimeType: 'image/jpeg' },
-                            { name: 'cover.png', relativePath: 'Music/Album/cover.png', kind: 'cover', size: 12, lastModified: 100, documentUri: pngCoverUri, mimeType: 'image/png' },
-                        ],
                         audioTracks: [
                             {
                                 documentUri: DOC_URI_1,
@@ -599,7 +598,6 @@ describe('androidLocalMusicBridge', () => {
                     relevantFileCount: 0,
                     ignoreRuleCount: 0,
                     unreadablePaths: [],
-                    files: [],
                     audioTracks: [],
                     lyrics: [],
                     covers: [],
@@ -611,9 +609,6 @@ describe('androidLocalMusicBridge', () => {
                     relevantFileCount: 1,
                     ignoreRuleCount: 0,
                     unreadablePaths: ['Music/Broken'],
-                    files: [
-                        { name: '01.flac', relativePath: 'Music/Album/01.flac', kind: 'audio', size: 1024, lastModified: 1700000000000, documentUri: DOC_URI_1, mimeType: 'audio/flac' },
-                    ],
                     audioTracks: [
                         {
                             documentUri: DOC_URI_1,
@@ -694,7 +689,6 @@ describe('androidLocalMusicBridge', () => {
                     relevantFileCount: 205,
                     ignoreRuleCount: 0,
                     unreadablePaths: [],
-                    files: [],
                     audioTracks: tracks,
                     lyrics: [],
                     covers: [],
@@ -991,7 +985,6 @@ describe('androidLocalMusicBridge', () => {
                     relevantFileCount: 1,
                     ignoreRuleCount: 0,
                     unreadablePaths: [],
-                    files: [],
                     audioTracks: [{
                         documentUri: 'content://wrong-tree/document/other',
                         fileName: 'other.mp3',
@@ -1015,7 +1008,6 @@ describe('androidLocalMusicBridge', () => {
                     relevantFileCount: 2,
                     ignoreRuleCount: 0,
                     unreadablePaths: [],
-                    files: [],
                     audioTracks: [
                         {
                             documentUri: `${TREE_URI_B}/document/01`,
@@ -1167,7 +1159,6 @@ describe('androidLocalMusicBridge', () => {
                     relevantFileCount: 3,
                     ignoreRuleCount: 0,
                     unreadablePaths: [],
-                    files: [],
                     audioTracks: [
                         {
                             documentUri: DOC_URI_1,
@@ -1267,7 +1258,6 @@ describe('androidLocalMusicBridge', () => {
                     relevantFileCount: 0,
                     ignoreRuleCount: 0,
                     unreadablePaths: [],
-                    files: [],
                     audioTracks: [],
                     lyrics: [],
                     covers: [],
@@ -1335,9 +1325,6 @@ describe('androidLocalMusicBridge', () => {
                 relevantFileCount: 1,
                 ignoreRuleCount: 0,
                 unreadablePaths: [],
-                files: [
-                    { name: '01.flac', relativePath: 'Music/Album/01.flac', kind: 'audio', size: 2048, lastModified: 100, documentUri: DOC_URI_1, mimeType: 'audio/flac' },
-                ],
                 audioTracks: [
                     {
                         documentUri: DOC_URI_1,
@@ -1429,7 +1416,6 @@ describe('androidLocalMusicBridge', () => {
                 relevantFileCount: 1,
                 ignoreRuleCount: 0,
                 unreadablePaths: [],
-                files: [],
                 audioTracks: [
                     {
                         documentUri: DOC_URI_1,
@@ -1459,7 +1445,6 @@ describe('androidLocalMusicBridge', () => {
                 relevantFileCount: 1,
                 ignoreRuleCount: 0,
                 unreadablePaths: [],
-                files: [],
                 audioTracks: [
                     {
                         documentUri: `${TREE_URI_B}/doc/01.mp3`,
@@ -1519,7 +1504,6 @@ describe('androidLocalMusicBridge', () => {
                     relevantFileCount: 1,
                     ignoreRuleCount: 0,
                     unreadablePaths: [],
-                    files: [],
                     audioTracks: [
                         {
                             documentUri: `${TREE_URI_B}/doc/01.mp3`,
@@ -1794,12 +1778,6 @@ describe('androidLocalMusicBridge', () => {
                 relevantFileCount: 4,
                 ignoreRuleCount: 0,
                 unreadablePaths: [],
-                files: [
-                    { name: '01.flac', relativePath: 'Music/Album/01.flac', kind: 'audio', size: 1024, lastModified: 1700000000000, documentUri: DOC_URI_1, mimeType: 'audio/flac' },
-                    { name: '02.mp3', relativePath: 'Music/Album/02.mp3', kind: 'audio', size: 2048, lastModified: 1700009999000, documentUri: DOC_URI_2, mimeType: 'audio/mpeg' },
-                    { name: '01.lrc', relativePath: 'Music/Album/01.lrc', kind: 'lyric', size: 20, lastModified: 1700000001000, documentUri: lrc1Uri, mimeType: 'text/plain' },
-                    { name: '02.lrc', relativePath: 'Music/Album/02.lrc', kind: 'lyric', size: 20, lastModified: 1700000001000, documentUri: lrc2Uri, mimeType: 'text/plain' },
-                ],
                 audioTracks: [
                     {
                         documentUri: DOC_URI_1,
@@ -1989,12 +1967,6 @@ describe('androidLocalMusicBridge', () => {
                 relevantFileCount: 4,
                 ignoreRuleCount: 0,
                 unreadablePaths: [],
-                files: [
-                    { name: '01.flac', relativePath: 'Music/Album/01.flac', kind: 'audio', size: 1024, lastModified: 1700000000000, documentUri: newDocUri1, mimeType: 'audio/flac' },
-                    { name: '02.mp3', relativePath: 'Music/Album/02.mp3', kind: 'audio', size: 1024, lastModified: 1700000000000, documentUri: newDocUri2, mimeType: 'audio/mpeg' },
-                    { name: '02.lrc', relativePath: 'Music/Album/02.lrc', kind: 'lyric', size: 22, lastModified: 1700005000000, documentUri: newLrcUri, mimeType: 'text/plain' },
-                    { name: 'cover.jpg', relativePath: 'Music/Album/cover.jpg', kind: 'cover', size: 7, lastModified: 1700005000000, documentUri: newCoverUri, mimeType: 'image/jpeg' },
-                ],
                 audioTracks: [
                     {
                         documentUri: newDocUri1,
@@ -2055,6 +2027,232 @@ describe('androidLocalMusicBridge', () => {
                 hasManualLyricSelection: true,
                 onlineMetadata: onlineMetadata2,
             });
+        });
+
+        it('derives snapshot tree and FNV-1a hashes byte-for-byte identically to legacy files array', () => {
+            const scanPayload: Pick<AndroidLocalScanResult, 'audioTracks' | 'lyrics' | 'covers'> = {
+                audioTracks: [
+                    {
+                        documentUri: DOC_URI_2,
+                        fileName: '02.mp3',
+                        folderName: 'Music/AlbumB',
+                        relativePath: 'Music/AlbumB/02.mp3',
+                        size: 2048,
+                        lastModified: 1700000000200,
+                        mimeType: 'audio/mpeg',
+                        reused: false,
+                        durationMs: 180000,
+                        bitrate: 320000,
+                        hasEmbeddedCover: false,
+                    },
+                    {
+                        documentUri: DOC_URI_1,
+                        fileName: '01.flac',
+                        folderName: 'Music/AlbumA',
+                        relativePath: 'Music/AlbumA/01.flac',
+                        size: 4096,
+                        lastModified: 1700000000100,
+                        mimeType: 'audio/flac',
+                        reused: true,
+                        durationMs: 0,
+                        bitrate: 0,
+                        hasEmbeddedCover: true,
+                    },
+                ],
+                lyrics: [
+                    {
+                        name: '01.t.lrc',
+                        relativePath: 'Music/AlbumA/01.t.lrc',
+                        kind: 'translationLyric',
+                        size: 64,
+                        lastModified: 1700000000102,
+                        documentUri: `${TREE_URI_A}/document/01.t.lrc`,
+                    },
+                    {
+                        name: '01.lrc',
+                        relativePath: 'Music/AlbumA/01.lrc',
+                        kind: 'lyric',
+                        size: 128,
+                        lastModified: 1700000000101,
+                        documentUri: `${TREE_URI_A}/document/01.lrc`,
+                    },
+                ],
+                covers: [
+                    {
+                        name: 'cover.jpg',
+                        relativePath: 'Music/AlbumA/cover.jpg',
+                        folderName: 'Music/AlbumA',
+                        size: 8192,
+                        lastModified: 1700000000103,
+                        documentUri: `${TREE_URI_A}/document/cover.jpg`,
+                        mimeType: 'image/jpeg',
+                    },
+                ],
+            };
+            const ignoredFolderPaths = ['Music/IgnoredDir'];
+
+            // Legacy reference builder using a flat `files` list in arbitrary traversal order.
+            const legacyHashString = (input: string): string => {
+                let hash = 2166136261;
+                for (let index = 0; index < input.length; index += 1) {
+                    hash ^= input.charCodeAt(index);
+                    hash = Math.imul(hash, 16777619);
+                }
+                return (hash >>> 0).toString(16).padStart(8, '0');
+            };
+            const legacyFiles = [
+                { name: 'cover.jpg', relativePath: 'Music/AlbumA/cover.jpg', kind: 'cover' as const, size: 8192, lastModified: 1700000000103 },
+                { name: '01.flac', relativePath: 'Music/AlbumA/01.flac', kind: 'audio' as const, size: 4096, lastModified: 1700000000100 },
+                { name: '01.lrc', relativePath: 'Music/AlbumA/01.lrc', kind: 'lyric' as const, size: 128, lastModified: 1700000000101 },
+                { name: '01.t.lrc', relativePath: 'Music/AlbumA/01.t.lrc', kind: 'translationLyric' as const, size: 64, lastModified: 1700000000102 },
+                { name: '02.mp3', relativePath: 'Music/AlbumB/02.mp3', kind: 'audio' as const, size: 2048, lastModified: 1700000000200 },
+            ];
+            const nodeMap = new Map<string, LocalLibrarySnapshot['tree']>();
+            const legacyRoot: LocalLibrarySnapshot['tree'] = {
+                name: 'Music',
+                relativePath: 'Music',
+                hash: '',
+                files: [],
+                children: [],
+            };
+            nodeMap.set('Music', legacyRoot);
+            const ensureNode = (folderPath: string) => {
+                const hit = nodeMap.get(folderPath);
+                if (hit) return hit;
+                const segments = folderPath.split('/').filter(Boolean);
+                let cur = 'Music';
+                let node = legacyRoot;
+                for (let i = 1; i < segments.length; i += 1) {
+                    cur = `${cur}/${segments[i]}`;
+                    let child = nodeMap.get(cur);
+                    if (!child) {
+                        child = { name: segments[i], relativePath: cur, hash: '', files: [], children: [] };
+                        nodeMap.set(cur, child);
+                        node.children.push(child);
+                    }
+                    node = child;
+                }
+                return node;
+            };
+            for (const ignored of ignoredFolderPaths) {
+                ensureNode(ignored).ignored = true;
+            }
+            for (const f of legacyFiles) {
+                const parent = f.relativePath.slice(0, f.relativePath.lastIndexOf('/'));
+                ensureNode(parent).files.push({
+                    ...f,
+                    signature: `${f.relativePath}::${f.size}::${f.lastModified}`,
+                });
+            }
+            const finalizeLegacy = (node: LocalLibrarySnapshot['tree']): LocalLibrarySnapshot['tree'] => {
+                node.files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+                node.children.sort((a, b) => a.name.localeCompare(b.name));
+                node.children = node.children.map(finalizeLegacy);
+                const normalizedFiles = node.files
+                    .map(file => `${file.kind}:${file.relativePath}:${file.size}:${file.lastModified}`)
+                    .sort()
+                    .join('|');
+                const normalizedChildren = node.children
+                    .map(child => `${child.relativePath}:${child.hash}`)
+                    .sort()
+                    .join('|');
+                node.hash = node.ignored ? '' : legacyHashString(`${node.relativePath}__${normalizedFiles}__${normalizedChildren}`);
+                return node;
+            };
+
+            const expectedTree = finalizeLegacy(legacyRoot);
+            const actualTree = buildSnapshotTreeFromScanResult('Music', scanPayload, ignoredFolderPaths);
+
+            expect(actualTree).toEqual(expectedTree);
+            expect(actualTree.hash).toBe(expectedTree.hash);
+        });
+
+        it('finalizes single-directory scan via getLocalSongsByIds without reading unrelated directory songs', async () => {
+            const { hooks } = createHooks();
+            dbState.cache.set('android_local_roots', {
+                Music: { treeUri: TREE_URI_A, displayName: 'Music', addedAt: 1 },
+            });
+            const targetSong = makeSong({
+                id: 'target_1',
+                fileName: '01.flac',
+                filePath: 'Music/Album/01.flac',
+                folderName: 'Music/Album',
+                androidTreeUri: TREE_URI_A,
+                androidDocumentUri: DOC_URI_1,
+            });
+            const unreadableSong = makeSong({
+                id: 'target_unreadable',
+                fileName: '02.flac',
+                filePath: 'Music/Broken/02.flac',
+                folderName: 'Music/Broken',
+                androidTreeUri: TREE_URI_A,
+                androidDocumentUri: `${TREE_URI_A}/document/broken`,
+            });
+            dbState.songs.set(targetSong.id, targetSong);
+            dbState.songs.set(unreadableSong.id, unreadableSong);
+            for (let i = 0; i < 50; i += 1) {
+                const other = makeSong({
+                    id: `unrelated_${i}`,
+                    fileName: `other_${i}.mp3`,
+                    filePath: `OtherRoot/Album/other_${i}.mp3`,
+                    folderName: 'OtherRoot/Album',
+                    androidTreeUri: TREE_URI_B,
+                    androidDocumentUri: `${TREE_URI_B}/document/other_${i}`,
+                });
+                dbState.songs.set(other.id, other);
+            }
+
+            installAndroidPlugin({
+                pickLocalDirectory: vi.fn(),
+                checkLocalDirectoryPermission: vi.fn(() => Promise.resolve({
+                    granted: true,
+                    readable: true,
+                    displayName: 'Music',
+                })),
+                scanLocalDirectory: vi.fn(() => {
+                    // Simulate concurrent user edit to target song while scan is in progress
+                    dbState.songs.set(targetSong.id, {
+                        ...targetSong,
+                        markedPureMusic: true,
+                    });
+                    // Clear pre-scan calls so we strictly assert zero full-table reads during finalization
+                    dbMocks.getLocalSongs.mockClear();
+                    return Promise.resolve({
+                        treeUri: TREE_URI_A,
+                        rootFolderName: 'Music',
+                        relevantFileCount: 1,
+                        ignoreRuleCount: 0,
+                        unreadablePaths: ['Music/Broken'],
+                        audioTracks: [
+                            {
+                                documentUri: DOC_URI_1,
+                                fileName: '01.flac',
+                                folderName: 'Music/Album',
+                                relativePath: 'Music/Album/01.flac',
+                                size: 1024,
+                                lastModified: 1700000000000,
+                                mimeType: 'audio/flac',
+                                reused: true,
+                                durationMs: 0,
+                                bitrate: 0,
+                                hasEmbeddedCover: false,
+                            },
+                        ],
+                        lyrics: [],
+                        covers: [],
+                    });
+                }),
+            });
+
+            const result = await importAndroidLocalFolder('Music', hooks);
+
+            // Finalization must never call getLocalSongs(); it must only read target IDs via getLocalSongsByIds
+            expect(dbMocks.getLocalSongs).not.toHaveBeenCalled();
+            expect(dbMocks.getLocalSongsByIds).toHaveBeenCalledTimes(1);
+            const requestedIds = dbMocks.getLocalSongsByIds.mock.calls[0]?.[0] ?? [];
+            expect([...requestedIds].sort()).toEqual(['target_1', 'target_unreadable']);
+            expect(result.find(song => song.id === 'target_1')?.markedPureMusic).toBe(true);
+            expect(result.find(song => song.id === 'target_unreadable')).toBeDefined();
         });
     });
 });

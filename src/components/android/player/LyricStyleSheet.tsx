@@ -1,9 +1,8 @@
-import { useId, useMemo, useRef, type FC } from 'react';
+import { useId, useMemo, type FC } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Palette, Sparkles } from 'lucide-react';
 import type { SongResult, ThemeMode, VisualizerMode } from '../../../types';
 import { VISUALIZER_REGISTRY, getVisualizerModeLabel } from '../../visualizer/registry';
-import { useDialogA11y } from '../../shared/useDialogA11y';
 import { AndroidPlayerBottomSheet } from './AndroidPlayerBottomSheet';
 import { LIGHTWEIGHT_VISUALIZER_MODES } from './playerUtils';
 
@@ -236,14 +235,7 @@ export const LyricStyleSheet: FC<LyricStyleSheetProps> = ({
     onOpenAiSettings,
 }) => {
     const { t } = useTranslation();
-    const panelRef = useRef<HTMLDivElement>(null);
     const titleId = useId();
-
-    useDialogA11y({
-        isOpen,
-        panelRef,
-        onClose,
-    });
 
     const { lightweightStyles, visualEngineStyles } = useMemo(() => {
         const all = VISUALIZER_REGISTRY.map(entry => ({
@@ -270,7 +262,6 @@ export const LyricStyleSheet: FC<LyricStyleSheetProps> = ({
             isOpen={isOpen}
             sheetKey="android-style-picker-sheet"
             testId="android-lyric-style-sheet"
-            panelRef={panelRef}
             titleId={titleId}
             title={t('android.actions.lyricStyle')}
             closeLabel={t('android.actions.close')}

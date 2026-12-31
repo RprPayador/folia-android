@@ -129,21 +129,23 @@ describe('Android surface WCAG 2.2 SC 1.4.11 contrast tokens and shape cues', ()
         // Shared derivation block uses --android-ink / --android-bg with no hardcoded dark fallbacks.
         expect(sharedBlock).not.toContain('#f7f4ee');
         expect(sharedBlock).not.toContain('#070707');
-        expect(sharedBlock).toContain('--android-ink-soft: color-mix(in srgb, var(--android-ink) 55%, transparent);');
-        expect(sharedBlock).toContain('--android-ink-faint: color-mix(in srgb, var(--android-ink) 36%, transparent);');
+        expect(sharedBlock).toContain('--android-ink-soft: color-mix(in srgb, var(--android-ink) 68%, transparent);');
+        expect(sharedBlock).toContain('--android-ink-faint: color-mix(in srgb, var(--android-ink) 54%, transparent);');
         expect(sharedBlock).toContain('--android-paper: color-mix(in srgb, var(--android-bg) 90%, var(--android-ink));');
         expect(sharedBlock).toContain('--android-hairline: color-mix(in srgb, var(--android-ink) 7%, transparent);');
         expect(sharedBlock).toContain('--android-rule: color-mix(in srgb, var(--android-ink) 12%, transparent);');
+        expect(sharedBlock).toContain('--android-switch-track-off: color-mix(in srgb, var(--android-ink) 44%, transparent);');
         expect(sharedBlock).toContain('--android-switch-track-on: color-mix(in srgb, var(--android-accent) 82%, var(--android-ink));');
         expect(sharedBlock).toContain('--android-switch-thumb: var(--android-bg);');
 
         // Daylight block applies identically to both .android-surface-tokens.is-daylight and .android-touch-home.is-daylight.
         expect(daylightBlock).toContain('--android-paper: color-mix(in srgb, var(--android-bg) 94%, var(--android-ink));');
-        expect(daylightBlock).toContain('--android-ink-soft: color-mix(in srgb, var(--android-ink) 70%, transparent);');
-        expect(daylightBlock).toContain('--android-ink-faint: color-mix(in srgb, var(--android-ink) 56%, transparent);');
+        expect(daylightBlock).toContain('--android-ink-soft: color-mix(in srgb, var(--android-ink) 76%, transparent);');
+        expect(daylightBlock).toContain('--android-ink-faint: color-mix(in srgb, var(--android-ink) 66%, transparent);');
         expect(daylightBlock).toContain('--android-hairline: color-mix(in srgb, var(--android-ink) 8%, transparent);');
         expect(daylightBlock).toContain('--android-rule: color-mix(in srgb, var(--android-ink) 16%, transparent);');
         expect(daylightBlock).toContain('--android-queue-active-accent: color-mix(in srgb, var(--android-accent) 78%, var(--android-ink));');
+        expect(daylightBlock).toContain('--android-switch-track-off: color-mix(in srgb, var(--android-ink) 54%, transparent);');
         expect(daylightBlock).toContain('--android-switch-track-on: color-mix(in srgb, var(--android-accent) 76%, var(--android-ink));');
 
         const mixHex = (a: string, percentA: number, b: string): string => {
@@ -165,8 +167,8 @@ describe('Android surface WCAG 2.2 SC 1.4.11 contrast tokens and shape cues', ()
         ];
         for (const theme of daylightThemes) {
             const paperHex = mixHex(theme.bg, 94, theme.ink);
-            const softOnBg = compositeOver(hexToRgb(theme.ink), 0.7, hexToRgb(theme.bg));
-            const softOnPaper = compositeOver(hexToRgb(theme.ink), 0.7, hexToRgb(paperHex));
+            const softOnBg = compositeOver(hexToRgb(theme.ink), 0.76, hexToRgb(theme.bg));
+            const softOnPaper = compositeOver(hexToRgb(theme.ink), 0.76, hexToRgb(paperHex));
             expect(getContrastRatio(softOnBg, theme.bg), `${theme.name} soft on bg`).toBeGreaterThanOrEqual(4.5);
             expect(getContrastRatio(softOnPaper, paperHex), `${theme.name} soft on paper`).toBeGreaterThanOrEqual(4.5);
 
@@ -187,5 +189,68 @@ describe('Android surface WCAG 2.2 SC 1.4.11 contrast tokens and shape cues', ()
             const trackOnHex = mixHex(theme.accent, 82, theme.ink);
             expect(getContrastRatio(theme.bg, trackOnHex), `${theme.name} switch thumb vs track`).toBeGreaterThanOrEqual(3.0);
         }
+    });
+
+    it('calibrates switch-track-off, faint placeholders, player muted ink, daylight muted transport fallback, and search duration to WCAG 2.2 AA', () => {
+        const searchCss = readFileSync(path.resolve(process.cwd(), 'src/components/app/search/search.css'), 'utf8');
+
+        // Fallback rgba declarations in android.css
+        expect(css).toContain('--android-ink-soft: rgba(247, 244, 238, 0.68);');
+        expect(css).toContain('--android-ink-faint: rgba(247, 244, 238, 0.54);');
+        expect(css).toContain('--android-switch-track-off: rgba(247, 244, 238, 0.44);');
+        expect(css).toContain('--android-ink-soft: rgba(28, 25, 23, 0.76);');
+        expect(css).toContain('--android-ink-faint: rgba(28, 25, 23, 0.66);');
+        expect(css).toContain('--android-switch-track-off: rgba(28, 25, 23, 0.54);');
+
+        // Player muted ink (rgba fallback + color-mix) and daylight muted transport fallback
+        expect(css).toContain('--android-player-ink-muted: rgba(255, 255, 255, 0.54);');
+        expect(css).toContain('--android-player-ink-muted: rgba(24, 24, 27, 0.64);');
+        expect(css).toContain('--android-player-ink-muted: color-mix(in srgb, var(--text-primary, #f7f4ee) 54%, transparent);');
+        expect(css).toContain('--android-player-ink-muted: color-mix(in srgb, var(--text-primary, #1c1917) 64%, transparent);');
+        expect(css).toContain('color: var(--android-ink-faint, color-mix(in srgb, var(--text-primary, #1c1917) 52%, transparent));');
+
+        // Search row duration uses --search-ink-soft (74%)
+        expect(searchCss).toContain('.search-row-duration {\n    color: var(--search-ink-soft);\n}');
+
+        // Quantitative sRGB compositing checks for default dark (#09090b / #f4f4f5) and daylight (#f5f5f4 / #1c1917)
+        const darkBg = '#09090b';
+        const darkInk = '#f4f4f5';
+        const darkPaper = compositeOver(hexToRgb(darkInk), 0.1, hexToRgb(darkBg));
+        const darkSwitchRow = compositeOver(hexToRgb(darkInk), 0.08, hexToRgb(compositeOver(hexToRgb(darkInk), 0.08, hexToRgb(darkPaper))));
+        const darkDialogInput = compositeOver(hexToRgb(darkInk), 0.06, hexToRgb(darkPaper));
+
+        const daylightBg = '#f5f5f4';
+        const daylightInk = '#1c1917';
+        const daylightPaper = compositeOver(hexToRgb(daylightInk), 0.06, hexToRgb(daylightBg));
+        const daylightSwitchRow = compositeOver(hexToRgb(daylightInk), 0.08, hexToRgb(compositeOver(hexToRgb(daylightInk), 0.08, hexToRgb(daylightPaper))));
+        const daylightDialogInput = compositeOver(hexToRgb(daylightInk), 0.06, hexToRgb(daylightPaper));
+
+        // SC 1.4.11: --android-switch-track-off >= 3.0:1 on switch row, paper, and fallback paper
+        expect(getContrastRatio(compositeOver(hexToRgb(darkInk), 0.44, hexToRgb(darkSwitchRow)), darkSwitchRow)).toBeGreaterThanOrEqual(3.0);
+        expect(getContrastRatio(compositeOver(hexToRgb(darkInk), 0.44, hexToRgb(darkPaper)), darkPaper)).toBeGreaterThanOrEqual(3.0);
+        expect(getContrastRatio(compositeOver([247, 244, 238], 0.44, hexToRgb('#17171a')), '#17171a')).toBeGreaterThanOrEqual(3.0);
+        expect(getContrastRatio(compositeOver(hexToRgb(daylightInk), 0.54, hexToRgb(daylightSwitchRow)), daylightSwitchRow)).toBeGreaterThanOrEqual(3.0);
+        expect(getContrastRatio(compositeOver(hexToRgb(daylightInk), 0.54, hexToRgb(daylightPaper)), daylightPaper)).toBeGreaterThanOrEqual(3.0);
+        expect(getContrastRatio(compositeOver([28, 25, 23], 0.54, hexToRgb('#eeece8')), '#eeece8')).toBeGreaterThanOrEqual(3.0);
+
+        // SC 1.4.3: --android-ink-faint placeholders >= 4.5:1 on bg, paper, and dialog input
+        expect(getContrastRatio(compositeOver(hexToRgb(darkInk), 0.54, hexToRgb(darkBg)), darkBg)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(compositeOver(hexToRgb(darkInk), 0.54, hexToRgb(darkPaper)), darkPaper)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(compositeOver(hexToRgb(darkInk), 0.54, hexToRgb(darkDialogInput)), darkDialogInput)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(compositeOver(hexToRgb(daylightInk), 0.66, hexToRgb(daylightBg)), daylightBg)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(compositeOver(hexToRgb(daylightInk), 0.66, hexToRgb(daylightPaper)), daylightPaper)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(compositeOver(hexToRgb(daylightInk), 0.66, hexToRgb(daylightDialogInput)), daylightDialogInput)).toBeGreaterThanOrEqual(4.5);
+
+        // SC 1.4.3: --android-player-ink-muted >= 4.5:1 in dark & daylight
+        expect(getContrastRatio(compositeOver(hexToRgb(darkInk), 0.54, hexToRgb(darkBg)), darkBg)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(compositeOver(hexToRgb(daylightInk), 0.64, hexToRgb(daylightBg)), daylightBg)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(compositeOver([24, 24, 27], 0.64, hexToRgb(daylightBg)), daylightBg)).toBeGreaterThanOrEqual(4.5);
+
+        // SC 1.4.11: daylight .android-hud-transport-btn.is-muted fallback (52%) >= 3.0:1
+        expect(getContrastRatio(compositeOver(hexToRgb(daylightInk), 0.52, hexToRgb(daylightBg)), daylightBg)).toBeGreaterThanOrEqual(3.0);
+
+        // SC 1.4.3: SearchResultRow duration (--search-ink-soft 74%) >= 4.5:1 in dark & daylight
+        expect(getContrastRatio(compositeOver(hexToRgb(darkInk), 0.74, hexToRgb(darkBg)), darkBg)).toBeGreaterThanOrEqual(4.5);
+        expect(getContrastRatio(compositeOver(hexToRgb(daylightInk), 0.74, hexToRgb(daylightBg)), daylightBg)).toBeGreaterThanOrEqual(4.5);
     });
 });

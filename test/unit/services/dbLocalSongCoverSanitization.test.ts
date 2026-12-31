@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appDatabase } from '../../../src/services/appDatabase';
-import { getLocalSong, getLocalSongs, saveLocalSong, saveLocalSongs } from '../../../src/services/db';
+import { getLocalSong, getLocalSongs, getLocalSongsByIds, saveLocalSong, saveLocalSongs } from '../../../src/services/db';
 import type { LocalSong } from '../../../src/types';
 
 // test/unit/services/dbLocalSongCoverSanitization.test.ts
@@ -81,6 +81,40 @@ describe('db local song cover sanitization', () => {
         expect(song).not.toHaveProperty('embeddedCover');
         expect(fullRead).not.toHaveBeenCalled();
         expect(await getLocalSong('missing-song')).toBeUndefined();
+    });
+
+    it('reads local songs in batches by primary keys with deduplication, sanitization, and without full-table toArray()', async () => {
+        const songsToSeed: LegacyLocalSong[] = [];
+        for (let i = 0; i < 250; i += 1) {
+            songsToSeed.push(buildLocalSong(`target-song-${i}`));
+        }
+        songsToSeed[0] = {
+            ...songsToSeed[0],
+            embeddedCover: new Blob(['cover'], { type: 'image/png' }),
+        };
+        for (let i = 0; i < 100; i += 1) {
+            songsToSeed.push(buildLocalSong(`unrelated-song-${i}`));
+        }
+        await appDatabase.local_music.bulkPut(songsToSeed as LocalSong[]);
+
+        const fullRead = vi.spyOn(appDatabase.local_music, 'toArray');
+        const bulkGetSpy = vi.spyOn(appDatabase.local_music, 'bulkGet');
+
+        const requestedIds = [
+            ...Array.from({ length: 250 }, (_, i) => `target-song-${i}`),
+            'target-song-0',
+            'target-song-1',
+            'missing-song-id',
+        ];
+        const loaded = await getLocalSongsByIds(requestedIds);
+
+        expect(loaded).toHaveLength(250);
+        expect(loaded.find(song => song.id === 'target-song-0')).not.toHaveProperty('embeddedCover');
+        expect(loaded.some(song => song.id.startsWith('unrelated-song-'))).toBe(false);
+        expect(fullRead).not.toHaveBeenCalled();
+        // 251 unique IDs -> 2 batches (200 + 51)
+        expect(bulkGetSpy).toHaveBeenCalledTimes(2);
+        expect(await getLocalSongsByIds([])).toEqual([]);
     });
 
     it('rejects when saving one local song fails', async () => {

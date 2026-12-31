@@ -52,6 +52,8 @@ type PanelShellProps = {
     panelId?: string;
     /** Optional active tab DOM id for aria-labelledby on the tabpanel. */
     panelLabelledBy?: string;
+    /** Optional surface DOM id paired with PanelHandle's aria-controls. */
+    surfaceId?: string;
 };
 
 type PanelSurfaceProps = Omit<PanelShellProps, 'isOpen' | 'handle'> & {
@@ -63,7 +65,7 @@ type PanelSurfaceProps = Omit<PanelShellProps, 'isOpen' | 'handle'> & {
     onLayoutUpdate: () => void;
 };
 
-const PanelSurface: React.FC<PanelSurfaceProps> = ({ hasHandle, isCover, tabKey, theme, isDaylight, header, dock, children, panelId, panelLabelledBy, isDocked, layoutRef, onLayoutUpdate }) => {
+const PanelSurface: React.FC<PanelSurfaceProps> = ({ hasHandle, isCover, tabKey, theme, isDaylight, header, dock, children, panelId, panelLabelledBy, surfaceId, isDocked, layoutRef, onLayoutUpdate }) => {
     const { t } = useTranslation();
     const reduced = useKitReducedMotion();
     const bottomBarBottomPx = usePlayerBottomBarBottomPx();
@@ -101,6 +103,7 @@ const PanelSurface: React.FC<PanelSurfaceProps> = ({ hasHandle, isCover, tabKey,
     return (
         <motion.aside
             ref={layoutRef}
+            id={surfaceId}
             aria-label={t('a11y.playerPanel', { defaultValue: 'Player panel' })}
             onUpdate={onLayoutUpdate}
             initial={away}

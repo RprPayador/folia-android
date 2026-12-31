@@ -212,7 +212,7 @@ const ScratchpadCommentsSheet: React.FC<ScratchpadCommentsSheetProps> = ({ playb
     if (!loaded) return search;
     if (rows.length === 0) {
         return (
-            <div className="scratchpad-empty">
+            <div className="scratchpad-empty" role="region" aria-label={t('songNotes.title')}>
                 <MessageSquareQuote aria-hidden="true" />
                 <p>{t('songNotes.empty')}</p>
             </div>
@@ -222,7 +222,7 @@ const ScratchpadCommentsSheet: React.FC<ScratchpadCommentsSheetProps> = ({ playb
         <>
             {search}
             {canvasGroups.length === 0 ? (
-                <div className="scratchpad-empty">
+                <div className="scratchpad-empty" role="region" aria-label={t('songNotes.title')}>
                     <Search aria-hidden="true" />
                     <p>{t('songNotes.searchEmpty')}</p>
                 </div>

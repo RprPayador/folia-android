@@ -92,6 +92,8 @@ type PlaybackStoreState = {
     sessionStateHydrated: boolean;
     /** True once the initial persisted playback session restore pass has settled. */
     sessionRestoreSettled: boolean;
+    /** True when cold-start session cache read failed, protecting persisted session cache from unhydrated empty overwrites. */
+    sessionCacheOverwriteFrozen: boolean;
 
     setCurrentSong: SetState<SongResult | null>;
     setAudioSrc: SetState<string | null>;
@@ -120,6 +122,7 @@ type PlaybackStoreState = {
     replacePlayQueue: (queue: SongResult[], isFmMode: boolean) => void;
     markSessionStateHydrated: () => void;
     markSessionRestoreSettled: () => void;
+    setSessionCacheOverwriteFrozen: (frozen: boolean) => void;
 };
 
 const resolve = <T,>(next: React.SetStateAction<T>, previous: T): T => (
@@ -157,6 +160,7 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
     playbackRoute: 'web',
     sessionStateHydrated: false,
     sessionRestoreSettled: false,
+    sessionCacheOverwriteFrozen: false,
 
     setCurrentSong: (next) => {
         const prev = get().currentSong;
@@ -293,6 +297,10 @@ export const usePlaybackStore = create<PlaybackStoreState>((set, get) => ({
         if (get().sessionRestoreSettled) return;
         set({ sessionRestoreSettled: true });
     },
+    setSessionCacheOverwriteFrozen: (frozen) => {
+        if (get().sessionCacheOverwriteFrozen === frozen) return;
+        set({ sessionCacheOverwriteFrozen: frozen });
+    },
 }));
 
 // ---- module-level setters ----
@@ -325,6 +333,7 @@ export const setPlaybackRoute: SetState<PlaybackRoute> = (next) => usePlaybackSt
 export const replacePlayQueue = (queue: SongResult[], isFmMode: boolean) => usePlaybackStore.getState().replacePlayQueue(queue, isFmMode);
 export const markSessionStateHydrated = () => usePlaybackStore.getState().markSessionStateHydrated();
 export const markSessionRestoreSettled = () => usePlaybackStore.getState().markSessionRestoreSettled();
+export const setSessionCacheOverwriteFrozen = (frozen: boolean) => usePlaybackStore.getState().setSessionCacheOverwriteFrozen(frozen);
 
 // ---- derived: the cover, and the display layer ----
 

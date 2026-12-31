@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AndroidUpdateSection } from '../../../src/components/android/AndroidUpdateSection';
+import { AndroidReleaseNotesContent } from '../../../src/components/android/AndroidReleaseNotesContent';
 import { AndroidSystemSettingsGroup } from '../../../src/components/android/AndroidSystemSettingsGroup';
 import { useAndroidVersionStore } from '../../../src/components/android/androidVersionStore';
 import { ANDROID_RELEASES_URL, type AndroidReleaseInfo, type AndroidUpdateCheckErrorCode } from '../../../src/services/androidUpdateService';
@@ -188,6 +189,190 @@ describe('AndroidUpdateSection', () => {
             retryBtn?.click();
         });
         expect(checkForUpdates).toHaveBeenCalledTimes(1);
+    });
+
+    it('pre-mounts visually hidden polite and assertive LiveStatus regions and announces update outcomes with re-announce refresh', async () => {
+        await act(async () => {
+            root.render(React.createElement(AndroidUpdateSection));
+        });
+
+        const polite = container.querySelector<HTMLElement>('[data-testid="android-update-live-polite"]')!;
+        const assertive = container.querySelector<HTMLElement>('[data-testid="android-update-live-assertive"]')!;
+        expect(polite).not.toBeNull();
+        expect(assertive).not.toBeNull();
+
+        // Idle state: both live regions are pre-mounted, visually hidden, and empty.
+        expect(polite.getAttribute('role')).toBe('status');
+        expect(polite.getAttribute('aria-live')).toBe('polite');
+        expect(polite.getAttribute('aria-atomic')).toBe('true');
+        expect(polite.className).toContain('sr-only');
+        expect(polite.textContent).toBe('');
+
+        expect(assertive.getAttribute('role')).toBe('alert');
+        expect(assertive.getAttribute('aria-live')).toBe('assertive');
+        expect(assertive.getAttribute('aria-atomic')).toBe('true');
+        expect(assertive.className).toContain('sr-only');
+        expect(assertive.textContent).toBe('');
+
+        // Checking announces politely.
+        await act(async () => {
+            useAndroidVersionStore.setState({ updateStatus: 'checking' });
+        });
+        expect(polite.textContent).toBe('android.updates.checking');
+        expect(assertive.textContent).toBe('');
+
+        // up-to-date announces politely and replaces inner node when checkedAt changes on repeat check.
+        await act(async () => {
+            useAndroidVersionStore.setState({
+                updateStatus: 'up-to-date',
+                latestRelease: SAMPLE_RELEASE,
+                checkedAt: 1000,
+            });
+        });
+        expect(polite.textContent).toContain('android.updates.upToDate');
+        expect(assertive.textContent).toBe('');
+        const firstUpToDateChild = polite.firstElementChild;
+        expect(firstUpToDateChild).not.toBeNull();
+
+        await act(async () => {
+            useAndroidVersionStore.setState({
+                updateStatus: 'up-to-date',
+                latestRelease: SAMPLE_RELEASE,
+                checkedAt: 2000,
+            });
+        });
+        expect(polite.textContent).toContain('android.updates.upToDate');
+        expect(polite.firstElementChild).not.toBe(firstUpToDateChild);
+
+        // update-available announces politely.
+        await act(async () => {
+            useAndroidVersionStore.setState({
+                updateStatus: 'update-available',
+                latestRelease: SAMPLE_RELEASE,
+                checkedAt: 3000,
+            });
+        });
+        expect(polite.textContent).toContain('android.updates.updateAvailable');
+        expect(assertive.textContent).toBe('');
+
+        // offline announces assertively and clears polite channel.
+        await act(async () => {
+            useAndroidVersionStore.setState({
+                updateStatus: 'offline',
+                errorCode: 'offline',
+                checkedAt: 4000,
+            });
+        });
+        expect(polite.textContent).toBe('');
+        expect(assertive.textContent).toBe('android.updates.offline');
+        const firstOfflineChild = assertive.firstElementChild;
+
+        // Repeated offline check with new checkedAt replaces inner node.
+        await act(async () => {
+            useAndroidVersionStore.setState({
+                updateStatus: 'offline',
+                errorCode: 'offline',
+                checkedAt: 5000,
+            });
+        });
+        expect(assertive.textContent).toBe('android.updates.offline');
+        expect(assertive.firstElementChild).not.toBe(firstOfflineChild);
+
+        // All 6 error codes announce assertively while polite stays empty.
+        const errorCases: Array<{ errorCode: AndroidUpdateCheckErrorCode; httpStatus: number | null; expected: string }> = [
+            { errorCode: 'rate-limited', httpStatus: 403, expected: 'android.updates.errorRateLimited' },
+            { errorCode: 'timeout', httpStatus: null, expected: 'android.updates.errorTimeout' },
+            { errorCode: 'no-releases', httpStatus: null, expected: 'android.updates.errorNoReleases' },
+            { errorCode: 'invalid-response', httpStatus: null, expected: 'android.updates.errorInvalidResponse' },
+            { errorCode: 'http-error', httpStatus: 503, expected: 'android.updates.errorHttp:{"status":503}' },
+            { errorCode: 'network', httpStatus: null, expected: 'android.updates.errorNetwork' },
+        ];
+
+        for (let index = 0; index < errorCases.length; index += 1) {
+            const testCase = errorCases[index];
+            await act(async () => {
+                useAndroidVersionStore.setState({
+                    updateStatus: 'error',
+                    errorCode: testCase.errorCode,
+                    httpStatus: testCase.httpStatus,
+                    checkedAt: 6000 + index,
+                });
+            });
+            expect(polite.textContent).toBe('');
+            expect(assertive.textContent).toBe(testCase.expected);
+        }
+
+        // Returning to idle clears both live regions.
+        await act(async () => {
+            useAndroidVersionStore.setState({
+                updateStatus: 'idle',
+                errorCode: null,
+                httpStatus: null,
+                checkedAt: null,
+            });
+        });
+        expect(polite.textContent).toBe('');
+        expect(assertive.textContent).toBe('');
+    });
+
+    it('skips announcing stale store status on initial mount until a subsequent check updates state', async () => {
+        useAndroidVersionStore.setState({
+            updateStatus: 'up-to-date',
+            latestRelease: SAMPLE_RELEASE,
+            checkedAt: 9000,
+        });
+
+        await act(async () => {
+            root.render(React.createElement(AndroidUpdateSection));
+        });
+
+        const polite = container.querySelector<HTMLElement>('[data-testid="android-update-live-polite"]')!;
+        const assertive = container.querySelector<HTMLElement>('[data-testid="android-update-live-assertive"]')!;
+        expect(polite.textContent).toBe('');
+        expect(assertive.textContent).toBe('');
+
+        await act(async () => {
+            useAndroidVersionStore.setState({
+                updateStatus: 'up-to-date',
+                latestRelease: SAMPLE_RELEASE,
+                checkedAt: 10000,
+            });
+        });
+        expect(polite.textContent).toContain('android.updates.upToDate');
+    });
+
+    it('mounts persistent LiveStatus regions inside AndroidReleaseNotesContent and announces outcomes', async () => {
+        await act(async () => {
+            root.render(React.createElement(AndroidReleaseNotesContent));
+        });
+
+        const polite = container.querySelector<HTMLElement>('[data-testid="android-update-live-polite"]')!;
+        const assertive = container.querySelector<HTMLElement>('[data-testid="android-update-live-assertive"]')!;
+        expect(polite).not.toBeNull();
+        expect(assertive).not.toBeNull();
+        expect(polite.textContent).toBe('');
+        expect(assertive.textContent).toBe('');
+
+        await act(async () => {
+            useAndroidVersionStore.setState({
+                updateStatus: 'update-available',
+                latestRelease: SAMPLE_RELEASE,
+                checkedAt: 11000,
+            });
+        });
+        expect(polite.textContent).toContain('android.updates.updateAvailable');
+        expect(assertive.textContent).toBe('');
+
+        await act(async () => {
+            useAndroidVersionStore.setState({
+                updateStatus: 'error',
+                errorCode: 'timeout',
+                httpStatus: null,
+                checkedAt: 12000,
+            });
+        });
+        expect(polite.textContent).toBe('');
+        expect(assertive.textContent).toBe('android.updates.errorTimeout');
     });
 });
 

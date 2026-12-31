@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Clock3, Disc3, ListMusic, Loader2, RefreshCw, Settings2, Sparkles, User } from 'lucide-react';
 import DesktopGrid3DSurface, { DesktopGrid3DAction } from './DesktopGrid3DSurface';
 import { Theme } from '../../../../types';
+import type { NavidromeErrorInfo } from '../../../../types/navidrome';
 import type { GridViewCollectionDescriptor } from '../../../../components/app/home/gridViewCollectionAdapters';
 import { useDebouncedFocusSync } from '../../../../hooks/useDebouncedFocusSync';
+import { setStatusMessage } from '../../../../stores/useStatusMessageStore';
 import type { LibraryHomeActionsController, LibraryHomeCard, LibraryHomeListState, LibraryNavidromeHomeResource } from '../../../core/home/homeModel.contract';
 import type { LibraryDeclaredActions } from '../../../core/suite/suite.contract';
 import { isNavidromeHomeSection, resolveNavidromeCollectionType, type NavidromeHomeSection } from '../../../core/home/navidrome/navidromeHomeModel';
@@ -65,6 +67,26 @@ export const NavidromeGrid3DView: React.FC<NavidromeGrid3DViewProps> = ({
     const [focusedRecentlyPlayedIndex, setFocusedRecentlyPlayedIndex] = useState(0);
     const navidrome = useLibraryHomeNavidrome(overview);
     const { config, section, setSection, isLoading } = navidrome;
+    const lastReportedRefreshErrorRef = useRef<NavidromeErrorInfo | null>(null);
+
+    // 同服手动刷新遇到非鉴权错误且仍保留既有卡片时，通过非阻塞状态提示反馈失败，避免静默吞错。
+    useEffect(() => {
+        if (!navidrome.error) {
+            lastReportedRefreshErrorRef.current = null;
+            return;
+        }
+        if (isLoading || navidrome.isAuthError || navidrome.items.length === 0) {
+            return;
+        }
+        if (lastReportedRefreshErrorRef.current === navidrome.error) {
+            return;
+        }
+        lastReportedRefreshErrorRef.current = navidrome.error;
+        setStatusMessage({
+            type: 'error',
+            text: navidrome.errorMessage || t('navidrome.loadFailed'),
+        });
+    }, [isLoading, navidrome.error, navidrome.errorMessage, navidrome.isAuthError, navidrome.items.length, t]);
 
     const focus: Record<NavidromeHomeSection, [number, (index: number) => void]> = {
         albums: [localAlbumIndex, setLocalAlbumIndex],

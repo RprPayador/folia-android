@@ -19,20 +19,23 @@ import {
 } from '@/services/localMusicService';
 import {
     deleteDirHandle,
+    deleteDirHandles,
     deleteLocalLibrarySnapshot,
+    deleteLocalLibrarySnapshots,
     deleteLocalSong,
     deleteLocalSongs,
     getDirHandles,
     getFromCache,
     getLocalLibrarySnapshot,
     getLocalSongs,
+    getLocalSongsByIds,
     saveDirHandles,
     saveLocalLibrarySnapshot,
     saveLocalSong,
     saveLocalSongs,
     saveToCache,
 } from '@/services/db';
-import { removeCachedCover } from '@/services/coverCache';
+import { removeCachedCover, removeCachedCovers } from '@/services/coverCache';
 import { removeDeletedLocalSongsFromFoliaPlaylists } from '@/services/foliaPlaylist/foliaPlaylistService';
 import { useLyricSettingsStore } from '@/stores/useLyricSettingsStore';
 import { useStatusMessageStore } from '@/stores/useStatusMessageStore';
@@ -47,13 +50,16 @@ import { audio, block, flac, jpeg, picture } from '../utils/flacMetadataFixtures
 
 vi.mock('@/services/db', () => ({
     deleteDirHandle: vi.fn(),
+    deleteDirHandles: vi.fn(),
     deleteLocalLibrarySnapshot: vi.fn(),
+    deleteLocalLibrarySnapshots: vi.fn(),
     deleteLocalSong: vi.fn(),
     deleteLocalSongs: vi.fn(),
     getDirHandles: vi.fn(),
     getFromCache: vi.fn(),
     getLocalLibrarySnapshot: vi.fn(),
     getLocalSongs: vi.fn(),
+    getLocalSongsByIds: vi.fn(),
     saveDirHandles: vi.fn(),
     saveLocalLibrarySnapshot: vi.fn(),
     saveLocalSong: vi.fn(),
@@ -62,6 +68,7 @@ vi.mock('@/services/db', () => ({
 }));
 vi.mock('@/services/coverCache', () => ({
     removeCachedCover: vi.fn(),
+    removeCachedCovers: vi.fn(),
 }));
 vi.mock('@/services/foliaPlaylist/foliaPlaylistService', () => ({
     removeDeletedLocalSongsFromFoliaPlaylists: vi.fn(),
@@ -225,21 +232,26 @@ describe('localMusicService', () => {
 
     beforeEach(() => {
         vi.mocked(deleteDirHandle).mockReset().mockResolvedValue(true);
+        vi.mocked(deleteDirHandles).mockReset().mockResolvedValue(true);
         vi.mocked(deleteLocalLibrarySnapshot).mockReset();
+        vi.mocked(deleteLocalLibrarySnapshots).mockReset();
         vi.mocked(deleteLocalSong).mockReset();
         vi.mocked(deleteLocalSongs).mockReset();
         vi.mocked(getDirHandles).mockReset();
         vi.mocked(getFromCache).mockReset();
         vi.mocked(getLocalLibrarySnapshot).mockReset();
         vi.mocked(getLocalSongs).mockReset();
+        vi.mocked(getLocalSongsByIds).mockReset();
         vi.mocked(saveDirHandles).mockReset();
         vi.mocked(saveLocalLibrarySnapshot).mockReset();
         vi.mocked(saveLocalSong).mockReset();
         vi.mocked(saveLocalSongs).mockReset();
         vi.mocked(saveToCache).mockReset();
         vi.mocked(removeCachedCover).mockReset();
+        vi.mocked(removeCachedCovers).mockReset();
 
         vi.mocked(getLocalSongs).mockResolvedValue([]);
+        vi.mocked(getLocalSongsByIds).mockResolvedValue([]);
         vi.mocked(getLocalLibrarySnapshot).mockResolvedValue(null);
         vi.mocked(getDirHandles).mockResolvedValue({});
         vi.mocked(saveDirHandles).mockImplementation(async handles => Object.keys(handles));
@@ -759,9 +771,8 @@ describe('localMusicService', () => {
 
         expect(deleteLocalSongs).toHaveBeenCalledWith(['song-1', 'song-2']);
         expect(removeDeletedLocalSongsFromFoliaPlaylists).toHaveBeenCalledWith(['song-1', 'song-2']);
-        expect(removeCachedCover).toHaveBeenCalledTimes(2);
-        expect(removeCachedCover).toHaveBeenCalledWith('cover_local_song-1');
-        expect(removeCachedCover).toHaveBeenCalledWith('cover_local_song-2');
+        expect(removeCachedCovers).toHaveBeenCalledTimes(1);
+        expect(removeCachedCovers).toHaveBeenCalledWith(['cover_local_song-1', 'cover_local_song-2']);
     });
 
     it('persists a deleted child as ignored, skips its contents, and restores it after clearing ignore', async () => {
@@ -808,13 +819,14 @@ describe('localMusicService', () => {
     });
 
     it('cleans cover cache when deleting a selected batch by song id', async () => {
-        vi.mocked(getLocalSongs).mockResolvedValue([createSong({ id: 'song-1' })]);
+        vi.mocked(getLocalSongsByIds).mockResolvedValue([createSong({ id: 'song-1' })]);
 
         await deleteSongsByIds(['song-1', 'song-1']);
 
+        expect(getLocalSongsByIds).toHaveBeenCalledWith(['song-1']);
         expect(deleteLocalSongs).toHaveBeenCalledWith(['song-1']);
         expect(removeDeletedLocalSongsFromFoliaPlaylists).toHaveBeenCalledWith(['song-1']);
-        expect(removeCachedCover).toHaveBeenCalledWith('cover_local_song-1');
+        expect(removeCachedCovers).toHaveBeenCalledWith(['cover_local_song-1']);
     });
 
     it('removes an imported root even when it contains no music', async () => {

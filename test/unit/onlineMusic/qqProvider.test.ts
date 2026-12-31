@@ -40,6 +40,7 @@ vi.mock('../../../sources/qq/core/qqLyricProvider', async importOriginal => ({
 }));
 
 import { getQqGuessYouLikeCard, getQqGuessYouLikeCatalog, getQqGuessYouLikeBatch } from '../../../sources/qq/core/qqGuessYouLike';
+import { normalizeQqDescription, withNormalizedQqDescription } from '../../../sources/qq/core/qqDescription';
 import { resetQqProviderRuntimeCache } from '../../../sources/qq/core/qqProvider';
 import {
     normalizeQqCollection as normalizeQqCollectionDto,
@@ -1806,14 +1807,49 @@ describe('qqProvider', () => {
         });
         expect(requestMock).toHaveBeenCalledWith('album_info', { albummid: '0016l2F430zMux' });
 
-        // 上游给空响应时不能把调用方已经显示的内容洗掉。
+        // 上游给空响应时不能把调用方已经显示的内容洗掉；若旧缓存简介带原始 <br> 标记则一并清洗。
         requestMock.mockResolvedValue({ response: { code: 0 } });
         await expect(qqProvider.catalog!.getAlbumDetail!('0016l2F430zMux', {
             providerId: 'qq',
             id: '0016l2F430zMux',
             name: '缓存专辑名',
             type: 'album',
-        })).resolves.toMatchObject({ name: '缓存专辑名' });
+            description: '缓存第一行<br />缓存第二行&nbsp;&amp;&nbsp;尾注',
+        })).resolves.toMatchObject({ name: '缓存专辑名', description: '缓存第一行\n缓存第二行 & 尾注' });
+
+        // 上游专辑详情无简介、且旧缓存简介仅含 <br>/空白时，返回空串清空旧脏值。
+        requestMock.mockResolvedValue({
+            response: {
+                code: 0,
+                data: {
+                    ...ALBUM_INFO_RESPONSE.response.data,
+                    desc: '  <br><br/> &nbsp; ',
+                },
+            },
+        });
+        await expect(qqProvider.catalog!.getAlbumDetail!('0016l2F430zMux', {
+            providerId: 'qq',
+            id: '0016l2F430zMux',
+            name: '缓存专辑名',
+            type: 'album',
+            description: '<br/>&nbsp;<br>',
+        })).resolves.toMatchObject({ name: '乐与怒', description: '' });
+
+        // 上游专辑详情的 <br> 与 HTML 实体会被规范化为纯文本换行。
+        requestMock.mockResolvedValue({
+            response: {
+                code: 0,
+                data: {
+                    ...ALBUM_INFO_RESPONSE.response.data,
+                    desc: '第一段<br/>&quot;Rock &amp; Roll&quot;<br><br><br>第二段',
+                },
+            },
+        });
+        await expect(qqProvider.catalog!.getAlbumDetail!('0016l2F430zMux')).resolves.toMatchObject({
+            description: '第一段\n"Rock & Roll"\n\n第二段',
+        });
+
+        requestMock.mockResolvedValue({ response: { code: 0 } });
         await expect(qqProvider.catalog!.getAlbumDetail!('0016l2F430zMux')).resolves.toBeNull();
     });
 
@@ -1919,6 +1955,24 @@ describe('qqProvider', () => {
         requestMock.mockClear();
         await expect(qqProvider.catalog!.getArtistDetail!('')).resolves.toBeNull();
         expect(requestMock).not.toHaveBeenCalled();
+
+        // 歌手简介里的 <br> 与 HTML 实体也会一并规范化。
+        requestMock.mockResolvedValueOnce({
+            response: {
+                code: 0,
+                singer: {
+                    data: {
+                        singer_info: SINGER_INFO_BLOCK,
+                        singer_brief: '香港摇滚乐队。<br/>&quot;Beyond&quot;&nbsp;&amp;&nbsp;1983&#10;代表作',
+                        total_song: 810,
+                        total_album: 31,
+                    },
+                },
+            },
+        });
+        await expect(qqProvider.catalog!.getArtistDetail!('0025NhlN2yWrP4')).resolves.toMatchObject({
+            description: '香港摇滚乐队。\n"Beyond" & 1983\n代表作',
+        });
     });
 
     // 人工验收时专辑页与歌手页都是空的：请求发的是 `albummid=88971` / `singermid=4286`，
@@ -2207,18 +2261,58 @@ describe('qqProvider (3.3.3 library)', () => {
             expect(requestMock).toHaveBeenCalledWith('user_playlist_detail', { tid: '70001', dirid: 5, offset: 0, limit: 1, playCount: 1 });
         });
 
-        it('reads another\'s playlist from the anonymous detail only where it has no play count yet', async () => {
+        it('reads another\'s playlist from the anonymous detail when play count or description is missing', async () => {
             const favourite = normalizeQqCollection({ tid: 80001, dirId: 36, name: '收藏的歌单', songnum: 9 });
-            requestMock.mockResolvedValueOnce({ response: { code: 0, cdlist: [{ dissname: '收藏的歌单', visitnum: 777, desc: '示例简介', songlist: [] }] } });
+            requestMock.mockResolvedValueOnce({ response: { code: 0, cdlist: [{ dissname: '收藏的歌单', visitnum: 777, desc: '示例简介<br/>第二行&nbsp;&amp;&nbsp;尾注', songlist: [] }] } });
 
             await expect(qqProvider.catalog!.getPlaylistDetail!(favourite.id, favourite))
-                .resolves.toMatchObject({ playCount: 777, description: '示例简介' });
+                .resolves.toMatchObject({ playCount: 777, description: '示例简介\n第二行 & 尾注' });
             expect(requestMock).toHaveBeenCalledWith('song_list_detail', { disstid: '80001' });
 
             requestMock.mockClear();
-            const recommended = normalizeQqCollection({ tid: 90001, title: '推荐歌单', play_cnt: 4321 });
+            const recommended = normalizeQqCollection({ tid: 90001, title: '推荐歌单', play_cnt: 4321, desc: '已有简介' });
             await expect(qqProvider.catalog!.getPlaylistDetail!(recommended.id, recommended)).resolves.toEqual(recommended);
             expect(requestMock).not.toHaveBeenCalled();
+        });
+
+        it('backfills description for a searched playlist that already has playCount, and keeps playCount on failure', async () => {
+            const searched = normalizeQqCollection({ dissid: '80002', dissname: '搜索歌单', listennum: 12345, songnum: 20 });
+            expect(searched.playCount).toBe(12345);
+            expect(searched.description).toBeUndefined();
+
+            requestMock.mockResolvedValueOnce({
+                response: { code: 0, cdlist: [{ dissname: '搜索歌单', desc: '搜索补全<br>第二行', songlist: [] }] },
+            });
+            await expect(qqProvider.catalog!.getPlaylistDetail!(searched.id, searched))
+                .resolves.toMatchObject({ playCount: 12345, description: '搜索补全\n第二行' });
+            expect(requestMock).toHaveBeenCalledWith('song_list_detail', { disstid: '80002' });
+
+            // 请求失败时保留搜索条目的 playCount，不阻断歌单打开。
+            requestMock.mockRejectedValueOnce(new OnlineProviderError('network', 'QQMusicApi request failed: 502', 'qq', undefined, 502));
+            await expect(qqProvider.catalog!.getPlaylistDetail!(searched.id, searched)).resolves.toMatchObject({
+                id: '80002',
+                playCount: 12345,
+            });
+        });
+
+        it('cleans dirty cached playlist descriptions on entry and clears pure-tag descriptions', async () => {
+            const dirtyRecommended = {
+                ...normalizeQqCollection({ tid: 90002, title: '缓存推荐歌单', play_cnt: 4321 }),
+                description: '第一行<br/>&quot;第二行&quot;',
+            };
+            await expect(qqProvider.catalog!.getPlaylistDetail!(dirtyRecommended.id, dirtyRecommended))
+                .resolves.toMatchObject({ playCount: 4321, description: '第一行\n"第二行"' });
+            expect(requestMock).not.toHaveBeenCalled();
+
+            // 纯标签旧缓存清洗为空字符串后，继续尝试请求详情；上游无简介时保留空串以覆盖旧缓存。
+            const pureTagCached = {
+                ...normalizeQqCollection({ tid: 90003, title: '纯标签缓存歌单', play_cnt: 99 }),
+                description: '<br>&nbsp;<br/>',
+            };
+            requestMock.mockResolvedValueOnce({ response: { code: 0, cdlist: [{ dissname: '纯标签缓存歌单', desc: '<br/>', songlist: [] }] } });
+            await expect(qqProvider.catalog!.getPlaylistDetail!(pureTagCached.id, pureTagCached))
+                .resolves.toMatchObject({ playCount: 99, description: '' });
+            expect(requestMock).toHaveBeenCalledWith('song_list_detail', { disstid: '90003' });
         });
 
         it('asks nothing for the liked list, and hands the playlist back where the detail fails', async () => {
@@ -2244,6 +2338,52 @@ describe('qqProvider (3.3.3 library)', () => {
             requestMock.mockResolvedValueOnce({ code: 200, songs: [], total: 3, more: true, play_cnt: 42 });
             await expect(qqProvider.catalog!.getPlaylistDetail!(ownPlaylist.id, ownPlaylist)).resolves.toMatchObject({ playCount: 42 });
             expect(requestMock).toHaveBeenLastCalledWith('user_playlist_detail', expect.objectContaining({ tid: '70001', dirid: 5 }));
+        });
+    });
+
+    describe('qq description normalization', () => {
+        it('normalizes <br>, CRLF, named and numeric HTML entities, and collapses excess blank lines', () => {
+            const raw = '  第一行<br>第二行<br />第三行\r\n&quot;Rock &amp; Roll&quot; &apos;93 &lt;Live&gt;&nbsp;版<br><br><br>&#65;&#x42;&#x1F3B5;&#160;end  ';
+            const expected = '第一行\n第二行\n第三行\n"Rock & Roll" \'93 <Live> 版\n\nAB🎵 end';
+
+            expect(normalizeQqDescription(raw)).toBe(expected);
+            // 二次规范化幂等。
+            expect(normalizeQqDescription(expected)).toBe(expected);
+        });
+
+        it('does not double-decode entities and preserves invalid numeric or unknown named entities', () => {
+            expect(normalizeQqDescription('&amp;lt;br&amp;gt; &amp;#160;')).toBe('&lt;br&gt; &#160;');
+            expect(normalizeQqDescription('&lt;br&gt;')).toBe('<br>');
+            expect(normalizeQqDescription('&#0; &#x110000; &#xD800; &#xDFFF; &#xZZ; &unknown; &constructor;'))
+                .toBe('&#0; &#x110000; &#xD800; &#xDFFF; &#xZZ; &unknown; &constructor;');
+        });
+
+        it('turns pure-tag or non-string descriptions into empty string and omits them on collection normalization', () => {
+            expect(normalizeQqDescription('  <br><br /> &nbsp; \r\n ')).toBe('');
+            expect(normalizeQqDescription(null)).toBe('');
+            expect(normalizeQqDescription(undefined)).toBe('');
+            expect(normalizeQqDescription(42)).toBe('');
+
+            const playlist = normalizeQqCollectionDto({ tid: 91001, title: '纯标签', desc: '<br>&nbsp;<br/>' });
+            expect(playlist.description).toBeUndefined();
+
+            const normalized = normalizeQqCollectionDto({ tid: 91002, title: '正常', desc: '一段<br/>两段&nbsp;文本' });
+            expect(normalized.description).toBe('一段\n两段 文本');
+            expect(normalizeQqCollectionDto(normalized)).toEqual(normalized);
+        });
+
+        it('returns the same reference in withNormalizedQqDescription when unchanged, and updates dirty descriptions', () => {
+            const withoutDesc = normalizeQqCollectionDto({ tid: 91003, title: '无简介' });
+            expect(withNormalizedQqDescription(withoutDesc)).toBe(withoutDesc);
+
+            const clean = normalizeQqCollectionDto({ tid: 91004, title: '干净', desc: '第一行\n第二行' });
+            expect(withNormalizedQqDescription(clean)).toBe(clean);
+
+            const dirty = { ...withoutDesc, description: '第一行<br/>第二行' };
+            expect(withNormalizedQqDescription(dirty)).toEqual({ ...withoutDesc, description: '第一行\n第二行' });
+
+            const pureTag = { ...withoutDesc, description: '<br/>&nbsp;' };
+            expect(withNormalizedQqDescription(pureTag)).toEqual({ ...withoutDesc, description: '' });
         });
     });
 });

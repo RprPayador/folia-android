@@ -15,8 +15,8 @@ import {
     getAndroidNativePlugin,
     hasAndroidLocalLibraryBridge,
     type AndroidLocalScanProgressEvent,
+    type AndroidLocalScanResult,
     type AndroidScannedCoverRecord,
-    type AndroidScannedFileRecord,
     type AndroidScannedLyricRecord,
 } from '../platform/runtime';
 import { buildImportedMetadataSnapshot } from '../utils/localSongMetadata';
@@ -26,11 +26,13 @@ import { useLyricSettingsStore } from '../stores/useLyricSettingsStore';
 import { setStatusMessage } from '../stores/useStatusMessageStore';
 import {
     deleteLocalLibrarySnapshot,
+    deleteLocalLibrarySnapshots,
     deleteLocalSongs as dbDeleteLocalSongs,
     getFromCache,
     getLocalLibrarySnapshot,
     getLocalSong,
     getLocalSongs,
+    getLocalSongsByIds,
     saveLocalLibrarySnapshot,
     saveLocalSong,
     saveLocalSongs,
@@ -148,9 +150,9 @@ const isUnderAnyPath = (path: string, parents: ReadonlySet<string>): boolean => 
     return false;
 };
 
-const buildSnapshotTreeFromFiles = (
+export const buildSnapshotTreeFromScanResult = (
     rootFolderName: string,
-    files: readonly AndroidScannedFileRecord[],
+    scanResult: Pick<AndroidLocalScanResult, 'audioTracks' | 'lyrics' | 'covers'>,
     ignoredFolderPaths: readonly string[],
 ): LocalLibrarySnapshotNode => {
     const nodeMap = new Map<string, LocalLibrarySnapshotNode>();
@@ -195,18 +197,34 @@ const buildSnapshotTreeFromFiles = (
         ignoredNode.ignored = true;
     }
 
-    for (const record of files) {
-        const lastSlash = record.relativePath.lastIndexOf('/');
-        const parentPath = lastSlash > 0 ? record.relativePath.slice(0, lastSlash) : rootFolderName;
+    const pushSnapshotFile = (
+        name: string,
+        relativePath: string,
+        kind: LocalLibrarySnapshotFile['kind'],
+        size: number,
+        lastModified: number,
+    ) => {
+        const lastSlash = relativePath.lastIndexOf('/');
+        const parentPath = lastSlash > 0 ? relativePath.slice(0, lastSlash) : rootFolderName;
         const parentNode = ensureFolderNode(parentPath);
         parentNode.files.push({
-            name: record.name,
-            relativePath: record.relativePath,
-            kind: record.kind,
-            size: record.size,
-            lastModified: record.lastModified,
-            signature: buildFileSignature(record.relativePath, record.size, record.lastModified),
+            name,
+            relativePath,
+            kind,
+            size,
+            lastModified,
+            signature: buildFileSignature(relativePath, size, lastModified),
         });
+    };
+
+    for (const track of scanResult.audioTracks) {
+        pushSnapshotFile(track.fileName, track.relativePath, 'audio', track.size, track.lastModified);
+    }
+    for (const lyric of scanResult.lyrics) {
+        pushSnapshotFile(lyric.name, lyric.relativePath, lyric.kind, lyric.size, lyric.lastModified);
+    }
+    for (const cover of scanResult.covers) {
+        pushSnapshotFile(cover.name, cover.relativePath, 'cover', cover.size, cover.lastModified);
     }
 
     const finalizeNode = (node: LocalLibrarySnapshotNode): LocalLibrarySnapshotNode => {
@@ -1009,7 +1027,7 @@ const executeScanAndPersistAndroidRoot = async (
         await dropDeletedSongsFromPlaylists(removedIds);
     }
 
-    const rawTree = buildSnapshotTreeFromFiles(rootFolderName, scanResult.files, ignoredFolderPaths);
+    const rawTree = buildSnapshotTreeFromScanResult(rootFolderName, scanResult, ignoredFolderPaths);
     const snapshot: LocalLibrarySnapshot = {
         rootFolderName,
         androidTreeUri: treeUri,
@@ -1034,7 +1052,18 @@ const executeScanAndPersistAndroidRoot = async (
 
     // Re-read the latest DB records right before persistence so concurrent user edits
     // made during the native scan or proxy fetches are merged instead of overwritten.
-    const latestSongs = await getLocalSongs();
+    const candidateSongIds = new Set<string>();
+    for (const song of keptUnreadableSongs) {
+        candidateSongIds.add(song.id);
+    }
+    for (const prepared of preparedTracks) {
+        if (prepared?.existingSong) {
+            candidateSongIds.add(prepared.existingSong.id);
+        }
+    }
+    const latestSongs = candidateSongIds.size > 0
+        ? await getLocalSongsByIds(Array.from(candidateSongIds))
+        : [];
     const latestSongsById = new Map(latestSongs.map(song => [song.id, song]));
     const staleEmbeddedCoverAssetIds = new Set<string>();
     const songsToPersist: LocalSong[] = [];
@@ -1450,21 +1479,71 @@ export const releaseAndroidLocalRoot = async (rootFolderName: string): Promise<v
     await releaseTreeUriIfUnreferenced(removal.removed.treeUri, removal.remainingRoots, rootFolderName);
 };
 
-/** Cleans up an unused Android SAF root record and its snapshot after songs are deleted. */
-export const cleanupAndroidLocalRootIfUnused = async (rootFolderName: string): Promise<void> => {
-    if ((await getLocalLibrarySnapshot(rootFolderName))?.ignoredFolderPaths?.length) return;
+/** Cleans up unused Android SAF root records and their snapshots in a single library scan after songs are deleted. */
+export const cleanupAndroidLocalRootsIfUnused = async (rootFolderNames: Iterable<string>): Promise<void> => {
+    const uniqueRoots = Array.from(new Set(rootFolderNames)).filter(Boolean);
+    if (uniqueRoots.length === 0) return;
+
+    const snapshots = await Promise.all(uniqueRoots.map(root => getLocalLibrarySnapshot(root)));
+    const candidateRoots = uniqueRoots.filter((_, index) => !snapshots[index]?.ignoredFolderPaths?.length);
+    if (candidateRoots.length === 0) return;
+
     let allSongs: LocalSong[];
     try {
         allSongs = await getLocalSongs();
     } catch (error) {
-        console.warn(`[AndroidLocalMusic] Skipping SAF root cleanup for "${rootFolderName}" because local songs could not be read:`, error);
+        console.warn(`[AndroidLocalMusic] Skipping SAF root cleanup for "${candidateRoots.join(', ')}" because local songs could not be read:`, error);
         return;
     }
-    const stillUsed = allSongs.some(song => getRootFolderNameFromSong(song) === rootFolderName);
-    if (!stillUsed) {
-        await Promise.all([
-            releaseAndroidLocalRoot(rootFolderName),
-            deleteLocalLibrarySnapshot(rootFolderName),
-        ]);
+
+    const usedRoots = new Set<string>();
+    for (const song of allSongs) {
+        const songRoot = getRootFolderNameFromSong(song);
+        if (songRoot) usedRoots.add(songRoot);
     }
+
+    const unusedRoots = candidateRoots.filter(root => !usedRoots.has(root));
+    if (unusedRoots.length === 0) return;
+
+    const unusedRootSet = new Set(unusedRoots);
+    const releaseRoots = async (): Promise<void> => {
+        const removal = await updateAndroidLocalRoots((roots) => {
+            const removedEntries: Array<{ rootFolderName: string; treeUri: string }> = [];
+            for (const rootFolderName of unusedRoots) {
+                const record: AndroidLocalRootRecord | undefined = roots[rootFolderName];
+                if (record) {
+                    removedEntries.push({ rootFolderName, treeUri: record.treeUri });
+                }
+            }
+            if (removedEntries.length === 0) {
+                return { roots, changed: false, result: null };
+            }
+            const remainingRoots: AndroidLocalRootsMap = Object.fromEntries(
+                Object.entries(roots).filter(([key]) => !unusedRootSet.has(key)),
+            );
+            return { roots: remainingRoots, changed: true, result: { removedEntries, remainingRoots } };
+        });
+        if (!removal) return;
+
+        const seenTreeUris = new Set<string>();
+        for (const entry of removal.removedEntries) {
+            if (seenTreeUris.has(entry.treeUri)) continue;
+            seenTreeUris.add(entry.treeUri);
+            await releaseTreeUriIfUnreferenced(entry.treeUri, removal.remainingRoots, entry.rootFolderName);
+        }
+    };
+
+    const removeSnapshots = unusedRoots.length === 1
+        ? deleteLocalLibrarySnapshot(unusedRoots[0])
+        : deleteLocalLibrarySnapshots(unusedRoots);
+
+    await Promise.all([
+        releaseRoots(),
+        removeSnapshots,
+    ]);
+};
+
+/** Cleans up an unused Android SAF root record and its snapshot after songs are deleted. */
+export const cleanupAndroidLocalRootIfUnused = async (rootFolderName: string): Promise<void> => {
+    await cleanupAndroidLocalRootsIfUnused([rootFolderName]);
 };

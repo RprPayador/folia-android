@@ -1001,12 +1001,153 @@ class MediaPlaybackServicePolicyTest {
 
             assertFalse(MediaPlaybackService.pendingServiceStart)
             assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertFalse(MediaPlaybackService.pendingClear)
             assertEquals(0, service.startForegroundCount)
             assertEquals(1, service.stopSelfCount)
         } finally {
             MediaPlaybackService.activeInstance = previousActive
             MediaPlaybackService.pendingForegroundStart = previousPendingFg
             MediaPlaybackService.pendingServiceStart = previousPendingSvc
+            MediaPlaybackService.pendingClear = false
+        }
+    }
+
+    @Test
+    fun dispatchClearDuringForegroundStartupWindowRacePreventsStaleStartAndSatisfiesFgsContract() {
+        val previousActive = MediaPlaybackService.activeInstance
+        val previousPendingFg = MediaPlaybackService.pendingForegroundStart
+        val previousPendingSvc = MediaPlaybackService.pendingServiceStart
+        val previousPendingClear = MediaPlaybackService.pendingClear
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = null
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.pendingServiceStart = false
+            MediaPlaybackService.pendingClear = false
+
+            val playingState = MediaPlaybackStateSnapshot(
+                title = "Startup Window Track",
+                artist = "Artist",
+                album = "Album",
+                coverUrl = "",
+                isPlaying = true,
+                durationMs = 120_000L,
+                positionMs = 0L,
+            )
+            val backgroundRestrictedCtx = object : ContextWrapper(null) {
+                override fun startService(service: Intent?): ComponentName? =
+                    error("BackgroundServiceStartNotAllowedException")
+            }
+            val startedFgIntents = mutableListOf<Intent>()
+            assertTrue(
+                MediaPlaybackService.dispatchStateUpdate(
+                    context = backgroundRestrictedCtx,
+                    state = playingState,
+                    sdkIntProvider = { Build.VERSION_CODES.S },
+                    foregroundServiceStarter = { _, intent -> startedFgIntents.add(intent) },
+                    intentFactory = { fakeIntent(action = null) },
+                ),
+            )
+            assertTrue(MediaPlaybackService.pendingForegroundStart)
+            assertTrue(MediaPlaybackService.isCurrentPlaybackActive())
+
+            MediaPlaybackService.dispatchClear(backgroundRestrictedCtx) { fakeIntent(action = null) }
+            assertTrue(MediaPlaybackService.pendingClear)
+            assertTrue(MediaPlaybackService.pendingForegroundStart)
+            assertFalse(MediaPlaybackService.isCurrentPlaybackActive())
+
+            val service = TestMediaPlaybackService().apply {
+                isPlaying = false
+                isForeground = false
+            }
+            val queuedUpdate = fakeIntent(
+                action = MediaPlaybackService.ACTION_UPDATE,
+                booleans = mapOf(
+                    MediaPlaybackService.EXTRA_STARTED_FOREGROUND to true,
+                    MediaPlaybackService.EXTRA_IS_PLAYING to true,
+                ),
+                strings = mapOf(
+                    MediaPlaybackService.EXTRA_TITLE to "Startup Window Track",
+                ),
+            )
+            service.onStartCommand(queuedUpdate, 0, 1)
+            assertFalse(MediaPlaybackService.pendingClear)
+            assertFalse(MediaPlaybackService.pendingForegroundStart)
+            assertEquals(1, service.startForegroundCount)
+            assertEquals(1, service.stopForegroundCount)
+            assertEquals(1, service.stopSelfCount)
+            assertFalse(service.isPlaying)
+            assertEquals(0, service.acquireLocksCount)
+        } finally {
+            MediaPlaybackService.clearPendingColdStartQueue()
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = previousActive
+            MediaPlaybackService.pendingForegroundStart = previousPendingFg
+            MediaPlaybackService.pendingServiceStart = previousPendingSvc
+            MediaPlaybackService.pendingClear = previousPendingClear
+        }
+    }
+
+    @Test
+    fun dispatchClearPendingFlagHandlesNonForegroundStopAndResetsOnNewStateUpdate() {
+        val previousActive = MediaPlaybackService.activeInstance
+        val previousPendingFg = MediaPlaybackService.pendingForegroundStart
+        val previousPendingSvc = MediaPlaybackService.pendingServiceStart
+        val previousPendingClear = MediaPlaybackService.pendingClear
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = null
+            MediaPlaybackService.pendingForegroundStart = false
+            MediaPlaybackService.pendingServiceStart = true
+            MediaPlaybackService.pendingClear = false
+
+            val backgroundRestrictedCtx = object : ContextWrapper(null) {
+                override fun startService(service: Intent?): ComponentName? =
+                    error("BackgroundServiceStartNotAllowedException")
+            }
+            MediaPlaybackService.dispatchClear(backgroundRestrictedCtx) { fakeIntent(action = null) }
+            assertTrue(MediaPlaybackService.pendingClear)
+
+            val nonFgService = TestMediaPlaybackService().apply {
+                isPlaying = false
+                isForeground = false
+            }
+            nonFgService.onStartCommand(fakeIntent(action = MediaPlaybackService.ACTION_UPDATE), 0, 2)
+            assertFalse(MediaPlaybackService.pendingClear)
+            assertEquals(0, nonFgService.startForegroundCount)
+            assertEquals(1, nonFgService.stopSelfCount)
+
+            MediaPlaybackService.pendingForegroundStart = true
+            MediaPlaybackService.dispatchClear(null)
+            assertTrue(MediaPlaybackService.pendingClear)
+            assertFalse(MediaPlaybackService.isCurrentPlaybackActive())
+
+            val playingState = MediaPlaybackStateSnapshot(
+                title = "Restarted Track",
+                artist = "Artist",
+                album = "Album",
+                coverUrl = "",
+                isPlaying = true,
+                durationMs = 120_000L,
+                positionMs = 0L,
+            )
+            val restarted = MediaPlaybackService.dispatchStateUpdate(
+                context = backgroundRestrictedCtx,
+                state = playingState,
+                sdkIntProvider = { Build.VERSION_CODES.S },
+                foregroundServiceStarter = { _, _ -> },
+                intentFactory = { fakeIntent(action = null) },
+            )
+            assertTrue(restarted)
+            assertFalse(MediaPlaybackService.pendingClear)
+            assertTrue(MediaPlaybackService.isCurrentPlaybackActive())
+        } finally {
+            MediaPlaybackService.clearPendingColdStartQueue()
+            MediaPlaybackService.resetCloseDismissal()
+            MediaPlaybackService.activeInstance = previousActive
+            MediaPlaybackService.pendingForegroundStart = previousPendingFg
+            MediaPlaybackService.pendingServiceStart = previousPendingSvc
+            MediaPlaybackService.pendingClear = previousPendingClear
         }
     }
 

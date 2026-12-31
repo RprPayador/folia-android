@@ -245,4 +245,97 @@ describe('createNavidromeHomeLibrary', () => {
         expect(library.getSnapshot().error).toBeNull();
         expect(library.getSnapshot().data.playlists.map(item => item.id)).toEqual(['pl-ok']);
     });
+
+    it('clears previous server data immediately when switching to another server or account and keeps data empty on non-auth failure', async () => {
+        const serverA: NavidromeConfig = { serverUrl: 'https://server-a.test', username: 'alice', passwordHash: 'pw-a' };
+        const serverB: NavidromeConfig = { serverUrl: 'https://server-b.test', username: 'alice', passwordHash: 'pw-b' };
+        let currentConfig: NavidromeConfig = serverA;
+
+        const library = createNavidromeHomeLibrary(createDeps({
+            getConfig: () => currentConfig,
+            getAlbumList2: vi.fn(async (cfg, type) => {
+                if (cfg.serverUrl === serverB.serverUrl) {
+                    throw new NavidromeSubsonicError({
+                        kind: 'http',
+                        httpStatus: 500,
+                        message: 'Internal Server Error',
+                    });
+                }
+                return [album(`${type}-a`)];
+            }),
+            getPlaylists: vi.fn(async () => [{ id: 'pl-a', name: 'Server A Playlist', songCount: 2, duration: 10 }]),
+            getArtists: vi.fn(async () => [{ id: 'ar-a', name: 'Server A Artist' }]),
+        }));
+
+        await library.load();
+        expect(library.getSnapshot().data.albums.map(item => item.id)).toEqual(['alphabeticalByName-a']);
+        expect(library.getSnapshot().data.playlists.map(item => item.id)).toEqual(['pl-a']);
+
+        // Switch to server B which fails with HTTP 500 (non-auth error)
+        currentConfig = serverB;
+        const snapshotsDuringSwitch: ReturnType<typeof library.getSnapshot>[] = [];
+        const unsubscribe = library.subscribe(() => {
+            snapshotsDuringSwitch.push(library.getSnapshot());
+        });
+
+        await library.load();
+        unsubscribe();
+
+        // Loading commit already cleared Server A data
+        expect(snapshotsDuringSwitch[0]).toMatchObject({
+            config: serverB,
+            isLoading: true,
+            data: EMPTY_NAVIDROME_HOME_DATA,
+            error: null,
+        });
+        // Final error snapshot keeps EMPTY_NAVIDROME_HOME_DATA and records HTTP 500 error
+        expect(library.getSnapshot()).toMatchObject({
+            config: serverB,
+            isLoading: false,
+            data: EMPTY_NAVIDROME_HOME_DATA,
+            error: { kind: 'http', httpStatus: 500 },
+        });
+    });
+
+    it('drops late in-flight responses from server A after switching to server B', async () => {
+        const serverA: NavidromeConfig = { serverUrl: 'https://server-a.test', username: 'alice', passwordHash: 'pw-a' };
+        const serverB: NavidromeConfig = { serverUrl: 'https://server-b.test', username: 'bob', passwordHash: 'pw-b' };
+        let currentConfig: NavidromeConfig = serverA;
+        const serverAPlaylists = deferred<SubsonicPlaylist[]>();
+
+        const library = createNavidromeHomeLibrary(createDeps({
+            getConfig: () => currentConfig,
+            getAlbumList2: vi.fn(async (cfg, type) => {
+                if (cfg.serverUrl === serverB.serverUrl) {
+                    throw new NavidromeSubsonicError({
+                        kind: 'network',
+                        message: 'Network timeout',
+                    });
+                }
+                return [album(`${type}-a`)];
+            }),
+            getPlaylists: vi.fn((cfg) => (
+                cfg.serverUrl === serverA.serverUrl
+                    ? serverAPlaylists.promise
+                    : Promise.resolve([])
+            )),
+        }));
+
+        const loadA = library.load();
+        await new Promise(resolve => setTimeout(resolve, 0));
+
+        currentConfig = serverB;
+        await library.load();
+
+        // Server A responds late -> must be ignored
+        serverAPlaylists.resolve([{ id: 'pl-stale-a', name: 'Stale A', songCount: 1, duration: 1 }]);
+        await loadA;
+
+        expect(library.getSnapshot()).toMatchObject({
+            config: serverB,
+            isLoading: false,
+            data: EMPTY_NAVIDROME_HOME_DATA,
+            error: { kind: 'network', message: 'Network timeout' },
+        });
+    });
 });

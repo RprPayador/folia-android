@@ -561,7 +561,7 @@ internal class MediaNotificationBuilder(
             if (startedForeground) {
                 putExtra(MediaPlaybackService.EXTRA_STARTED_FOREGROUND, true)
             }
-            MediaPlaybackService.attachInternalCommandToken(this)
+            MediaPlaybackService.attachInternalCommandToken(this, context)
         }
     }
 
@@ -586,6 +586,14 @@ internal class MediaNotificationBuilder(
         intentFactory = intentFactory,
         keyEventFactory = keyEventFactory,
     )
+
+    internal fun buildBroadcastActionIntent(
+        action: String,
+        intentFactory: (Context) -> Intent = { ctx -> Intent(ctx, MediaNotificationActionReceiver::class.java) },
+    ): Intent = intentFactory(context).apply {
+        this.action = action
+        setPackage(context.packageName)
+    }
 
     private fun foregroundServiceActionIntent(action: String, requestCode: Int): PendingIntent {
         val intent = buildForegroundServiceActionIntent(action)
@@ -617,13 +625,11 @@ internal class MediaNotificationBuilder(
     }
 
     /**
-     * Uses an explicit package-scoped broadcast PendingIntent handled by our in-service receiver
-     * so tapping notification controls is never blocked by Android 12+ BackgroundServiceStartNotAllowedException.
+     * Uses an explicit non-exported broadcast receiver PendingIntent so tapping notification controls
+     * (and dismissing notifications after process death) never requires background startService/FGS.
      */
     private fun broadcastActionIntent(action: String, requestCode: Int): PendingIntent {
-        val intent = Intent(action).apply {
-            setPackage(context.packageName)
-        }
+        val intent = buildBroadcastActionIntent(action)
         return PendingIntent.getBroadcast(
             context,
             requestCode,

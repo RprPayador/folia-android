@@ -36,7 +36,9 @@ const GlobalLyricOffsetModal: React.FC<GlobalLyricOffsetModalProps> = ({
     const { t } = useTranslation();
     const isAndroid = isAndroidRuntime();
     const isCompactHeight = useMediaQuery('(max-height: 500px)');
+    const isNarrowViewport = useMediaQuery('(max-width: 420px)');
     const isCompactLandscape = isAndroid && isCompactHeight;
+    const isNarrowPortrait = !isCompactLandscape && isNarrowViewport;
     const appliedOffsetMs = useLyricSettingsStore(state => state.globalLyricTimelineOffsetMs);
     const setGlobalOffsetMs = useLyricSettingsStore(state => state.handleSetGlobalLyricTimelineOffsetMs);
     const [draftOffsetMs, setDraftOffsetMs] = useState(appliedOffsetMs);
@@ -145,20 +147,45 @@ const GlobalLyricOffsetModal: React.FC<GlobalLyricOffsetModalProps> = ({
                 />
             </div>
 
-            <div className={`${isCompactLandscape ? 'mt-2' : 'mt-2.5'} flex flex-wrap items-center justify-center gap-1.5`}>
-                {STEPS_MS.map(step => (
-                    <Button key={`minus-${step}`} onClick={() => adjust(-step)}>-{step}</Button>
-                ))}
-                <Button
-                    icon={RotateCcw}
-                    tip={t('globalLyricOffset.reset')}
-                    disabled={draftOffsetMs === 0}
-                    onClick={() => setDraftOffsetMs(0)}
-                />
-                {[...STEPS_MS].reverse().map(step => (
-                    <Button key={`plus-${step}`} onClick={() => adjust(step)}>+{step}</Button>
-                ))}
-            </div>
+            {isNarrowPortrait ? (
+                <div data-narrow-stepper="true" className="mt-2.5 flex flex-col items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
+                        <div data-stepper-group="negative" className="flex flex-nowrap items-center gap-1.5">
+                            {STEPS_MS.map(step => (
+                                <Button key={`minus-${step}`} onClick={() => adjust(-step)}>-{step}</Button>
+                            ))}
+                        </div>
+                        <div data-stepper-group="positive" className="flex flex-nowrap items-center gap-1.5">
+                            {[...STEPS_MS].reverse().map(step => (
+                                <Button key={`plus-${step}`} onClick={() => adjust(step)}>+{step}</Button>
+                            ))}
+                        </div>
+                    </div>
+                    <div data-stepper-group="reset" className="flex items-center justify-center">
+                        <Button
+                            icon={RotateCcw}
+                            tip={t('globalLyricOffset.reset')}
+                            disabled={draftOffsetMs === 0}
+                            onClick={() => setDraftOffsetMs(0)}
+                        />
+                    </div>
+                </div>
+            ) : (
+                <div className={`${isCompactLandscape ? 'mt-2' : 'mt-2.5'} flex flex-wrap items-center justify-center gap-1.5`}>
+                    {STEPS_MS.map(step => (
+                        <Button key={`minus-${step}`} onClick={() => adjust(-step)}>-{step}</Button>
+                    ))}
+                    <Button
+                        icon={RotateCcw}
+                        tip={t('globalLyricOffset.reset')}
+                        disabled={draftOffsetMs === 0}
+                        onClick={() => setDraftOffsetMs(0)}
+                    />
+                    {[...STEPS_MS].reverse().map(step => (
+                        <Button key={`plus-${step}`} onClick={() => adjust(step)}>+{step}</Button>
+                    ))}
+                </div>
+            )}
         </Sheet>
     );
 };

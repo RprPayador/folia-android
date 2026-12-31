@@ -14,6 +14,14 @@ const dbState = vi.hoisted(() => ({
 vi.mock('@/services/db', () => ({
     getLocalSong: vi.fn(async (id: string) => dbState.songs.get(id)),
     getLocalSongs: vi.fn(async () => Array.from(dbState.songs.values())),
+    getLocalSongsByIds: vi.fn(async (ids: readonly string[]) => {
+        const result: LocalSong[] = [];
+        for (const id of new Set(ids)) {
+            const song = dbState.songs.get(id);
+            if (song) result.push(song);
+        }
+        return result;
+    }),
     saveLocalSong: vi.fn(async (song: LocalSong) => {
         dbState.songs.set(song.id, song);
     }),
@@ -29,6 +37,7 @@ vi.mock('@/services/db', () => ({
     getDirHandles: vi.fn(async () => ({})),
     saveDirHandles: vi.fn(async () => []),
     deleteDirHandle: vi.fn(async () => true),
+    deleteDirHandles: vi.fn(async () => true),
     getLocalLibrarySnapshot: vi.fn(async (root: string) => dbState.snapshots.get(root) ?? null),
     saveLocalLibrarySnapshot: vi.fn(async (snapshot: LocalLibrarySnapshot) => {
         dbState.snapshots.set(snapshot.rootFolderName, snapshot);
@@ -36,12 +45,18 @@ vi.mock('@/services/db', () => ({
     deleteLocalLibrarySnapshot: vi.fn(async (root: string) => {
         dbState.snapshots.delete(root);
     }),
+    deleteLocalLibrarySnapshots: vi.fn(async (roots: Iterable<string>) => {
+        for (const root of roots) dbState.snapshots.delete(root);
+    }),
     getFromCache: vi.fn(async <T,>(key: string) => (dbState.cache.get(key) as T) ?? null),
     saveToCache: vi.fn(async (key: string, data: unknown) => {
         dbState.cache.set(key, data);
     }),
     removeFromCache: vi.fn(async (key: string) => {
         dbState.cache.delete(key);
+    }),
+    removeCacheEntries: vi.fn(async (keys: string[]) => {
+        for (const key of keys) dbState.cache.delete(key);
     }),
     removeCoverAsset: vi.fn(async () => undefined),
 }));
@@ -197,26 +212,6 @@ describe('Android SAF local library bridge', () => {
                 relevantFileCount: 2,
                 ignoreRuleCount: 0,
                 unreadablePaths: [],
-                files: [
-                    {
-                        name: '01.flac',
-                        relativePath: 'Music/Album/01.flac',
-                        kind: 'audio',
-                        size: 1024000,
-                        lastModified: 1700000000000,
-                        documentUri: docUri,
-                        mimeType: 'audio/flac',
-                    },
-                    {
-                        name: '01.lrc',
-                        relativePath: 'Music/Album/01.lrc',
-                        kind: 'lyric',
-                        size: 120,
-                        lastModified: 1700000000000,
-                        documentUri: `${docUri}.lrc`,
-                        mimeType: 'text/plain',
-                    },
-                ],
                 audioTracks: [
                     {
                         documentUri: docUri,
@@ -287,7 +282,6 @@ describe('Android SAF local library bridge', () => {
                 relevantFileCount: 0,
                 ignoreRuleCount: 0,
                 unreadablePaths: [],
-                files: [],
                 audioTracks: [],
                 lyrics: [],
                 covers: [],
@@ -317,10 +311,6 @@ describe('Android SAF local library bridge', () => {
                 relevantFileCount: 2,
                 ignoreRuleCount: 0,
                 unreadablePaths: [],
-                files: [
-                    { name: 'a.mp3', relativePath: 'Music/a.mp3', kind: 'audio', size: 100, lastModified: 10, documentUri: doc1, mimeType: 'audio/mpeg' },
-                    { name: 'b.mp3', relativePath: 'Music/b.mp3', kind: 'audio', size: 200, lastModified: 20, documentUri: doc2, mimeType: 'audio/mpeg' },
-                ],
                 audioTracks: [
                     { documentUri: doc1, fileName: 'a.mp3', folderName: 'Music', relativePath: 'Music/a.mp3', size: 100, lastModified: 10, mimeType: 'audio/mpeg', reused: false, durationMs: 1000, bitrate: 128000, title: 'Track A', hasEmbeddedCover: false },
                     { documentUri: doc2, fileName: 'b.mp3', folderName: 'Music', relativePath: 'Music/b.mp3', size: 200, lastModified: 20, mimeType: 'audio/mpeg', reused: false, durationMs: 2000, bitrate: 128000, title: 'Track B', hasEmbeddedCover: false },
@@ -334,9 +324,6 @@ describe('Android SAF local library bridge', () => {
                 relevantFileCount: 1,
                 ignoreRuleCount: 0,
                 unreadablePaths: [],
-                files: [
-                    { name: 'a.mp3', relativePath: 'Music/a.mp3', kind: 'audio', size: 100, lastModified: 10, documentUri: doc1, mimeType: 'audio/mpeg' },
-                ],
                 audioTracks: [
                     { documentUri: doc1, fileName: 'a.mp3', folderName: 'Music', relativePath: 'Music/a.mp3', size: 100, lastModified: 10, mimeType: 'audio/mpeg', reused: true, durationMs: 0, bitrate: 0, hasEmbeddedCover: false },
                 ],
@@ -349,9 +336,6 @@ describe('Android SAF local library bridge', () => {
                 relevantFileCount: 1,
                 ignoreRuleCount: 0,
                 unreadablePaths: [],
-                files: [
-                    { name: 'a.mp3', relativePath: 'Music/a.mp3', kind: 'audio', size: 100, lastModified: 10, documentUri: doc1, mimeType: 'audio/mpeg' },
-                ],
                 audioTracks: [
                     { documentUri: doc1, fileName: 'a.mp3', folderName: 'Music', relativePath: 'Music/a.mp3', size: 100, lastModified: 10, mimeType: 'audio/mpeg', reused: true, durationMs: 0, bitrate: 0, hasEmbeddedCover: false },
                 ],
@@ -508,12 +492,6 @@ describe('Android SAF local library bridge', () => {
         });
 
         try {
-            const baseFiles = [
-                { name: '01.flac', relativePath: 'Music/Album/01.flac', kind: 'audio', size: 1000, lastModified: 10, documentUri: trackDoc, mimeType: 'audio/flac' },
-                { name: '01.lrc', relativePath: 'Music/Album/01.lrc', kind: 'lyric', size: 50, lastModified: 20, documentUri: lyricDoc, mimeType: 'text/plain' },
-                { name: '01.t.lrc', relativePath: 'Music/Album/01.t.lrc', kind: 'translationLyric', size: 40, lastModified: 25, documentUri: transDoc, mimeType: 'text/plain' },
-                { name: 'cover.jpg', relativePath: 'Music/Album/cover.jpg', kind: 'cover', size: 500, lastModified: 30, documentUri: coverDoc, mimeType: 'image/jpeg' },
-            ];
             const scanMock = vi.fn()
                 .mockResolvedValueOnce({
                     treeUri,
@@ -521,7 +499,6 @@ describe('Android SAF local library bridge', () => {
                     relevantFileCount: 4,
                     ignoreRuleCount: 0,
                     unreadablePaths: [],
-                    files: baseFiles,
                     audioTracks: [
                         { documentUri: trackDoc, fileName: '01.flac', folderName: 'Music/Album', relativePath: 'Music/Album/01.flac', size: 1000, lastModified: 10, mimeType: 'audio/flac', reused: false, durationMs: 200000, bitrate: 900000, title: 'Track 1', hasEmbeddedCover: false },
                     ],
@@ -540,7 +517,6 @@ describe('Android SAF local library bridge', () => {
                     relevantFileCount: 4,
                     ignoreRuleCount: 0,
                     unreadablePaths: [],
-                    files: baseFiles,
                     audioTracks: [
                         { documentUri: trackDoc, fileName: '01.flac', folderName: 'Music/Album', relativePath: 'Music/Album/01.flac', size: 1000, lastModified: 10, mimeType: 'audio/flac', reused: true, durationMs: 0, bitrate: 0, hasEmbeddedCover: false },
                     ],
@@ -559,11 +535,6 @@ describe('Android SAF local library bridge', () => {
                     relevantFileCount: 3,
                     ignoreRuleCount: 0,
                     unreadablePaths: [],
-                    files: [
-                        baseFiles[0],
-                        { ...baseFiles[1], size: 65, lastModified: 99 },
-                        baseFiles[2],
-                    ],
                     audioTracks: [
                         { documentUri: trackDoc, fileName: '01.flac', folderName: 'Music/Album', relativePath: 'Music/Album/01.flac', size: 1000, lastModified: 10, mimeType: 'audio/flac', reused: true, durationMs: 0, bitrate: 0, hasEmbeddedCover: false },
                     ],
@@ -717,7 +688,6 @@ describe('Android SAF local library bridge', () => {
             relevantFileCount: 1,
             ignoreRuleCount: 0,
             unreadablePaths: [],
-            files: [{ name: 'other.mp3', relativePath: 'Music/other.mp3', kind: 'audio', size: 10, lastModified: 1, documentUri: `${wrongTreeUri}/doc`, mimeType: 'audio/mpeg' }],
             audioTracks: [{ documentUri: `${wrongTreeUri}/doc`, fileName: 'other.mp3', folderName: 'Music', relativePath: 'Music/other.mp3', size: 10, lastModified: 1, mimeType: 'audio/mpeg', reused: false, durationMs: 1000, bitrate: 128000, hasEmbeddedCover: false }],
             lyrics: [],
             covers: [],
@@ -740,7 +710,6 @@ describe('Android SAF local library bridge', () => {
             relevantFileCount: 1,
             ignoreRuleCount: 0,
             unreadablePaths: [],
-            files: [{ name: 'other.mp3', relativePath: 'Music/other.mp3', kind: 'audio', size: 10, lastModified: 1, documentUri: `${sharedTreeUri}/doc`, mimeType: 'audio/mpeg' }],
             audioTracks: [{ documentUri: `${sharedTreeUri}/doc`, fileName: 'other.mp3', folderName: 'Music', relativePath: 'Music/other.mp3', size: 10, lastModified: 1, mimeType: 'audio/mpeg', reused: false, durationMs: 1000, bitrate: 128000, hasEmbeddedCover: false }],
             lyrics: [],
             covers: [],
@@ -761,10 +730,6 @@ describe('Android SAF local library bridge', () => {
             relevantFileCount: 2,
             ignoreRuleCount: 0,
             unreadablePaths: [],
-            files: [
-                { name: 'a.mp3', relativePath: 'Music/a.mp3', kind: 'audio', size: 100, lastModified: 1, documentUri: docA, mimeType: 'audio/mpeg' },
-                { name: 'b.mp3', relativePath: 'Music/b.mp3', kind: 'audio', size: 100, lastModified: 1, documentUri: `${docA}2`, mimeType: 'audio/mpeg' },
-            ],
             audioTracks: [
                 { documentUri: docA, fileName: 'a.mp3', folderName: 'Music', relativePath: 'Music/a.mp3', size: 100, lastModified: 1, mimeType: 'audio/mpeg', reused: false, durationMs: 1000, bitrate: 128000, hasEmbeddedCover: false },
                 { documentUri: `${docA}2`, fileName: 'b.mp3', folderName: 'Music', relativePath: 'Music/b.mp3', size: 100, lastModified: 1, mimeType: 'audio/mpeg', reused: false, durationMs: 1000, bitrate: 128000, hasEmbeddedCover: false },
@@ -881,9 +846,6 @@ describe('Android SAF local library bridge', () => {
                 relevantFileCount: 1,
                 ignoreRuleCount: 0,
                 unreadablePaths: [],
-                files: [
-                    { name: 'keep.mp3', relativePath: 'KeepRoot/keep.mp3', kind: 'audio', size: 100, lastModified: 1, documentUri: `${reauthTreeUri}/doc/keep`, mimeType: 'audio/mpeg' },
-                ],
                 audioTracks: [
                     {
                         documentUri: `${reauthTreeUri}/doc/keep`,
@@ -926,9 +888,6 @@ describe('Android SAF local library bridge', () => {
             relevantFileCount: 1,
             ignoreRuleCount: 0,
             unreadablePaths: [],
-            files: [
-                { name: 'new.mp3', relativePath: 'NewRoot/new.mp3', kind: 'audio', size: 200, lastModified: 2, documentUri: `${newTreeUri}/doc/new`, mimeType: 'audio/mpeg' },
-            ],
             audioTracks: [
                 {
                     documentUri: `${newTreeUri}/doc/new`,

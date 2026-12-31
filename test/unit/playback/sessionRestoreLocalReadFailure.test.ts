@@ -8,7 +8,7 @@ import type { LocalSong, SongResult } from '../../../src/types';
 // 验证冷启动恢复混合队列遇到本地曲库读取失败时冻结持久化覆写并保留本地快照，恢复后可正常重建。
 
 const dbMocks = vi.hoisted(() => ({
-    getFromCache: vi.fn(),
+    getFromCacheResult: vi.fn(),
     getLocalSongs: vi.fn(),
 }));
 const catalogMock = vi.hoisted(() => vi.fn(async () => ({
@@ -20,7 +20,7 @@ const restoreSourceMock = vi.hoisted(() => vi.fn<
 >(async () => 'restored'));
 
 vi.mock('../../../src/services/db', () => ({
-    getFromCache: dbMocks.getFromCache,
+    getFromCacheResult: dbMocks.getFromCacheResult,
     getLocalSongs: dbMocks.getLocalSongs,
 }));
 vi.mock('../../../src/services/localLibraryEntityRepository', () => ({
@@ -107,8 +107,9 @@ describe('useSessionRestoreController local library read failure protection', ()
             playQueue: [],
             sessionStateHydrated: false,
             sessionRestoreSettled: false,
+            sessionCacheOverwriteFrozen: false,
         });
-        dbMocks.getFromCache.mockReset();
+        dbMocks.getFromCacheResult.mockReset();
         dbMocks.getLocalSongs.mockReset();
         restoreSourceMock.mockClear();
         catalogMock.mockClear();
@@ -150,10 +151,10 @@ describe('useSessionRestoreController local library read failure protection', ()
         const dbFailure = new Error('IndexedDB unavailable on cold start');
         const persistLastPlaybackCache = vi.fn(async () => {});
 
-        dbMocks.getFromCache.mockImplementation(async (key: string) => {
-            if (key === 'last_song') return onlineSong;
-            if (key === 'last_queue') return [onlineSong, cachedLocalSnapshot];
-            return null;
+        dbMocks.getFromCacheResult.mockImplementation(async (key: string) => {
+            if (key === 'last_song') return { ok: true, value: onlineSong };
+            if (key === 'last_queue') return { ok: true, value: [onlineSong, cachedLocalSnapshot] };
+            return { ok: true, value: null };
         });
         dbMocks.getLocalSongs.mockRejectedValueOnce(dbFailure);
 
@@ -192,10 +193,10 @@ describe('useSessionRestoreController local library read failure protection', ()
     it('keeps existing pruning behavior when local library read succeeds with a genuinely empty array', async () => {
         const persistLastPlaybackCache = vi.fn(async () => {});
 
-        dbMocks.getFromCache.mockImplementation(async (key: string) => {
-            if (key === 'last_song') return onlineSong;
-            if (key === 'last_queue') return [onlineSong, cachedLocalSnapshot];
-            return null;
+        dbMocks.getFromCacheResult.mockImplementation(async (key: string) => {
+            if (key === 'last_song') return { ok: true, value: onlineSong };
+            if (key === 'last_queue') return { ok: true, value: [onlineSong, cachedLocalSnapshot] };
+            return { ok: true, value: null };
         });
         dbMocks.getLocalSongs.mockResolvedValueOnce([]);
 
@@ -219,10 +220,10 @@ describe('useSessionRestoreController local library read failure protection', ()
             });
         });
 
-        dbMocks.getFromCache.mockImplementation(async (key: string) => {
-            if (key === 'last_song') return onlineSong;
-            if (key === 'last_queue') return [onlineSong, cachedLocalSnapshot];
-            return null;
+        dbMocks.getFromCacheResult.mockImplementation(async (key: string) => {
+            if (key === 'last_song') return { ok: true, value: onlineSong };
+            if (key === 'last_queue') return { ok: true, value: [onlineSong, cachedLocalSnapshot] };
+            return { ok: true, value: null };
         });
         dbMocks.getLocalSongs.mockResolvedValueOnce([persistedLocalRecord]);
 
@@ -257,11 +258,12 @@ describe('useSessionRestoreController local library read failure protection', ()
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
         // Case 1: empty last_song early return
-        dbMocks.getFromCache.mockResolvedValue(null);
+        dbMocks.getFromCacheResult.mockResolvedValue({ ok: true, value: null });
         const unmountEmpty = mountRestore(vi.fn(async () => {}));
         await flushAll();
         expect(usePlaybackStore.getState().sessionStateHydrated).toBe(true);
         expect(usePlaybackStore.getState().sessionRestoreSettled).toBe(true);
+        expect(usePlaybackStore.getState().sessionCacheOverwriteFrozen).toBe(false);
         unmountEmpty();
 
         // Case 2: restorePlaybackSourceForSong throws
@@ -271,11 +273,12 @@ describe('useSessionRestoreController local library read failure protection', ()
             playQueue: [],
             sessionStateHydrated: false,
             sessionRestoreSettled: false,
+            sessionCacheOverwriteFrozen: false,
         });
-        dbMocks.getFromCache.mockImplementation(async (key: string) => {
-            if (key === 'last_song') return onlineSong;
-            if (key === 'last_queue') return [onlineSong];
-            return null;
+        dbMocks.getFromCacheResult.mockImplementation(async (key: string) => {
+            if (key === 'last_song') return { ok: true, value: onlineSong };
+            if (key === 'last_queue') return { ok: true, value: [onlineSong] };
+            return { ok: true, value: null };
         });
         restoreSourceMock.mockRejectedValueOnce(new Error('network offline'));
 
@@ -285,5 +288,58 @@ describe('useSessionRestoreController local library read failure protection', ()
         expect(usePlaybackStore.getState().sessionRestoreSettled).toBe(true);
         unmountError();
         warnSpy.mockRestore();
+    });
+
+    it('freezes playback cache overwrite and avoids marking hydrated when last_song or last_queue read fails', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const closedError = new Error('DatabaseClosedError');
+        const persistLastPlaybackCache = vi.fn(async () => {});
+
+        // Case 1: last_song read fails
+        dbMocks.getFromCacheResult.mockImplementation(async (key: string) => {
+            if (key === 'last_song') return { ok: false, error: closedError };
+            return { ok: true, value: [onlineSong] };
+        });
+        const unmountSongFail = mountRestore(persistLastPlaybackCache);
+        await flushAll();
+
+        expect(errorSpy).toHaveBeenCalledWith(
+            '[Session] Failed to read persisted session cache during restore; freezing playback cache overwrite',
+            [{ key: 'last_song', error: closedError }],
+        );
+        expect(persistLastPlaybackCache).not.toHaveBeenCalled();
+        expect(usePlaybackStore.getState().sessionCacheOverwriteFrozen).toBe(true);
+        expect(usePlaybackStore.getState().sessionStateHydrated).toBe(false);
+        expect(usePlaybackStore.getState().sessionRestoreSettled).toBe(true);
+        expect(usePlaybackStore.getState().currentSong).toBeNull();
+        expect(usePlaybackStore.getState().playQueue).toEqual([]);
+        unmountSongFail();
+
+        // Case 2: last_song succeeds, last_queue read fails
+        usePlaybackStore.setState({
+            currentSong: null,
+            playQueue: [],
+            sessionStateHydrated: false,
+            sessionRestoreSettled: false,
+            sessionCacheOverwriteFrozen: false,
+        });
+        errorSpy.mockClear();
+        dbMocks.getFromCacheResult.mockImplementation(async (key: string) => {
+            if (key === 'last_song') return { ok: true, value: onlineSong };
+            return { ok: false, error: closedError };
+        });
+        const unmountQueueFail = mountRestore(persistLastPlaybackCache);
+        await flushAll();
+
+        expect(errorSpy).toHaveBeenCalledWith(
+            '[Session] Failed to read persisted session cache during restore; freezing playback cache overwrite',
+            [{ key: 'last_queue', error: closedError }],
+        );
+        expect(persistLastPlaybackCache).not.toHaveBeenCalled();
+        expect(usePlaybackStore.getState().sessionCacheOverwriteFrozen).toBe(true);
+        expect(usePlaybackStore.getState().sessionStateHydrated).toBe(false);
+        expect(usePlaybackStore.getState().sessionRestoreSettled).toBe(true);
+        unmountQueueFail();
+        errorSpy.mockRestore();
     });
 });
