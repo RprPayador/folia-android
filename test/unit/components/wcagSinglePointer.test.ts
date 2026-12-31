@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Command, List, Search } from 'lucide-react';
 import { SlideActionButton } from '@/components/shared/SlideActionButton';
 import { OrderList } from '@/components/modal/settings/kit/OrderList';
+import { Row } from '@/components/modal/settings/kit/Row';
 import PlayerControlLayoutEditor from '@/components/modal/settings/pages/player/PlayerControlLayoutEditor';
 import { WallToolsQueueRow, type QueueIslandRowActions, type QueueIslandRowProps } from '@/components/wall/WallToolsQueueRow';
 import { usePlayerChromeSettingsStore } from '@/stores/usePlayerChromeSettingsStore';
@@ -124,10 +125,47 @@ describe('OrderList single-pointer stepper controls', () => {
         expect(lastNext.disabled).toBe(true);
         expect(firstNext.getAttribute('aria-label')).toContain('LRC');
 
+        for (const btn of [firstPrev, firstNext, lastPrev, lastNext]) {
+            expect(btn.className).toContain('h-6');
+            expect(btn.className).toContain('w-6');
+            expect(btn.className).toContain('min-h-6');
+            expect(btn.className).toContain('min-w-6');
+        }
+
         act(() => {
             firstNext.click();
         });
         expect(onChange).toHaveBeenCalledWith(['yrc', 'lrc', 'ttml']);
+    });
+});
+
+describe('Settings Row desktop target size and isLink stacking', () => {
+    it('renders 24x24px .st-info-btn with wrap vertical gap and isolates clicks from isLink row onClick', () => {
+        const onRowClick = vi.fn();
+        const host = mount(React.createElement(Row, {
+            label: 'Linked setting',
+            note: 'Extra explanation',
+            onClick: onRowClick,
+        }));
+
+        const row = host.querySelector<HTMLElement>('.st-row')!;
+        expect(row.className).toContain('gap-y-2');
+
+        const infoBtn = host.querySelector<HTMLButtonElement>('.st-info-btn')!;
+        expect(infoBtn.className).toContain('h-6');
+        expect(infoBtn.className).toContain('w-6');
+        expect(infoBtn.className).toContain('min-h-6');
+        expect(infoBtn.className).toContain('min-w-6');
+        expect(infoBtn.className).toContain('relative');
+        expect(infoBtn.className).toContain('z-[1]');
+        expect(infoBtn.className).toContain('-my-0.5');
+        expect(infoBtn.getAttribute('aria-expanded')).toBe('false');
+
+        act(() => {
+            infoBtn.click();
+        });
+        expect(infoBtn.getAttribute('aria-expanded')).toBe('true');
+        expect(onRowClick).not.toHaveBeenCalled();
     });
 });
 

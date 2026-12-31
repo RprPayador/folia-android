@@ -316,4 +316,15 @@
 .lattice-poster.is-expanded .lattice-quick-button { width: 40px; height: 40px; }
 .lattice-poster.is-expanded .lattice-quick-button svg { width: 18px; height: 18px; }
 
+/* Android 与粗指针设备：海报墙快捷按钮（默认态与展开态）维持至少 44×44px 触控热区，相邻按钮留出安全间距不重叠。 */
+html[data-android-app='true'] .lattice-quick { gap: 6px; }
+html[data-android-app='true'] .lattice-quick-button,
+html[data-android-app='true'] .lattice-poster.is-expanded .lattice-quick-button { width: 44px; height: 44px; }
+
+@media (pointer: coarse) {
+    .lattice-quick { gap: 6px; }
+    .lattice-quick-button,
+    .lattice-poster.is-expanded .lattice-quick-button { width: 44px; height: 44px; }
+}
+
 :root[data-reduce-motion~='lattice'] .lattice-quick { transition: none; animation: none; }

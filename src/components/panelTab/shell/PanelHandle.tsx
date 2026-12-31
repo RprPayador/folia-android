@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { PANEL_SLIDE_CLAMP_PX, PANEL_SLIDE_TRACK_BASE_PX, PANEL_SLIDE_TRACK_FULL_PX, PANEL_SLIDE_TRIGGER_PX } from '../../../utils/panelSlideGesture';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Settings2, X, Command } from 'lucide-react';
@@ -25,6 +26,7 @@ type PanelHandleProps = {
     hideToggleButton: boolean;
     onOpenCommandPalette?: () => void;
     isCommandPaletteOpen: boolean;
+    ariaControls?: string;
 };
 
 const PanelHandle: React.FC<PanelHandleProps> = ({
@@ -37,7 +39,12 @@ const PanelHandle: React.FC<PanelHandleProps> = ({
     hideToggleButton,
     onOpenCommandPalette,
     isCommandPaletteOpen,
+    ariaControls,
 }) => {
+    const { t } = useTranslation();
+    const toggleLabel = isOpen
+        ? t('a11y.closePlayerPanel', { defaultValue: 'Close player panel' })
+        : t('a11y.openPlayerPanel', { defaultValue: 'Open player panel' });
     const [showGuideLine, setShowGuideLine] = React.useState(false);
     const [isDragging, setIsDragging] = React.useState(false);
     const guideHideTimeoutRef = React.useRef<number | null>(null);
@@ -408,7 +415,7 @@ const PanelHandle: React.FC<PanelHandleProps> = ({
                                     }}
                                     className="w-full h-full flex items-center justify-center"
                                 >
-                                    <Command size={14} />
+                                    <Command size={14} aria-hidden="true" />
                                 </div>
                             </motion.div>
 
@@ -427,6 +434,10 @@ const PanelHandle: React.FC<PanelHandleProps> = ({
                         <button
                             ref={toggleButtonRef}
                             type="button"
+                            aria-label={toggleLabel}
+                            title={toggleLabel}
+                            aria-expanded={isOpen}
+                            aria-controls={ariaControls}
                             onPointerDown={handleToggleButtonPointerDown}
                             onPointerMove={handleToggleButtonPointerMove}
                             onPointerUp={clearToggleButtonGesture}
@@ -441,7 +452,7 @@ const PanelHandle: React.FC<PanelHandleProps> = ({
                         ? `bg-transparent ${isDaylight ? 'text-zinc-900 hover:bg-black/5' : 'text-white hover:bg-white/10'}`
                         : `shadow-lg backdrop-blur-md ${isDaylight ? 'bg-white/70 text-zinc-900' : 'bg-black/40 text-white'}`}`}
                         >
-                            {isOpen ? <X size={20} /> : <Settings2 size={20} />}
+                            {isOpen ? <X size={20} aria-hidden="true" /> : <Settings2 size={20} aria-hidden="true" />}
                         </button>
                     </div>
                 </motion.div>

@@ -233,6 +233,11 @@ describe('SearchResultRow artist truncation and queue button a11y', () => {
         expect(onOpenArtist).toHaveBeenCalledWith(track, '周杰伦 Jay Chou', 'artist-1', 'entity-jay');
         expect(onOpenAlbum).toHaveBeenCalledWith(track, '七里香', 'album-1', 'entity-album');
 
+        const durationEl = container?.querySelector('span.search-row-duration');
+        expect(durationEl).not.toBeNull();
+        expect(durationEl?.textContent).toBe('4:59');
+        expect(durationEl?.classList.contains('opacity-40')).toBe(false);
+
         const queueBtn = container?.querySelector<HTMLButtonElement>('[data-search-row-action="add-to-queue"]');
         expect(queueBtn).not.toBeNull();
         expect(queueBtn?.getAttribute('aria-label')).toBe('navidrome.addToQueue');

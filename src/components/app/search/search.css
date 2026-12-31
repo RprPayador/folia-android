@@ -655,6 +655,10 @@
 
 .search-row:hover .search-row-index { color: var(--search-accent); }
 
+.search-row-duration {
+    color: var(--search-ink-soft);
+}
+
 .search-row-cover {
     position: relative;
     width: 48px;

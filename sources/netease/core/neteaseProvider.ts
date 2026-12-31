@@ -16,10 +16,12 @@ import {
     asNeteaseRecord,
     asNeteaseRecords,
     httpErrorStatusOf,
+    isNeteaseAndroidBridge,
     neteaseApi,
     readNeteaseNumber,
     readNeteaseText,
     resolveNeteaseSongAvailability,
+    setAnonymousCookie,
     type NeteaseAnswer,
     type NeteaseNoCopyrightRecommendation,
     type NeteaseSongPrivilege,
@@ -328,6 +330,7 @@ const listeningRankCollection = (user: FoliumSourceUser, range: ListeningRankRan
 // lists this function and checkLogin as the only writers of `cookie`.
 const dropNeteaseSignIn = (): void => {
     neteaseEnv().pageStore('netease').set('cookie', null);
+    setAnonymousCookie(null);
 };
 
 // 最近一次读登录状态时页面里存着的 cookie，没有就是 null。登录失效时只删它（signInRanOut）。
@@ -723,9 +726,17 @@ export const createNeteaseSource = (): FoliumSourceDef => {
                 },
                 // 登录失效：读登录状态说没有人登录之后。只删那一次问的 cookie，存着的已经换了就不删：
                 // 回答还在路上时扫码登录写下的新 cookie，那个回答说的不是它，留着。
-                signInRanOut() {
+                async signInRanOut() {
                     if ((readNeteaseCookie() || null) === cookieAskedWith) {
+                        const resetBridge = isNeteaseAndroidBridge() ? neteaseApi.logout() : null;
                         dropNeteaseSignIn();
+                        if (resetBridge) {
+                            try {
+                                await resetBridge;
+                            } catch (error: unknown) {
+                                console.warn('[NeteaseProvider] Failed to reset native session after sign-in expiry', error);
+                            }
+                        }
                         return;
                     }
                     console.log('[NeteaseProvider] The sign-in that ran out was replaced meanwhile: the new cookie stays');

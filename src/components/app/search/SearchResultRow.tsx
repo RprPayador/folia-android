@@ -149,7 +149,7 @@ const SearchResultRow: React.FC<SearchResultRowProps> = ({
                 </div>
 
                 {formattedDuration && (
-                    <span className="hidden shrink-0 font-mono text-xs opacity-40 sm:block">
+                    <span className="search-row-duration hidden shrink-0 font-mono text-xs sm:block">
                         {formattedDuration}
                     </span>
                 )}

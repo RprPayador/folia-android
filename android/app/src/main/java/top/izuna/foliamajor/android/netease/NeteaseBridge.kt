@@ -402,12 +402,12 @@ class NeteaseBridge(
             if (!extraCookieHeader.isNullOrBlank()) {
                 mergedCookies.putAll(parseCookieString(extraCookieHeader))
             }
+            // WebView Cookie headers are untrusted for NetEase session identity: always strip MUSIC_U/MUSIC_A
+            // so stale WebView session tokens cannot bleed into logged-out or anonymous requests.
+            mergedCookies.remove("MUSIC_U")
+            mergedCookies.remove("MUSIC_A")
             val queryCookie = query["cookie"]
             if (!queryCookie.isNullOrBlank()) {
-                // Explicit query cookie is authoritative for session identity (e.g. candidate cookie verification);
-                // strip stale WebView session tokens so they cannot bleed into the request.
-                mergedCookies.remove("MUSIC_U")
-                mergedCookies.remove("MUSIC_A")
                 mergedCookies.putAll(parseCookieString(queryCookie))
             }
 
@@ -440,7 +440,7 @@ class NeteaseBridge(
             "/login/status" -> handleLoginStatus(cookies)
             "/user/account" -> handleWeapi("/api/nuser/account/get", JSONObject(), cookies, allowAnonFallback = false)
             "/logout" -> {
-                cachedAnonToken = ""
+                invalidateAnonSession(cookies)
                 resetXeapiHealth()
                 bridgeCache.invalidateAccount(accountFp)
                 handleEapi("/api/logout", JSONObject(), cookies, allowAnonFallback = false)
@@ -796,6 +796,7 @@ class NeteaseBridge(
             val detailRes = postEapi("/api/v6/playlist/detail", detailData, cookies, allowAnonFallback = true)
             val detailJson = safeJsonObject(detailRes.bodyText)
             if (detailJson.optInt("code", -1) != 200) {
+                invalidateAnonSessionIfRefused(cookies, detailRes.statusCode, detailRes.bodyText, parsedBody = detailJson, allowAnonFallback = true)
                 return BridgeResponse(detailRes.statusCode, detailJson.toString())
             }
             trackIds = extractTrackIds(detailJson)
@@ -833,6 +834,7 @@ class NeteaseBridge(
             )
             val chunkJson = safeJsonObject(chunkRes.bodyText)
             if (chunkRes.statusCode != 200 || chunkJson.optInt("code", -1) != 200) {
+                invalidateAnonSessionIfRefused(cookies, chunkRes.statusCode, chunkRes.bodyText, parsedBody = chunkJson, allowAnonFallback = true)
                 return BridgeResponse(chunkRes.statusCode, chunkJson.toString())
             }
             appendJsonArray(mergedSongs, chunkJson.optJSONArray("songs"))
@@ -864,6 +866,13 @@ class NeteaseBridge(
                     )
                     val chunkJson = safeJsonObject(chunkRes.bodyText)
                     if (chunkRes.statusCode != 200 || chunkJson.optInt("code", -1) != 200) {
+                        invalidateAnonSessionIfRefused(
+                            cookies = cookiesSnapshot,
+                            upstreamStatusCode = chunkRes.statusCode,
+                            bodyText = chunkRes.bodyText,
+                            parsedBody = chunkJson,
+                            allowAnonFallback = true,
+                        )
                         firstError.compareAndSet(null, BridgeResponse(chunkRes.statusCode, chunkJson.toString()))
                         return@Callable null
                     }
@@ -1045,7 +1054,8 @@ class NeteaseBridge(
                 val xeapiResult = outcome.result ?: return null
                 val xeapiJson = safeJsonObject(xeapiResult.bodyText)
                 val topCode = xeapiJson.optInt("code", 200)
-                if (topCode in AUTH_REFUSAL_CODES) {
+                if (topCode in AUTH_REFUSAL_CODES || xeapiResult.statusCode in AUTH_REFUSAL_CODES) {
+                    invalidateAnonSessionIfRefused(cookies, xeapiResult.statusCode, xeapiResult.bodyText, parsedBody = xeapiJson, allowAnonFallback = true)
                     finishXeapiHalfOpenIfNeeded(accountFp)
                     return BridgeResponse(xeapiResult.statusCode, xeapiResult.bodyText)
                 }
@@ -1083,7 +1093,8 @@ class NeteaseBridge(
                 val eapiResult = outcome.result ?: return null
                 val eapiJson = safeJsonObject(eapiResult.bodyText)
                 val topCode = eapiJson.optInt("code", 200)
-                if (topCode in AUTH_REFUSAL_CODES) {
+                if (topCode in AUTH_REFUSAL_CODES || eapiResult.statusCode in AUTH_REFUSAL_CODES) {
+                    invalidateAnonSessionIfRefused(cookies, eapiResult.statusCode, eapiResult.bodyText, parsedBody = eapiJson, allowAnonFallback = true)
                     return BridgeResponse(eapiResult.statusCode, eapiResult.bodyText)
                 }
                 val item = eapiJson.optJSONArray("data")?.optJSONObject(0)
@@ -1303,6 +1314,7 @@ class NeteaseBridge(
         allowAnonFallback: Boolean = true,
     ): BridgeResponse {
         val upstream = postWeapi(uri, data, cookies, allowAnonFallback)
+        invalidateAnonSessionIfRefused(cookies, upstream.statusCode, upstream.bodyText, allowAnonFallback = allowAnonFallback)
         return BridgeResponse(upstream.statusCode, upstream.bodyText)
     }
 
@@ -1313,7 +1325,40 @@ class NeteaseBridge(
         allowAnonFallback: Boolean = true,
     ): BridgeResponse {
         val upstream = postEapi(uri, data, cookies, allowAnonFallback)
+        invalidateAnonSessionIfRefused(cookies, upstream.statusCode, upstream.bodyText, allowAnonFallback = allowAnonFallback)
         return BridgeResponse(upstream.statusCode, upstream.bodyText)
+    }
+
+    private fun invalidateAnonSessionIfRefused(
+        cookies: Map<String, String>,
+        upstreamStatusCode: Int,
+        bodyText: String,
+        parsedBody: JSONObject? = null,
+        allowAnonFallback: Boolean = true,
+    ) {
+        if (!cookies["MUSIC_U"].isNullOrBlank()) return
+        if (!allowAnonFallback && cookies["MUSIC_A"].isNullOrBlank()) return
+        val json = parsedBody ?: safeJsonObject(bodyText)
+        val bodyCode = json.optInt("code", upstreamStatusCode)
+        val nestedCode = json.optJSONObject("data")?.optInt("code", -1) ?: -1
+        if (
+            bodyCode !in AUTH_REFUSAL_CODES &&
+            nestedCode !in AUTH_REFUSAL_CODES &&
+            upstreamStatusCode !in AUTH_REFUSAL_CODES
+        ) {
+            return
+        }
+        invalidateAnonSession(cookies)
+    }
+
+    private fun invalidateAnonSession(cookies: Map<String, String>) {
+        val previousAnonToken = cachedAnonToken
+        cachedAnonToken = ""
+        bridgeCache.invalidateAccount(NeteaseBridgeCache.accountFingerprint(cookies))
+        bridgeCache.invalidateAccount("anon")
+        if (previousAnonToken.isNotEmpty()) {
+            bridgeCache.invalidateAccount(NeteaseBridgeCache.accountFingerprint(mapOf("MUSIC_A" to previousAnonToken)))
+        }
     }
 
     private fun postWeapi(
