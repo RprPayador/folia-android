@@ -4,6 +4,7 @@ import type {
     AndroidAudioInterruptionEvent,
     AndroidGestureExclusionRect,
     AndroidImmersiveModeState,
+    AndroidLaunchContext,
     AndroidMediaBridgeReadyResult,
     AndroidMediaStatePayload,
     AndroidNativeThemeMode,
@@ -40,12 +41,14 @@ export const createDeferred = <T = void>(): DeferredHandle<T> => {
 export interface FakeFoliaAndroidPluginOptions {
     initialSafeAreaInsets?: Partial<AndroidSystemBarsState>;
     initialImmersiveState?: Partial<AndroidImmersiveModeState>;
+    initialLaunchContext?: Partial<AndroidLaunchContext>;
     initialSystemTheme?: Partial<AndroidSystemThemeState>;
     getSafeAreaInsets?: () => Promise<AndroidSystemBarsState>;
     getAppInfo?: () => Promise<AndroidAppInfo>;
     getAudioInterruptionState?: () => Promise<AndroidAudioInterruptionEvent>;
     getNetworkState?: () => Promise<AndroidNetworkStateEvent>;
     getImmersiveMode?: () => Promise<AndroidImmersiveModeState>;
+    getLaunchContext?: () => Promise<AndroidLaunchContext>;
     setImmersiveMode?: (options: { enabled: boolean }) => Promise<AndroidSystemBarsState>;
     setKeepScreenOn?: (options: { enabled: boolean }) => Promise<void>;
     setSystemBarAppearance?: (options: { light: boolean }) => Promise<void>;
@@ -96,6 +99,10 @@ export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOpti
         ...DEFAULT_IMMERSIVE_STATE,
         ...options.initialImmersiveState,
     };
+    const launchContextSnapshot: AndroidLaunchContext = {
+        restoredFromSavedState: false,
+        ...options.initialLaunchContext,
+    };
     let systemThemeSnapshot: AndroidSystemThemeState = {
         ...DEFAULT_SYSTEM_THEME_STATE,
         ...options.initialSystemTheme,
@@ -135,6 +142,7 @@ export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOpti
             transport: 'wifi' as const,
         }))),
         getImmersiveMode: vi.fn(options.getImmersiveMode ?? (async () => ({ ...immersiveSnapshot }))),
+        getLaunchContext: vi.fn(options.getLaunchContext ?? (async () => ({ ...launchContextSnapshot }))),
         setImmersiveMode: vi.fn(options.setImmersiveMode ?? (async ({ enabled }: { enabled: boolean }) => ({
             ...safeAreaSnapshot,
             immersive: enabled,

@@ -87,6 +87,10 @@ class MainActivity : BridgeActivity() {
     var immersiveRequested: Boolean = false
         private set
 
+    @Volatile
+    var isRestoredFromSavedState: Boolean = false
+        private set
+
     val lightSystemBarsRequested: Boolean
         get() = systemBarsTracker.isLightSystemBars()
 
@@ -202,13 +206,14 @@ class MainActivity : BridgeActivity() {
         // Ensure hardware volume keys always adjust media volume before audio playback begins.
         volumeControlStream = AudioManager.STREAM_MUSIC
 
+        isRestoredFromSavedState = savedInstanceState != null
         intentState.restoreFromBundle(savedInstanceState)
         immersiveRequested = intentState.immersiveRequested
         notificationPermissionRequested = intentState.notificationPermissionRequested
         val initialPermissionGranted = hasNotificationPermission()
         lastNotificationPermissionGranted = initialPermissionGranted
         lastNotificationsUsable = areNotificationsUsable(runtimePermissionGranted = initialPermissionGranted)
-        val initialLightBars = if (savedInstanceState != null) {
+        val initialLightBars = if (isRestoredFromSavedState) {
             intentState.lightSystemBarsRequested
         } else {
             initialThemeSnapshot.effectiveIsDaylight
@@ -221,7 +226,7 @@ class MainActivity : BridgeActivity() {
         val networkDelegate = requireNetworkHostDelegate()
         networkDelegate.registerNetworkCallback()
         networkDelegate.registerDataSaverReceiver()
-        handleIncomingIntent(intent, isRestoredFromSavedState = savedInstanceState != null)
+        handleIncomingIntent(intent, isRestoredFromSavedState = isRestoredFromSavedState)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -676,6 +681,7 @@ class MainActivity : BridgeActivity() {
                 }
                 val activeInsets = rootInsets.getInsets(insetMask)
                 val imeVisible = rootInsets.isVisible(WindowInsetsCompat.Type.ime())
+                val imeBottomPx = rootInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
                 val statusBarVisible = if (effectiveImmersive) {
                     false
                 } else {
@@ -697,6 +703,7 @@ class MainActivity : BridgeActivity() {
                     navigationBarVisible = navigationBarVisible,
                     imeVisible = imeVisible,
                     isInMultiWindowMode = multiWindowMode,
+                    imeBottomPx = imeBottomPx,
                 )
             } else {
                 currentSystemBarsState.copy(
@@ -755,6 +762,10 @@ class MainActivity : BridgeActivity() {
         postWebViewScript(SystemBarsState.buildWebSyncScript(state))
     }
 
+    private fun pushLaunchContextToWebView() {
+        postWebViewScript(PluginSystemBridgeHandler.buildLaunchContextInitScript(isRestoredFromSavedState))
+    }
+
     internal fun applyWebViewRendererPriority(webView: WebView) {
         if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
             // Keep the sandboxed WebView renderer bound at IMPORTANT priority even when the
@@ -792,13 +803,16 @@ class MainActivity : BridgeActivity() {
             sdkIntProvider = sdkIntProvider,
             onPageReloadStarted = {
                 handlePageReloadStarted()
+                pushLaunchContextToWebView()
             },
             onPageCommitVisibleCallback = {
                 splashHoldController.markWebViewReady()
+                pushLaunchContextToWebView()
             },
             onPageReady = {
                 webViewPageLoaded = true
                 splashHoldController.markWebViewReady()
+                pushLaunchContextToWebView()
                 systemBarsTracker.markPageReloaded()
                 systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
                 requireFoldablePostureDelegate().onPageReady()
@@ -806,6 +820,7 @@ class MainActivity : BridgeActivity() {
                 flushPendingExternalIntentToWebView()
             },
         )
+        pushLaunchContextToWebView()
     }
 
     private fun syncBackCallbackEnabled(enabled: Boolean) {

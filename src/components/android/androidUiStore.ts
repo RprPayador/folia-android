@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { OnlineProviderId, ProviderCollection } from '../../types/onlineMusic';
-import { readStoredString, setStoredString } from '../../stores/storagePrimitives';
+import { isAndroidRuntime } from '../../platform/runtime';
+import { readStoredString, removeStoredKey, setStoredString } from '../../stores/storagePrimitives';
 
 // Local UI state for the Android tablet/phone library shell (Folia / Local / Multi-source Streaming) and split-stage player.
 
@@ -15,6 +16,139 @@ export const ANDROID_STREAMING_SOURCES_STORAGE_KEY = 'android_streaming_selected
 export const ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY = 'android_streaming_menu_expanded';
 export const ANDROID_STREAMING_LAYOUT_STORAGE_KEY = 'android_streaming_multi_source_layout';
 export const ANDROID_CLASSIC_SPLIT_FOCUS_LIST_STORAGE_KEY = 'android_classic_split_focus_list_enabled';
+export const ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY = 'android_ui_session_snapshot_v1';
+
+export interface AndroidUiSessionSnapshot {
+    version: 1;
+    activeSection: AndroidHomeSection;
+    activeTab: AndroidStreamingSubTab;
+    selectedCollection: ProviderCollection | null;
+    stageStyle: AndroidStageStyle;
+    manualImmersiveOverride: boolean | null;
+}
+
+const VALID_HOME_SECTIONS = new Set<AndroidHomeSection>(['folia', 'local', 'streaming']);
+const VALID_STREAMING_SUB_TABS = new Set<AndroidStreamingSubTab>(['playlists', 'albums', 'recommended']);
+const VALID_STAGE_STYLES = new Set<AndroidStageStyle>(['auto', 'split', 'fullscreen']);
+
+const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+/**
+ * Whitelists lightweight serializable fields from a ProviderCollection so Activity recreation
+ * snapshots remain small, schema-safe, and free of non-serializable or unbounded nested blobs.
+ */
+export const sanitizeAndroidSessionCollection = (value: unknown): ProviderCollection | null => {
+    if (!value || typeof value !== 'object') return null;
+    const raw = value as Record<string, unknown>;
+    if (typeof raw.providerId !== 'string' || raw.providerId.trim().length === 0) return null;
+    if (typeof raw.name !== 'string') return null;
+    if (typeof raw.type !== 'string' || raw.type.trim().length === 0) return null;
+    const id = raw.id;
+    if (typeof id !== 'string' && !isFiniteNumber(id)) return null;
+    if (typeof id === 'string' && id.trim().length === 0) return null;
+
+    const sanitized: ProviderCollection = {
+        providerId: raw.providerId,
+        id,
+        name: raw.name,
+        type: raw.type,
+    };
+    if (typeof raw.coverUrl === 'string') sanitized.coverUrl = raw.coverUrl;
+    if (typeof raw.description === 'string') sanitized.description = raw.description;
+    if (isFiniteNumber(raw.trackCount)) sanitized.trackCount = raw.trackCount;
+    if (isFiniteNumber(raw.albumCount)) sanitized.albumCount = raw.albumCount;
+    if (typeof raw.isOwned === 'boolean') sanitized.isOwned = raw.isOwned;
+    if (isFiniteNumber(raw.publishedAt)) sanitized.publishedAt = raw.publishedAt;
+    if (typeof raw.publisher === 'string') sanitized.publisher = raw.publisher;
+    if (isFiniteNumber(raw.playCount)) sanitized.playCount = raw.playCount;
+    if (isFiniteNumber(raw.updatedAt)) sanitized.updatedAt = raw.updatedAt;
+    if (isFiniteNumber(raw.tracksUpdatedAt)) sanitized.tracksUpdatedAt = raw.tracksUpdatedAt;
+    if (typeof raw.isLiked === 'boolean') sanitized.isLiked = raw.isLiked;
+    if (raw.listeningRank === 'week' || raw.listeningRank === 'all') {
+        sanitized.listeningRank = raw.listeningRank;
+    }
+    return sanitized;
+};
+
+/** Parses and strictly validates a persisted Android UI session snapshot; returns null on corruption. */
+export const parseAndroidUiSessionSnapshot = (raw: string | null): AndroidUiSessionSnapshot | null => {
+    if (!raw) return null;
+    try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== 'object') return null;
+        const record = parsed as Record<string, unknown>;
+        if (record.version !== 1) return null;
+        if (typeof record.activeSection !== 'string' || !VALID_HOME_SECTIONS.has(record.activeSection as AndroidHomeSection)) {
+            return null;
+        }
+        if (typeof record.activeTab !== 'string' || !VALID_STREAMING_SUB_TABS.has(record.activeTab as AndroidStreamingSubTab)) {
+            return null;
+        }
+        if (typeof record.stageStyle !== 'string' || !VALID_STAGE_STYLES.has(record.stageStyle as AndroidStageStyle)) {
+            return null;
+        }
+        const manualImmersiveOverride = record.manualImmersiveOverride === null || typeof record.manualImmersiveOverride === 'boolean'
+            ? record.manualImmersiveOverride
+            : null;
+        const selectedCollection = record.selectedCollection === null || record.selectedCollection === undefined
+            ? null
+            : sanitizeAndroidSessionCollection(record.selectedCollection);
+        return {
+            version: 1,
+            activeSection: record.activeSection as AndroidHomeSection,
+            activeTab: record.activeTab as AndroidStreamingSubTab,
+            selectedCollection,
+            stageStyle: record.stageStyle as AndroidStageStyle,
+            manualImmersiveOverride,
+        };
+    } catch {
+        return null;
+    }
+};
+
+const persistAndroidUiSessionSnapshot = (state: {
+    activeSection: AndroidHomeSection;
+    activeTab: AndroidStreamingSubTab;
+    selectedCollection: ProviderCollection | null;
+    stageStyle: AndroidStageStyle;
+    manualImmersiveOverride: boolean | null;
+}): void => {
+    if (!isAndroidRuntime()) return;
+    const snapshot: AndroidUiSessionSnapshot = {
+        version: 1,
+        activeSection: state.activeSection,
+        activeTab: state.activeTab,
+        selectedCollection: sanitizeAndroidSessionCollection(state.selectedCollection),
+        stageStyle: state.stageStyle,
+        manualImmersiveOverride: state.manualImmersiveOverride,
+    };
+    setStoredString(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshot));
+};
+
+/** Clears any persisted Android UI shell session snapshot (e.g. on fresh cold start or corruption). */
+export const clearAndroidUiSessionSnapshot = (): void => {
+    removeStoredKey(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY);
+};
+
+/** Restores the lightweight Android UI shell snapshot when Activity recreation is detected. */
+export const restoreAndroidUiSessionSnapshot = (): AndroidUiSessionSnapshot | null => {
+    const raw = readStoredString(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY);
+    if (!raw) return null;
+    const snapshot = parseAndroidUiSessionSnapshot(raw);
+    if (!snapshot) {
+        clearAndroidUiSessionSnapshot();
+        return null;
+    }
+    useAndroidUiStore.setState({
+        activeSection: snapshot.activeSection,
+        activeTab: snapshot.activeTab,
+        selectedCollection: snapshot.selectedCollection,
+        stageStyle: snapshot.stageStyle,
+        manualImmersiveOverride: snapshot.manualImmersiveOverride,
+        expandedCarouselSectionId: null,
+    });
+    return snapshot;
+};
 
 const readInitialClassicSplitFocusListEnabled = (): boolean => {
     const raw = readStoredString(ANDROID_CLASSIC_SPLIT_FOCUS_LIST_STORAGE_KEY);
@@ -153,11 +287,17 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     isCommandPaletteOpen: false,
     keepScreenOn: false,
     manualImmersiveOverride: null,
-    setActiveSection: activeSection => set({
-        activeSection,
-        expandedCarouselSectionId: null,
-    }),
-    setActiveTab: activeTab => set({ activeTab, expandedCarouselSectionId: null }),
+    setActiveSection: activeSection => {
+        set({
+            activeSection,
+            expandedCarouselSectionId: null,
+        });
+        persistAndroidUiSessionSnapshot(get());
+    },
+    setActiveTab: activeTab => {
+        set({ activeTab, expandedCarouselSectionId: null });
+        persistAndroidUiSessionSnapshot(get());
+    },
     setSelectedStreamingSources: sources => {
         const deduped = Array.from(new Set(sources));
         persistSelectedStreamingSources(deduped);
@@ -186,11 +326,20 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
         set({ streamingMultiSourceLayout, expandedCarouselSectionId: null });
     },
     setExpandedCarouselSectionId: expandedCarouselSectionId => set({ expandedCarouselSectionId }),
-    setSelectedCollection: selectedCollection => set({ selectedCollection }),
-    setStageStyle: stageStyle => set({ stageStyle }),
-    toggleStageStyle: currentlySplit => set({
-        stageStyle: currentlySplit ? 'fullscreen' : 'split',
-    }),
+    setSelectedCollection: selectedCollection => {
+        set({ selectedCollection });
+        persistAndroidUiSessionSnapshot(get());
+    },
+    setStageStyle: stageStyle => {
+        set({ stageStyle });
+        persistAndroidUiSessionSnapshot(get());
+    },
+    toggleStageStyle: currentlySplit => {
+        set({
+            stageStyle: currentlySplit ? 'fullscreen' : 'split',
+        });
+        persistAndroidUiSessionSnapshot(get());
+    },
     setClassicSplitFocusListEnabled: classicSplitFocusListEnabled => {
         persistClassicSplitFocusListEnabled(classicSplitFocusListEnabled);
         set({ classicSplitFocusListEnabled });
@@ -207,7 +356,10 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     setQualityPickerOpen: isQualityPickerOpen => set({ isQualityPickerOpen }),
     setCommandPaletteOpen: isCommandPaletteOpen => set({ isCommandPaletteOpen }),
     setKeepScreenOn: keepScreenOn => set({ keepScreenOn }),
-    setManualImmersiveOverride: manualImmersiveOverride => set({ manualImmersiveOverride }),
+    setManualImmersiveOverride: manualImmersiveOverride => {
+        set({ manualImmersiveOverride });
+        persistAndroidUiSessionSnapshot(get());
+    },
     closeTopOverlay: (currentView = 'home') => {
         const state = get();
         if (state.isCookieDialogOpen) {
@@ -228,6 +380,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
         }
         if (currentView === 'home' && state.selectedCollection) {
             set({ selectedCollection: null });
+            persistAndroidUiSessionSnapshot(get());
             return true;
         }
         if (currentView === 'home' && state.expandedCarouselSectionId) {

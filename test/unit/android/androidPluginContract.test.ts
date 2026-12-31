@@ -547,12 +547,12 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-plat
     const kotlinWindowGlobals = extractKotlinWindowGlobals(kotlinSources);
     const tsModel = parseTsContractFile(tsSource);
 
-    it('enforces 100% manifest completeness across all 53 @PluginMethods, 10 notifyListeners, 14 CustomEvents, and 3 cold-start globals', () => {
-        expect(PLUGIN_METHOD_MANIFEST.length).toBe(53);
+    it('enforces 100% manifest completeness across all 54 @PluginMethods, 10 notifyListeners, 14 CustomEvents, and 4 cold-start globals', () => {
+        expect(PLUGIN_METHOD_MANIFEST.length).toBe(54);
         expect(new Set(PLUGIN_METHOD_MANIFEST.map(m => m.name)).size).toBe(PLUGIN_METHOD_MANIFEST.length);
         expect(NOTIFY_LISTENER_EVENT_MANIFEST.length).toBe(10);
         expect(CUSTOM_EVENT_MANIFEST.length).toBe(14);
-        expect(COLD_START_GLOBAL_MANIFEST.length).toBe(3);
+        expect(COLD_START_GLOBAL_MANIFEST.length).toBe(4);
 
         const issues = collectManifestCompletenessIssues(
             kotlinMethods,
@@ -564,7 +564,7 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-plat
         expect(issues, issues.join('\n')).toEqual([]);
     });
 
-    describe('all 53 @PluginMethod request, response, nested object, and enum contracts', () => {
+    describe('all 54 @PluginMethod request, response, nested object, and enum contracts', () => {
         for (const entry of PLUGIN_METHOD_MANIFEST) {
             it(`keeps ${entry.name} bidirectionally aligned`, () => {
                 const issues = collectMethodContractIssues(entry, kotlinMethods, kotlinSources, tsModel);
@@ -631,7 +631,7 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-plat
         expect(issues, issues.join('\n')).toEqual([]);
     });
 
-    it('keeps all 3 cold-start window.__folia* globals aligned across Kotlin and TypeScript', () => {
+    it('keeps all 4 cold-start window.__folia* globals aligned across Kotlin and TypeScript', () => {
         const issues: string[] = [];
 
         for (const entry of COLD_START_GLOBAL_MANIFEST) {
