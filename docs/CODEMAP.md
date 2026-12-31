@@ -54,6 +54,7 @@
 | 64+ | `src/services/onlineMusic/providerRegistry.ts` |
 | 64+ | `src/services/onlineMusic/songMetadata.ts` |
 | 64+ | `src/stores/motionSignals.ts` |
+| 64+ | `src/stores/storagePrimitives.ts` |
 | 64+ | `src/stores/useAppViewStore.ts` |
 | 64+ | `src/stores/useAudioSettingsStore.ts` |
 | 64+ | `src/stores/useOnlineProviderAccountStore.ts` |
@@ -92,7 +93,6 @@
 | 32+ | `src/services/beatFx/beatEffects.ts` |
 | 32+ | `src/services/navidromeService.ts` |
 | 32+ | `src/services/onlineMusic/failure/onlineFailureCase.ts` |
-| 32+ | `src/stores/storagePrimitives.ts` |
 | 32+ | `src/stores/useCollectionNavigationStore.ts` |
 | 32+ | `src/stores/usePlayerChromeSettingsStore.ts` |
 | 32+ | `src/stores/useSearchNavigationStore.ts` |
