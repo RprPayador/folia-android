@@ -44,13 +44,17 @@ internal class PluginBridgeRuntime(
             maxPoolSize: Int,
             queueCapacity: Int = 64,
         ): ThreadPoolExecutor {
+            // 将核心线程数对齐至 maxPoolSize 并启用 allowCoreThreadTimeOut(true)：
+            // 并发数未达上限时立即按需创建工作线程而非滞留有界队列，空闲 30s 后自动回收全部线程。
+            val effectiveMaxPoolSize = maxOf(1, corePoolSize, maxPoolSize)
+            val effectiveQueueCapacity = maxOf(1, queueCapacity)
             val threadSeq = AtomicInteger(0)
             return ThreadPoolExecutor(
-                corePoolSize,
-                maxPoolSize,
+                effectiveMaxPoolSize,
+                effectiveMaxPoolSize,
                 30L,
                 TimeUnit.SECONDS,
-                LinkedBlockingQueue(queueCapacity),
+                LinkedBlockingQueue(effectiveQueueCapacity),
                 ThreadFactory { runnable ->
                     Thread(runnable, "$namePrefix-${threadSeq.incrementAndGet()}").apply {
                         isDaemon = true
@@ -69,19 +73,31 @@ internal class PluginBridgeRuntime(
 
     val aiExecutor: ThreadPoolExecutor = createBoundedExecutor(
         namePrefix = "folia-plugin-net",
-        corePoolSize = 2,
-        maxPoolSize = 6,
+        corePoolSize = 4,
+        maxPoolSize = 4,
+        queueCapacity = 64,
+    )
+    val sourceNetworkExecutor: ThreadPoolExecutor = createBoundedExecutor(
+        namePrefix = "folia-plugin-source-net",
+        corePoolSize = 4,
+        maxPoolSize = 4,
         queueCapacity = 64,
     )
     val pluginIoExecutor: ThreadPoolExecutor = createBoundedExecutor(
         namePrefix = "folia-plugin-io",
-        corePoolSize = 2,
+        corePoolSize = 4,
         maxPoolSize = 4,
         queueCapacity = 64,
     )
+    val heavyIoExecutor: ThreadPoolExecutor = createBoundedExecutor(
+        namePrefix = "folia-plugin-heavy-io",
+        corePoolSize = 2,
+        maxPoolSize = 2,
+        queueCapacity = 32,
+    )
     val stagedExportExecutor: ThreadPoolExecutor = createBoundedExecutor(
         namePrefix = "folia-plugin-export",
-        corePoolSize = 1,
+        corePoolSize = 2,
         maxPoolSize = 2,
         queueCapacity = 8,
     )
@@ -130,7 +146,9 @@ internal class PluginBridgeRuntime(
 
     fun shutdownExecutors() {
         aiExecutor.shutdownNow()
+        sourceNetworkExecutor.shutdownNow()
         pluginIoExecutor.shutdownNow()
+        heavyIoExecutor.shutdownNow()
         stagedExportExecutor.shutdownNow()
     }
 
@@ -546,11 +564,23 @@ internal class PluginBridgeRuntime(
         task: () -> Unit,
     ): Boolean = submitToExecutor(aiExecutor, "submitNetworkTask", call, rejectedMessage, task)
 
+    fun submitSourceNetworkTask(
+        call: PluginCall? = null,
+        rejectedMessage: String = "Plugin is destroyed",
+        task: () -> Unit,
+    ): Boolean = submitToExecutor(sourceNetworkExecutor, "submitSourceNetworkTask", call, rejectedMessage, task)
+
     fun submitIoTask(
         call: PluginCall? = null,
         rejectedMessage: String = "Plugin is destroyed",
         task: () -> Unit,
     ): Boolean = submitToExecutor(pluginIoExecutor, "submitIoTask", call, rejectedMessage, task)
+
+    fun submitHeavyIoTask(
+        call: PluginCall? = null,
+        rejectedMessage: String = "Plugin is destroyed",
+        task: () -> Unit,
+    ): Boolean = submitToExecutor(heavyIoExecutor, "submitHeavyIoTask", call, rejectedMessage, task)
 
     private fun submitToExecutor(
         executor: ExecutorService,
@@ -597,41 +627,35 @@ internal class PluginBridgeRuntime(
     fun submitBackgroundTask(
         onRejected: (() -> Unit)? = null,
         task: () -> Unit,
-    ): Boolean {
-        if (isDestroyed.get() || pluginIoExecutor.isShutdown) {
-            onRejected?.invoke()
-            return false
-        }
-        return try {
-            pluginIoExecutor.execute {
-                if (isDestroyed.get()) {
-                    onRejected?.invoke()
-                    return@execute
-                }
-                try {
-                    task()
-                } catch (err: Exception) {
-                    logError("submitBackgroundTask", "Uncaught exception in background IO task", err)
-                }
-            }
-            true
-        } catch (err: RejectedExecutionException) {
-            logWarn("submitBackgroundTask", "Background IO executor rejected task", err)
-            onRejected?.invoke()
-            false
-        }
-    }
+    ): Boolean = submitGuardedBackgroundTask(
+        executor = heavyIoExecutor,
+        operation = "submitBackgroundTask",
+        onRejected = onRejected,
+        task = task,
+    )
 
     fun submitStagedExportTask(
         onRejected: (() -> Unit)? = null,
         task: () -> Unit,
+    ): Boolean = submitGuardedBackgroundTask(
+        executor = stagedExportExecutor,
+        operation = "submitStagedExportTask",
+        onRejected = onRejected,
+        task = task,
+    )
+
+    private fun submitGuardedBackgroundTask(
+        executor: ExecutorService,
+        operation: String,
+        onRejected: (() -> Unit)?,
+        task: () -> Unit,
     ): Boolean {
-        if (isDestroyed.get() || stagedExportExecutor.isShutdown) {
+        if (isDestroyed.get() || executor.isShutdown) {
             onRejected?.invoke()
             return false
         }
         return try {
-            stagedExportExecutor.execute {
+            executor.execute {
                 if (isDestroyed.get()) {
                     onRejected?.invoke()
                     return@execute
@@ -639,12 +663,12 @@ internal class PluginBridgeRuntime(
                 try {
                     task()
                 } catch (err: Exception) {
-                    logError("submitStagedExportTask", "Uncaught exception in staged export task", err)
+                    logError(operation, "Uncaught exception in background task", err)
                 }
             }
             true
         } catch (err: RejectedExecutionException) {
-            logWarn("submitStagedExportTask", "Staged export executor rejected task", err)
+            logWarn(operation, "Executor rejected task", err)
             onRejected?.invoke()
             false
         }

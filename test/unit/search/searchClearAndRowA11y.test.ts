@@ -154,9 +154,11 @@ describe('SearchWorkspace custom clear button', () => {
 });
 
 describe('SearchResultRow artist truncation and queue button a11y', () => {
-    it('renders inline artist buttons inside a min-w-0 truncate container, preserves click/disabled state, and sets queue aria-label', () => {
+    it('renders 24px minimum target size title, artist, and album buttons inside truncated containers, preserves click/disabled state, and sets queue aria-label', () => {
         if (!root) throw new Error('Test root not initialized');
+        const onPlayTrack = vi.fn();
         const onOpenArtist = vi.fn();
+        const onOpenAlbum = vi.fn();
         const onAddTrackToQueue = vi.fn();
         const track: UnifiedSong = {
             id: 'local-1',
@@ -177,27 +179,64 @@ describe('SearchResultRow artist truncation and queue button a11y', () => {
                     track,
                     index: 0,
                     style: {},
-                    onPlayTrack: () => undefined,
+                    onPlayTrack,
                     onAddTrackToQueue,
                     onOpenArtist,
-                    onOpenAlbum: () => undefined,
+                    onOpenAlbum,
                 }),
             );
         });
 
+        const titleButton = Array.from(container?.querySelectorAll('button') ?? []).find(
+            button => button.textContent === '七里香' && button.classList.contains('font-bold'),
+        );
+        expect(titleButton).toBeDefined();
+        expect(titleButton?.classList.contains('min-h-6')).toBe(true);
+        expect(titleButton?.classList.contains('min-w-6')).toBe(true);
+        expect(titleButton?.classList.contains('leading-6')).toBe(true);
+        expect(titleButton?.classList.contains('truncate')).toBe(true);
+
         const artistContainer = container?.querySelector('span.min-w-0.truncate');
         expect(artistContainer).not.toBeNull();
+        expect(artistContainer?.parentElement?.classList.contains('mt-0.5')).toBe(true);
         const artistButtons = artistContainer ? Array.from(artistContainer.querySelectorAll('button')) : [];
         expect(artistButtons).toHaveLength(2);
-        expect(artistButtons[0]?.classList.contains('inline')).toBe(true);
+        expect(artistButtons[0]?.classList.contains('inline-block')).toBe(true);
+        expect(artistButtons[0]?.classList.contains('min-h-6')).toBe(true);
+        expect(artistButtons[0]?.classList.contains('min-w-6')).toBe(true);
+        expect(artistButtons[0]?.classList.contains('leading-6')).toBe(true);
+        expect(artistButtons[0]?.classList.contains('align-middle')).toBe(true);
         expect(artistButtons[0]?.disabled).toBe(false);
-        expect(artistButtons[1]?.classList.contains('inline')).toBe(true);
+        expect(artistButtons[1]?.classList.contains('inline-block')).toBe(true);
+        expect(artistButtons[1]?.classList.contains('min-h-6')).toBe(true);
+        expect(artistButtons[1]?.classList.contains('min-w-6')).toBe(true);
+        expect(artistButtons[1]?.classList.contains('leading-6')).toBe(true);
+        expect(artistButtons[1]?.classList.contains('align-middle')).toBe(true);
         expect(artistButtons[1]?.disabled).toBe(true);
 
+        const albumButton = Array.from(artistContainer?.parentElement?.querySelectorAll('button') ?? []).find(
+            button => button.classList.contains('max-w-[45%]'),
+        );
+        expect(albumButton).toBeDefined();
+        expect(albumButton?.classList.contains('min-h-6')).toBe(true);
+        expect(albumButton?.classList.contains('min-w-6')).toBe(true);
+        expect(albumButton?.classList.contains('leading-6')).toBe(true);
+        expect(albumButton?.classList.contains('truncate')).toBe(true);
+        expect(albumButton?.disabled).toBe(false);
+
         act(() => {
+            titleButton?.click();
             artistButtons[0]?.click();
+            albumButton?.click();
         });
+        expect(onPlayTrack).toHaveBeenCalledWith(track);
         expect(onOpenArtist).toHaveBeenCalledWith(track, '周杰伦 Jay Chou', 'artist-1', 'entity-jay');
+        expect(onOpenAlbum).toHaveBeenCalledWith(track, '七里香', 'album-1', 'entity-album');
+
+        const durationEl = container?.querySelector('span.search-row-duration');
+        expect(durationEl).not.toBeNull();
+        expect(durationEl?.textContent).toBe('4:59');
+        expect(durationEl?.classList.contains('opacity-40')).toBe(false);
 
         const queueBtn = container?.querySelector<HTMLButtonElement>('[data-search-row-action="add-to-queue"]');
         expect(queueBtn).not.toBeNull();

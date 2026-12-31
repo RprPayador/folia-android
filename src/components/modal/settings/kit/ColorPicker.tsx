@@ -132,6 +132,7 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({ value, onChange, onDra
             <div
                 role="slider"
                 tabIndex={0}
+                data-android-gesture-exclusion="surface"
                 aria-label={t('options.settingsColorArea')}
                 aria-valuemin={0}
                 aria-valuemax={100}
@@ -164,6 +165,7 @@ export const ColorPicker: React.FC<ColorPickerProps> = ({ value, onChange, onDra
             <div
                 role="slider"
                 tabIndex={0}
+                data-android-gesture-exclusion="slider"
                 aria-label={t('options.settingsColorHue')}
                 aria-valuemin={0}
                 aria-valuemax={360}

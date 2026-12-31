@@ -56,6 +56,8 @@ export type CommandPaletteCommand = {
     group: CommandPaletteGroup;
     title: string;
     description: string;
+    /** Optional dynamic description resolver (e.g. platform-aware wording). */
+    getDescription?: (t: (key: string, options: { defaultValue: string }) => string) => string;
     textSource?: 'i18n' | 'runtime';
     icon?: LucideIcon;
     keywords: string[];

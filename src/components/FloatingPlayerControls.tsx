@@ -92,6 +92,7 @@ const CLICK_DRAG_SLOP_PX = 10;
 const isOnSeekTrack = (target: EventTarget | null): boolean => (
     target instanceof Element && target.closest('[data-folium-part="progress.track"]') !== null
 );
+const NESTED_INTERACTIVE_SELECTOR = 'button, a, input, textarea, select, [role="button"], [role="listbox"]';
 /*
  * 模组可以通过公开变量 --folium-player-bar-extra 加宽胶囊，补回进度条两侧按钮占掉的长度。
  * 外层 max-width 已经加了一份 extra；收起的胶囊是外层的 80% / 60%，所以只再补 (1 - 比例) 份，
@@ -236,6 +237,13 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
     const iconBtnClass = isDaylight ? 'hover:bg-black/5 text-black/60' : 'hover:bg-white/10 opacity-40 hover:opacity-100';
 
     const [isHovered, setIsHovered] = useState(false);
+    // 键盘聚焦展开与按 Escape 收起状态（满足 WCAG 2.2 SC 2.1.1 / SC 1.4.13）。
+    const [isFocusWithin, setIsFocusWithin] = useState(false);
+    const [isFocusDismissed, setIsFocusDismissed] = useState(false);
+    const capsuleTriggerButtonRef = useRef<HTMLButtonElement | null>(null);
+    const lastFocusedKindRef = useRef<'trigger' | 'progress' | 'other' | null>(null);
+    const pendingFocusRestoreRef = useRef<'trigger' | 'progress' | null>(null);
+    const isTransitioningFocusRef = useRef(false);
     // 最近一次进入悬停区的是不是手指。只在进入和按下时写、值不变就不更新，不跟指针移动。
     const [isTouchHover, setIsTouchHover] = useState(false);
     // 手指没有悬停：播放页上点开胶囊、或者一暂停，上方那排命令就直接浮出，连同撑开的胶囊
@@ -318,6 +326,7 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
     const supportsFinePointer = useSupportsFinePointer();
     // 紧凑档里指针从胶囊挪到挂在右端的按钮上时，胶囊当作还在悬停（按钮不是胶囊的子节点）。
     const isHoverActive = (isHovered || (isCompact && companionHovered)) && !isHoverSuppressed;
+    const focusExpands = isFocusWithin && !isFocusDismissed && !isHoverSuppressed;
     const hasDwelled = useCapsuleQuickActionsDwell(isHoverActive && !isTouchHover);
     // 手指浮出的只在播放页：首页点胶囊是去播放页，歌曲墙上是定位到当前歌曲，都不是要这排。
     const touchRowAllowed = currentView === 'player' && !showSlotSuggestion && slotPicker === null
@@ -325,13 +334,18 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
     const showTouchQuickActions = isTouchRevealed && touchRowAllowed;
     touchRowShownRef.current = showTouchQuickActions;
     touchRowAllowedRef.current = touchRowAllowed;
-    const showQuickActions = showTouchQuickActions || (supportsFinePointer && hasDwelled && !showSlotSuggestion && slotPicker === null
+    const showQuickActions = showTouchQuickActions || ((focusExpands || (supportsFinePointer && hasDwelled)) && !showSlotSuggestion && slotPicker === null
         && !isHidden && !isPositioning && !controlsDisabled);
     // 播放页上点胶囊本来就在要去的地方，这一下改成把胶囊变成命令面板；播放入口设成歌曲墙时
     // 这一下仍然去墙，不抢原有的跳转。
     const playbackEntryView = usePlaybackEntryViewStore(state => state.playbackEntryView);
     const clickOpensPalette = currentView === 'player'
         && resolvePlayerCapsuleNavigationTarget('player', playbackEntryView) === 'player';
+    const capsuleTriggerLabel = clickOpensPalette
+        ? t('player.capsuleOpensPalette')
+        : currentView === 'lattice'
+            ? t('scratchpad.locateCurrent')
+            : t('wallTools.openPlayer');
 
     // 手指点胶囊就点出那排的地方（clickOpensPalette），补发的 mouseenter 不再撑开胶囊，撑开交给浮出计时，
     // 不然 4 秒后那排收了胶囊还开着。播放入口设成歌曲墙时手指点不出那排，胶囊照旧靠补发的 mouseenter 撑开，
@@ -343,7 +357,7 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
     // 刚换完按钮也再展开一会儿，让人看见换上去的结果。
     // 变成命令面板期间胶囊照常收起或展开，只是看不见：它在面板接手的那一刻就立刻隐去，
     // 收起时透过遮罩看不到它往下缩；面板收回时量的正是它此刻的样子，收回去的宽度就对得上。
-    const showExpanded = isPositioning || hoverExpands || (isTouchRevealed && currentView === 'player') || slotPicker !== null || showSlotSuggestion || slotCustomization.isShowingChange || (canAutoExpand && playerState !== PlayerState.PLAYING && currentView !== 'home' && !isHoverSuppressed);
+    const showExpanded = isPositioning || hoverExpands || focusExpands || (isTouchRevealed && currentView === 'player') || slotPicker !== null || showSlotSuggestion || slotCustomization.isShowingChange || (canAutoExpand && playerState !== PlayerState.PLAYING && currentView !== 'home' && !isHoverSuppressed);
     showExpandedRef.current = showExpanded;
 
     // 胶囊的离散状态写进 store（再写到 <html data-capsule>）：挂件、卡片让位、字幕按它摆，不量胶囊。
@@ -400,6 +414,34 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
         return () => window.clearTimeout(timer);
     }, [compactPhase]);
     const renderCompactExpanded = showExpanded || compactPhase === 'close';
+
+    // 胶囊隐藏或变形成命令面板时清空焦点展开态，避免交还时残留旧状态。
+    useEffect(() => {
+        if (isHidden || isMorphedIntoPalette) {
+            setIsFocusWithin(false);
+            setIsFocusDismissed(false);
+            pendingFocusRestoreRef.current = null;
+            isTransitioningFocusRef.current = false;
+        }
+    }, [isHidden, isMorphedIntoPalette]);
+
+    // CollapsedView 与 ExpandedView 切换（含按 Escape 收起）时，旧进度条或展开态专属按钮卸载会导致焦点丢失，
+    // 在新视图挂载后的同一帧内平滑恢复到对应控件，并在恢复完成前保持失焦守卫。
+    useLayoutEffect(() => {
+        const restoreTarget = pendingFocusRestoreRef.current;
+        if (!restoreTarget) {
+            isTransitioningFocusRef.current = false;
+            return;
+        }
+        const targetElement = restoreTarget === 'progress'
+            ? capsuleElementRef.current?.querySelector<HTMLInputElement>('input[type="range"]:not(:disabled)') ?? null
+            : capsuleTriggerButtonRef.current;
+        if (targetElement && document.activeElement !== targetElement) {
+            targetElement.focus({ preventScroll: true });
+        }
+        pendingFocusRestoreRef.current = null;
+        isTransitioningFocusRef.current = false;
+    }, [showExpanded, renderCompactExpanded, showQuickActions, isPositioning]);
 
     // 紧凑档胶囊左端的那一份歌曲卡片：显示与否和宽屏卡片同一套计时（限时、常驻、不显示，预告和混音时按住）。
     const transitionCue = useTransitionBorderCue();
@@ -698,6 +740,65 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
         }, isCompact ? COMPACT_HOVER_COLLAPSE_DELAY_MS : HOVER_COLLAPSE_DELAY_MS);
     };
 
+    const handleFocusCapture = (event: React.FocusEvent<HTMLDivElement>) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const focusKind: 'trigger' | 'progress' | 'other' = target === capsuleTriggerButtonRef.current
+            ? 'trigger'
+            : (target instanceof HTMLInputElement && target.type === 'range')
+                ? 'progress'
+                : 'other';
+        lastFocusedKindRef.current = focusKind;
+
+        // 切态期间我们主动调用 .focus() 恢复焦点时，不重设 isFocusDismissed，也不重复武装恢复守卫。
+        if (isTransitioningFocusRef.current) {
+            return;
+        }
+
+        const cameFromInside = event.relatedTarget instanceof Node
+            && Boolean(hoverAreaRef.current?.contains(event.relatedTarget));
+        if (!cameFromInside) {
+            setIsFocusDismissed(false);
+        }
+        const willExpandFromFocus = !showExpanded && !isHoverSuppressed && (!cameFromInside || !isFocusDismissed);
+        if (willExpandFromFocus && focusKind === 'progress') {
+            pendingFocusRestoreRef.current = 'progress';
+            isTransitioningFocusRef.current = true;
+        }
+        setIsFocusWithin(true);
+    };
+
+    const handleBlurCapture = (event: React.FocusEvent<HTMLDivElement>) => {
+        if (isTransitioningFocusRef.current) {
+            return;
+        }
+        const nextFocused = event.relatedTarget as Node | null;
+        if (nextFocused && hoverAreaRef.current?.contains(nextFocused)) {
+            return;
+        }
+        setIsFocusWithin(false);
+        setIsFocusDismissed(false);
+        lastFocusedKindRef.current = null;
+    };
+
+    const handleKeyDownCapture = (event: React.KeyboardEvent<HTMLDivElement>) => {
+        if (event.key !== 'Escape' || isPositioning || slotPicker !== null || isTimelineOpen) {
+            return;
+        }
+        if (!focusExpands && !(showExpanded && isFocusWithin)) {
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        if (lastFocusedKindRef.current === 'progress') {
+            pendingFocusRestoreRef.current = 'progress';
+            isTransitioningFocusRef.current = true;
+        } else if (lastFocusedKindRef.current === 'other') {
+            pendingFocusRestoreRef.current = 'trigger';
+            isTransitioningFocusRef.current = true;
+        }
+        setIsFocusDismissed(true);
+    };
+
     clickOpensPaletteRef.current = clickOpensPalette && !isPositioning;
 
     // 手指抬起时点出来：收起的胶囊大半是进度条（range input），点它浏览器不发 click，只能看抬起。
@@ -706,7 +807,9 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
         const press = touchRevealPressRef.current;
         touchRevealPressRef.current = null;
         const target = event.target instanceof Element ? event.target : null;
-        if (!press || !target || !capsuleElementRef.current?.contains(target) || target.closest('button')) {
+        const closestButton = target?.closest('button') ?? null;
+        if (!press || !target || !capsuleElementRef.current?.contains(target)
+            || (closestButton !== null && closestButton !== capsuleTriggerButtonRef.current)) {
             return;
         }
         if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < TOUCH_TAP_SLOP_PX) {
@@ -737,6 +840,11 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
     };
 
     const handleClick = (event: React.MouseEvent) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const nestedControl = target?.closest(NESTED_INTERACTIVE_SELECTOR) ?? null;
+        if (nestedControl !== null && nestedControl !== capsuleTriggerButtonRef.current) {
+            return;
+        }
         if (isDragRelease(event) || isPositioning) {
             return;
         }
@@ -800,6 +908,9 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
                     className="pointer-events-auto relative w-full flex justify-center"
                     onMouseEnter={handleMouseEnter}
                     onMouseLeave={handleMouseLeave}
+                    onFocusCapture={handleFocusCapture}
+                    onBlurCapture={handleBlurCapture}
+                    onKeyDownCapture={handleKeyDownCapture}
                     onPointerEnter={noteHoverPointer}
                     onPointerDown={noteHoverPointer}
                     onPointerUp={handleTouchRevealRelease}
@@ -886,11 +997,26 @@ const FloatingPlayerControls: React.FC<FloatingPlayerControlsProps> = ({
                                 ? `compact-capsule w-full ${glassBgExpanded}`
                                 : `rounded-full ${showExpanded ? `p-3 ${glassBgExpanded} w-full` : `px-4 py-2 ${glassBgCollapsed} ${COLLAPSED_WIDTH_CLASS}`}`}`}
                     >
+                        {!isPositioning && (
+                            <button
+                                ref={capsuleTriggerButtonRef}
+                                type="button"
+                                data-capsule-trigger="true"
+                                aria-label={capsuleTriggerLabel}
+                                title={clickOpensPalette ? t('player.capsuleOpensPalette') : capsuleTriggerLabel}
+                                onKeyDown={(event) => {
+                                    if (event.repeat && event.key === 'Enter') {
+                                        event.preventDefault();
+                                    }
+                                }}
+                                className="absolute inset-0 z-0 m-0 border-0 bg-transparent p-0 rounded-[inherit] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/60 focus-visible:ring-inset"
+                            />
+                        )}
                         <motion.div
                             layout
                             transition={{ layout: isCompact ? INSTANT_LAYOUT : CONTROL_LAYOUT_SPRING }}
                             // 定位模式下 seek 和所有按钮一起失效：这时胶囊是个被拖的物体，不是控件。
-                            className={`w-full ${isPositioning ? 'pointer-events-none select-none' : ''}`}
+                            className={`relative z-10 w-full ${isPositioning ? 'pointer-events-none select-none' : ''}`}
                         >
                             {isCompact ? (
                                 <CompactCapsuleContent
@@ -1072,7 +1198,9 @@ const ExpandedView: React.FC<ExpandedViewProps> = ({
     onCustomizePrimary,
     onCustomizeSecondary,
 }) => {
+    const { t } = useTranslation();
     const isHifiRoute = useIsHifiRoute();
+    const isPlaying = playerState === PlayerState.PLAYING;
     const progressBar = (
         <ProgressBar
             currentTime={currentTime}
@@ -1116,15 +1244,18 @@ const ExpandedView: React.FC<ExpandedViewProps> = ({
 
             {/* Row 3: Loop Button, Play Button, Lyrics Button */}
             <button
+                type="button"
+                aria-label={isPlaying ? t('player.pause') : t('player.play')}
+                title={isPlaying ? t('player.pause') : t('player.play')}
                 onClick={(e) => {
                     e.stopPropagation();
                     onTogglePlay();
                 }}
                 disabled={!canTogglePlay || controlsDisabled}
-                className={`col-start-2 row-start-2 flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-none bg-(--text-primary) text-black shadow-lg transition-transform sm:col-start-1 sm:row-start-1 sm:row-span-2 ${controlsDisabled ? 'cursor-not-allowed opacity-45' : 'hover:scale-105'}`}
+                className={`col-start-2 row-start-2 flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-none bg-(--text-primary) text-black shadow-lg transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/60 focus-visible:ring-offset-2 sm:col-start-1 sm:row-start-1 sm:row-span-2 ${controlsDisabled ? 'cursor-not-allowed opacity-45' : 'hover:scale-105'}`}
                 style={{ backgroundColor: primaryColor, color: 'var(--bg-color)' }}
             >
-                {playerState === PlayerState.PLAYING ? (
+                {isPlaying ? (
                     <Pause size={20} fill="currentColor" />
                 ) : (
                     <Play size={20} fill="currentColor" className="ml-1" />

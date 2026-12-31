@@ -126,6 +126,16 @@ export const buildStartOptions = (
     quietLoadedToast: options.quietLoadedToast,
 });
 
+/** True when a play request originates from an explicit user action rather than an automatic queue/retry step. */
+export const isExplicitPlaybackStart = (options: PlaybackNavigationOptions): boolean => (
+    options.manualQueueStep === true
+    || (
+        options.manualQueueStep !== false
+        && !options.isAutomixAdvance
+        && options.unavailableSkipCount === undefined
+    )
+);
+
 export const buildLocalDelegatedQueue = (queueContext: SongResult[], localSongs: LocalSong[]): LocalSong[] => (
     queueContext
         .map(queuedSong => {

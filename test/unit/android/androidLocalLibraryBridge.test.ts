@@ -14,6 +14,9 @@ const dbState = vi.hoisted(() => ({
 vi.mock('@/services/db', () => ({
     getLocalSong: vi.fn(async (id: string) => dbState.songs.get(id)),
     getLocalSongs: vi.fn(async () => Array.from(dbState.songs.values())),
+    getLocalSongsByIds: vi.fn(async (ids: readonly string[]) => (
+        ids.map(id => dbState.songs.get(id)).filter((song): song is LocalSong => song !== undefined)
+    )),
     saveLocalSong: vi.fn(async (song: LocalSong) => {
         dbState.songs.set(song.id, song);
     }),
@@ -29,6 +32,7 @@ vi.mock('@/services/db', () => ({
     getDirHandles: vi.fn(async () => ({})),
     saveDirHandles: vi.fn(async () => []),
     deleteDirHandle: vi.fn(async () => true),
+    deleteDirHandles: vi.fn(async () => true),
     getLocalLibrarySnapshot: vi.fn(async (root: string) => dbState.snapshots.get(root) ?? null),
     saveLocalLibrarySnapshot: vi.fn(async (snapshot: LocalLibrarySnapshot) => {
         dbState.snapshots.set(snapshot.rootFolderName, snapshot);
@@ -36,12 +40,18 @@ vi.mock('@/services/db', () => ({
     deleteLocalLibrarySnapshot: vi.fn(async (root: string) => {
         dbState.snapshots.delete(root);
     }),
+    deleteLocalLibrarySnapshots: vi.fn(async (roots: Iterable<string>) => {
+        for (const root of roots) dbState.snapshots.delete(root);
+    }),
     getFromCache: vi.fn(async <T,>(key: string) => (dbState.cache.get(key) as T) ?? null),
     saveToCache: vi.fn(async (key: string, data: unknown) => {
         dbState.cache.set(key, data);
     }),
     removeFromCache: vi.fn(async (key: string) => {
         dbState.cache.delete(key);
+    }),
+    removeCacheEntries: vi.fn(async (keys: string[]) => {
+        for (const key of keys) dbState.cache.delete(key);
     }),
     removeCoverAsset: vi.fn(async () => undefined),
 }));

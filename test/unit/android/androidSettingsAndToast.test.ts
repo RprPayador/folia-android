@@ -113,8 +113,8 @@ describe('Android settings 44px touch-target markup and CSS contracts', () => {
         const infoBtn = host?.querySelector<HTMLButtonElement>('.st-info-btn');
         expect(infoBtn?.className).toContain('inline-grid');
         expect(infoBtn?.className).toContain('align-middle');
-        expect(infoBtn?.className).toContain('h-[18px]');
-        expect(infoBtn?.className).toContain('w-[18px]');
+        expect(infoBtn?.className).toContain('h-6');
+        expect(infoBtn?.className).toContain('w-6');
         expect(infoBtn?.getAttribute('aria-expanded')).toBe('false');
         const toggle = host?.querySelector<HTMLButtonElement>('button[role="switch"]');
         expect(toggle?.className).toContain('st-toggle');

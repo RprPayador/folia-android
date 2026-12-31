@@ -859,12 +859,31 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
                 root.render(renderHome());
             });
 
-            // Mobile portrait streaming header preserves a unique semantic <h1> wrapping the menu trigger button.
+            // Mobile portrait streaming header preserves a unique semantic <h1> wrapping the dialog drawer trigger button.
             const h1s = container.querySelectorAll('h1');
             expect(h1s.length).toBe(1);
             const trigger = h1s[0].querySelector('[data-testid="android-mobile-streaming-menu-trigger"]') as HTMLButtonElement | null;
             expect(trigger).not.toBeNull();
-            expect(trigger?.getAttribute('aria-haspopup')).toBe('menu');
+            expect(trigger?.getAttribute('aria-haspopup')).toBe('dialog');
+            expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+            expect(trigger?.getAttribute('aria-controls')).toBeNull();
+
+            await act(async () => {
+                trigger?.click();
+            });
+            const drawerPanel = container.querySelector('[data-testid="android-mobile-streaming-panel"]') as HTMLElement | null;
+            expect(drawerPanel).not.toBeNull();
+            expect(drawerPanel?.getAttribute('role')).toBe('dialog');
+            expect(drawerPanel?.getAttribute('aria-modal')).toBe('true');
+            expect(drawerPanel?.id).toBeTruthy();
+            expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+            expect(trigger?.getAttribute('aria-controls')).toBe(drawerPanel?.id);
+
+            await act(async () => {
+                trigger?.click();
+            });
+            expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+            expect(trigger?.getAttribute('aria-controls')).toBeNull();
 
             // Mini-player play/pause button uses standard action aria-labels.
             const miniPlayer = container.querySelector('[data-testid="android-mini-player"]') as HTMLElement;
@@ -1216,5 +1235,151 @@ describe('Android overlay semantic theme tokens, daylight contrast, and a11y', (
         expect(fallbackBackdrop).not.toBeNull();
         expect(fallbackBackdrop?.style.getPropertyValue('--bg-color')).toBe('');
         expect(fallbackBackdrop?.style.getPropertyValue('--text-primary')).toBe('');
+    });
+
+    it('injects --android-fullscreen-hud-top/bottom and data-android-fullscreen-hud-visible in fullscreen stage, toggles on idle, and cleans up on stage exit or unmount', async () => {
+        vi.useFakeTimers();
+        const rootEl = document.documentElement;
+        const origInnerWidth = window.innerWidth;
+        const origInnerHeight = window.innerHeight;
+        let headerHeight = 84.2;
+        let footerHeight = 278.4;
+        const observerCallbacks: Array<() => void> = [];
+        const observedNodes: Element[] = [];
+        const disconnectSpy = vi.fn();
+
+        class MockResizeObserver {
+            private readonly cb: () => void;
+            constructor(cb: () => void) {
+                this.cb = cb;
+                observerCallbacks.push(cb);
+            }
+            observe(target: Element) {
+                observedNodes.push(target);
+            }
+            unobserve() {
+                // noop
+            }
+            disconnect() {
+                disconnectSpy();
+            }
+        }
+
+        vi.stubGlobal('ResizeObserver', MockResizeObserver);
+        const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            const testId = this.getAttribute('data-testid');
+            if (testId === 'android-player-header') {
+                return { top: 0, left: 0, right: 390, bottom: headerHeight, width: 390, height: headerHeight, x: 0, y: 0, toJSON: () => ({}) };
+            }
+            if (testId === 'android-player-footer') {
+                return { top: 844 - footerHeight, left: 0, right: 390, bottom: 844, width: 390, height: footerHeight, x: 0, y: 844 - footerHeight, toJSON: () => ({}) };
+            }
+            return origGetBoundingClientRect.call(this);
+        });
+
+        try {
+            Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+            Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 844 });
+            useAndroidUiStore.setState({ stageStyle: 'fullscreen' });
+
+            const song = makeSong('track-hud', 'Fullscreen Safe Area');
+            const currentTime = motionValue(12);
+            const renderOverlay = (playerState: PlayerState) => React.createElement(AndroidPlayerOverlay, {
+                currentSong: song,
+                coverUrl: null,
+                playerState,
+                currentTime,
+                duration: 215,
+                loopMode: 'off',
+                isLiked: false,
+                visualizerMode: 'classic',
+                audioQuality: 'standard',
+                playQueue: [song],
+                onBack: vi.fn(),
+                onTogglePlay: vi.fn(),
+                onPrevTrack: vi.fn(),
+                onNextTrack: vi.fn(),
+                onSeek: vi.fn(),
+                onToggleLoop: vi.fn(),
+                onToggleLike: vi.fn(),
+                onVisualizerModeChange: vi.fn(),
+                onAudioQualityChange: vi.fn(),
+                onPlaySong: vi.fn(),
+            });
+
+            await act(async () => {
+                root.render(renderOverlay(PlayerState.PLAYING));
+            });
+
+            expect(rootEl.getAttribute('data-android-stage')).toBe('fullscreen');
+            expect(rootEl.getAttribute('data-android-fullscreen-hud-visible')).toBe('true');
+            expect(rootEl.style.getPropertyValue('--android-fullscreen-hud-top')).toBe('85px');
+            expect(rootEl.style.getPropertyValue('--android-fullscreen-hud-bottom')).toBe('279px');
+            expect(observedNodes.some(el => el.getAttribute('data-testid') === 'android-player-header')).toBe(true);
+            expect(observedNodes.some(el => el.getAttribute('data-testid') === 'android-player-footer')).toBe(true);
+
+            // ResizeObserver updates CSS variables dynamically when footer/header height changes.
+            headerHeight = 92;
+            footerHeight = 296.1;
+            await act(async () => {
+                for (const cb of observerCallbacks) cb();
+            });
+            expect(rootEl.style.getPropertyValue('--android-fullscreen-hud-top')).toBe('92px');
+            expect(rootEl.style.getPropertyValue('--android-fullscreen-hud-bottom')).toBe('297px');
+
+            // After 3.5s idle while playing, visibility attribute flips to 'false' so foreground safe-area expands.
+            await act(async () => {
+                vi.advanceTimersByTime(WALL_CHROME_IDLE_MS + 100);
+            });
+            expect(rootEl.getAttribute('data-android-fullscreen-hud-visible')).toBe('false');
+
+            // Switching to split-landscape clears fullscreen HUD attributes and CSS vars immediately.
+            Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1024 });
+            Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 768 });
+            await act(async () => {
+                window.dispatchEvent(new Event('resize'));
+                vi.advanceTimersByTime(100);
+                useAndroidUiStore.setState({ stageStyle: 'split' });
+            });
+            expect(rootEl.getAttribute('data-android-stage')).toBe('split-landscape');
+            expect(rootEl.getAttribute('data-android-fullscreen-hud-visible')).toBeNull();
+            expect(rootEl.style.getPropertyValue('--android-fullscreen-hud-top')).toBe('');
+            expect(rootEl.style.getPropertyValue('--android-fullscreen-hud-bottom')).toBe('');
+            expect(disconnectSpy).toHaveBeenCalled();
+
+            // Return to fullscreen, then unmount -> attributes and CSS vars are fully cleaned up.
+            Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+            Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: 844 });
+            await act(async () => {
+                window.dispatchEvent(new Event('resize'));
+                vi.advanceTimersByTime(100);
+                useAndroidUiStore.setState({ stageStyle: 'fullscreen' });
+            });
+            expect(rootEl.getAttribute('data-android-fullscreen-hud-visible')).toBe('false');
+            expect(rootEl.style.getPropertyValue('--android-fullscreen-hud-bottom')).toBe('297px');
+
+            await act(async () => {
+                root.unmount();
+            });
+            expect(rootEl.getAttribute('data-android-fullscreen-hud-visible')).toBeNull();
+            expect(rootEl.style.getPropertyValue('--android-fullscreen-hud-top')).toBe('');
+            expect(rootEl.style.getPropertyValue('--android-fullscreen-hud-bottom')).toBe('');
+
+            // CSS contract: foreground safe-area avoids HUD while [data-visualizer-style] stays 100% full-bleed.
+            const androidCss = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
+            expect(androidCss).toContain("html[data-android-stage='fullscreen'][data-android-fullscreen-hud-visible='true'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true']");
+            expect(androidCss).toContain('top: var(--android-fullscreen-hud-top, 0px) !important;');
+            expect(androidCss).toContain('bottom: var(--android-fullscreen-hud-bottom, 0px) !important;');
+            expect(androidCss).toContain('bottom: calc(var(--android-fullscreen-hud-bottom, 0px) + 12px) !important;');
+            expect(androidCss).toContain('top: calc(var(--android-fullscreen-hud-top, 0px) + 12px) !important;');
+            expect(androidCss).toContain("html[data-android-stage='fullscreen'][data-android-fullscreen-hud-visible='false'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true']");
+            expect(androidCss).toContain('top 420ms cubic-bezier(0.22, 1, 0.36, 1), bottom 420ms cubic-bezier(0.22, 1, 0.36, 1) !important;');
+        } finally {
+            Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origInnerWidth });
+            Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: origInnerHeight });
+            vi.unstubAllGlobals();
+            vi.useRealTimers();
+        }
     });
 });

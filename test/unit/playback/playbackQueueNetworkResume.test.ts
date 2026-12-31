@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const loadOnlineSongAudioMock = vi.hoisted(() => vi.fn());
 const loadOnlineSongLyricsMock = vi.hoisted(() => vi.fn());
+const loadNavidromeSongAudioMock = vi.hoisted(() => vi.fn());
+const getNavidromeConfigMock = vi.hoisted(() => vi.fn());
 
 vi.mock('react-i18next', async importOriginal => ({
     ...await importOriginal<typeof ReactI18next>(),
@@ -14,6 +16,11 @@ vi.mock('react-i18next', async importOriginal => ({
 
 vi.mock('@/components/app/playback/source/songAudioSource', () => ({
     loadOnlineSongAudio: (...args: unknown[]) => loadOnlineSongAudioMock(...args),
+    loadNavidromeSongAudio: (...args: unknown[]) => loadNavidromeSongAudioMock(...args),
+}));
+
+vi.mock('@/services/navidromeService', () => ({
+    getNavidromeConfig: (...args: unknown[]) => getNavidromeConfigMock(...args),
 }));
 
 vi.mock('@/services/onlinePlayback', () => ({
@@ -38,10 +45,16 @@ vi.mock('@/utils/onlineLyricsState', () => ({
 }));
 
 import { askForSong, askedSongKeyRef, startOfAskedSong } from '@/components/app/playback/currentSong';
+import { handleNavidromeMediaFailure } from '@/components/app/playback/handleNavidromeMediaFailure';
 import { handleOnlineMediaFailure } from '@/components/app/playback/handleOnlineMediaFailure';
+import { createNonOnlineRecoveryController } from '@/components/app/playback/restore/createNonOnlineRecoveryController';
 import { BUFFERED_NETWORK_RESUME_DELAY_MS } from '@/components/app/playback/start/networkResumeBuffer';
 import { usePlaybackQueueController } from '@/components/app/playback/start/usePlaybackQueueController';
-import { recordAndroidNetworkState, resetAndroidNetworkStateForTests } from '@/services/androidNetworkState';
+import {
+    isPendingNetworkRecoveryActive,
+    recordAndroidNetworkState,
+    resetAndroidNetworkStateForTests,
+} from '@/services/androidNetworkState';
 import { mediaFailureOf, onlineFailureOf } from '@/services/onlineMusic/failure/onlineFailureCase';
 import { omni } from '@/services/onlineMusic/omni';
 import { noteExplicitPauseIntent } from '@/services/playbackFade';
@@ -72,6 +85,40 @@ const songB: SongResult = {
     durationMs: 195_000,
     sourceRef: { kind: 'online', providerId: 'bodian', mediaId: 'net-song-b' },
 };
+
+const navidromeSongA = {
+    id: 'navidrome:nd-1',
+    name: 'Navidrome Song A',
+    artists: [{ id: 'nd-ar-a', name: 'Navidrome Artist A' }],
+    album: { id: 'nd-al-a', name: 'Navidrome Album A' },
+    durationMs: 220_000,
+    isNavidrome: true as const,
+    navidromeData: {
+        id: 'nd-1',
+        title: 'Navidrome Song A',
+        artist: 'Navidrome Artist A',
+        album: 'Navidrome Album A',
+        duration: 220,
+    },
+    sourceRef: { kind: 'navidrome' as const, mediaId: 'nd-1' },
+} as unknown as SongResult;
+
+const navidromeSongB = {
+    id: 'navidrome:nd-2',
+    name: 'Navidrome Song B',
+    artists: [{ id: 'nd-ar-b', name: 'Navidrome Artist B' }],
+    album: { id: 'nd-al-b', name: 'Navidrome Album B' },
+    durationMs: 205_000,
+    isNavidrome: true as const,
+    navidromeData: {
+        id: 'nd-2',
+        title: 'Navidrome Song B',
+        artist: 'Navidrome Artist B',
+        album: 'Navidrome Album B',
+        duration: 205,
+    },
+    sourceRef: { kind: 'navidrome' as const, mediaId: 'nd-2' },
+} as unknown as SongResult;
 
 const unreachableAudio = () => onlineFailureOf({ operation: 'audio', providerId: 'bodian' }, { detail: { case: 'unreachable' } });
 const mediaNetworkError = () => mediaFailureOf({ code: 2 }, 'bodian');
@@ -155,6 +202,14 @@ describe('usePlaybackQueueController network resume linkage', () => {
             kind: 'ok',
             audioSrc: `https://cdn.example/${String(song.id)}.mp3`,
             fetchedAt: 1_000,
+        }));
+        getNavidromeConfigMock.mockReturnValue({
+            serverUrl: 'https://navidrome.example',
+            username: 'demo',
+            password: 'secret',
+        });
+        loadNavidromeSongAudioMock.mockImplementation((_config: unknown, carrier: { navidromeData: { id: string } }) => ({
+            streamUrl: `https://navidrome.example/rest/stream?id=${carrier.navidromeData.id}`,
         }));
         loadOnlineSongLyricsMock.mockImplementation(async (
             _song: unknown,
@@ -790,5 +845,319 @@ describe('usePlaybackQueueController network resume linkage', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    it('pauses Navidrome track in place on offline MEDIA_ERR_NETWORK, retains pendingNetworkRecovery, and auto-resumes from breakpoint', async () => {
+        askForSong(navidromeSongA);
+        usePlaybackStore.setState({
+            currentSong: navidromeSongA,
+            playQueue: [navidromeSongA, navidromeSongB],
+            playerState: PlayerState.PLAYING,
+            audioSrc: 'https://navidrome.example/rest/stream?id=nd-1',
+        });
+        recordAndroidNetworkState({ seq: 1, connected: false, validated: false, transport: 'none', reason: 'lost' });
+
+        const { getController, audioElement, shouldAutoPlayRef, pendingResumeTimeRef } = mountQueueController({
+            audioElement: { currentTime: 78.25, pause: vi.fn() },
+        });
+        const { recoverNonOnlinePlaybackSource } = createNonOnlineRecoveryController({
+            audioRef: { current: audioElement as unknown as HTMLAudioElement | null },
+            blobUrlRef: { current: null },
+            shouldAutoPlayRef,
+            pendingResumeTimeRef,
+            currentOnlineAudioUrlFetchedAtRef: { current: null },
+        });
+
+        await act(async () => {
+            await handleNavidromeMediaFailure({
+                audioElement: { error: { code: 2 }, currentTime: 78.25 } as unknown as HTMLAudioElement,
+                song: navidromeSongA,
+                autoplay: true,
+                recoverNonOnlinePlaybackSource,
+                skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+                lastAudioRecoverySourceRef: { current: null },
+            });
+        });
+
+        expect(loadNavidromeSongAudioMock).not.toHaveBeenCalled();
+        expect(audioElement.pause).toHaveBeenCalledTimes(1);
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(usePlaybackStore.getState().currentSong?.id).toBe(navidromeSongA.id);
+        expect(pendingResumeTimeRef.current).toBe(78.25);
+        expect(isPendingNetworkRecoveryActive()).toBe(true);
+        expect(useStatusMessageStore.getState().message).toMatchObject({ actionLabel: 'ui.retry' });
+
+        // Network recovery triggers auto-resume via recoverNonOnlinePlaybackSource with preserved breakpoint.
+        await act(async () => {
+            recordAndroidNetworkState({
+                seq: 2,
+                connected: true,
+                validated: true,
+                transport: 'cellular',
+                networkHandle: '202',
+                generation: 1,
+                reason: 'available',
+            });
+            await flushMicrotasks();
+        });
+
+        expect(loadNavidromeSongAudioMock).toHaveBeenCalledTimes(1);
+        expect(usePlaybackStore.getState().audioSrc).toBe('https://navidrome.example/rest/stream?id=nd-1');
+        expect(pendingResumeTimeRef.current).toBe(78.25);
+        expect(shouldAutoPlayRef.current).toBe(true);
+        expect(isPendingNetworkRecoveryActive()).toBe(false);
+        expect(useStatusMessageStore.getState().message).toBeNull();
+    });
+
+    it('buffers Navidrome HLS fatal networkError within 3s transition window and deduplicates same network generation', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+            askForSong(navidromeSongA);
+            usePlaybackStore.setState({
+                currentSong: navidromeSongA,
+                playQueue: [navidromeSongA, navidromeSongB],
+                playerState: PlayerState.PLAYING,
+                audioSrc: 'https://navidrome.example/rest/stream?id=nd-1',
+            });
+
+            recordAndroidNetworkState({
+                seq: 1,
+                connected: true,
+                validated: true,
+                transport: 'wifi',
+                networkHandle: '101',
+                generation: 0,
+                reason: 'initial',
+            });
+            recordAndroidNetworkState({
+                seq: 2,
+                connected: true,
+                validated: true,
+                transport: 'cellular',
+                networkHandle: '202',
+                generation: 1,
+                reason: 'capabilities',
+            });
+
+            vi.advanceTimersByTime(200);
+            const { getController, audioElement, shouldAutoPlayRef, pendingResumeTimeRef } = mountQueueController({
+                audioElement: { currentTime: 0, pause: vi.fn() },
+            });
+            const { recoverNonOnlinePlaybackSource } = createNonOnlineRecoveryController({
+                audioRef: { current: audioElement as unknown as HTMLAudioElement | null },
+                blobUrlRef: { current: null },
+                shouldAutoPlayRef,
+                pendingResumeTimeRef,
+                currentOnlineAudioUrlFetchedAtRef: { current: null },
+            });
+            const lastAudioRecoverySourceRef = { current: null as string | null };
+
+            // First online HLS fatal error runs immediate stream rebuild once.
+            await act(async () => {
+                await handleNavidromeMediaFailure({
+                    audioElement: { error: null, currentTime: 0 } as unknown as HTMLAudioElement,
+                    song: navidromeSongA,
+                    autoplay: true,
+                    hlsError: {
+                        type: 'networkError',
+                        details: 'fragLoadError',
+                        fatal: true,
+                        resumeTimeSec: 112.4,
+                    },
+                    recoverNonOnlinePlaybackSource,
+                    skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+                    lastAudioRecoverySourceRef,
+                });
+            });
+            expect(loadNavidromeSongAudioMock).toHaveBeenCalledTimes(1);
+            expect(pendingResumeTimeRef.current).toBe(112.4);
+
+            // Second fatal error before onPlaying (stream still failing during 3s switch window) -> pauses in place & buffers resume.
+            await act(async () => {
+                await handleNavidromeMediaFailure({
+                    audioElement: { error: null, currentTime: 0 } as unknown as HTMLAudioElement,
+                    song: navidromeSongA,
+                    autoplay: true,
+                    hlsError: {
+                        type: 'networkError',
+                        details: 'fragLoadError',
+                        fatal: true,
+                        resumeTimeSec: 112.4,
+                    },
+                    recoverNonOnlinePlaybackSource,
+                    skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+                    lastAudioRecoverySourceRef,
+                });
+            });
+
+            expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+            expect(isPendingNetworkRecoveryActive()).toBe(true);
+            expect(pendingResumeTimeRef.current).toBe(112.4);
+
+            await act(async () => {
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS);
+                await flushMicrotasks();
+            });
+
+            expect(loadNavidromeSongAudioMock).toHaveBeenCalledTimes(2);
+            expect(isPendingNetworkRecoveryActive()).toBe(false);
+            expect(useStatusMessageStore.getState().message).toBeNull();
+
+            // Repeating the same failure under the already-consumed generation 1 does NOT auto-resume again.
+            await act(async () => {
+                await handleNavidromeMediaFailure({
+                    audioElement: { error: null, currentTime: 0 } as unknown as HTMLAudioElement,
+                    song: navidromeSongA,
+                    autoplay: true,
+                    hlsError: {
+                        type: 'networkError',
+                        details: 'fragLoadError',
+                        fatal: true,
+                        resumeTimeSec: 112.4,
+                    },
+                    recoverNonOnlinePlaybackSource,
+                    skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+                    lastAudioRecoverySourceRef,
+                });
+                vi.advanceTimersByTime(BUFFERED_NETWORK_RESUME_DELAY_MS + 500);
+                await flushMicrotasks();
+            });
+
+            expect(loadNavidromeSongAudioMock).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('clears Navidrome pendingNetworkRecovery on explicit pause, song switch, or manual retry click', async () => {
+        askForSong(navidromeSongA);
+        usePlaybackStore.setState({
+            currentSong: navidromeSongA,
+            playQueue: [navidromeSongA, navidromeSongB],
+            playerState: PlayerState.PLAYING,
+        });
+        recordAndroidNetworkState({ seq: 1, connected: false, validated: false, transport: 'none', reason: 'lost' });
+
+        const { getController, audioElement, shouldAutoPlayRef, pendingResumeTimeRef } = mountQueueController({
+            audioElement: { currentTime: 45, pause: vi.fn() },
+        });
+        const { recoverNonOnlinePlaybackSource } = createNonOnlineRecoveryController({
+            audioRef: { current: audioElement as unknown as HTMLAudioElement | null },
+            blobUrlRef: { current: null },
+            shouldAutoPlayRef,
+            pendingResumeTimeRef,
+            currentOnlineAudioUrlFetchedAtRef: { current: null },
+        });
+
+        // Case A: Explicit pause clears pendingNetworkRecovery and blocks later auto-resume.
+        await act(async () => {
+            await handleNavidromeMediaFailure({
+                audioElement: { error: { code: 2 }, currentTime: 45 } as unknown as HTMLAudioElement,
+                song: navidromeSongA,
+                autoplay: true,
+                recoverNonOnlinePlaybackSource,
+                skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+            });
+        });
+        expect(isPendingNetworkRecoveryActive()).toBe(true);
+
+        act(() => {
+            noteExplicitPauseIntent(Date.now());
+        });
+        expect(isPendingNetworkRecoveryActive()).toBe(false);
+
+        await act(async () => {
+            recordAndroidNetworkState({ seq: 2, connected: true, validated: true, transport: 'wifi', generation: 1, reason: 'available' });
+            await flushMicrotasks();
+        });
+        expect(loadNavidromeSongAudioMock).not.toHaveBeenCalled();
+
+        // Case B: Switching songs immediately clears pendingNetworkRecovery and blocks later auto-resume.
+        recordAndroidNetworkState({ seq: 3, connected: false, validated: false, transport: 'none', reason: 'lost' });
+        await act(async () => {
+            await handleNavidromeMediaFailure({
+                audioElement: { error: { code: 2 }, currentTime: 45 } as unknown as HTMLAudioElement,
+                song: navidromeSongA,
+                autoplay: true,
+                recoverNonOnlinePlaybackSource,
+                skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+            });
+        });
+        expect(isPendingNetworkRecoveryActive()).toBe(true);
+
+        act(() => {
+            askForSong(navidromeSongB);
+        });
+        expect(isPendingNetworkRecoveryActive()).toBe(false);
+
+        await act(async () => {
+            recordAndroidNetworkState({ seq: 4, connected: true, validated: true, transport: 'wifi', generation: 2, reason: 'available' });
+            await flushMicrotasks();
+        });
+        expect(loadNavidromeSongAudioMock).not.toHaveBeenCalled();
+
+        // Case C: Manual retry button clears pendingNetworkRecovery and rebuilds stream immediately.
+        askForSong(navidromeSongA);
+        recordAndroidNetworkState({ seq: 5, connected: false, validated: false, transport: 'none', reason: 'lost' });
+        await act(async () => {
+            await handleNavidromeMediaFailure({
+                audioElement: { error: { code: 2 }, currentTime: 45 } as unknown as HTMLAudioElement,
+                song: navidromeSongA,
+                autoplay: true,
+                recoverNonOnlinePlaybackSource,
+                skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+            });
+        });
+        expect(isPendingNetworkRecoveryActive()).toBe(true);
+
+        const retryAction = useStatusMessageStore.getState().message?.onAction;
+        expect(retryAction).toBeTypeOf('function');
+        await act(async () => {
+            retryAction?.();
+            await flushMicrotasks();
+        });
+        expect(isPendingNetworkRecoveryActive()).toBe(false);
+        expect(loadNavidromeSongAudioMock).toHaveBeenCalledTimes(1);
+        expect(pendingResumeTimeRef.current).toBe(45);
+    });
+
+    it('stops playback without registering pendingNetworkRecovery when Navidrome config is missing', async () => {
+        askForSong(navidromeSongA);
+        usePlaybackStore.setState({
+            currentSong: navidromeSongA,
+            playQueue: [navidromeSongA, navidromeSongB],
+            playerState: PlayerState.PLAYING,
+        });
+        recordAndroidNetworkState({ seq: 1, connected: true, validated: true, transport: 'wifi', reason: 'initial' });
+        getNavidromeConfigMock.mockReturnValue(null);
+
+        const { getController, audioElement, shouldAutoPlayRef, pendingResumeTimeRef } = mountQueueController({
+            audioElement: { currentTime: 30, pause: vi.fn() },
+        });
+        const { recoverNonOnlinePlaybackSource } = createNonOnlineRecoveryController({
+            audioRef: { current: audioElement as unknown as HTMLAudioElement | null },
+            blobUrlRef: { current: null },
+            shouldAutoPlayRef,
+            pendingResumeTimeRef,
+            currentOnlineAudioUrlFetchedAtRef: { current: null },
+        });
+
+        await act(async () => {
+            await handleNavidromeMediaFailure({
+                audioElement: { error: { code: 2 }, currentTime: 30 } as unknown as HTMLAudioElement,
+                song: navidromeSongA,
+                autoplay: true,
+                recoverNonOnlinePlaybackSource,
+                skipAfterPlaybackFailure: getController().skipAfterPlaybackFailure,
+            });
+        });
+
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(isPendingNetworkRecoveryActive()).toBe(false);
+        expect(useStatusMessageStore.getState().message).toMatchObject({
+            type: 'error',
+            text: 'status.songServiceNotConfigured',
+        });
     });
 });

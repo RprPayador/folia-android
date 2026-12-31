@@ -57,11 +57,13 @@ import { useExternalAutomixGate } from './externalPlaybackGate';
 import { startExternalSong, seekExternalSongIfNotLoaded } from './start/externalSongStart';
 import { createLyricsSetter } from './createLyricsSetter';
 import { createLyricSegmentationActions } from './createLyricSegmentationActions';
+import { handleNavidromeMediaFailure } from './handleNavidromeMediaFailure';
 import { handleOnlineMediaFailure } from './handleOnlineMediaFailure';
 import { createOnlineRecoveryController } from './restore/createOnlineRecoveryController';
 import { createNonOnlineRecoveryController } from './restore/createNonOnlineRecoveryController';
 import { notePreviewPlaying } from './source/previewNotice';
 import { persistPlaybackCache } from './persistPlaybackCache';
+import { applyMainAudioSeek, consumeLoadedMetadataResumeTime } from './seekAndMetadataResume';
 import { askForSong, showSong } from './currentSong';
 import { createQueueMutations } from '../player-panel/createQueueMutations';
 import { resolveNextUpTrack } from '../overlays/now-playing-toast/resolveNextUpTrack';
@@ -259,6 +261,7 @@ export const useAppPlaybackOrchestrator = ({
         blobUrlRef,
         animationFrameRef,
         shouldAutoPlay,
+        autoPlaySourceRef,
         currentSongRef,
         currentSongFullRef,
         playbackAutoSkipCountRef,
@@ -273,7 +276,13 @@ export const useAppPlaybackOrchestrator = ({
     const automixRef = useRef<{
         abortTransition: () => void;
         transitionDisplay: { song: SongResult | null } | null;
+        suppressAutoplayRef: { current: boolean };
     } | null>(null);
+    const clearSuppressedAutoplay = useCallback(() => {
+        if (automixRef.current) {
+            automixRef.current.suppressAutoplayRef.current = false;
+        }
+    }, []);
     const [isLyricsLoading, setIsLyricsLoadingState] = useState(false);
     // Every write of the loading mark is counted, so a play that gives up late can tell whether the
     // mark is still the one it set (onPlayNavidromeSong).
@@ -464,6 +473,8 @@ export const useAppPlaybackOrchestrator = ({
         interruptStagePlaybackForMainTransition,
         blobUrlRef,
         shouldAutoPlayRef: shouldAutoPlay,
+        autoPlaySourceRef,
+        clearSuppressedAutoplay,
         pendingResumeTimeRef,
         lastAudioRecoverySourceRef,
     });
@@ -533,6 +544,8 @@ export const useAppPlaybackOrchestrator = ({
         audioRef,
         blobUrlRef,
         shouldAutoPlayRef: shouldAutoPlay,
+        autoPlaySourceRef,
+        clearSuppressedAutoplay,
         mainPlaybackSnapshotRef,
         playbackAutoSkipCountRef,
         pendingResumeTimeRef,
@@ -679,6 +692,18 @@ export const useAppPlaybackOrchestrator = ({
                 return;
             }
             endLoadingToPlay();
+            if (currentSong && failedSrc && isNavidromePlaybackSong(currentSong)) {
+                void handleNavidromeMediaFailure({
+                    audioElement: element,
+                    song: currentSong,
+                    hlsError,
+                    recoverNonOnlinePlaybackSource,
+                    skipAfterPlaybackFailure,
+                    lastAudioRecoverySourceRef,
+                    autoplay: (!element.paused && !element.ended) || playerState === PlayerState.PLAYING || shouldAutoPlay.current,
+                });
+                return;
+            }
             if (
                 currentSong
                 && failedSrc
@@ -704,8 +729,8 @@ export const useAppPlaybackOrchestrator = ({
     const { setupAudioAnalyzer, cacheSongAssets, cacheSongAssetsFor, adoptActiveDeckSource } = usePlaybackAudioBridge({
         audioRef,
         localSongs,
-        isLyricsLoading,
         shouldAutoPlayRef: shouldAutoPlay,
+        autoPlaySourceRef,
         audioContextRef,
         analyserRef,
         gainNodeRef,
@@ -966,12 +991,15 @@ export const useAppPlaybackOrchestrator = ({
         }
         if (seekExternalSongIfNotLoaded(time, latestPlaySongRef.current)) return;
         if (audioRef.current) {
-            const seekTarget = Math.max(0, time);
-            audioRef.current.currentTime = seekTarget;
-            currentTime.set(seekTarget);
+            applyMainAudioSeek({
+                audioElement: audioRef.current,
+                time,
+                pendingResumeTimeRef,
+                setCurrentTime: nextTime => currentTime.set(nextTime),
+            });
             void publishStagePlayerPlaybackUpdate();
         }
-    }, [audioRef, publishStagePlayerPlaybackUpdate, setPlayerState]);
+    }, [audioRef, pendingResumeTimeRef, publishStagePlayerPlaybackUpdate, setPlayerState]);
     seekMainAudioRef.current = seekMainAudio;
 
     const handleMonetLyricLineSeek = useCallback((lyricTimeSec: number) => {
@@ -1035,6 +1063,7 @@ export const useAppPlaybackOrchestrator = ({
                 if (isHifiRoute()) return;
                 if (!automix.isActiveDeck(e.currentTarget)) return;
                 shouldAutoPlay.current = false;
+                autoPlaySourceRef.current = 'auto';
                 lastPlayingIntentMarkRef.current = captureTransportIntentMark();
                 if (!isShowingTail) currentTime.set(e.currentTarget.currentTime);
                 setPlayerState(PlayerState.PLAYING);
@@ -1043,6 +1072,7 @@ export const useAppPlaybackOrchestrator = ({
                 if (isHifiRoute()) return;
                 if (!automix.isActiveDeck(e.currentTarget)) return;
                 shouldAutoPlay.current = false;
+                autoPlaySourceRef.current = 'auto';
                 lastPlayingIntentMarkRef.current = captureTransportIntentMark();
                 clearTransientInterruptionResume();
                 if (!isShowingTail) currentTime.set(e.currentTarget.currentTime);
@@ -1059,6 +1089,7 @@ export const useAppPlaybackOrchestrator = ({
                 if (!automix.isActiveDeck(e.currentTarget)) return;
                 if (e.currentTarget.error) return;
                 shouldAutoPlay.current = false;
+                autoPlaySourceRef.current = 'auto';
                 if (!e.currentTarget.ended) {
                     const nowMs = Date.now();
                     const explicitPauseAtMs = getLastExplicitPauseIntentAt();
@@ -1142,19 +1173,14 @@ export const useAppPlaybackOrchestrator = ({
                 setDuration(audioElement.duration);
                 if (isShowingTail) return;
 
-                const pendingResumeTime = pendingResumeTimeRef.current;
-                if (pendingResumeTime !== null) {
-                    const safeDuration = Number.isFinite(audioElement.duration) && audioElement.duration > 0
-                        ? Math.max(audioElement.duration - 0.25, 0)
-                        : pendingResumeTime;
-                    const nextTime = Math.min(pendingResumeTime, safeDuration);
-                    audioElement.currentTime = nextTime;
-                    currentTime.set(nextTime);
-                    pendingResumeTimeRef.current = null;
-                    return;
+                const { consumed } = consumeLoadedMetadataResumeTime({
+                    audioElement,
+                    pendingResumeTimeRef,
+                    setCurrentTime: nextTime => currentTime.set(nextTime),
+                });
+                if (consumed) {
+                    void publishStagePlayerPlaybackUpdate();
                 }
-
-                currentTime.set(0);
             },
             onError: (e) => {
                 if (isHifiRoute()) return;
@@ -1203,6 +1229,17 @@ export const useAppPlaybackOrchestrator = ({
                 }
 
                 const failedSrc = getEffectiveDeckSource(audioElement) || audioSrc;
+                if (currentSong && failedSrc && isNavidromePlaybackSong(currentSong)) {
+                    void handleNavidromeMediaFailure({
+                        audioElement,
+                        song: currentSong,
+                        recoverNonOnlinePlaybackSource,
+                        skipAfterPlaybackFailure,
+                        lastAudioRecoverySourceRef,
+                        autoplay: (!audioElement.paused && !audioElement.ended) || playerState === PlayerState.PLAYING || shouldAutoPlay.current,
+                    });
+                    return;
+                }
                 if (
                     currentSong
                     && failedSrc

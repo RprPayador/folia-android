@@ -1,4 +1,4 @@
-import { getFromCache, removeFromCache, saveToCache } from './db';
+import { getFromCache, removeCacheEntries, removeFromCache, saveToCache } from './db';
 import { createSafeObjectUrl, isBlob } from '../utils/blobGuards';
 import {
     clearCoverAssets,
@@ -122,8 +122,33 @@ export async function cacheLocalSongOnlineCover(songId: string, coverUrl: string
     }
 }
 
+const COVER_ASSET_REMOVE_CONCURRENCY = 8;
+
+const removeCoverAssetsConcurrently = async (cacheKeys: readonly string[]): Promise<void> => {
+    let nextIndex = 0;
+    const workerCount = Math.min(COVER_ASSET_REMOVE_CONCURRENCY, cacheKeys.length);
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+        while (nextIndex < cacheKeys.length) {
+            const key = cacheKeys[nextIndex];
+            nextIndex += 1;
+            await removeCoverAsset(key);
+        }
+    }));
+};
+
 export async function removeCachedCover(cacheKey: string): Promise<void> {
     await Promise.all([removeFromCache(cacheKey), removeCoverAsset(cacheKey)]);
+}
+
+export async function removeCachedCovers(cacheKeys: readonly string[]): Promise<void> {
+    const uniqueKeys = Array.from(new Set(cacheKeys)).filter(Boolean);
+    if (uniqueKeys.length === 0) return;
+    await Promise.all([
+        removeCacheEntries(uniqueKeys).catch((error: unknown) => {
+            console.error('[CoverCache] Failed to remove cached covers', error);
+        }),
+        removeCoverAssetsConcurrently(uniqueKeys),
+    ]);
 }
 
 export { clearCoverAssets, getCoverAssetUsage };

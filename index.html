@@ -31,9 +31,31 @@
     <!-- 首屏加载遮罩：内联样式，随 HTML 首帧一起绘制，不等 index.css 与 JS bundle。
          由 src/utils/appSplash.ts 在 React 挂载后淡出并移除。 -->
     <style>
+      :root {
+        --app-splash-bg: #09090b;
+        --app-splash-neutral-block: #ffffff;
+      }
+
+      @media (prefers-color-scheme: light) {
+        :root {
+          --app-splash-bg: #fafaf9;
+          --app-splash-neutral-block: #18181b;
+        }
+      }
+
+      html[data-app-splash-theme="light"] {
+        --app-splash-bg: #fafaf9;
+        --app-splash-neutral-block: #18181b;
+      }
+
+      html[data-app-splash-theme="dark"] {
+        --app-splash-bg: #09090b;
+        --app-splash-neutral-block: #ffffff;
+      }
+
       html,
       body {
-        background-color: #09090b;
+        background-color: var(--app-splash-bg);
       }
 
       #app-splash {
@@ -43,7 +65,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        background-color: #09090b;
+        background-color: var(--app-splash-bg);
         font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
         transition: opacity 320ms ease;
       }
@@ -115,7 +137,7 @@
         top: 76.47%;
         width: 35.2%;
         height: 23.53%;
-        background-color: #ffffff;
+        background-color: var(--app-splash-neutral-block);
         animation-name: app-splash-foot-slide, app-splash-foot-color;
       }
 
@@ -157,10 +179,10 @@
           background-color: #1f5bc6;
         }
         30.5% {
-          background-color: #ffffff;
+          background-color: var(--app-splash-neutral-block);
         }
         50% {
-          background-color: #ffffff;
+          background-color: var(--app-splash-neutral-block);
         }
         55.5% {
           background-color: #e3342a;
@@ -204,10 +226,10 @@
           background-color: #1f5bc6;
         }
         61.75% {
-          background-color: #ffffff;
+          background-color: var(--app-splash-neutral-block);
         }
         81.25% {
-          background-color: #ffffff;
+          background-color: var(--app-splash-neutral-block);
         }
         86.75%,
         100% {
@@ -233,10 +255,10 @@
           background-color: #1f5bc6;
         }
         18% {
-          background-color: #ffffff;
+          background-color: var(--app-splash-neutral-block);
         }
         37.5% {
-          background-color: #ffffff;
+          background-color: var(--app-splash-neutral-block);
         }
         43% {
           background-color: #e3342a;
@@ -271,7 +293,7 @@
       @keyframes app-splash-foot-color {
         0%,
         18.75% {
-          background-color: #ffffff;
+          background-color: var(--app-splash-neutral-block);
         }
         24.25% {
           background-color: #e3342a;
@@ -293,7 +315,7 @@
         }
         99.25%,
         100% {
-          background-color: #ffffff;
+          background-color: var(--app-splash-neutral-block);
         }
       }
 
@@ -310,6 +332,60 @@
         }
       }
     </style>
+    <script>
+      (function () {
+        var rawFollow = null;
+        var rawDaylight = null;
+        try {
+          rawFollow = window.localStorage.getItem('follow_system_theme');
+          rawDaylight = window.localStorage.getItem('default_theme_daylight');
+        } catch (error) {
+          // 存储不可读时回退到原生主题状态 / 媒体查询 / 默认暗色。
+        }
+
+        var nativeDaylight = null;
+        try {
+          var nativeTheme = window.__foliaSystemTheme;
+          if (nativeTheme && typeof nativeTheme === 'object') {
+            if (typeof nativeTheme.effectiveIsDaylight === 'boolean') {
+              nativeDaylight = nativeTheme.effectiveIsDaylight;
+            } else if (typeof nativeTheme.systemIsDaylight === 'boolean') {
+              nativeDaylight = nativeTheme.systemIsDaylight;
+            }
+          }
+        } catch (error) {
+          nativeDaylight = null;
+        }
+
+        var mediaDaylight = null;
+        try {
+          if (typeof window.matchMedia === 'function') {
+            mediaDaylight = window.matchMedia('(prefers-color-scheme: light)').matches;
+          }
+        } catch (error) {
+          mediaDaylight = null;
+        }
+
+        var isLight;
+        if (rawFollow === 'true') {
+          isLight = nativeDaylight !== null
+            ? nativeDaylight
+            : (mediaDaylight !== null ? mediaDaylight : rawDaylight === 'true');
+        } else if (rawFollow === 'false' || rawDaylight !== null) {
+          isLight = rawDaylight === 'true';
+        } else {
+          isLight = nativeDaylight !== null
+            ? nativeDaylight
+            : (mediaDaylight !== null ? mediaDaylight : false);
+        }
+
+        document.documentElement.dataset.appSplashTheme = isLight ? 'light' : 'dark';
+        var themeColorMeta = document.querySelector('meta[name="theme-color"]');
+        if (themeColorMeta) {
+          themeColorMeta.setAttribute('content', isLight ? '#fafaf9' : '#09090b');
+        }
+      })();
+    </script>
 </head>
   <body>
     <div id="app-splash" role="status" aria-live="polite" aria-label="Loading Folia">

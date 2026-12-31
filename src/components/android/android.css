@@ -175,6 +175,24 @@ html[data-android-stage='fullscreen'] [data-testid='player-visual-surface'] [dat
     width: auto !important;
 }
 
+html[data-android-stage='fullscreen'][data-android-fullscreen-hud-visible='true'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true'] {
+    top: var(--android-fullscreen-hud-top, 0px) !important;
+    bottom: var(--android-fullscreen-hud-bottom, 0px) !important;
+}
+
+html[data-android-stage='fullscreen'][data-android-fullscreen-hud-visible='true'] [data-testid='player-visual-surface'] [data-visualizer-subtitle-overlay='true'] {
+    bottom: calc(var(--android-fullscreen-hud-bottom, 0px) + 12px) !important;
+}
+
+html[data-android-stage='fullscreen'][data-android-fullscreen-hud-visible='true'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'] {
+    top: calc(var(--android-fullscreen-hud-top, 0px) + 12px) !important;
+}
+
+html[data-android-stage='fullscreen'][data-android-fullscreen-hud-visible='false'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true'] {
+    top: 0 !important;
+    bottom: 0 !important;
+}
+
 html[data-android-stage='tabletop'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true'],
 html[data-android-stage='tabletop'] [data-testid='player-visual-surface'] [data-visualizer-subtitle-overlay='true'],
 html[data-android-stage='tabletop'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'] {
@@ -189,7 +207,7 @@ html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [da
 html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true'],
 html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-subtitle-overlay='true'],
 html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'] {
-    transition: left 420ms cubic-bezier(0.22, 1, 0.36, 1), width 420ms cubic-bezier(0.22, 1, 0.36, 1), bottom 420ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+    transition: left 420ms cubic-bezier(0.22, 1, 0.36, 1), width 420ms cubic-bezier(0.22, 1, 0.36, 1), top 420ms cubic-bezier(0.22, 1, 0.36, 1), bottom 420ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
 html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='true'] [data-visualizer-waiting-fallback='true'] {
@@ -207,7 +225,7 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
 .android-player-overlay {
     --android-player-ink: #ffffff;
     --android-player-ink-soft: rgba(255, 255, 255, 0.72);
-    --android-player-ink-muted: rgba(255, 255, 255, 0.52);
+    --android-player-ink-muted: rgba(255, 255, 255, 0.54);
     --android-player-focus-ring: rgba(255, 255, 255, 0.92);
     --android-split-text-shadow: 0 1px 10px rgba(4, 6, 14, 0.56), 0 1px 2px rgba(4, 6, 14, 0.42);
     --android-glass-bg: linear-gradient(180deg, rgba(28, 32, 46, 0.72) 0%, rgba(16, 19, 30, 0.64) 100%);
@@ -224,7 +242,7 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
 .android-player-overlay.is-daylight {
     --android-player-ink: #18181b;
     --android-player-ink-soft: rgba(24, 24, 27, 0.72);
-    --android-player-ink-muted: rgba(24, 24, 27, 0.52);
+    --android-player-ink-muted: rgba(24, 24, 27, 0.64);
     --android-player-focus-ring: rgba(24, 24, 27, 0.88);
     --android-split-text-shadow: 0 1px 10px rgba(255, 255, 255, 0.72), 0 1px 2px rgba(255, 255, 255, 0.52);
     --android-glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.84) 0%, rgba(244, 241, 236, 0.76) 100%);
@@ -241,7 +259,7 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
     .android-player-overlay {
         --android-player-ink: var(--text-primary, #f7f4ee);
         --android-player-ink-soft: color-mix(in srgb, var(--text-primary, #f7f4ee) 72%, transparent);
-        --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #f7f4ee) 52%, transparent);
+        --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #f7f4ee) 54%, transparent);
         --android-player-focus-ring: color-mix(in srgb, var(--text-primary, #f7f4ee) 92%, transparent);
         --android-split-text-shadow: 0 1px 10px color-mix(in srgb, var(--bg-color, #070707) 56%, transparent), 0 1px 2px color-mix(in srgb, var(--bg-color, #070707) 42%, transparent);
         --android-glass-bg: linear-gradient(180deg, color-mix(in srgb, color-mix(in srgb, var(--bg-color, #070707) 88%, var(--text-primary, #f7f4ee)) 72%, transparent) 0%, color-mix(in srgb, var(--bg-color, #070707) 64%, transparent) 100%);
@@ -255,7 +273,7 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
     .android-player-overlay.is-daylight {
         --android-player-ink: var(--text-primary, #1c1917);
         --android-player-ink-soft: color-mix(in srgb, var(--text-primary, #1c1917) 72%, transparent);
-        --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #1c1917) 52%, transparent);
+        --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #1c1917) 64%, transparent);
         --android-player-focus-ring: color-mix(in srgb, var(--text-primary, #1c1917) 88%, transparent);
         --android-split-text-shadow: 0 1px 10px color-mix(in srgb, var(--bg-color, #f5f5f4) 72%, transparent), 0 1px 2px color-mix(in srgb, var(--bg-color, #f5f5f4) 52%, transparent);
         --android-glass-bg: linear-gradient(180deg, color-mix(in srgb, var(--bg-color, #f5f5f4) 84%, transparent) 0%, color-mix(in srgb, color-mix(in srgb, var(--bg-color, #f5f5f4) 94%, var(--text-primary, #1c1917)) 76%, transparent) 100%);
@@ -670,6 +688,49 @@ html[data-android-app='true'] [data-palette-frame='capsule'] {
     padding-left: calc(var(--folia-safe-left, 0px) + 16px);
 }
 
+/* Android 命令面板表面与触控热区：去模糊后补足近实底表面（WebView 110 rgba 兜底），统一 >=44px 触控标准。 */
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-testid='command-palette-panel'],
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-testid='command-palette-pinned-row'] button {
+    background-color: rgba(18, 18, 22, 0.97);
+}
+
+html[data-android-app='true'] [data-folia-keyboard-window='true'][data-palette-daylight='true'] [data-testid='command-palette-panel'],
+html[data-android-app='true'] [data-folia-keyboard-window='true'][data-palette-daylight='true'] [data-testid='command-palette-pinned-row'] button {
+    background-color: rgba(245, 243, 239, 0.98);
+}
+
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-palette-action='clear-active'],
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-palette-action='show-all'],
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-palette-action='close'],
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-palette-action='back-to-search'] {
+    min-width: 44px;
+    min-height: 44px;
+    touch-action: manipulation;
+}
+
+html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-testid='command-palette-pinned-row'] button {
+    min-height: 44px;
+    min-width: 44px;
+    touch-action: manipulation;
+}
+
+@media (pointer: coarse) {
+    [data-folia-keyboard-window='true'] [data-palette-action='clear-active'],
+    [data-folia-keyboard-window='true'] [data-palette-action='show-all'],
+    [data-folia-keyboard-window='true'] [data-palette-action='close'],
+    [data-folia-keyboard-window='true'] [data-palette-action='back-to-search'] {
+        min-width: 44px;
+        min-height: 44px;
+        touch-action: manipulation;
+    }
+
+    [data-folia-keyboard-window='true'] [data-testid='command-palette-pinned-row'] button {
+        min-height: 44px;
+        min-width: 44px;
+        touch-action: manipulation;
+    }
+}
+
 html[data-android-app='true'] .status-toast-portal {
     --android-toast-bottom-offset: 16px;
     top: auto;
@@ -904,6 +965,16 @@ html[data-android-app='true'] .lattice-tools.is-daylight [data-grid-locate] {
     html[data-android-app='true'] .lattice-root.is-daylight .lattice-sections-list,
     html[data-android-app='true'] .bravais-root.is-daylight .bravais-focus-menu {
         background: color-mix(in srgb, color-mix(in srgb, var(--bg-color, #f5f5f4) 94%, var(--text-primary, #1c1917)) 95%, transparent);
+    }
+
+    html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-testid='command-palette-panel'],
+    html[data-android-app='true'] [data-folia-keyboard-window='true'] [data-testid='command-palette-pinned-row'] button {
+        background-color: color-mix(in srgb, color-mix(in srgb, var(--bg-color, #070707) 92%, var(--text-primary, #f7f4ee)) 97%, transparent);
+    }
+
+    html[data-android-app='true'] [data-folia-keyboard-window='true'][data-palette-daylight='true'] [data-testid='command-palette-panel'],
+    html[data-android-app='true'] [data-folia-keyboard-window='true'][data-palette-daylight='true'] [data-testid='command-palette-pinned-row'] button {
+        background-color: color-mix(in srgb, color-mix(in srgb, var(--bg-color, #f5f5f4) 94%, var(--text-primary, #1c1917)) 98%, transparent);
     }
 
     html[data-android-app='true'] .bravais-root.is-daylight .bravais-focus-menu {
@@ -2161,6 +2232,13 @@ html[data-android-app='true'] [role='listbox'] [role='option'] {
         transition: none;
         animation: none;
     }
+
+    html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-style],
+    html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-safe-area='true'],
+    html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-subtitle-overlay='true'],
+    html[data-android-player-hud='active'] [data-testid='player-visual-surface'] [data-visualizer-harmony-overlay='true'] {
+        transition: none !important;
+    }
 }
 
 html[data-reduce-motion~='uiMicroMotion'] :is(
@@ -2197,8 +2275,8 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
 .android-touch-home {
     --android-ink: var(--text-primary, #f7f4ee);
     --android-bg: var(--bg-color, #070707);
-    --android-ink-soft: rgba(247, 244, 238, 0.58);
-    --android-ink-faint: rgba(247, 244, 238, 0.38);
+    --android-ink-soft: rgba(247, 244, 238, 0.68);
+    --android-ink-faint: rgba(247, 244, 238, 0.54);
     --android-paper: #17171a;
     --android-hairline: rgba(247, 244, 238, 0.08);
     --android-rule: rgba(247, 244, 238, 0.14);
@@ -2221,7 +2299,7 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     --android-seam-overflow-edge-fallback: rgba(255, 255, 255, 0.34);
     --android-accent: var(--text-accent, var(--text-primary, #f7f4ee));
     --android-queue-active-accent: var(--android-accent);
-    --android-switch-track-off: rgba(247, 244, 238, 0.24);
+    --android-switch-track-off: rgba(247, 244, 238, 0.44);
     --android-switch-track-on: #0284c7;
     --android-switch-thumb: #ffffff;
     --android-shadow: 0 24px 64px rgb(0 0 0 / 42%);
@@ -2240,8 +2318,8 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
 .android-touch-home.is-daylight {
     --android-ink: var(--text-primary, #1c1917);
     --android-bg: var(--bg-color, #f5f5f4);
-    --android-ink-soft: rgba(28, 25, 23, 0.68);
-    --android-ink-faint: rgba(28, 25, 23, 0.46);
+    --android-ink-soft: rgba(28, 25, 23, 0.76);
+    --android-ink-faint: rgba(28, 25, 23, 0.66);
     --android-paper: #eeece8;
     --android-hairline: rgba(28, 25, 23, 0.08);
     --android-rule: rgba(28, 25, 23, 0.14);
@@ -2263,7 +2341,7 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     --android-seam-overflow-edge: rgba(28, 25, 23, 0.2);
     --android-seam-overflow-edge-fallback: rgba(28, 25, 23, 0.3);
     --android-queue-active-accent: #7c2d12;
-    --android-switch-track-off: rgba(28, 25, 23, 0.26);
+    --android-switch-track-off: rgba(28, 25, 23, 0.54);
     --android-switch-track-on: #0369a1;
     --android-switch-thumb: #ffffff;
     --android-shadow: 0 24px 64px rgb(42 35 27 / 18%);
@@ -2278,8 +2356,8 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     .android-touch-home.is-daylight,
     .android-surface-tokens,
     .android-surface-tokens.is-daylight {
-        --android-ink-soft: color-mix(in srgb, var(--android-ink) 55%, transparent);
-        --android-ink-faint: color-mix(in srgb, var(--android-ink) 36%, transparent);
+        --android-ink-soft: color-mix(in srgb, var(--android-ink) 68%, transparent);
+        --android-ink-faint: color-mix(in srgb, var(--android-ink) 54%, transparent);
         --android-paper: color-mix(in srgb, var(--android-bg) 90%, var(--android-ink));
         --android-hairline: color-mix(in srgb, var(--android-ink) 7%, transparent);
         --android-rule: color-mix(in srgb, var(--android-ink) 12%, transparent);
@@ -2297,7 +2375,7 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
         --android-like-cloud-border: color-mix(in srgb, var(--android-like-cloud-ink) 42%, transparent);
         --android-seam-overflow-edge: color-mix(in srgb, var(--android-ink) 24%, transparent);
         --android-seam-overflow-edge-fallback: color-mix(in srgb, var(--android-ink) 34%, transparent);
-        --android-switch-track-off: color-mix(in srgb, var(--android-ink) 24%, transparent);
+        --android-switch-track-off: color-mix(in srgb, var(--android-ink) 44%, transparent);
         --android-switch-track-on: color-mix(in srgb, var(--android-accent) 82%, var(--android-ink));
         --android-switch-thumb: var(--android-bg);
     }
@@ -2305,8 +2383,8 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     .android-surface-tokens.is-daylight,
     .android-touch-home.is-daylight {
         --android-paper: color-mix(in srgb, var(--android-bg) 94%, var(--android-ink));
-        --android-ink-soft: color-mix(in srgb, var(--android-ink) 70%, transparent);
-        --android-ink-faint: color-mix(in srgb, var(--android-ink) 56%, transparent);
+        --android-ink-soft: color-mix(in srgb, var(--android-ink) 76%, transparent);
+        --android-ink-faint: color-mix(in srgb, var(--android-ink) 66%, transparent);
         --android-hairline: color-mix(in srgb, var(--android-ink) 8%, transparent);
         --android-rule: color-mix(in srgb, var(--android-ink) 16%, transparent);
         --android-check-border: color-mix(in srgb, var(--android-ink) 50%, transparent);
@@ -2316,6 +2394,7 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
         --android-seam-overflow-edge: color-mix(in srgb, var(--android-ink) 20%, transparent);
         --android-seam-overflow-edge-fallback: color-mix(in srgb, var(--android-ink) 30%, transparent);
         --android-queue-active-accent: color-mix(in srgb, var(--android-accent) 78%, var(--android-ink));
+        --android-switch-track-off: color-mix(in srgb, var(--android-ink) 54%, transparent);
         --android-switch-track-on: color-mix(in srgb, var(--android-accent) 76%, var(--android-ink));
     }
 
@@ -3913,6 +3992,12 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     color: rgb(255 255 255 / 92%);
 }
 
+.android-hud-tile.android-like-pill:not(.is-liked-cloud):not(.is-liked-local):not(.is-disabled) {
+    border-color: rgb(255 255 255 / 14%);
+    background: rgb(255 255 255 / 6%);
+    backdrop-filter: blur(8px);
+}
+
 .android-hud-tile:active:not(:disabled) {
     background: rgb(255 255 255 / 20%);
 }
@@ -3978,6 +4063,12 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     border-color: var(--android-rule, rgb(28 25 23 / 14%));
     background: var(--android-fill-soft, rgb(28 25 23 / 8%));
     color: var(--android-ink, #1c1917);
+}
+
+.android-player-controls-surface.is-daylight .android-hud-tile.android-like-pill:not(.is-liked-cloud):not(.is-liked-local):not(.is-disabled) {
+    border-color: var(--android-rule, rgb(28 25 23 / 12%));
+    background: rgb(28 25 23 / 5%);
+    backdrop-filter: blur(8px);
 }
 
 .android-player-controls-surface.is-daylight .android-hud-tile:active:not(:disabled) {
@@ -4195,7 +4286,7 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     }
 
     .android-player-controls-surface.is-daylight .android-hud-transport-btn.is-muted {
-        color: var(--android-ink-faint, color-mix(in srgb, var(--text-primary, #1c1917) 45%, transparent));
+        color: var(--android-ink-faint, color-mix(in srgb, var(--text-primary, #1c1917) 52%, transparent));
     }
 
     .android-player-controls-surface.is-daylight .android-hud-play-btn,

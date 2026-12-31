@@ -15,19 +15,25 @@ import {
   getBrowserCacheUsageByCategory,
   getCacheKeysByPrefix,
   hasCacheEntry,
+  putCacheEntries,
   putCacheEntry,
   readCacheEntriesByKey,
+  readCacheEntriesByKeys,
   readCacheEntriesByPrefix,
   readCacheEntry,
+  readCacheKeysByPrefix as readCacheKeysByPrefixFromRepository,
   removeCacheEntries,
   removeCacheEntriesByPrefix,
   removeCacheEntry,
   type CacheCategory,
+  type CacheEntryRecord,
   type CacheTableName,
+  type CacheWriteEntry,
 } from './repositories/cacheRepository';
 import {
   readLocalSong,
   readLocalSongs,
+  readLocalSongsByIds,
 } from './repositories/localSongRepository';
 import { clearSessionValues, putSessionValue, readSession } from './repositories/sessionRepository';
 import {
@@ -90,11 +96,42 @@ export const saveToCache = async (key: string, data: unknown): Promise<void> => 
   }
 };
 
+export const saveManyToCache = async (entries: ReadonlyArray<CacheWriteEntry>): Promise<void> => {
+  try {
+    await putCacheEntries(entries);
+  } catch (error) {
+    console.error('[DB] Cache batch save failed', error);
+  }
+};
+
 export const getFromCache = async <T>(key: string): Promise<T | null> => {
   try {
     return await readCacheEntry<T>(key);
   } catch {
     return null;
+  }
+};
+
+export const getManyFromCache = async <T>(
+  keys: readonly string[],
+): Promise<Map<string, CacheEntryRecord<T>>> => {
+  try {
+    return await readCacheEntriesByKeys<T>(keys);
+  } catch (error) {
+    console.error('[DB] Cache batch read failed', error);
+    return new Map();
+  }
+};
+
+export const readCacheKeysByPrefix = async (
+  prefix: string,
+  tableNames?: CacheTableName[],
+): Promise<string[]> => {
+  try {
+    return await readCacheKeysByPrefixFromRepository(prefix, tableNames);
+  } catch (error) {
+    console.error('[DB] Cache key prefix scan failed', error);
+    return [];
   }
 };
 
@@ -254,6 +291,16 @@ export const getLocalSong = async (id: string): Promise<LocalSong | undefined> =
   }
 };
 
+export const getLocalSongsByIds = async (ids: readonly string[]): Promise<LocalSong[]> => {
+  if (ids.length === 0) return [];
+  try {
+    return await readLocalSongsByIds(ids);
+  } catch (error) {
+    console.error('[DB] Failed to get local songs by ids', error);
+    return [];
+  }
+};
+
 export const deleteLocalSong = async (id: string): Promise<void> => {
   try {
     await deleteSongAssignment(id);
@@ -379,6 +426,17 @@ export const deleteDirHandle = async (rootFolderName: string): Promise<boolean> 
   return (await saveDirHandles(handles)) !== null;
 };
 
+/** Removes multiple roots' directory handles in one write; true when the saved row no longer holds them. */
+export const deleteDirHandles = async (rootFolderNames: Iterable<string>): Promise<boolean> => {
+  const targetSet = new Set(Array.from(rootFolderNames).filter(Boolean));
+  if (targetSet.size === 0) return true;
+  const handles = await getDirHandles();
+  const entries = Object.entries(handles);
+  const remainingEntries = entries.filter(([rootFolderName]) => !targetSet.has(rootFolderName));
+  if (remainingEntries.length === entries.length) return true;
+  return (await saveDirHandles(Object.fromEntries(remainingEntries))) !== null;
+};
+
 const getLocalSnapshotCacheKey = (rootFolderName: string) => `local_snapshot_${rootFolderName}`;
 
 export const saveLocalLibrarySnapshot = async (snapshot: LocalLibrarySnapshot): Promise<void> => {
@@ -391,4 +449,14 @@ export const getLocalLibrarySnapshot = async (rootFolderName: string): Promise<L
 
 export const deleteLocalLibrarySnapshot = async (rootFolderName: string): Promise<void> => {
   await removeFromCache(getLocalSnapshotCacheKey(rootFolderName));
+};
+
+export const deleteLocalLibrarySnapshots = async (rootFolderNames: Iterable<string>): Promise<void> => {
+  const keys = Array.from(new Set(rootFolderNames)).filter(Boolean).map(getLocalSnapshotCacheKey);
+  if (keys.length === 0) return;
+  try {
+    await removeCacheEntries(keys);
+  } catch (error) {
+    console.error('[DB] Failed to delete local library snapshots', error);
+  }
 };

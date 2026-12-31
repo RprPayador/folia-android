@@ -330,5 +330,17 @@ describe('QQ recommendations', () => {
             expect(playlistsOf(await qq.recommendations!.getRecommendedCollections!(10))).toEqual([]);
             expect(console.warn).toHaveBeenCalledTimes(1);
         });
+
+        it('normalizes <br> tags and HTML entities in recommended playlist descriptions', async () => {
+            transportState.hasSession = false;
+            requestMock.mockResolvedValueOnce({
+                code: 200,
+                playlists: [{ ...PLAYLIST, desc: '第一行<br/>&quot;第二行&quot;&nbsp;&amp;&nbsp;&#39;第三行&#39;' }],
+                more: false,
+            });
+
+            const collections = await qq.recommendations!.getRecommendedCollections!(10);
+            expect(collections[0]?.description).toBe('第一行\n"第二行" & \'第三行\'');
+        });
     });
 });
