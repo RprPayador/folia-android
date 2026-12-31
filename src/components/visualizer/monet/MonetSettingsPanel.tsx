@@ -1,9 +1,9 @@
 import React, { useRef, useState } from 'react';
-import { ImagePlus, Trash2 } from 'lucide-react';
+import { ImagePlus, RotateCcw, Trash2 } from 'lucide-react';
 import { useVisualizerAssetStore } from '../../../stores/useVisualizerAssetStore';
 import { DEFAULT_MONET_TUNING, type MonetAudioStyle, type MonetChromeVisibility, type MonetPortraitSource, type MonetTuning } from '../../../types';
 import { DEFAULT_LYRIC_RENDER_OVERRIDE } from '../../../utils/lyricRenderQuality';
-import { Button, Group, PictureGrid, Reveal, Row, Segmented, TextField, type SettingsGroupDef } from '../../modal/settings/kit';
+import { Button, Group, PictureGrid, Reveal, Row, Segmented, Slider, TextField, type SettingsGroupDef } from '../../modal/settings/kit';
 import { type VisualizerSettingsPanelProps } from '../definition';
 import { SliderRow, times, ToggleRow } from '../panelRows';
 import LyricRenderQualityRows from '../renderQuality/LyricRenderQualityRows';
@@ -68,6 +68,7 @@ export const MonetSettingsPanel: React.FC<VisualizerSettingsPanelProps<MonetTuni
         fontScale: clampValue(monetTuning.fontScale ?? DEFAULT_MONET_TUNING.fontScale, 0.7, 1.5, DEFAULT_MONET_TUNING.fontScale),
         portraitSource: monetTuning.portraitSource ?? DEFAULT_MONET_TUNING.portraitSource,
         portraitStyle: monetTuning.portraitStyle ?? DEFAULT_MONET_TUNING.portraitStyle ?? 'rectangular',
+        portraitOffsetX: clampValue(monetTuning.portraitOffsetX ?? DEFAULT_MONET_TUNING.portraitOffsetX ?? 0, -150, 0, 0),
         showPortraitDragHanger: monetTuning.showPortraitDragHanger ?? DEFAULT_MONET_TUNING.showPortraitDragHanger,
         descriptionVisibility: resolveMonetChromeVisibility(monetTuning.descriptionVisibility, monetTuning.showDescription),
         portraitHangerVisibility: resolveMonetChromeVisibility(monetTuning.portraitHangerVisibility, monetTuning.showPortraitDragHanger),
@@ -210,6 +211,23 @@ export const MonetSettingsPanel: React.FC<VisualizerSettingsPanelProps<MonetTuni
                             value={resolvedTuning.portraitHangerVisibility}
                             options={visibilityOptions}
                             onChange={(value) => onMonetTuningChange({ portraitHangerVisibility: value })}
+                        />
+                    </Row>
+                    <Row label={t('options.monetPortraitOffsetX')}>
+                        <Slider
+                            min={-150}
+                            max={0}
+                            step={1}
+                            value={resolvedTuning.portraitOffsetX}
+                            marks={[{ value: 0, label: '0px' }]}
+                            format={(value) => `${Math.round(value)}px`}
+                            onChange={(portraitOffsetX) => onMonetTuningChange?.({ portraitOffsetX })}
+                        />
+                        <Button
+                            icon={RotateCcw}
+                            tip={t('ui.reset')}
+                            disabled={resolvedTuning.portraitOffsetX === 0}
+                            onClick={() => onMonetTuningChange?.({ portraitOffsetX: 0 })}
                         />
                     </Row>
                 </Reveal>

@@ -138,11 +138,7 @@ const ScratchpadOverview: React.FC<ScratchpadOverviewProps> = ({ playback, queue
     const selectedEntries = useMemo(() => all.filter(entry => selected.has(entry.key)), [all, selected]);
 
     // —— 选择 ——
-    const handleCardDown = useCallback((entry: CanvasEntry, event: React.PointerEvent<HTMLDivElement>) => {
-        if (event.button !== 0) return;
-        event.stopPropagation();
-        rootRef.current?.focus({ preventScroll: true });
-        const toggle = event.ctrlKey || event.metaKey || event.shiftKey;
+    const selectCard = useCallback((entry: CanvasEntry, toggle: boolean) => {
         setSelected(current => {
             if (!toggle) return new Set([entry.key]);
             const next = new Set(current);
@@ -151,6 +147,25 @@ const ScratchpadOverview: React.FC<ScratchpadOverviewProps> = ({ playback, queue
             return next;
         });
     }, []);
+
+    const handleCardDown = useCallback((entry: CanvasEntry, event: React.PointerEvent<HTMLDivElement>) => {
+        if (event.button !== 0) return;
+        event.stopPropagation();
+        rootRef.current?.focus({ preventScroll: true });
+        selectCard(entry, event.ctrlKey || event.metaKey || event.shiftKey);
+    }, [selectCard]);
+
+    const handleCardSurfaceKeyDown = useCallback((entry: CanvasEntry, event: React.KeyboardEvent<HTMLButtonElement>) => {
+        if (event.key === ' ' || event.key === 'Enter') {
+            event.preventDefault();
+            event.stopPropagation();
+            selectCard(entry, event.ctrlKey || event.metaKey || event.shiftKey);
+        }
+    }, [selectCard]);
+
+    const handleCardSurfaceClick = useCallback((entry: CanvasEntry, event: React.MouseEvent<HTMLButtonElement>) => {
+        selectCard(entry, event.ctrlKey || event.metaKey || event.shiftKey);
+    }, [selectCard]);
 
     const play = useCallback((entry: CanvasEntry) => {
         const item = entry as OverviewEntry;
@@ -285,13 +300,19 @@ const ScratchpadOverview: React.FC<ScratchpadOverviewProps> = ({ playback, queue
         tab === 'queue' ? t('scratchpad.overviewQueueMore', { count: Math.max(0, more) }) : t('scratchpad.overviewMore', { count: Math.max(0, more) })
     );
 
+    const rowAriaLabel = (tab: ScratchpadTab) => {
+        if (tab === 'notes') return t('scratchpad.title');
+        if (tab === 'history') return t('scratchpad.history');
+        if (tab === 'queue') return t('scratchpad.queue');
+        return t('songNotes.title');
+    };
+
     return (
         <div
             ref={rootRef}
             className={`scratchpad-overview${boxing ? ' is-box-selecting' : ''}${selected.size > 0 ? ' has-selection' : ''}`}
             data-testid="scratchpad-overview"
-            role="listbox"
-            aria-multiselectable="true"
+            role="region"
             aria-label={t('scratchpad.overview')}
             tabIndex={-1}
             onKeyDown={handleKeyDown}
@@ -318,25 +339,31 @@ const ScratchpadOverview: React.FC<ScratchpadOverviewProps> = ({ playback, queue
                         style={{ top: SHEET_BLEED_Y + tops[order] + CARDS_BELOW_BAND, height }}
                     >
                         <div className="scratchpad-overview-cards" style={{ height }}>
-                            {row.entries.map((entry, index) => (
-                                <ScratchpadCard
-                                    key={entry.key}
-                                    entry={entry}
-                                    slotX={index * step}
-                                    slotY={0}
-                                    isMoving={false}
-                                    isSelected={selected.has(entry.key)}
-                                    isFresh={false}
-                                    width={width}
-                                    height={height}
-                                    variant={ROW_VARIANT[tab]}
-                                    currentLabel={t('scratchpad.nowPlaying')}
-                                    playLabel={t(tab === 'queue' ? 'scratchpad.playFromQueue' : 'scratchpad.play')}
-                                    register={noopRegister}
-                                    onPointerDown={handleCardDown}
-                                    onPlay={play}
-                                />
-                            ))}
+                            {row.entries.length > 0 && (
+                                <div role="list" aria-label={rowAriaLabel(tab)}>
+                                    {row.entries.map((entry, index) => (
+                                        <ScratchpadCard
+                                            key={entry.key}
+                                            entry={entry}
+                                            slotX={index * step}
+                                            slotY={0}
+                                            isMoving={false}
+                                            isSelected={selected.has(entry.key)}
+                                            isFresh={false}
+                                            width={width}
+                                            height={height}
+                                            variant={ROW_VARIANT[tab]}
+                                            currentLabel={t('scratchpad.nowPlaying')}
+                                            playLabel={t(tab === 'queue' ? 'scratchpad.playFromQueue' : 'scratchpad.play')}
+                                            register={noopRegister}
+                                            onPointerDown={handleCardDown}
+                                            onPlay={play}
+                                            onSurfaceKeyDown={handleCardSurfaceKeyDown}
+                                            onSurfaceClick={handleCardSurfaceClick}
+                                        />
+                                    ))}
+                                </div>
+                            )}
                             <button
                                 type="button"
                                 className="scratchpad-overview-more"

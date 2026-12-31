@@ -80,7 +80,7 @@ test('the DEV switch moves the open collection into the TUI and back', async ({ 
     await expect(grid(page)).toHaveCount(0);
     await expect(tui(page).locator('[data-tui-title]')).toHaveText('All Songs');
     await expect(tui(page).locator('[data-tui-row="0"]')).toContainText('Midnight Train');
-    await expect(tui(page).locator('[data-tui-row="0"]')).toHaveAttribute('aria-selected', 'true');
+    await expect(tui(page).locator('[data-tui-row="0"]')).toHaveAttribute('data-tui-focused', 'true');
 
     await switchTo(page, 'grid');
     await expect(grid(page)).toHaveCount(1);
@@ -274,7 +274,7 @@ test('typing filters the TUI through the command palette, and --play reaches the
 test('Ctrl+Enter in the TUI plays the whole scope through the real playback port', async ({ page }) => {
     await openAllSongs(page);
     await switchTo(page, 'tui');
-    await expect(tui(page).locator('[data-tui-row="0"]')).toHaveAttribute('aria-selected', 'true');
+    await expect(tui(page).locator('[data-tui-row="0"]')).toHaveAttribute('data-tui-focused', 'true');
 
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('Control+Enter');
@@ -349,12 +349,12 @@ test('Delete in the TUI removes a Navidrome playlist entry through the real muta
     const second = tui(page).locator('[data-tui-row="1"]');
     await expect(second).toContainText('TUI Track 2');
     await second.click();
-    await expect(second).toHaveAttribute('aria-selected', 'true');
+    await expect(second).toHaveAttribute('data-tui-focused', 'true');
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('Delete');
 
     await expect(tui(page).locator('[data-tui-row]')).toHaveCount(2);
     expect(removals).toEqual([['1']]);
     await expect(tui(page).getByText('TUI Track 2')).toHaveCount(0);
-    await expect(tui(page).locator('[data-tui-row][aria-selected="true"]')).toContainText('TUI Track 3');
+    await expect(tui(page).locator('[data-tui-row][data-tui-focused="true"]')).toContainText('TUI Track 3');
 });

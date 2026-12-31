@@ -31,7 +31,12 @@ const ACTION_ICONS: Record<BravaisDirectoryActionId, React.ComponentType<{ 'aria
     clear: X,
 };
 
-type RowProps = { rows: readonly BravaisDirectoryRow[]; panel: BravaisDirectoryPanelModel };
+type RowProps = {
+    rows: readonly BravaisDirectoryRow[];
+    panel: BravaisDirectoryPanelModel;
+    expandLabel: (name: string) => string;
+    collapseLabel: (name: string) => string;
+};
 
 const SelectionBox: React.FC<{ state: BravaisDirectoryRow['selection'] }> = ({ state }) => (
     <span className={`bravais-dir-check is-${state}`} aria-hidden>
@@ -41,18 +46,22 @@ const SelectionBox: React.FC<{ state: BravaisDirectoryRow['selection'] }> = ({ s
     </span>
 );
 
-const DirectoryRow = ({ index, style, rows, panel }: RowComponentProps<RowProps>): React.ReactElement | null => {
+const DirectoryRow = ({ index, style, rows, panel, expandLabel, collapseLabel }: RowComponentProps<RowProps>): React.ReactElement | null => {
     const row = rows[index];
     if (!row) return null;
     const roots = panel.roots;
+    const toggleLabel = row.expandable ? (row.expanded ? collapseLabel(row.label) : expandLabel(row.label)) : undefined;
     return (
-        <div style={style} className={`bravais-dir-row${row.ignored ? ' is-ignored' : ''}`} data-bravais-dir-row={row.key}>
+        <div style={style} role="listitem" className={`bravais-dir-row${row.ignored ? ' is-ignored' : ''}`} data-bravais-dir-row={row.key}>
             <button
                 type="button"
                 className="bravais-dir-toggle"
                 style={{ marginLeft: Math.min(row.depth, 5) * 12 }}
                 disabled={!row.expandable}
-                aria-hidden={!row.expandable}
+                aria-hidden={!row.expandable || undefined}
+                aria-expanded={row.expandable ? row.expanded : undefined}
+                aria-label={toggleLabel}
+                title={toggleLabel}
                 tabIndex={row.expandable ? 0 : -1}
                 onClick={() => panel.onToggleExpanded(row.key)}
             >
@@ -102,7 +111,12 @@ const DirectoryRow = ({ index, style, rows, panel }: RowComponentProps<RowProps>
 const BravaisDirectoryPanel: React.FC<{ layer: BravaisLayer; actions: BravaisPanelActions }> = ({ layer, actions }) => {
     const { t } = useTranslation();
     const panel = layer.home?.panel ?? null;
-    const rowProps = useMemo<RowProps | null>(() => (panel ? { rows: panel.rows, panel } : null), [panel]);
+    const rowProps = useMemo<RowProps | null>(() => (panel ? {
+        rows: panel.rows,
+        panel,
+        expandLabel: (name: string) => t('libraryBravais.expandDirectory', { name }),
+        collapseLabel: (name: string) => t('libraryBravais.collapseDirectory', { name }),
+    } : null), [panel, t]);
     const reveal = bravaisRevealMotion(useBravaisReducedTransitions());
     if (!panel || !rowProps) return null;
     const selectAll = panel.selectAll;
@@ -132,8 +146,8 @@ const BravaisDirectoryPanel: React.FC<{ layer: BravaisLayer; actions: BravaisPan
                 <SelectionBox state={selectAll.state} />
                 <span className="bravais-dir-text"><strong>{selectAll.label}</strong></span>
             </button>
-            <div className="bravais-panel-list" role="tree" aria-label={panel.title}>
-                {panel.rows.length > 0 ? (
+            {panel.rows.length > 0 ? (
+                <div className="bravais-panel-list" role="list" aria-label={panel.title}>
                     <List
                         rowCount={panel.rows.length}
                         rowHeight={ROW_HEIGHT}
@@ -143,8 +157,12 @@ const BravaisDirectoryPanel: React.FC<{ layer: BravaisLayer; actions: BravaisPan
                         className="custom-scrollbar"
                         style={{ height: '100%', width: '100%' }}
                     />
-                ) : <p className="bravais-form-message">{panel.emptyLabel}</p>}
-            </div>
+                </div>
+            ) : (
+                <div className="bravais-panel-list">
+                    <p className="bravais-form-message">{panel.emptyLabel}</p>
+                </div>
+            )}
             <BravaisSeamFlip axis="x" flipKey={panel.form ? `form:${panel.form.formId}` : 'actions'}>
                 {panel.form ? (
                     <div className="bravais-dir-form">

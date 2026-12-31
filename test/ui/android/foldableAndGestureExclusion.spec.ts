@@ -500,7 +500,7 @@ test.describe('android-touch: foldable postures, gesture exclusion & touch panel
         const panelHitOk = await page.evaluate(() => {
             const panel = document.querySelector<HTMLElement>('.lattice-tools-panel');
             if (!panel) return false;
-            const item = panel.querySelector<HTMLElement>('button[role="menuitem"], button[role="menuitemcheckbox"]');
+            const item = panel.querySelector<HTMLElement>('button.lattice-tools-action, button.lattice-tools-quick-action, button[role="switch"]');
             if (!item) return false;
             const rect = item.getBoundingClientRect();
             const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);

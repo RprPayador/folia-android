@@ -510,7 +510,7 @@ test.describe('wall tools queue island', () => {
             await mountProbe(mount, page);
             await probe(page, api => api.setHelpLines(14));
             await openPanel(page);
-            await panel(page).getByRole('menuitem', { name: 'Operation guide' }).click();
+            await panel(page).getByRole('button', { name: 'Operation guide' }).click();
             await expect(panel(page).locator('.lattice-tools-help')).toBeVisible();
             await page.waitForTimeout(400);
             const islandBox = (await island(page).boundingBox())!;
