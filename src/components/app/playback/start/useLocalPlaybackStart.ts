@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { clearExternalMediaConflictBlock } from '../../../../services/androidAudioInterruption';
 import { loadCachedOrFetchCover } from '../../../../services/coverCache';
 import { getLocalSong } from '../../../../services/db';
+import { registerExternalAudioSongs } from '../../../../services/externalAudioRegistry';
 import { beginHifiTrack, hifiRouteFor } from '../../../../services/hifi/hifiPlayback';
 import { notifyPlaybackFailed } from '../../../../services/hostExtensionHooks';
 import { getLocalCoverAssetUrl } from '../../../../services/localCoverAssetUrl';
@@ -379,6 +380,7 @@ export function useLocalPlaybackStart({
                 ? buildLocalQueue(queue, initialMeta.unifiedSong, initialMeta.catalog)
                 : [initialMeta.unifiedSong], initialMeta.unifiedSong, providerDropsAtStart);
         const finalQueue = landed.queue;
+        registerExternalAudioSongs([preparedLocalSong, ...queue]);
         if (landed.write) setPlayQueue(landed.write);
         void persistLastPlaybackCache(initialMeta.unifiedSong, finalQueue);
         // As playSong does for an online song: this song and the one after it are analysed for the

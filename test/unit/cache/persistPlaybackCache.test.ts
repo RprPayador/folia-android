@@ -67,6 +67,44 @@ describe('persistPlaybackCache', () => {
         ]);
     });
 
+    it('skips persisting last_song and last_queue when the active song is an external audio file', async () => {
+        const external = song(-1, 'External Recording', {
+            isLocal: true,
+            localRef: { songId: 'android-external-audio:folia-external-audio://staged/abc123' },
+            sourceRef: { kind: 'local', mediaId: 'android-external-audio:folia-external-audio://staged/abc123' },
+        } as Partial<SongResult>);
+
+        const result = await persistPlaybackCache(external, [external]);
+
+        expect(result).toEqual({ ok: true });
+        expect(saveToCacheResult).not.toHaveBeenCalled();
+    });
+
+    it('filters external audio entries out of a mixed queue while persisting regular playback', async () => {
+        const netease = song(1, 'NetEase');
+        const local = song(-1, 'Library Local', {
+            isLocal: true,
+            localRef: { songId: 'local-1' },
+        } as Partial<SongResult>);
+        const external = song(-1, 'External Audio', {
+            isLocal: true,
+            localRef: { songId: 'android-external-audio:folia-external-audio://staged/xyz789' },
+            sourceRef: { kind: 'local', mediaId: 'android-external-audio:folia-external-audio://staged/xyz789' },
+        } as Partial<SongResult>);
+
+        const result = await persistPlaybackCache(netease, [netease, external, local]);
+
+        expect(result).toEqual({ ok: true });
+        expect(saveToCacheResult).toHaveBeenCalledWith('last_song', expect.objectContaining(netease));
+        expect(saveToCacheResult).toHaveBeenCalledWith('last_queue', [
+            expect.objectContaining(netease),
+            expect.objectContaining({
+                isLocal: true,
+                localRef: { songId: 'local-1' },
+            }),
+        ]);
+    });
+
     it('returns ok:false with structured errors and logs diagnostics without throwing when persist fails', async () => {
         const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
         const quotaError = new DOMException('Quota exceeded', 'QuotaExceededError');

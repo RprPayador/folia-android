@@ -1,3 +1,4 @@
+import { getExternalAudioSong } from '../../../../services/externalAudioRegistry';
 import { isExternalRoute, yieldExternalPlayback } from '../../../../services/onlineMusic/externalPlayback';
 import type { OnlineFailure } from '../../../../services/onlineMusic/failure/onlineFailureCase';
 import { omni } from '../../../../services/onlineMusic/omni';
@@ -140,7 +141,10 @@ export const buildLocalDelegatedQueue = (queueContext: SongResult[], localSongs:
     queueContext
         .map(queuedSong => {
             const songId = (queuedSong as UnifiedSong).localRef?.songId;
-            return songId ? localSongs.find(localSong => localSong.id === songId) : undefined;
+            if (!songId) return undefined;
+            return localSongs.find(localSong => localSong.id === songId)
+                ?? getExternalAudioSong(songId)
+                ?? undefined;
         })
         .filter((queuedSong): queuedSong is LocalSong => Boolean(queuedSong))
 );

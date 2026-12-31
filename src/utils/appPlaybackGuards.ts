@@ -1,10 +1,26 @@
-import type { SongResult } from '../types';
+import type { LocalSong, SongResult } from '../types';
 import type { LocalSongReference } from '../types/localLibrary';
 import type { NavidromeSong } from '../types/navidrome';
 import type { OnlineProviderId, PlaybackSourceRef } from '../types/onlineMusic';
+import { ANDROID_EXTERNAL_AUDIO_TREE_URI } from '../platform/runtime';
 
 // Runtime guards for the unified playback song model.
 export type PlaybackSongSource = OnlineProviderId | 'local' | 'navidrome' | 'stage';
+
+export const ANDROID_EXTERNAL_AUDIO_ID_PREFIX = 'android-external-audio:';
+
+export const isExternalAudioSongId = (songId: string | null | undefined): songId is string => (
+    typeof songId === 'string' && songId.startsWith(ANDROID_EXTERNAL_AUDIO_ID_PREFIX)
+);
+
+export const isExternalAudioLocalSong = (
+    song: Pick<LocalSong, 'id' | 'androidTreeUri'> | null | undefined,
+): boolean => Boolean(
+    song && (
+        isExternalAudioSongId(song.id)
+        || song.androidTreeUri === ANDROID_EXTERNAL_AUDIO_TREE_URI
+    ),
+);
 
 export const isNavidromePlaybackSong = (song: SongResult | null | undefined): song is NavidromeSong => {
     return Boolean(song && (song as any).isNavidrome === true);
@@ -44,6 +60,18 @@ export const isLocalPlaybackSong = (
 
 export const isStagePlaybackSong = (song: SongResult | null | undefined): boolean => {
     return Boolean(song && (song.sourceRef?.kind === 'stage' || (song as any).isStage === true));
+};
+
+export const isExternalAudioPlaybackSong = (song: SongResult | null | undefined): boolean => {
+    if (!song) return false;
+    if (song.sourceRef?.kind === 'local' && isExternalAudioSongId(song.sourceRef.mediaId)) {
+        return true;
+    }
+    if (isLocalPlaybackSong(song) && isExternalAudioSongId(song.localRef.songId)) {
+        return true;
+    }
+    const legacyLocalData = (song as SongResult & { localData?: Pick<LocalSong, 'id' | 'androidTreeUri'> }).localData;
+    return isExternalAudioLocalSong(legacyLocalData);
 };
 
 export const getPlaybackSourceRef = (song: SongResult): PlaybackSourceRef => {

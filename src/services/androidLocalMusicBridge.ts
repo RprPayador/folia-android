@@ -24,6 +24,7 @@ import { resolveExplicitFileTimedLyricFormat, type ExplicitFileTimedLyricFormat 
 import { getLocalLyricFilePriority, type LocalLyricFileFormat } from '../utils/lyrics/localLyricFormatOrder';
 import { useLyricSettingsStore } from '../stores/useLyricSettingsStore';
 import { setStatusMessage } from '../stores/useStatusMessageStore';
+import { updateExternalAudioSong } from './externalAudioRegistry';
 import {
     deleteLocalLibrarySnapshot,
     deleteLocalLibrarySnapshots,
@@ -1336,6 +1337,7 @@ export const ensureAndroidLocalSongCoverAsset = async (song: LocalSong): Promise
                 localCoverSource: 'embedded',
             };
             Object.assign(song, updatedSong);
+            updateExternalAudioSong(updatedSong);
             return updatedSong;
         }
 

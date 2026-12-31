@@ -77,6 +77,7 @@ import { isHifiRoute } from '../../../services/hifi/hifiPlayback';
 import { hifiEngine } from '../../../services/hifi/hifiEngine';
 import { previewExternalPlaybackVolume, seekExternalPlayback } from '../../../services/onlineMusic/externalPlayback';
 import { getLocalSongArrayBuffer } from '../../../services/localMusicService';
+import { retainExternalAudioSongsForPlayback } from '../../../services/externalAudioRegistry';
 import { registerLocalTrackFileReader } from '../../../services/analysis/trackAudio';
 import {
     deckMatchesAudioSrc,
@@ -429,6 +430,10 @@ export const useAppPlaybackOrchestrator = ({
         pendingResumeTimeRef,
         currentOnlineAudioUrlFetchedAtRef,
     }), [audioRef, blobUrlRef, currentOnlineAudioUrlFetchedAtRef, pendingResumeTimeRef, shouldAutoPlay]);
+
+    useEffect(() => {
+        retainExternalAudioSongsForPlayback(currentSong, playQueue);
+    }, [currentSong, playQueue]);
 
     const stageController = useStagePlaybackController({
         isDev,

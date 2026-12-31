@@ -1,9 +1,17 @@
 import { removeFromCacheResult, saveToCacheResult } from '../../../services/db';
 import { usePlaybackStore } from '../../../stores/usePlaybackStore';
 import type { SongResult, UnifiedSong } from '../../../types';
-import { isStagePlaybackSong, normalizePlaybackSongSource } from '../../../utils/appPlaybackGuards';
+import {
+    isExternalAudioPlaybackSong,
+    isStagePlaybackSong,
+    normalizePlaybackSongSource,
+} from '../../../utils/appPlaybackGuards';
 
 // src/components/app/playback/persistPlaybackCache.ts
+
+const isEphemeralPlaybackSong = (song: SongResult | null | undefined): boolean => (
+    isStagePlaybackSong(song) || isExternalAudioPlaybackSong(song)
+);
 
 export interface PlaybackCacheWriteError {
     key: string;
@@ -23,18 +31,18 @@ const sanitizePlaybackSong = (song: SongResult): SongResult => {
     return { ...snapshot, isLocal: true, localRef: { songId: localSongId } } as UnifiedSong;
 };
 
-// Persists local playback as a lightweight songId reference while excluding Stage snapshots.
+// Persists local playback as a lightweight songId reference while excluding ephemeral Stage and external audio snapshots.
 export const persistPlaybackCache = async (
     song: SongResult | null,
     queue: SongResult[],
 ): Promise<PlaybackCacheWriteResult> => {
-    if (!song || isStagePlaybackSong(song)) {
+    if (!song || isEphemeralPlaybackSong(song)) {
         return { ok: true };
     }
 
     const sanitizedSong = sanitizePlaybackSong(song);
     const sanitizedQueue = queue
-        .filter(queuedSong => !isStagePlaybackSong(queuedSong))
+        .filter(queuedSong => !isEphemeralPlaybackSong(queuedSong))
         .map(sanitizePlaybackSong);
     const [songResult, queueResult] = await Promise.all([
         saveToCacheResult('last_song', sanitizedSong),

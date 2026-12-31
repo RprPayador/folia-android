@@ -16,6 +16,8 @@ import { hasRenderableLyrics } from '../../../../utils/appPlaybackHelpers';
 import {
     getOnlineProviderIdForSong,
     getPlaybackSongKey,
+    isExternalAudioPlaybackSong,
+    isExternalAudioSongId,
     isLocalPlaybackSong,
     isNavidromePlaybackSong,
     isSamePlaybackSong,
@@ -38,6 +40,7 @@ import { useOnlineProviderAccountStore } from '../../../../stores/useOnlineProvi
 import { setStatusMessage as setStatusMsg, useStatusMessageStore } from '../../../../stores/useStatusMessageStore';
 import { setActiveLocalLyricsSource, setAudioSrc, setCachedCoverUrl, setCurrentSong, setDuration, usePlaybackStore } from '../../../../stores/usePlaybackStore';
 import { askedSongKeyRef, keepSongsOfProvidersStanding, providerDropsSoFar, replaceShownSong } from '../currentSong';
+import { forgetPlaybackCache } from '../persistPlaybackCache';
 import { onlineFailureToast } from '../source/onlineFailureToast';
 import { loadLocalSongAudio, loadLocalSongHifiSource, loadNavidromeSongAudio, loadOnlineSongAudio } from '../source/songAudioSource';
 import { useLyricSettingsStore } from '../../../../stores/useLyricSettingsStore';
@@ -255,6 +258,14 @@ const restoreSourceForSong = async (
     const legacyLocalData = (song as SongResult & { localData?: LocalSong }).localData;
     if (isLocalPlaybackSong(song) || legacyLocalData?.id) {
         const localSongId = isLocalPlaybackSong(song) ? song.localRef.songId : legacyLocalData?.id;
+        if (isExternalAudioPlaybackSong(song) || isExternalAudioSongId(localSongId)) {
+            try {
+                await forgetPlaybackCache();
+            } catch (error) {
+                console.warn('[restorePlaybackSourceForSong] Failed to clear stale external audio playback cache', error);
+            }
+            return 'failed';
+        }
         let songToRestore: LocalSong | undefined;
         // A local file that cannot be restored has no case of its own: told to the extensions with none,
         // and only where the listener sees the message.

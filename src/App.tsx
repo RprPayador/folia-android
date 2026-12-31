@@ -43,6 +43,7 @@ import { usePlayerPanelModel } from './components/app/player-panel/usePlayerPane
 import { PlayerState, type LocalSong, type SongResult } from './types';
 import type { OmniCollection } from './types/onlineMusic';
 import { omni } from './services/onlineMusic/omni';
+import { registerExternalAudioSongs } from './services/externalAudioRegistry';
 import { canShuffleQueue } from './utils/playbackNeighbors';
 import { useAppNavigation } from './hooks/useAppNavigation';
 import { useLibraryAccountController } from './library/app/useLibraryAccountController';
@@ -272,7 +273,9 @@ export default function App() {
 
     const appCallbacks = useStableCallbacks({
         androidPlayExternalAudio: async (song: LocalSong, queue?: LocalSong[]) => {
-            await playback.libraryPlayback.onPlayLocalSong(song, queue && queue.length > 0 ? queue : [song], { shouldNavigateToPlayer: true });
+            const externalQueue = queue && queue.length > 0 ? queue : [song];
+            registerExternalAudioSongs(externalQueue);
+            await playback.libraryPlayback.onPlayLocalSong(song, externalQueue, { shouldNavigateToPlayer: true });
         },
         androidPlaySong: (song: SongResult) => playback.queueController.playSong(song),
         androidCloseOverlay: () => {

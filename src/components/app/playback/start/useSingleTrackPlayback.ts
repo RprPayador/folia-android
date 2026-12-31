@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { clearExternalMediaConflictBlock } from '../../../../services/androidAudioInterruption';
 import { isNetworkDefinitelyOffline, subscribeNetworkRecovery } from '../../../../services/androidNetworkState';
 import { getLocalSong } from '../../../../services/db';
+import { getExternalAudioSong } from '../../../../services/externalAudioRegistry';
 import { hasBeforePlayHook, notifyPlaybackFailed, runBeforePlayHook } from '../../../../services/hostExtensionHooks';
 import {
     announceExternalPlayback,
@@ -387,6 +388,7 @@ export function useSingleTrackPlayback({
             // where the library has none.
             const localData = (await getLocalSong(song.localRef.songId))
                 ?? localSongs.find(ls => ls.id === song.localRef.songId)
+                ?? getExternalAudioSong(song.localRef.songId)
                 ?? null;
             if (!isLatestPlaybackRequest()) {
                 cancelStatusLoading(loadingMessage);
