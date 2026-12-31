@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+    clearExternalMediaConflictBlock,
     clearTransientInterruptionResume,
     consumeTransientInterruptionResume,
     getExternalInterruptionKind,
+    getLastBecomingNoisyAtMs,
     getLastExternalMediaConflictAtMs,
     getLastNonUserAudioPauseAtMs,
     hasPendingTransientInterruptionResume,
@@ -15,6 +17,7 @@ import {
     shouldBlockBackgroundAutoRetry,
     TRANSIENT_INTERRUPTION_MAX_RESUME_WINDOW_MS,
 } from '@/services/androidAudioInterruption';
+import { noteExplicitResumeIntent } from '@/services/playbackFade';
 
 // test/unit/android/androidAudioInterruption.test.ts
 
@@ -388,5 +391,80 @@ describe('androidAudioInterruption service', () => {
         }, pauseTestStart + 30_000, { explicitPauseAtMs: pauseTestStart + 10_000 });
         expect(hasPendingTransientInterruptionResume()).toBe(false);
         expect(consumeTransientInterruptionResume(pauseTestStart + 30_000)).toBe(false);
+    });
+
+    it('clears external_media_conflict block via clearExternalMediaConflictBlock without clearing becoming_noisy or seq watermarks', () => {
+        expect(recordAndroidAudioInterruption({
+            seq: 10,
+            serviceGeneration: 2,
+            active: false,
+            phase: 'conflict',
+            kind: 'external_media_conflict',
+            timestampMs: 5_000,
+        }, 5_100)).toBe(true);
+        expect(getLastExternalMediaConflictAtMs()).toBe(5_000);
+        expect(isNonTransientAutoRetryBlocked(5_200, 6_000)).toBe(true);
+
+        clearExternalMediaConflictBlock();
+        expect(getLastExternalMediaConflictAtMs()).toBe(0);
+        expect(isNonTransientAutoRetryBlocked(5_200, 6_000)).toBe(false);
+        expect(shouldBlockBackgroundAutoRetry(5_200, 6_000)).toBe(false);
+
+        // Watermarks are preserved: duplicate seq=10 in generation 2 and stale generation 1 are still rejected.
+        expect(recordAndroidAudioInterruption({
+            seq: 10,
+            serviceGeneration: 2,
+            active: false,
+            phase: 'conflict',
+            kind: 'external_media_conflict',
+            timestampMs: 6_100,
+        }, 6_100)).toBe(false);
+        expect(recordAndroidAudioInterruption({
+            seq: 99,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'conflict',
+            kind: 'external_media_conflict',
+            timestampMs: 6_200,
+        }, 6_200)).toBe(false);
+
+        // becoming_noisy timestamp is preserved when clearing external_media_conflict.
+        expect(recordAndroidAudioInterruption({
+            seq: 11,
+            serviceGeneration: 2,
+            active: false,
+            phase: 'noisy',
+            kind: 'becoming_noisy',
+            timestampMs: 7_000,
+        }, 7_100)).toBe(true);
+        expect(recordAndroidAudioInterruption({
+            seq: 12,
+            serviceGeneration: 2,
+            active: false,
+            phase: 'conflict',
+            kind: 'external_media_conflict',
+            timestampMs: 7_200,
+        }, 7_200)).toBe(true);
+
+        clearExternalMediaConflictBlock();
+        expect(getLastExternalMediaConflictAtMs()).toBe(0);
+        expect(getLastBecomingNoisyAtMs()).toBe(7_000);
+        expect(isNonTransientAutoRetryBlocked(7_100, 7_500)).toBe(true);
+    });
+
+    it('clears external_media_conflict block when noteExplicitResumeIntent is called', () => {
+        expect(recordAndroidAudioInterruption({
+            seq: 1,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'conflict',
+            kind: 'external_media_conflict',
+            timestampMs: 10_000,
+        }, 10_100)).toBe(true);
+        expect(isNonTransientAutoRetryBlocked(10_200, 10_500)).toBe(true);
+
+        noteExplicitResumeIntent();
+        expect(getLastExternalMediaConflictAtMs()).toBe(0);
+        expect(isNonTransientAutoRetryBlocked(10_200, 10_500)).toBe(false);
     });
 });

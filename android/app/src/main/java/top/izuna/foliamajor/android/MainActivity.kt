@@ -1148,6 +1148,11 @@ class MainActivity : BridgeActivity() {
 
     override fun onResume() {
         super.onResume()
+        MainActivityBackgroundTransitionCoordinator.onResume(
+            emitBackgroundState = { isBackground ->
+                FoliaAndroidPlugin.activeInstance?.emitBackgroundState(isBackground)
+            },
+        )
         syncSystemThemeWithCurrentOsUiMode(applyWindowAppearance = false)
         applySystemBarAppearanceToWindow()
         checkAndRepostNotificationOnResume()
@@ -1176,11 +1181,26 @@ class MainActivity : BridgeActivity() {
         flushPendingExternalIntentToWebView()
     }
 
+    override fun onPause() {
+        MainActivityBackgroundTransitionCoordinator.onPause(
+            isInMultiWindowMode = isInMultiWindowMode,
+            ensureForegroundForBackground = MediaPlaybackService::ensureForegroundForBackground,
+            emitBackgroundState = { isBackground ->
+                FoliaAndroidPlugin.activeInstance?.emitBackgroundState(isBackground)
+            },
+        )
+        super.onPause()
+    }
+
     override fun onStart() {
         super.onStart()
         appInForeground.set(true)
         bridge?.webView?.resumeTimers()
-        FoliaAndroidPlugin.activeInstance?.emitBackgroundState(false)
+        MainActivityBackgroundTransitionCoordinator.onStart(
+            emitBackgroundState = { isBackground ->
+                FoliaAndroidPlugin.activeInstance?.emitBackgroundState(isBackground)
+            },
+        )
         if (resolveEffectiveImmersive()) {
             applyImmersiveToWindow(true)
         } else {
@@ -1193,8 +1213,12 @@ class MainActivity : BridgeActivity() {
     override fun onStop() {
         appInForeground.set(false)
         foldablePostureDelegate?.unregisterListener()
-        MediaPlaybackService.ensureForegroundForBackground()
-        FoliaAndroidPlugin.activeInstance?.emitBackgroundState(true)
+        MainActivityBackgroundTransitionCoordinator.onStop(
+            ensureForegroundForBackground = MediaPlaybackService::ensureForegroundForBackground,
+            emitBackgroundState = { isBackground ->
+                FoliaAndroidPlugin.activeInstance?.emitBackgroundState(isBackground)
+            },
+        )
         super.onStop()
     }
 
