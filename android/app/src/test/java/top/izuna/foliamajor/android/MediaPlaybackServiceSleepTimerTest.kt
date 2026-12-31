@@ -1,6 +1,7 @@
 package top.izuna.foliamajor.android
 
 import android.app.Notification
+import android.content.Intent
 import android.support.v4.media.session.PlaybackStateCompat
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
@@ -11,10 +12,15 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.izuna.foliamajor.android.media.AppSleepTimerScheduler
+import top.izuna.foliamajor.android.media.MediaPlaybackSchedulerClockPort
 import top.izuna.foliamajor.android.media.MediaPlaybackService
+import top.izuna.foliamajor.android.media.SleepTimerAlarmPort
+import top.izuna.foliamajor.android.media.SleepTimerAlarmReceiver
 import top.izuna.foliamajor.android.media.SleepTimerExpiredEvent
 import top.izuna.foliamajor.android.media.SleepTimerSpec
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -123,6 +129,7 @@ class MediaPlaybackServiceSleepTimerTest {
 
     @After
     fun tearDown() {
+        AppSleepTimerScheduler.resetForTest()
         MediaPlaybackService.activeInstance = null
         MediaPlaybackService.pendingSleepTimerSpec = null
         MediaPlaybackService.actionListener = null
@@ -304,5 +311,128 @@ class MediaPlaybackServiceSleepTimerTest {
         } finally {
             runtime.shutdownExecutors()
         }
+    }
+
+    @Test
+    fun earlyWakeupReschedulesServiceBackupAlarmAndDoesNotExpireEarly() {
+        val service = FakeSleepTimerService(fakeElapsedMs = 10_000L, fakeWallMs = 200_000L)
+        service.isPlaying = true
+        MediaPlaybackService.activeInstance = service
+
+        val expiredEvents = CopyOnWriteArrayList<SleepTimerExpiredEvent>()
+        MediaPlaybackService.sleepTimerExpiredListener = { expiredEvents.add(it) }
+
+        assertTrue(
+            MediaPlaybackService.dispatchSetSleepTimer(
+                deadlineWallMs = 250_000L,
+                remainingMs = 50_000L,
+                token = "early-service",
+                elapsedNowMs = 10_000L,
+            ),
+        )
+        assertEquals(listOf(60_000L to "early-service"), service.scheduledAlarms)
+
+        service.fakeElapsedMs = 45_000L
+        service.handleSleepTimerTrigger("early-service")
+        assertTrue(expiredEvents.isEmpty())
+        assertTrue(service.isPlaying)
+        assertEquals(
+            listOf(60_000L to "early-service", 60_000L to "early-service"),
+            service.scheduledAlarms,
+        )
+    }
+
+    @Test
+    fun decoupledAppSchedulerWorksWithoutServiceSurvivesIdleDestroyAndFiresViaStaticReceiver() {
+        var fakeElapsedMs = 5_000L
+        var fakeWallMs = 500_000L
+        val appDelayed = mutableListOf<Pair<Runnable, Long>>()
+        val appAlarms = mutableListOf<Pair<Long, String>>()
+        val appAlarmCancels = AtomicInteger(0)
+
+        val clockPort = object : MediaPlaybackSchedulerClockPort {
+            override fun isOnMainThread(): Boolean = true
+            override fun postToMain(runnable: Runnable) = runnable.run()
+            override fun postDelayedOnMain(runnable: Runnable, delayMs: Long) {
+                appDelayed.add(runnable to delayMs)
+            }
+            override fun removeMainCallback(runnable: Runnable) {
+                appDelayed.removeAll { it.first === runnable }
+            }
+            override fun currentElapsedRealtimeMs(): Long = fakeElapsedMs
+            override fun currentWallTimeMs(): Long = fakeWallMs
+            override fun currentSleepTimerWallTimeMs(): Long = fakeWallMs
+            override fun submitStateSyncTask(task: Runnable): Future<*>? = null
+        }
+        val alarmPort = object : SleepTimerAlarmPort {
+            override fun scheduleInexactSleepTimerAlarm(triggerAtElapsedMs: Long, token: String) {
+                appAlarms.add(triggerAtElapsedMs to token)
+            }
+            override fun cancelInexactSleepTimerAlarm() {
+                appAlarmCancels.incrementAndGet()
+            }
+        }
+        AppSleepTimerScheduler.installPortsForTest(clockPort = clockPort, alarmPort = alarmPort)
+
+        val expiredEvents = CopyOnWriteArrayList<SleepTimerExpiredEvent>()
+        val mediaActions = CopyOnWriteArrayList<String>()
+        MediaPlaybackService.sleepTimerExpiredListener = { expiredEvents.add(it) }
+        MediaPlaybackService.actionListener = { action, _, _ -> mediaActions.add(action) }
+
+        // 1. Service not running: dispatchSetSleepTimer immediately registers app-level delayed task & Doze alarm.
+        assertNull(MediaPlaybackService.activeInstance)
+        assertTrue(
+            MediaPlaybackService.dispatchSetSleepTimer(
+                deadlineWallMs = 530_000L,
+                remainingMs = 30_000L,
+                token = "pre-play",
+                elapsedNowMs = 5_000L,
+            ),
+        )
+        assertEquals("pre-play", AppSleepTimerScheduler.activeSpec?.token)
+        assertEquals(1, appDelayed.size)
+        assertEquals(30_000L, appDelayed[0].second)
+        assertEquals(listOf(35_000L to "pre-play"), appAlarms)
+
+        // Trigger via static SleepTimerAlarmReceiver at deadline when service is still not running.
+        fakeElapsedMs = 35_000L
+        fakeWallMs = 530_000L
+        val alarmIntent = object : Intent() {
+            override fun getAction(): String = MediaPlaybackService.ACTION_SLEEP_TIMER_EXPIRED
+            override fun getStringExtra(name: String?): String? =
+                if (name == MediaPlaybackService.EXTRA_SLEEP_TIMER_TOKEN) "pre-play" else null
+        }
+        SleepTimerAlarmReceiver().onReceive(null, alarmIntent)
+        assertEquals(1, expiredEvents.size)
+        assertEquals("pre-play", expiredEvents[0].token)
+        assertEquals(listOf("pause"), mediaActions)
+        assertNull(AppSleepTimerScheduler.activeSpec)
+        assertNull(MediaPlaybackService.pendingSleepTimerSpec)
+
+        // 2. Service running -> idle initiateStop & onDestroy must NOT wipe out an active sleep timer.
+        val service = FakeSleepTimerService(fakeElapsedMs = 40_000L, fakeWallMs = 600_000L)
+        service.isPlaying = false
+        MediaPlaybackService.activeInstance = service
+        assertTrue(
+            MediaPlaybackService.dispatchSetSleepTimer(
+                deadlineWallMs = 660_000L,
+                remainingMs = 60_000L,
+                token = "survive-destroy",
+                elapsedNowMs = 40_000L,
+            ),
+        )
+        service.initiateStop(satisfyPendingForeground = false)
+        service.onDestroy()
+
+        assertEquals("survive-destroy", MediaPlaybackService.pendingSleepTimerSpec?.token)
+        assertEquals("survive-destroy", AppSleepTimerScheduler.activeSpec?.token)
+        assertTrue(appAlarms.any { it.second == "survive-destroy" })
+
+        // 3. Explicit dispatchClear atomically cancels the surviving app-level sleep timer.
+        MediaPlaybackService.dispatchClear(null)
+        assertNull(MediaPlaybackService.pendingSleepTimerSpec)
+        assertNull(AppSleepTimerScheduler.activeSpec)
+        assertTrue(appDelayed.isEmpty())
+        assertTrue(appAlarmCancels.get() >= 1)
     }
 }

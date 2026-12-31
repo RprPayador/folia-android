@@ -36,6 +36,7 @@ import android.view.KeyEvent
 import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.content.edit
 import androidx.media.MediaBrowserServiceCompat
 import androidx.media.session.MediaButtonReceiver
 import okhttp3.Call
@@ -55,6 +56,26 @@ import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+
+internal interface InternalCommandTokenStorage {
+    fun read(): String?
+    fun write(token: String)
+}
+
+internal class SharedPrefsInternalCommandTokenStorage(context: Context) : InternalCommandTokenStorage {
+    private val prefs = (context.applicationContext ?: context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun read(): String? = prefs?.getString(KEY_TOKEN, null)
+
+    override fun write(token: String) {
+        prefs?.edit { putString(KEY_TOKEN, token) }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "folia_media_command_auth"
+        private const val KEY_TOKEN = "internal_command_token_v1"
+    }
+}
 
 /**
  * Android 14+-compliant Foreground Media Service providing persistent MediaSession controls,
@@ -251,6 +272,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         internal var pendingServiceStart: Boolean = false
 
         @Volatile
+        internal var pendingClear: Boolean = false
+
+        @Volatile
         internal var pendingResumeCommand: PendingResumeCommand? = null
 
         @Volatile
@@ -260,11 +284,23 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         private val audioInterruptionGeneration = AtomicLong(0L)
         private val coldStartQueueTokenSeq = AtomicLong(0L)
         private val pendingColdStartQueue = AtomicReference<PendingColdStartQueueHandoff?>(null)
-        private val internalCommandToken: String = generateInternalCommandToken()
-        private val internalCommandTokenBytes: ByteArray =
-            internalCommandToken.toByteArray(StandardCharsets.UTF_8)
+        private val internalCommandTokenLock = Any()
 
-        /** 使用加密安全随机数生成 32 字节进程级内部控制令牌（十六进制编码）。 */
+        @Volatile
+        private var cachedInternalCommandToken: String? = null
+
+        @Volatile
+        private var cachedInternalCommandTokenBytes: ByteArray? = null
+
+        @Volatile
+        private var internalCommandTokenLoadedFromStorage: Boolean = false
+
+        @Volatile
+        internal var internalCommandTokenStorageOverride: InternalCommandTokenStorage? = null
+
+        private const val INTERNAL_COMMAND_TOKEN_HEX_LENGTH = INTERNAL_COMMAND_TOKEN_BYTE_LENGTH * 2
+
+        /** 使用加密安全随机数生成 32 字节内部控制令牌（十六进制编码）。 */
         private fun generateInternalCommandToken(): String {
             val bytes = ByteArray(INTERNAL_COMMAND_TOKEN_BYTE_LENGTH)
             SecureRandom().nextBytes(bytes)
@@ -277,13 +313,87 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             return String(hex)
         }
 
-        /** 为进程内发往 MediaPlaybackService 的合法 Intent 附加当前进程随机令牌。 */
-        internal fun attachInternalCommandToken(intent: Intent): Intent = intent.apply {
-            putExtra(EXTRA_INTERNAL_COMMAND_TOKEN, internalCommandToken)
+        private fun isValidInternalCommandTokenFormat(raw: String?): Boolean =
+            raw != null &&
+                raw.length == INTERNAL_COMMAND_TOKEN_HEX_LENGTH &&
+                raw.all { it in '0'..'9' || it in 'a'..'f' }
+
+        private fun resolveTokenStorage(context: Context?): InternalCommandTokenStorage? {
+            internalCommandTokenStorageOverride?.let { return it }
+            val ctx = context ?: return null
+            return try {
+                SharedPrefsInternalCommandTokenStorage(ctx)
+            } catch (err: Exception) {
+                Log.w(TAG, "[MediaPlaybackService] Failed to open command token storage (${err.javaClass.simpleName})")
+                null
+            }
         }
 
-        /** 使用常量时间比较校验 Intent 是否携带当前进程的合法内部控制令牌。 */
-        internal fun hasValidInternalCommandToken(intent: Intent?): Boolean {
+        private fun cacheInternalCommandTokenLocked(token: String, loadedFromStorage: Boolean): String {
+            cachedInternalCommandToken = token
+            cachedInternalCommandTokenBytes = token.toByteArray(StandardCharsets.UTF_8)
+            if (loadedFromStorage) {
+                internalCommandTokenLoadedFromStorage = true
+            }
+            return token
+        }
+
+        private fun canReuseCachedInternalCommandToken(cached: String?, context: Context?): Boolean {
+            if (cached == null) return false
+            if (internalCommandTokenLoadedFromStorage) return true
+            return context == null && internalCommandTokenStorageOverride == null
+        }
+
+        internal fun resolveInternalCommandToken(context: Context? = null): String {
+            val cached = cachedInternalCommandToken
+            if (cached != null && canReuseCachedInternalCommandToken(cached, context)) {
+                return cached
+            }
+            return synchronized(internalCommandTokenLock) {
+                val rechecked = cachedInternalCommandToken
+                if (rechecked != null && canReuseCachedInternalCommandToken(rechecked, context)) {
+                    return@synchronized rechecked
+                }
+                val storage = resolveTokenStorage(context)
+                if (storage != null) {
+                    val persisted = try {
+                        storage.read()
+                    } catch (err: Exception) {
+                        Log.w(TAG, "[MediaPlaybackService] Failed to read persisted command token (${err.javaClass.simpleName})")
+                        null
+                    }
+                    if (isValidInternalCommandTokenFormat(persisted) && persisted != null) {
+                        return@synchronized cacheInternalCommandTokenLocked(persisted, loadedFromStorage = true)
+                    }
+                    val token = rechecked ?: generateInternalCommandToken()
+                    try {
+                        storage.write(token)
+                    } catch (err: Exception) {
+                        Log.w(TAG, "[MediaPlaybackService] Failed to persist command token (${err.javaClass.simpleName})")
+                    }
+                    return@synchronized cacheInternalCommandTokenLocked(token, loadedFromStorage = true)
+                }
+                val fallback = rechecked ?: generateInternalCommandToken()
+                cacheInternalCommandTokenLocked(fallback, loadedFromStorage = false)
+            }
+        }
+
+        internal fun resetInternalCommandTokenCacheForTest(storageOverride: InternalCommandTokenStorage? = null) {
+            synchronized(internalCommandTokenLock) {
+                cachedInternalCommandToken = null
+                cachedInternalCommandTokenBytes = null
+                internalCommandTokenLoadedFromStorage = false
+                internalCommandTokenStorageOverride = storageOverride
+            }
+        }
+
+        /** 为进程内发往 MediaPlaybackService 的合法 Intent 附加当前应用私有控制令牌。 */
+        internal fun attachInternalCommandToken(intent: Intent, context: Context? = null): Intent = intent.apply {
+            putExtra(EXTRA_INTERNAL_COMMAND_TOKEN, resolveInternalCommandToken(context))
+        }
+
+        /** 使用常量时间比较校验 Intent 是否携带合法的内部控制令牌。 */
+        internal fun hasValidInternalCommandToken(intent: Intent?, context: Context? = null): Boolean {
             if (intent == null) return false
             val provided = try {
                 intent.getStringExtra(EXTRA_INTERNAL_COMMAND_TOKEN)
@@ -295,8 +405,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 return false
             } ?: return false
             if (provided.isEmpty()) return false
+            val resolvedToken = resolveInternalCommandToken(context)
+            val expectedBytes = cachedInternalCommandTokenBytes ?: resolvedToken.toByteArray(StandardCharsets.UTF_8)
             return MessageDigest.isEqual(
-                internalCommandTokenBytes,
+                expectedBytes,
                 provided.toByteArray(StandardCharsets.UTF_8),
             )
         }
@@ -332,6 +444,11 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
         internal fun resetCloseDismissal() {
             dismissedByUser = false
+        }
+
+        internal fun markDismissedByUserFromReceiver() {
+            closeGeneration.incrementAndGet()
+            dismissedByUser = true
         }
 
         internal fun onFrontendBridgeReady() {
@@ -520,6 +637,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             if (shouldSuppressStateUpdate(dismissedByUser, closeGeneration.get(), state)) {
                 return false
             }
+            pendingClear = false
             if (dismissedByUser) {
                 dismissedByUser = false
             }
@@ -555,6 +673,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 state = state,
                 queueToken = queueToken,
                 serializedQueueJson = serializedQueueJson,
+                context = context,
             )
             return try {
                 if ((state.isPlaying || state.isBuffering) && isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
@@ -584,18 +703,23 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             },
         ) {
             clearPendingColdStartQueue()
-            pendingSleepTimerSpec = null
+            dispatchCancelSleepTimer(context)
             val running = activeInstance
             if (running != null && running.isAliveForUpdates()) {
+                pendingClear = false
                 running.postClear()
                 return
             }
-            if (context == null || (!pendingForegroundStart && !pendingServiceStart)) {
+            if (!pendingForegroundStart && !pendingServiceStart) {
+                return
+            }
+            pendingClear = true
+            if (context == null) {
                 return
             }
             val intent = intentFactory(context).apply {
                 action = ACTION_CLEAR
-                attachInternalCommandToken(this)
+                attachInternalCommandToken(this, context)
             }
             try {
                 context.startService(intent)
@@ -606,13 +730,14 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
 
         /**
-         * 调度或覆盖单活原生睡眠定时任务；若服务正在运行则立即在主线程挂载，否则缓存待服务启动后自动接管。
+         * 调度或覆盖单活原生睡眠定时任务；若服务正在运行则挂载到活动服务，否则立即由应用级调度器注册主线程定时与 Doze 闹钟。
          */
         fun dispatchSetSleepTimer(
             deadlineWallMs: Long,
             remainingMs: Long,
             token: String,
             elapsedNowMs: Long = SystemClock.elapsedRealtime(),
+            context: Context? = null,
         ): Boolean {
             val cleanToken = token.trim()
             if (cleanToken.isEmpty() || deadlineWallMs <= 0L) return false
@@ -625,18 +750,41 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             pendingSleepTimerSpec = spec
             val running = activeInstance
             if (running != null && running.isAliveForUpdates()) {
+                AppSleepTimerScheduler.cancel(clearPending = false, context = context)
                 running.postSetSleepTimer(spec)
+                return true
             }
-            return true
+            return AppSleepTimerScheduler.schedule(spec, context)
         }
 
-        /** 取消当前单活原生睡眠定时任务并清除挂起规格。 */
-        fun dispatchCancelSleepTimer() {
+        /** 取消当前单活原生睡眠定时任务并清除挂起规格与 Doze 闹钟。 */
+        fun dispatchCancelSleepTimer(context: Context? = null) {
             pendingSleepTimerSpec = null
+            AppSleepTimerScheduler.cancel(clearPending = true, context = context)
             val running = activeInstance
             if (running != null && running.isAliveForUpdates()) {
                 running.postCancelSleepTimer()
             }
+        }
+
+        /** 供静态闹钟接收器在服务存活或已停止时统一路由睡眠定时唤醒事件。 */
+        internal fun handleAppSleepTimerTrigger(token: String, context: Context? = null) {
+            val running = activeInstance
+            if (running != null && running.isAliveForUpdates()) {
+                running.handleSleepTimerTrigger(token)
+            } else {
+                AppSleepTimerScheduler.handleTrigger(token, context)
+            }
+        }
+
+        /** 由应用级睡眠定时调度器在到期时调用：暂停存活服务并向前端派发到期事件与兜底 pause。 */
+        internal fun dispatchAppSleepTimerExpired(event: SleepTimerExpiredEvent, nowElapsedMs: Long) {
+            val running = activeInstance
+            if (running != null && running.isAliveForUpdates()) {
+                running.onAppSleepTimerExpired(nowElapsedMs)
+            }
+            sleepTimerExpiredListener?.invoke(event)
+            actionListener?.invoke("pause", null, null)
         }
 
         /**
@@ -648,7 +796,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             if (running != null && running.isAliveForUpdates()) {
                 return !dismissedByUser && running.isPlaybackActive
             }
-            return !dismissedByUser && pendingForegroundStart
+            return !dismissedByUser && !pendingClear && pendingForegroundStart
         }
 
         /**
@@ -1023,12 +1171,25 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         performStopSelf()
     }
 
-    internal fun initiateStop(satisfyPendingForeground: Boolean = true) {
+    internal fun initiateStop(
+        satisfyPendingForeground: Boolean = true,
+        cancelSleepTimer: Boolean = false,
+    ) {
         markStoppingAndDetach()
-        cancelSleepTimerInternal(clearPending = true)
+        if (cancelSleepTimer) {
+            cancelSleepTimerInternal(clearPending = true)
+            AppSleepTimerScheduler.cancel(clearPending = true, context = safeApplicationContextOrNull())
+        }
         cancelOptimisticPlayConfirmTimeout()
         cancelActiveArtworkCall()
         finishStop(satisfyPendingForeground)
+    }
+
+    private fun safeApplicationContextOrNull(): Context? = try {
+        applicationContext ?: this
+    } catch (err: Exception) {
+        Log.w(TAG, "[MediaPlaybackService] Failed to resolve applicationContext (${err.javaClass.simpleName})")
+        null
     }
 
     private fun cancelInFlightArtworkRequests() {
@@ -1287,7 +1448,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
             if (action == ACTION_CLEAR) {
-                initiateStop(satisfyPendingForeground = true)
+                initiateStop(satisfyPendingForeground = true, cancelSleepTimer = true)
                 return
             }
             if (action == ACTION_SLEEP_TIMER_EXPIRED) {
@@ -1306,6 +1467,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         super.onCreate()
         activeInstance = this
         pendingServiceStart = false
+        resolveInternalCommandToken(this)
         createNotificationChannel()
         initMediaSession()
         setSessionToken(mediaSession.sessionToken)
@@ -1325,6 +1487,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             onEvent = ::onAudioInterruptionObserved,
         ).also { it.start() }
         pendingSleepTimerSpec?.let { pending ->
+            AppSleepTimerScheduler.cancel(clearPending = false, context = this)
             applySleepTimerSpec(pending)
         }
     }
@@ -1578,17 +1741,27 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     internal open fun currentSleepTimerWallTimeMs(): Long = System.currentTimeMillis()
 
+    internal open fun performScheduleSleepTimerAlarm(
+        alarmManager: AlarmManager,
+        triggerAtElapsedMs: Long,
+        pendingIntent: PendingIntent,
+    ) {
+        alarmManager.setAndAllowWhileIdle(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+            triggerAtElapsedMs,
+            pendingIntent,
+        )
+    }
+
     internal open fun scheduleInexactSleepTimerAlarm(triggerAtElapsedMs: Long, token: String) {
         val alarmManager = try {
             getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            Log.w(TAG, "[MediaPlaybackService] Failed to obtain AlarmManager (${err.javaClass.simpleName})")
             null
         } ?: return
         try {
-            val intent = Intent(ACTION_SLEEP_TIMER_EXPIRED).apply {
-                setPackage(packageName)
-                putExtra(EXTRA_SLEEP_TIMER_TOKEN, token)
-            }
+            val intent = AppSleepTimerScheduler.buildSleepTimerAlarmIntent(this, token)
             val pendingIntent = PendingIntent.getBroadcast(
                 this,
                 SLEEP_TIMER_ALARM_REQUEST_CODE,
@@ -1596,9 +1769,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             activeSleepTimerAlarmIntent = pendingIntent
-            alarmManager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAtElapsedMs, pendingIntent)
+            performScheduleSleepTimerAlarm(alarmManager, triggerAtElapsedMs, pendingIntent)
         } catch (err: Exception) {
-            Log.w(TAG, "[MediaPlaybackService] Failed to schedule non-exact sleep timer alarm (${err.javaClass.simpleName})")
+            Log.w(TAG, "[MediaPlaybackService] Failed to schedule Doze-compatible sleep timer alarm (${err.javaClass.simpleName})")
         }
     }
 
@@ -1659,6 +1832,19 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         sleepTimerExpiredListener?.invoke(event)
         // 通过既有媒体控制通道同步发送 pause，保证 WebView 暂时无响应或未挂载睡眠定时监听时也能停止播放。
         actionListener?.invoke("pause", null, null)
+    }
+
+    internal fun onAppSleepTimerExpired(nowElapsedMs: Long) {
+        val task = Runnable {
+            if (isAliveForUpdates()) {
+                transitionToPausedState(nowElapsedMs)
+            }
+        }
+        if (isOnMainThread()) {
+            task.run()
+        } else {
+            postToMain(task)
+        }
     }
 
     internal open fun resolveActionLabel(resId: Int, fallback: String): String = try {
@@ -2166,9 +2352,19 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
+    internal fun postControlAction(action: String) {
+        if (isOnMainThread()) {
+            handleControlAction(action)
+        } else {
+            postToMain { handleControlAction(action) }
+        }
+    }
+
     internal fun postClear() {
         markStoppingAndDetach()
         val clearTask = Runnable {
+            cancelSleepTimerInternal(clearPending = true)
+            AppSleepTimerScheduler.cancel(clearPending = true, context = safeApplicationContextOrNull())
             finishStop(satisfyPendingForeground = true)
         }
         if (isOnMainThread()) {
@@ -2723,7 +2919,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        val hasValidToken = hasValidInternalCommandToken(intent)
+        val hasValidToken = hasValidInternalCommandToken(intent, safeApplicationContextOrNull())
         if (intent != null && action != Intent.ACTION_MEDIA_BUTTON && !hasValidToken) {
             rejectUnauthorizedStartCommand(action, startId)
             return START_NOT_STICKY
@@ -2731,10 +2927,19 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         if (shouldMarkPendingForegroundStart(intent, action, hasValidToken)) {
             pendingForegroundStart = true
         }
+        if (pendingClear) {
+            pendingClear = false
+            if (action != Intent.ACTION_MEDIA_BUTTON) {
+                clearPendingColdStartQueue()
+                initiateStop(satisfyPendingForeground = true, cancelSleepTimer = true)
+                return START_NOT_STICKY
+            }
+        }
         when (action) {
             ACTION_CLEAR -> {
+                pendingClear = false
                 clearPendingColdStartQueue()
-                initiateStop(satisfyPendingForeground = true)
+                initiateStop(satisfyPendingForeground = true, cancelSleepTimer = true)
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
@@ -3202,7 +3407,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         isDestroyed = true
         isStopping = true
         mediaButtonClickStateMachine.cancel()
-        cancelSleepTimerInternal(clearPending = true)
+        val survivingSleepTimerSpec = pendingSleepTimerSpec
+        cancelSleepTimerInternal(clearPending = false)
         cancelOptimisticPlayConfirmTimeout()
         cancelPausedForegroundDetach()
         cancelPendingNetworkRecoveryGrace()
@@ -3215,11 +3421,15 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
         pendingForegroundStart = false
         pendingServiceStart = false
+        pendingClear = false
         clearPendingColdStartQueue()
         unregisterControlActionReceiver()
         audioInterruptionObserver?.stop()
         audioInterruptionObserver = null
         stopForegroundAndRelease()
+        if (survivingSleepTimerSpec != null) {
+            AppSleepTimerScheduler.schedule(survivingSleepTimerSpec, safeApplicationContextOrNull())
+        }
         if (::mediaSession.isInitialized) {
             mediaSession.isActive = false
             mediaSession.release()
