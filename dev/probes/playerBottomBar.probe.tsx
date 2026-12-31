@@ -39,6 +39,9 @@ const PlayerBottomBarProbe: React.FC = () => {
     const [committedOffset, setCommittedOffset] = useState(PLAYER_BOTTOM_BAR_BASE_OFFSET_PX);
     const [seekCount, setSeekCount] = useState(0);
     const [playerNavigations, setPlayerNavigations] = useState(0);
+    const [latticeFocusCount, setLatticeFocusCount] = useState(0);
+    const [currentView, setCurrentView] = useState<'home' | 'player' | 'lattice'>('player');
+    const [enableTrackNav, setEnableTrackNav] = useState(false);
     const [slotHits, setSlotHits] = useState<string[]>([]);
     const [slotPrimary, setSlotPrimary] = useState<PlayerControlSlotActionId>('loop');
     const [slotSecondary, setSlotSecondary] = useState<PlayerControlSlotActionId>('lyrics-timeline');
@@ -62,6 +65,7 @@ const PlayerBottomBarProbe: React.FC = () => {
             data-probe-committed={committedOffset}
             data-probe-seeks={seekCount}
             data-probe-player-navigations={playerNavigations}
+            data-probe-lattice-focus={latticeFocusCount}
             data-probe-slot-hits={slotHits.join(',')}
         >
             <div className="absolute left-4 top-4 z-[80] flex flex-wrap gap-2">
@@ -70,6 +74,10 @@ const PlayerBottomBarProbe: React.FC = () => {
                 <button type="button" data-probe-action="slot-queue" onClick={() => setSlotSecondary('queue')}>slot2=queue</button>
                 <button type="button" data-probe-action="toggle-chrome" onClick={() => setChromeHidden(v => !v)}>toggle chrome</button>
                 <button type="button" data-probe-action="block-commands" onClick={() => setCommandsInvocable(false)}>block commands</button>
+                <button type="button" data-probe-action="view-home" onClick={() => setCurrentView('home')}>view=home</button>
+                <button type="button" data-probe-action="view-lattice" onClick={() => setCurrentView('lattice')}>view=lattice</button>
+                <button type="button" data-probe-action="view-player" onClick={() => setCurrentView('player')}>view=player</button>
+                <button type="button" data-probe-action="enable-track-nav" onClick={() => setEnableTrackNav(true)}>track-nav=on</button>
             </div>
 
             {/* 预览里的字幕：不在 Provider 内，必须始终停在默认位置，不受底栏偏移影响 */}
@@ -107,7 +115,7 @@ const PlayerBottomBarProbe: React.FC = () => {
                 currentTime={currentTime}
                 duration={200}
                 loopMode="all"
-                currentView="player"
+                currentView={currentView}
                 audioSrc="probe://audio"
                 canTogglePlay
                 lyrics={null}
@@ -115,7 +123,19 @@ const PlayerBottomBarProbe: React.FC = () => {
                 onTogglePlay={() => { }}
                 onToggleLoop={() => setSlotHits(hits => [...hits, 'loop'])}
                 onNavigateToPlayer={() => setPlayerNavigations(count => count + 1)}
+                onFocusLatticeCurrentSong={() => setLatticeFocusCount(count => count + 1)}
                 isDaylight={false}
+                trackNavigation={enableTrackNav ? {
+                    currentTrackKey: 'probe-track-1',
+                    onPrev: () => setSlotHits(hits => [...hits, 'prev']),
+                    onNext: () => setSlotHits(hits => [...hits, 'next']),
+                    canPrev: true,
+                    canNext: true,
+                    prevTitle: 'Previous Song',
+                    nextTitle: 'Next Song',
+                    prevLabel: 'Previous track',
+                    nextLabel: 'Next track',
+                } : null}
                 slotPrimary={slotPrimary}
                 slotSecondary={slotSecondary}
                 slotContext={{

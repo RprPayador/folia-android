@@ -19,6 +19,8 @@ import type { OnlineRecovery } from './restore/createOnlineRecoveryController';
 //
 // A ref that only one hook reads does NOT belong here - it belongs inside that hook.
 
+export type AutoPlaySource = 'explicit' | 'auto';
+
 export type PlaybackRuntimeRefs = ReturnType<typeof usePlaybackRuntimeRefs>;
 
 export const usePlaybackRuntimeRefs = () => {
@@ -33,6 +35,7 @@ export const usePlaybackRuntimeRefs = () => {
     const blobUrlRef = useRef<string | null>(null);
     const animationFrameRef = useRef<number>(0);
     const shouldAutoPlay = useRef(false);
+    const autoPlaySourceRef = useRef<AutoPlaySource>('auto');
     const currentSongFullRef = useRef<SongResult | null>(null);
     const playbackAutoSkipCountRef = useRef(0);
     const volumePreviewFrameRef = useRef<number | null>(null);
@@ -58,6 +61,7 @@ export const usePlaybackRuntimeRefs = () => {
         blobUrlRef,
         animationFrameRef,
         shouldAutoPlay,
+        autoPlaySourceRef,
         // The key of the song the player was last asked for, readable synchronously by loaders that
         // must not close over state. Read-only: src/components/app/playback/currentSong.ts holds it and is its only
         // writer.

@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
+import { clearExternalMediaConflictBlock } from '../../../../services/androidAudioInterruption';
 import { loadCachedOrFetchCover } from '../../../../services/coverCache';
 import { getLocalSong } from '../../../../services/db';
 import { registerExternalAudioSongs } from '../../../../services/externalAudioRegistry';
@@ -62,6 +63,8 @@ import {
     queueRewrittenFor,
     settlePlayerStateForStart,
 } from './libraryPlaybackStartHelpers';
+import { isExplicitPlaybackStart } from './singleTrackPlaybackHelpers';
+import type { AutoPlaySource } from '../usePlaybackRuntimeRefs';
 
 // src/components/app/playback/start/useLocalPlaybackStart.ts
 
@@ -101,6 +104,8 @@ export type UseLocalPlaybackStartParams = {
     interruptStagePlaybackForMainTransition: () => PlaybackSnapshot | null;
     blobUrlRef: RefObject<string | null>;
     shouldAutoPlayRef: RefObject<boolean>;
+    autoPlaySourceRef?: RefObject<AutoPlaySource>;
+    clearSuppressedAutoplay?: () => void;
     pendingResumeTimeRef: RefObject<number | null>;
     lastAudioRecoverySourceRef: RefObject<string | null>;
     patchLocalSongsInState: (records: LocalSong[]) => void;
@@ -118,6 +123,8 @@ export function useLocalPlaybackStart({
     interruptStagePlaybackForMainTransition,
     blobUrlRef,
     shouldAutoPlayRef,
+    autoPlaySourceRef,
+    clearSuppressedAutoplay,
     pendingResumeTimeRef,
     lastAudioRecoverySourceRef,
     patchLocalSongsInState,
@@ -274,6 +281,13 @@ export function useLocalPlaybackStart({
         const providerDropsAtStart = providerDropsSoFar();
         const queueRewritten = queueRewrittenFor(options);
         const start = playStartOf(options);
+        const isExplicitStart = isExplicitPlaybackStart(options);
+        if (!options.isAutomixAdvance) {
+            clearSuppressedAutoplay?.();
+        }
+        if (isExplicitStart && start.autoplay) {
+            clearExternalMediaConflictBlock();
+        }
         interruptStagePlaybackForMainTransition();
 
         // Asked before the file is read: on the HiFi route mpv reads the file itself, and no blob URL is made.
@@ -321,6 +335,9 @@ export function useLocalPlaybackStart({
 
         const shouldAutoPlay = start.autoplay && !wasExplicitlyPausedSince(transportIntentAtStart);
         shouldAutoPlayRef.current = shouldAutoPlay;
+        if (autoPlaySourceRef) {
+            autoPlaySourceRef.current = shouldAutoPlay && isExplicitStart ? 'explicit' : 'auto';
+        }
         askForSong(initialMeta.unifiedSong);
         // A new song starts at its beginning: a time to resume at was left for another song. A play
         // asked to start further in leaves its own for the deck's loadedmetadata; mpv loads there itself.
@@ -444,7 +461,9 @@ export function useLocalPlaybackStart({
         })();
     }, [
         audioQuality,
+        autoPlaySourceRef,
         blobUrlRef,
+        clearSuppressedAutoplay,
         handleLocalSongMatch,
         interruptStagePlaybackForMainTransition,
         lastAudioRecoverySourceRef,

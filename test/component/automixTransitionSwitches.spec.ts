@@ -22,6 +22,7 @@ const border = (page: Page) => page.locator('canvas');
  * 已经晚了一步。fixtures 里的种子脚本会先 localStorage.clear()，这条排在它之后才有意义。
  */
 const open = async (page: Page, mount: Mount) => {
+    await page.clock.install();
     await page.addInitScript(() => {
         localStorage.setItem('folia_transition_animation', 'false');
         localStorage.setItem('folia_transition_animation_card', 'false');
@@ -64,7 +65,7 @@ for (const [name, which] of [['圆环', 'ring'], ['描边', 'card']] as const) {
 
         // 十秒的真混音，开关还关着
         await page.click('[data-probe-action="cue"]');
-        await page.waitForTimeout(4000);
+        await page.clock.fastForward(4000);
         const drawn = which === 'ring' ? ring(page) : border(page);
         await expect(drawn).toHaveCount(0);
 
@@ -73,7 +74,7 @@ for (const [name, which] of [['圆环', 'ring'], ['描边', 'card']] as const) {
         await expect(drawn).toBeVisible({ timeout: 10_000 });
 
         // 混音在第 10 秒结束。从零重跑的话这时候还在画。
-        await page.waitForTimeout(8000);
+        await page.clock.fastForward(8000);
         await expect(drawn).toHaveCount(0);
     });
 }
@@ -94,7 +95,7 @@ test('圆环开着时拨卡片开关，圆环不会重来一遍', async ({ mount
     await expect(border(page)).toBeVisible({ timeout: 10_000 });
     await expect(ring(page)).toHaveCount(0);
     // 再看几秒，确认不是慢一拍才冒出来
-    await page.waitForTimeout(2000);
+    await page.clock.fastForward(2000);
     await expect(ring(page)).toHaveCount(0);
 });
 
@@ -105,12 +106,12 @@ test('描边正在画时拨圆环开关，描边不被打断', async ({ mount, p
 
     await page.click('[data-probe-action="card-switch"]');
     await expect(border(page)).toBeVisible({ timeout: 10_000 });
-    await page.waitForTimeout(2000);
+    await page.clock.fastForward(2000);
 
     await page.click('[data-probe-action="ring-switch"]');
     await expect(ring(page)).toBeVisible({ timeout: 10_000 });
     await expect(border(page)).toBeVisible();
-    await page.waitForTimeout(2000);
+    await page.clock.fastForward(2000);
     await expect(border(page)).toBeVisible();
 });
 

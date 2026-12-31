@@ -1,10 +1,16 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
     ANDROID_VIEWPORTS,
+    dispatchAndroidBack,
     getLatestBackInterceptionEnabled,
     setupAndroidSession,
     waitForAndroidHome,
 } from './helpers/androidFixtures';
+import {
+    ANDROID_SAFE_INSET_PRESETS,
+    auditDialogSafeAreaAndHitbox,
+    injectSafeInsets,
+} from './helpers/dialogSafeAreaAudit';
 
 // test/ui/android/playlistOrderTouchDrag.spec.ts
 // Verifies touchscreen Pointer drag reordering inside `FoliaPlaylistOrderDialog`:
@@ -77,6 +83,31 @@ test.describe('android-touch: FoliaPlaylistOrderDialog touchscreen pointer drag 
         await expect(firstHandle).toBeVisible();
         const handleOpacity = await firstHandle.evaluate(el => Number.parseFloat(getComputedStyle(el).opacity));
         expect(handleOpacity).toBeGreaterThanOrEqual(0.99);
+
+        // Verify safe-area clearance and >= 44px touch targets on tablet viewport before dragging.
+        const tabletInsets = await injectSafeInsets(page, ANDROID_SAFE_INSET_PRESETS.threeButtonNav);
+        await auditDialogSafeAreaAndHitbox(page, {
+            label: 'tablet 1024x768 FoliaPlaylistOrderDialog',
+            containerSelector: '[data-sheet-panel="true"]',
+            insets: tabletInsets,
+            footerSelector: '[data-sheet-panel="true"] footer',
+            touchTargets: [
+                {
+                    selector: '[data-sheet-panel="true"] [data-sheet-close="true"]',
+                    label: 'order-dialog-close-btn',
+                },
+                {
+                    selector: '[data-sheet-panel="true"] [data-order-index="0"] [data-order-drag-handle="song"]',
+                    label: 'order-drag-handle-0',
+                },
+                {
+                    selector: '[data-sheet-panel="true"] footer [data-sheet-button="primary"]',
+                    label: 'order-save-btn',
+                },
+            ],
+        });
+        await expect(page.getByTestId('playlist-order-toolbar')).toBeVisible();
+        await injectSafeInsets(page, { top: 28, right: 16, bottom: 20, left: 16 });
 
         // 4. Perform real touch PointerEvent drag sequence: drag row 0 ("Alpha 歌单") past the bottom half of row 2 ("Gamma 歌单").
         const dragOutcome = await page.evaluate(() => {
@@ -163,4 +194,103 @@ test.describe('android-touch: FoliaPlaylistOrderDialog touchscreen pointer drag 
             'Alpha 歌单',
         ]);
     });
+
+    for (const [label, viewport] of [
+        ['phone portrait 390x844', ANDROID_VIEWPORTS.phonePortrait],
+        ['phone landscape 844x390', ANDROID_VIEWPORTS.phoneLandscape],
+    ] as const) {
+        test(`${label}: mobile FoliaPlaylistOrderDialog layout, >= 44px touch targets, non-zero safe insets & hardware back`, async ({ page }) => {
+            await page.setViewportSize(viewport);
+            await setupAndroidSession(page, {
+                nativeBridge: { safeTop: 28, safeBottom: 48, safeLeft: 24, safeRight: 24, immersiveCutoutTop: 24 },
+            });
+            await waitForAndroidHome(page);
+
+            await page.getByTestId('android-nav-folia').click();
+            await page.getByTestId('android-folia-view').waitFor({ state: 'visible', timeout: 15_000 });
+
+            await createFoliaPlaylistOnAndroid(page, 'Alpha 歌单');
+            await createFoliaPlaylistOnAndroid(page, 'Beta 歌单');
+            await createFoliaPlaylistOnAndroid(page, 'Gamma 歌单');
+
+            await page.getByTestId('android-classic-grid-btn').click();
+            await page.locator('[data-library-stage="bravais"]').waitFor({ state: 'visible', timeout: 30_000 });
+
+            const foliaTab = page.locator('[data-library-stage="bravais"]').getByRole('tab', { name: 'Folia' }).first();
+            await foliaTab.waitFor({ state: 'visible', timeout: 15_000 });
+            await foliaTab.click();
+
+            const directReorderAction = page.getByRole('button', { name: '调整歌单顺序' }).first();
+            if (!(await directReorderAction.isVisible())) {
+                const moreBtn = page.locator('[data-library-stage="bravais"]').getByRole('button', { name: '更多' }).first();
+                await moreBtn.waitFor({ state: 'visible', timeout: 10_000 });
+                await moreBtn.click();
+            }
+
+            const reorderAction = page.locator('button, [role="menuitem"]', { hasText: '调整歌单顺序' }).first();
+            await reorderAction.waitFor({ state: 'visible', timeout: 15_000 });
+            await expect(reorderAction).toBeEnabled();
+            await reorderAction.click();
+
+            const dialog = page.locator('[data-sheet-panel="true"]').first();
+            await dialog.waitFor({ state: 'visible', timeout: 15_000 });
+            await expect.poll(() => getLatestBackInterceptionEnabled(page), { timeout: 10_000 }).toBe(true);
+
+            const toolbar = dialog.getByTestId('playlist-order-toolbar');
+            await expect(toolbar).toBeVisible();
+
+            const firstHandle = dialog.locator('[data-order-index="0"] [data-order-drag-handle="song"]').first();
+            await expect(firstHandle).toBeVisible();
+            const handleOpacity = await firstHandle.evaluate(el => Number.parseFloat(getComputedStyle(el).opacity));
+            expect(handleOpacity).toBeGreaterThanOrEqual(0.99);
+
+            for (const insets of [ANDROID_SAFE_INSET_PRESETS.gestureBar, ANDROID_SAFE_INSET_PRESETS.threeButtonNav]) {
+                await injectSafeInsets(page, insets);
+                await auditDialogSafeAreaAndHitbox(page, {
+                    label: `${label} FoliaPlaylistOrderDialog`,
+                    containerSelector: '[data-sheet-panel="true"]',
+                    insets,
+                    footerSelector: '[data-sheet-panel="true"] footer',
+                    touchTargets: [
+                        {
+                            selector: '[data-sheet-panel="true"] [data-sheet-close="true"]',
+                            label: 'order-dialog-close-btn',
+                        },
+                        {
+                            selector: '[data-sheet-panel="true"] [data-order-index="0"] [data-order-drag-handle="song"]',
+                            label: 'order-drag-handle-0',
+                        },
+                        {
+                            selector: '[data-sheet-panel="true"] footer [data-sheet-button="fill"]',
+                            label: 'order-cancel-btn',
+                        },
+                        {
+                            selector: '[data-sheet-panel="true"] footer [data-sheet-button="primary"]',
+                            label: 'order-save-btn',
+                            multiPointHitTest: true,
+                        },
+                    ],
+                });
+
+                // Verify toolbar fits inside safe horizontal bounds without overflowing the dialog frame.
+                const toolbarBounds = await page.evaluate(() => {
+                    const panel = document.querySelector<HTMLElement>('[data-sheet-panel="true"]');
+                    const bar = document.querySelector<HTMLElement>('[data-testid="playlist-order-toolbar"]');
+                    if (!panel || !bar) return null;
+                    const panelRect = panel.getBoundingClientRect();
+                    const barRect = bar.getBoundingClientRect();
+                    return {
+                        withinHorizontal: barRect.left >= panelRect.left - 1 && barRect.right <= panelRect.right + 1,
+                        height: Math.round(barRect.height),
+                    };
+                });
+                expect(toolbarBounds?.withinHorizontal, `${label} playlist-order-toolbar horizontal fit`).toBe(true);
+                expect(toolbarBounds?.height ?? 0).toBeGreaterThanOrEqual(32);
+            }
+
+            // Dismiss via Android hardware back (`folia-android-back`).
+            await dispatchAndroidBack(page);
+            await expect(dialog).toHaveCount(0);
+        });
+    }
 });

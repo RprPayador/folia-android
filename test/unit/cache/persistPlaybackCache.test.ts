@@ -89,4 +89,24 @@ describe('persistPlaybackCache', () => {
             }),
         ]);
     });
+
+    it('persists a shuffled queue order alongside the current song', async () => {
+        const current = song(1, 'Current');
+        const second = song(2, 'Second');
+        const third = song(3, 'Third');
+
+        await persistPlaybackCache(current, [current, third, second]);
+
+        expect(saveToCache).toHaveBeenCalledWith('last_song', expect.objectContaining({ id: 1, name: 'Current' }));
+        expect(saveToCache).toHaveBeenCalledWith('last_queue', [
+            expect.objectContaining({ id: 1, name: 'Current' }),
+            expect.objectContaining({ id: 3, name: 'Third' }),
+            expect.objectContaining({ id: 2, name: 'Second' }),
+        ]);
+    });
+
+    it('returns safely without writing cache when currentSong is null', async () => {
+        await expect(persistPlaybackCache(null, [song(1, 'A'), song(2, 'B')])).resolves.toBeUndefined();
+        expect(saveToCache).not.toHaveBeenCalled();
+    });
 });

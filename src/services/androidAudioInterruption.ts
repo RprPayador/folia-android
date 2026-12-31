@@ -150,6 +150,10 @@ export const getLastBecomingNoisyAtMs = (): number => lastBecomingNoisyAtMs;
 
 export const getLastExternalMediaConflictAtMs = (): number => lastExternalMediaConflictAtMs;
 
+export const clearExternalMediaConflictBlock = (): void => {
+    lastExternalMediaConflictAtMs = 0;
+};
+
 export const noteNonUserAudioPause = (nowMs = Date.now()): void => {
     lastNonUserPauseAtMs = nowMs > 0 ? nowMs : 0;
 };

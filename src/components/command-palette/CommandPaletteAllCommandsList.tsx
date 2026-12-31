@@ -51,8 +51,9 @@ const CommandPaletteAllCommandsList: React.FC<CommandPaletteAllCommandsListProps
             <div className="flex items-center gap-2 px-3 py-2 text-xs font-medium opacity-60">
                 <button
                     type="button"
+                    data-palette-action="back-to-search"
                     onClick={onBack}
-                    className={`rounded-full p-1 transition-colors ${isDaylight ? 'hover:bg-black/10' : 'hover:bg-white/10'}`}
+                    className={`inline-flex touch-manipulation items-center justify-center rounded-full p-1 transition-colors ${isDaylight ? 'hover:bg-black/10' : 'hover:bg-white/10'}`}
                     aria-label={t('commandPalette.backToSearch') || 'Back to search'}
                 >
                     <ArrowLeft size={14} />

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
+import { clearExternalMediaConflictBlock } from '../../../../services/androidAudioInterruption';
 import { isNetworkDefinitelyOffline, subscribeNetworkRecovery } from '../../../../services/androidNetworkState';
 import { getLocalSong } from '../../../../services/db';
 import { getExternalAudioSong } from '../../../../services/externalAudioRegistry';
@@ -26,6 +27,7 @@ import { applyOnlineAudioSourceMetadata, loadOnlineSongLyrics } from '../../../.
 import { retireBlobUrl } from '../../../../services/playbackBlobUrls';
 import {
     captureTransportIntentMark,
+    markProgrammaticPause,
     playbackFade,
     subscribeExplicitPauseIntent,
     wasExplicitlyPausedSince,
@@ -124,6 +126,7 @@ import {
     buildNavidromeDelegatedQueue,
     buildStartOptions,
     getPlayableOnlineQueue,
+    isExplicitPlaybackStart,
     isPassingFailure,
     isSameSongsReordered,
     MAX_UNAVAILABLE_AUTO_SKIP_COUNT,
@@ -136,6 +139,7 @@ import {
     type PlaybackFailureSkipOptions,
 } from './singleTrackPlaybackHelpers';
 import { buildQueueWithReplacementSong } from './usePlaybackQueueOperations';
+import type { AutoPlaySource } from '../usePlaybackRuntimeRefs';
 
 // Single-track playback orchestration, track navigation, failure fallback, and Android network resume.
 
@@ -164,6 +168,8 @@ export type UseSingleTrackPlaybackParams = {
     audioRef: RefObject<HTMLAudioElement | null>;
     blobUrlRef: RefObject<string | null>;
     shouldAutoPlayRef: RefObject<boolean>;
+    autoPlaySourceRef?: RefObject<AutoPlaySource>;
+    clearSuppressedAutoplay?: () => void;
     mainPlaybackSnapshotRef: RefObject<PlaybackSnapshot | null>;
     playbackAutoSkipCountRef: RefObject<number>;
     pendingResumeTimeRef: RefObject<number | null>;
@@ -192,6 +198,8 @@ export function useSingleTrackPlayback({
     audioRef,
     blobUrlRef,
     shouldAutoPlayRef,
+    autoPlaySourceRef,
+    clearSuppressedAutoplay,
     mainPlaybackSnapshotRef,
     playbackAutoSkipCountRef,
     pendingResumeTimeRef,
@@ -342,6 +350,9 @@ export function useSingleTrackPlayback({
         queueContext: SongResult[];
         newQueue: SongResult[];
         startOptions: Pick<PlaybackNavigationOptions, 'startAtSec' | 'autoplay' | 'quietLoadedToast'>;
+        manualQueueStep?: boolean;
+        isAutomixAdvance?: boolean;
+        unavailableSkipCount?: number;
         shouldNavigateToPlayer: boolean;
         queueRewritten: () => boolean;
         playSongCallId: number;
@@ -357,6 +368,9 @@ export function useSingleTrackPlayback({
             queueContext,
             newQueue,
             startOptions,
+            manualQueueStep,
+            isAutomixAdvance,
+            unavailableSkipCount,
             shouldNavigateToPlayer,
             queueRewritten,
             playSongCallId,
@@ -397,6 +411,9 @@ export function useSingleTrackPlayback({
             isLatestPlaybackRequest.abandon();
             await onPlayLocalSong(localData, localQueue, {
                 ...startOptions,
+                manualQueueStep,
+                isAutomixAdvance,
+                unavailableSkipCount,
                 shouldNavigateToPlayer,
                 unifiedQueue: newQueue,
                 queueRewritten,
@@ -425,6 +442,9 @@ export function useSingleTrackPlayback({
         isLatestPlaybackRequest.abandon();
         await onPlayNavidromeSong(navidromeSong, navidromeQueue, {
             ...startOptions,
+            manualQueueStep,
+            isAutomixAdvance,
+            unavailableSkipCount,
             shouldNavigateToPlayer,
             unifiedQueue: newQueue,
             queueRewritten,
@@ -642,8 +662,13 @@ export function useSingleTrackPlayback({
         // dropping it would leave the old song at full volume under a PAUSED player. The fade node
         // is back at unity afterwards, so the new song does not start silent. The automix advance is
         // left alone: that is the blend's own handover, and a pause pressed during it is still meant.
+        const isExplicitStart = isExplicitPlaybackStart(options);
         if (!options.isAutomixAdvance) {
             playbackFade.flush();
+            clearSuppressedAutoplay?.();
+        }
+        if (isExplicitStart && (options.autoplay ?? true)) {
+            clearExternalMediaConflictBlock();
         }
         interruptStagePlaybackForMainTransition();
 
@@ -760,6 +785,7 @@ export function useSingleTrackPlayback({
             const said = onlineFailureToast(shown, t);
             const stopHere = () => {
                 shouldAutoPlayRef.current = false;
+                if (autoPlaySourceRef) autoPlaySourceRef.current = 'auto';
                 pauseWhatIsSounding(audioRef.current);
                 setPlayerState(PlayerState.IDLE);
                 setStatusMsg(withSignInAction(shown, said, t));
@@ -771,6 +797,7 @@ export function useSingleTrackPlayback({
             }
             if (shouldPauseForNetworkRecovery(shown, isNetworkDefinitelyOffline())) {
                 shouldAutoPlayRef.current = false;
+                if (autoPlaySourceRef) autoPlaySourceRef.current = 'auto';
                 pauseWhatIsSounding(audioRef.current);
                 setPlayerState(PlayerState.PAUSED);
                 const retryPlay = () => {
@@ -916,6 +943,9 @@ export function useSingleTrackPlayback({
                 queueContext,
                 newQueue,
                 startOptions,
+                manualQueueStep: options.manualQueueStep,
+                isAutomixAdvance: options.isAutomixAdvance,
+                unavailableSkipCount: options.unavailableSkipCount,
                 shouldNavigateToPlayer,
                 queueRewritten,
                 playSongCallId,
@@ -1039,6 +1069,9 @@ export function useSingleTrackPlayback({
         const pausedBeforeShow = wasExplicitlyPausedSince(transportIntentAtStart);
         const wantsAutoPlayBeforeShow = (options.autoplay ?? true) && !pausedBeforeShow;
         shouldAutoPlayRef.current = wantsAutoPlayBeforeShow;
+        if (autoPlaySourceRef) {
+            autoPlaySourceRef.current = wantsAutoPlayBeforeShow && isExplicitStart ? 'explicit' : 'auto';
+        }
         pendingResumeTimeRef.current = null;
         lastAudioRecoverySourceRef.current = null;
         currentOnlineAudioUrlFetchedAtRef.current = null;
@@ -1048,6 +1081,10 @@ export function useSingleTrackPlayback({
         setDuration(0);
         showSong({ ...resolvedSong, onlineLyricsState: onlineLyricsState ?? undefined });
         setCachedCoverUrl(null);
+        const activeAudio = audioRef.current;
+        if (activeAudio && !activeAudio.paused && !activeAudio.ended) {
+            markProgrammaticPause(activeAudio);
+        }
         setAudioSrc(null);
         setIsLyricsLoading(true);
 
@@ -1124,9 +1161,15 @@ export function useSingleTrackPlayback({
             currentOnlineAudioUrlFetchedAtRef.current = audioOkResult.audioSrc.startsWith('http') ? audioOkResult.fetchedAt : null;
             if (wasExplicitlyResumedAfterPauseSince(transportIntentAtStart)) {
                 shouldAutoPlayRef.current = true;
+                if (autoPlaySourceRef) {
+                    autoPlaySourceRef.current = 'explicit';
+                }
                 startLoadingToPlay();
             } else if (wasExplicitlyPausedSince(transportIntentAtStart)) {
                 shouldAutoPlayRef.current = false;
+                if (autoPlaySourceRef) {
+                    autoPlaySourceRef.current = 'auto';
+                }
                 setPlayerState(PlayerState.PAUSED);
             }
             setAudioSrc(audioOkResult.audioSrc);
@@ -1150,8 +1193,10 @@ export function useSingleTrackPlayback({
     }, [
         audioQuality,
         audioRef,
+        autoPlaySourceRef,
         blobUrlRef,
         clearPendingUnavailableSkip,
+        clearSuppressedAutoplay,
         currentOnlineAudioUrlFetchedAtRef,
         delegateLibrarySongPlayback,
         getNetworkResumeController,
