@@ -259,6 +259,7 @@ export const useAppPlaybackOrchestrator = ({
         blobUrlRef,
         animationFrameRef,
         shouldAutoPlay,
+        autoPlaySourceRef,
         currentSongRef,
         currentSongFullRef,
         playbackAutoSkipCountRef,
@@ -273,7 +274,13 @@ export const useAppPlaybackOrchestrator = ({
     const automixRef = useRef<{
         abortTransition: () => void;
         transitionDisplay: { song: SongResult | null } | null;
+        suppressAutoplayRef: { current: boolean };
     } | null>(null);
+    const clearSuppressedAutoplay = useCallback(() => {
+        if (automixRef.current) {
+            automixRef.current.suppressAutoplayRef.current = false;
+        }
+    }, []);
     const [isLyricsLoading, setIsLyricsLoadingState] = useState(false);
     // Every write of the loading mark is counted, so a play that gives up late can tell whether the
     // mark is still the one it set (onPlayNavidromeSong).
@@ -464,6 +471,8 @@ export const useAppPlaybackOrchestrator = ({
         interruptStagePlaybackForMainTransition,
         blobUrlRef,
         shouldAutoPlayRef: shouldAutoPlay,
+        autoPlaySourceRef,
+        clearSuppressedAutoplay,
         pendingResumeTimeRef,
         lastAudioRecoverySourceRef,
     });
@@ -533,6 +542,8 @@ export const useAppPlaybackOrchestrator = ({
         audioRef,
         blobUrlRef,
         shouldAutoPlayRef: shouldAutoPlay,
+        autoPlaySourceRef,
+        clearSuppressedAutoplay,
         mainPlaybackSnapshotRef,
         playbackAutoSkipCountRef,
         pendingResumeTimeRef,
@@ -704,8 +715,8 @@ export const useAppPlaybackOrchestrator = ({
     const { setupAudioAnalyzer, cacheSongAssets, cacheSongAssetsFor, adoptActiveDeckSource } = usePlaybackAudioBridge({
         audioRef,
         localSongs,
-        isLyricsLoading,
         shouldAutoPlayRef: shouldAutoPlay,
+        autoPlaySourceRef,
         audioContextRef,
         analyserRef,
         gainNodeRef,
@@ -1035,6 +1046,7 @@ export const useAppPlaybackOrchestrator = ({
                 if (isHifiRoute()) return;
                 if (!automix.isActiveDeck(e.currentTarget)) return;
                 shouldAutoPlay.current = false;
+                autoPlaySourceRef.current = 'auto';
                 lastPlayingIntentMarkRef.current = captureTransportIntentMark();
                 if (!isShowingTail) currentTime.set(e.currentTarget.currentTime);
                 setPlayerState(PlayerState.PLAYING);
@@ -1043,6 +1055,7 @@ export const useAppPlaybackOrchestrator = ({
                 if (isHifiRoute()) return;
                 if (!automix.isActiveDeck(e.currentTarget)) return;
                 shouldAutoPlay.current = false;
+                autoPlaySourceRef.current = 'auto';
                 lastPlayingIntentMarkRef.current = captureTransportIntentMark();
                 clearTransientInterruptionResume();
                 if (!isShowingTail) currentTime.set(e.currentTarget.currentTime);
@@ -1059,6 +1072,7 @@ export const useAppPlaybackOrchestrator = ({
                 if (!automix.isActiveDeck(e.currentTarget)) return;
                 if (e.currentTarget.error) return;
                 shouldAutoPlay.current = false;
+                autoPlaySourceRef.current = 'auto';
                 if (!e.currentTarget.ended) {
                     const nowMs = Date.now();
                     const explicitPauseAtMs = getLastExplicitPauseIntentAt();
