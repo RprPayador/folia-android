@@ -615,4 +615,147 @@ describe('usePlaybackAudioBridge Android passthrough & background poll gating', 
         expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
         expect(hasPendingTransientInterruptionResume()).toBe(false);
     });
+
+    it('allows explicit autoplay through Android conflict and transient interruption windows while blocking auto with console.warn', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            const renderWithSource = async (options: {
+                src: string;
+                reloadToken: number;
+                source: 'explicit' | 'auto';
+                isLyricsLoading?: boolean;
+            }) => {
+                audioElement.src = options.src;
+                const autoPlaySourceRef = { current: options.source as 'explicit' | 'auto' };
+                const shouldAutoPlayRef = { current: true };
+                const SourceHarness: React.FC = () => {
+                    const audioRef = React.useRef<HTMLAudioElement | null>(audioElement);
+                    audioRef.current = audioElement;
+                    const suppressAutoplayRef = React.useRef(false);
+
+                    bridgeHandle = usePlaybackAudioBridge({
+                        audioRef,
+                        localSongs: emptyLocalSongs,
+                        isLyricsLoading: options.isLyricsLoading ?? false,
+                        shouldAutoPlayRef,
+                        autoPlaySourceRef,
+                        audioContextRef,
+                        analyserRef,
+                        gainNodeRef,
+                        connectDecks: connectDecks as unknown as (context: AudioContext, output: AudioNode) => boolean,
+                        getActiveChain,
+                        suppressAutoplayRef,
+                        isAutoplayHeld: false,
+                        syncOutputGain: syncOutputGain as unknown as (targetVolume: number, smoothing?: number) => void,
+                        getTargetPlaybackVolume,
+                        getCoverUrl,
+                    });
+                    return null;
+                };
+
+                usePlaybackStore.setState({
+                    audioSrc: options.src,
+                    reloadToken: options.reloadToken,
+                    currentSong: SAMPLE_SONG,
+                    playerState: PlayerState.IDLE,
+                });
+
+                await act(async () => {
+                    root.render(React.createElement(SourceHarness));
+                    await Promise.resolve();
+                });
+
+                return { autoPlaySourceRef, shouldAutoPlayRef };
+            };
+
+            // 1. Explicit start bypasses external_media_conflict and resets autoPlaySourceRef to 'auto'.
+            recordAndroidAudioInterruption({
+                seq: 1,
+                serviceGeneration: 1,
+                active: false,
+                phase: 'conflict',
+                kind: 'external_media_conflict',
+                timestampMs: Date.now(),
+            });
+            const explicitConflict = await renderWithSource({
+                src: 'https://example.com/explicit-conflict.mp3',
+                reloadToken: 20,
+                source: 'explicit',
+            });
+            expect(audioElement.play).toHaveBeenCalledTimes(1);
+            expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
+            expect(explicitConflict.autoPlaySourceRef.current).toBe('auto');
+            expect(explicitConflict.shouldAutoPlayRef.current).toBe(false);
+            expect(warnSpy).not.toHaveBeenCalled();
+
+            // 2. Auto start in external_media_conflict window is blocked with console.warn diagnostic log.
+            await renderWithSource({
+                src: 'https://example.com/auto-conflict.mp3',
+                reloadToken: 21,
+                source: 'auto',
+            });
+            expect(audioElement.play).toHaveBeenCalledTimes(1);
+            expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+            expect(warnSpy).toHaveBeenCalledWith(
+                expect.stringContaining('[PlaybackAudioBridge]'),
+                expect.objectContaining({
+                    autoPlaySource: 'auto',
+                    reason: expect.stringContaining('external_media_conflict'),
+                    interruptionKind: 'none',
+                }),
+            );
+
+            // 3. Auto start during active transient interruption is blocked with console.warn and marks resume.
+            warnSpy.mockClear();
+            resetAndroidAudioInterruptionStateForTests();
+            recordAndroidAudioInterruption({
+                seq: 2,
+                serviceGeneration: 1,
+                active: true,
+                phase: 'began',
+                kind: 'call',
+                timestampMs: Date.now(),
+            });
+            await renderWithSource({
+                src: 'https://example.com/auto-call.mp3',
+                reloadToken: 22,
+                source: 'auto',
+            });
+            expect(audioElement.play).toHaveBeenCalledTimes(1);
+            expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+            expect(hasPendingTransientInterruptionResume()).toBe(true);
+            expect(warnSpy).toHaveBeenCalledWith(
+                expect.stringContaining('[PlaybackAudioBridge]'),
+                expect.objectContaining({
+                    autoPlaySource: 'auto',
+                    reason: 'external_transient_interruption',
+                    interruptionKind: 'call',
+                }),
+            );
+
+            // 4. Explicit start during active transient interruption still plays immediately.
+            warnSpy.mockClear();
+            await renderWithSource({
+                src: 'https://example.com/explicit-call.mp3',
+                reloadToken: 23,
+                source: 'explicit',
+            });
+            expect(audioElement.play).toHaveBeenCalledTimes(2);
+            expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
+            expect(warnSpy).not.toHaveBeenCalled();
+
+            // 5. Foreground isLyricsLoading: true no longer blocks autoplay once audioSrc is ready.
+            resetAndroidAudioInterruptionStateForTests();
+            await renderWithSource({
+                src: 'https://example.com/foreground-lyrics-loading.mp3',
+                reloadToken: 24,
+                source: 'explicit',
+                isLyricsLoading: true,
+            });
+            expect(audioElement.play).toHaveBeenCalledTimes(3);
+            expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
+        } finally {
+            warnSpy.mockRestore();
+        }
+    });
 });
