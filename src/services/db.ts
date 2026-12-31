@@ -63,21 +63,47 @@ const getElectronAudioCacheBridge = () => getElectronBridgeWithMethods(
 
 const getElectronAudioCacheStats = () => getElectronMethod('getAudioCacheStats');
 
+export type CacheReadResult<T> =
+    | { ok: true; value: T | null }
+    | { ok: false; error: unknown };
+
+export type CacheWriteResult =
+    | { ok: true }
+    | { ok: false; error: unknown };
+
+export type SessionDataReadResult =
+    | { ok: true; value: SessionData }
+    | { ok: false; error: unknown };
+
+export const saveSessionDataResult = async (
+    key: keyof SessionData,
+    value: unknown,
+): Promise<CacheWriteResult> => {
+    try {
+        await putSessionValue(key, value);
+        return { ok: true };
+    } catch (error) {
+        console.error(`[DB] Failed to save session key "${key}"`, error);
+        return { ok: false, error };
+    }
+};
+
 export const saveSessionData = async (key: keyof SessionData, value: unknown): Promise<void> => {
-  try {
-    await putSessionValue(key, value);
-  } catch (error) {
-    console.error('Failed to save to DB', error);
-  }
+    await saveSessionDataResult(key, value);
+};
+
+export const getSessionDataResult = async (): Promise<SessionDataReadResult> => {
+    try {
+        return { ok: true, value: await readSession() };
+    } catch (error) {
+        console.error('[DB] Failed to read session data', error);
+        return { ok: false, error };
+    }
 };
 
 export const getSessionData = async (): Promise<SessionData> => {
-  try {
-    return await readSession();
-  } catch (error) {
-    console.error('Failed to read DB', error);
-    return {};
-  }
+    const result = await getSessionDataResult();
+    return result.ok ? result.value : {};
 };
 
 export const clearSession = async (): Promise<void> => {
@@ -88,12 +114,30 @@ export const clearSession = async (): Promise<void> => {
   }
 };
 
+export const saveToCacheResult = async (
+    key: string,
+    data: unknown,
+): Promise<CacheWriteResult> => {
+    try {
+        await putCacheEntry(key, data);
+        return { ok: true };
+    } catch (error) {
+        console.error(`[DB] Cache save failed for key "${key}"`, error);
+        return { ok: false, error };
+    }
+};
+
 export const saveToCache = async (key: string, data: unknown): Promise<void> => {
-  try {
-    await putCacheEntry(key, data);
-  } catch (error) {
-    console.error('Cache save failed', error);
-  }
+    await saveToCacheResult(key, data);
+};
+
+export const getFromCacheResult = async <T = unknown>(key: string): Promise<CacheReadResult<T>> => {
+    try {
+        return { ok: true, value: await readCacheEntry<T>(key) };
+    } catch (error) {
+        console.error(`[DB] Cache read failed for key "${key}"`, error);
+        return { ok: false, error };
+    }
 };
 
 export const saveManyToCache = async (entries: ReadonlyArray<CacheWriteEntry>): Promise<void> => {
@@ -105,11 +149,8 @@ export const saveManyToCache = async (entries: ReadonlyArray<CacheWriteEntry>): 
 };
 
 export const getFromCache = async <T>(key: string): Promise<T | null> => {
-  try {
-    return await readCacheEntry<T>(key);
-  } catch {
-    return null;
-  }
+    const result = await getFromCacheResult<T>(key);
+    return result.ok ? result.value : null;
 };
 
 export const getManyFromCache = async <T>(
@@ -136,11 +177,12 @@ export const readCacheKeysByPrefix = async (
 };
 
 export const hasInCache = async (key: string): Promise<boolean> => {
-  try {
-    return await hasCacheEntry(key);
-  } catch {
-    return false;
-  }
+    try {
+        return await hasCacheEntry(key);
+    } catch (error) {
+        console.error(`[DB] Cache existence check failed for key "${key}"`, error);
+        return false;
+    }
 };
 
 export const getCacheEntriesByPrefix = async <T>(prefix: string): Promise<Array<{ key: string; data: T; timestamp: number }>> => {
@@ -179,12 +221,18 @@ export const getFromCacheWithMigration = async <T>(
   return migration.value;
 };
 
+export const removeFromCacheResult = async (key: string): Promise<CacheWriteResult> => {
+    try {
+        await removeCacheEntry(key);
+        return { ok: true };
+    } catch (error) {
+        console.error(`[DB] Cache remove failed for key "${key}"`, error);
+        return { ok: false, error };
+    }
+};
+
 export const removeFromCache = async (key: string): Promise<void> => {
-  try {
-    await removeCacheEntry(key);
-  } catch (error) {
-    console.error('Cache remove failed', error);
-  }
+    await removeFromCacheResult(key);
 };
 
 export const getThemeRegistryEntries = readThemeRegistryEntries;
@@ -291,13 +339,18 @@ export const getLocalSong = async (id: string): Promise<LocalSong | undefined> =
   }
 };
 
+/**
+ * 按主键集合分批读取本地歌曲的最新记录。
+ * 不走 ensureLocalLibraryInitialized：与 getLocalSong 一致，用于扫描收尾、批量删除等只关心目标主键集合的热路径，
+ * 避免对 local_music 和 assignments 执行全表扫描。
+ */
 export const getLocalSongsByIds = async (ids: readonly string[]): Promise<LocalSong[]> => {
   if (ids.length === 0) return [];
   try {
     return await readLocalSongsByIds(ids);
   } catch (error) {
     console.error('[DB] Failed to get local songs by ids', error);
-    return [];
+    throw error;
   }
 };
 

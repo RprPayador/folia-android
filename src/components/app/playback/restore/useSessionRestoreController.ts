@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
-import { getFromCache, getLocalSongs } from '../../../../services/db';
+import { getFromCacheResult, getLocalSongs } from '../../../../services/db';
 import { getLocalLibraryCatalogSnapshot } from '../../../../services/localLibraryEntityRepository';
 import { buildLocalQueue } from '../../../../services/playbackAdapters';
 import { prefetchNearbySongs } from '../../../../services/prefetchService';
@@ -97,6 +97,9 @@ export function useSessionRestoreController({
             // Whether the remembered song went to restorePlaybackSourceForSong, which settles what an
             // earlier window left playing in mpv itself (it takes it over, or stops it).
             let handedToSourceRestore = false;
+            // True when reading persisted session cache failed (e.g. DatabaseClosedError), so we must
+            // freeze empty-state overwrite protection instead of treating the failure as an empty session.
+            let sessionCacheReadFailed = false;
             // A sign-out of a platform while the session is read takes its songs out of what is restored, as it
             // took them out of the store's queue (see keepSongsOfProvidersStanding); the remembered song one of
             // them, there is nothing to restore. Asked before the rebuilt snapshot is saved, and again before
@@ -107,8 +110,26 @@ export function useSessionRestoreController({
                 // The built-in platforms first: a song of one that registers late would otherwise count as one
                 // that cannot be played, and be left out of what is restored.
                 await builtinSourcesSettled();
-                let lastSong = await getFromCache<SongResult>('last_song');
-                let lastQueue = await getFromCache<SongResult[]>('last_queue');
+                const lastSongResult = await getFromCacheResult<SongResult>('last_song');
+                const lastQueueResult = await getFromCacheResult<SongResult[]>('last_queue');
+
+                if (!lastSongResult.ok || !lastQueueResult.ok) {
+                    sessionCacheReadFailed = true;
+                    const failedReads = [
+                        ...(!lastSongResult.ok ? [{ key: 'last_song', error: lastSongResult.error }] : []),
+                        ...(!lastQueueResult.ok ? [{ key: 'last_queue', error: lastQueueResult.error }] : []),
+                    ];
+                    usePlaybackStore.getState().setSessionCacheOverwriteFrozen(true);
+                    console.error(
+                        '[Session] Failed to read persisted session cache during restore; freezing playback cache overwrite',
+                        failedReads,
+                    );
+                    return;
+                }
+
+                usePlaybackStore.getState().setSessionCacheOverwriteFrozen(false);
+                let lastSong = lastSongResult.value;
+                let lastQueue = lastQueueResult.value;
 
                 if (lastSong) lastSong = normalizePlaybackSongSource(lastSong);
                 if (lastQueue) lastQueue = lastQueue.map(normalizePlaybackSongSource);
@@ -274,12 +295,16 @@ export function useSessionRestoreController({
                 // of a platform took out of it while the source was restored.
                 void prefetchNearbySongs(lastSong, usePlaybackStore.getState().playQueue, audioQuality, userId);
             } catch (error) {
+                sessionCacheReadFailed = true;
+                usePlaybackStore.getState().setSessionCacheOverwriteFrozen(true);
                 console.error('Session restore failed', error);
             } finally {
                 // Nothing to restore (no song remembered, a song already asked for, the file gone from the
                 // library, a Stage session): a track an earlier window left playing in mpv is nobody's now.
                 if (!handedToSourceRestore) releaseUnclaimedHifiTrack('nothing to restore');
-                usePlaybackStore.getState().markSessionStateHydrated();
+                if (!sessionCacheReadFailed) {
+                    usePlaybackStore.getState().markSessionStateHydrated();
+                }
                 usePlaybackStore.getState().markSessionRestoreSettled();
             }
         };

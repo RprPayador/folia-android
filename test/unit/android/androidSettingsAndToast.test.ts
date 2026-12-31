@@ -106,6 +106,16 @@ describe('Android settings 44px touch-target markup and CSS contracts', () => {
         );
 
         expect(host?.querySelector('.st-info-btn')).not.toBeNull();
+        const rowLabelCol = host?.querySelector<HTMLElement>('.st-row-label');
+        expect(rowLabelCol?.dataset.hasNote).toBe('true');
+        const titleLine = rowLabelCol?.firstElementChild as HTMLElement | null;
+        expect(titleLine?.className).not.toContain('flex ');
+        const infoBtn = host?.querySelector<HTMLButtonElement>('.st-info-btn');
+        expect(infoBtn?.className).toContain('inline-grid');
+        expect(infoBtn?.className).toContain('align-middle');
+        expect(infoBtn?.className).toContain('h-6');
+        expect(infoBtn?.className).toContain('w-6');
+        expect(infoBtn?.getAttribute('aria-expanded')).toBe('false');
         const toggle = host?.querySelector<HTMLButtonElement>('button[role="switch"]');
         expect(toggle?.className).toContain('st-toggle');
         expect(toggle?.querySelector('.st-toggle-track')).not.toBeNull();
@@ -163,7 +173,10 @@ describe('Android settings 44px touch-target markup and CSS contracts', () => {
         const css = read('src/components/android/android.css');
         expect(css).not.toContain(":not([aria-label='Details'])");
         expect(css).not.toContain("html[data-android-stage='fullscreen'] .status-toast");
+        expect(css).toContain("html[data-android-app='true'] .st-window .st-row .st-row-label[data-has-note='true']");
+        expect(css).toContain('padding-right: 13px;');
         expect(css).toContain("html[data-android-app='true'] .st-window .st-row .st-info-btn");
+        expect(css).toContain('margin: -13px -13px -13px -7px;');
         expect(css).toContain("html[data-android-app='true'] .st-window .st-toggle");
         expect(css).toContain("html[data-android-app='true'] .st-window .st-tab-btn");
         expect(css).toContain("html[data-android-app='true'] .st-window .st-segmented-option");
@@ -423,7 +436,41 @@ describe('Android Sheet and StudioWindow compact landscape adaptations', () => {
         );
         const desktopDialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
         expect(desktopDialog?.querySelector('[data-compact-landscape="true"]')).toBeNull();
+        expect(desktopDialog?.querySelector('[data-narrow-stepper="true"]')).toBeNull();
         expect(desktopDialog?.querySelector<HTMLElement>('[role="slider"]')?.className).toContain('h-[68px]');
+    });
+
+    it('groups GlobalLyricOffsetModal steppers symmetrically into negative/positive pairs above centered reset on narrow portrait', async () => {
+        setAndroidRuntime(true);
+        stubMatchMedia(query => query === '(max-width: 420px)');
+
+        await render(
+            React.createElement(GlobalLyricOffsetModal, {
+                isOpen: true,
+                isDaylight: false,
+                lyrics: null,
+                lyricCurrentTime: motionValue(0),
+                onClose: () => {},
+            }),
+        );
+
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+        expect(dialog?.querySelector('[data-compact-landscape="true"]')).toBeNull();
+        const narrowStepper = dialog?.querySelector<HTMLElement>('[data-narrow-stepper="true"]');
+        expect(narrowStepper).not.toBeNull();
+
+        const negativeGroup = narrowStepper?.querySelector<HTMLElement>('[data-stepper-group="negative"]');
+        const positiveGroup = narrowStepper?.querySelector<HTMLElement>('[data-stepper-group="positive"]');
+        const resetGroup = narrowStepper?.querySelector<HTMLElement>('[data-stepper-group="reset"]');
+
+        expect(negativeGroup?.className).toContain('flex-nowrap');
+        expect(positiveGroup?.className).toContain('flex-nowrap');
+        expect(Array.from(negativeGroup?.querySelectorAll('button.st-btn') ?? []).map(b => b.textContent?.trim()))
+            .toEqual(['-50', '-10', '-1']);
+        expect(Array.from(positiveGroup?.querySelectorAll('button.st-btn') ?? []).map(b => b.textContent?.trim()))
+            .toEqual(['+1', '+10', '+50']);
+        expect(resetGroup?.querySelectorAll('button.st-btn').length).toBe(1);
+        expect(dialog?.querySelectorAll('.st-sheet-body button.st-btn').length).toBe(7);
     });
 });
 

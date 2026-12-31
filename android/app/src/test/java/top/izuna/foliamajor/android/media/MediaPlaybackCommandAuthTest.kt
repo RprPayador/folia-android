@@ -95,6 +95,14 @@ class MediaPlaybackCommandAuthTest {
         }
     }
 
+    private class InMemoryTokenStorage : InternalCommandTokenStorage {
+        var token: String? = null
+        override fun read(): String? = token
+        override fun write(token: String) {
+            this.token = token
+        }
+    }
+
     private class InMemoryRecentStorage : RecentPlaybackStorage {
         var raw: String? = null
         override fun read(): String? = raw
@@ -705,6 +713,29 @@ class MediaPlaybackCommandAuthTest {
         detachedService.onDestroy()
         assertEquals(0, detachedService.stopForegroundCount)
         assertEquals(1, detachedService.cancelNotificationCount)
+    }
+
+    @Test
+    fun persistedInternalCommandTokenSurvivesSimulatedProcessRestart() {
+        val storage = InMemoryTokenStorage()
+        try {
+            MediaPlaybackService.resetInternalCommandTokenCacheForTest(storage)
+            val firstProcessIntent = MediaPlaybackService.attachInternalCommandToken(RecordingIntent())
+            val persistedToken = storage.token
+            assertNotNull(persistedToken)
+            assertEquals(persistedToken, firstProcessIntent.getStringExtra(MediaPlaybackService.EXTRA_INTERNAL_COMMAND_TOKEN))
+
+            // Simulate process death by clearing in-memory cache while preserving private storage.
+            MediaPlaybackService.resetInternalCommandTokenCacheForTest(storage)
+            assertTrue(MediaPlaybackService.hasValidInternalCommandToken(firstProcessIntent))
+
+            val tamperedIntent = RecordingIntent().apply {
+                putExtra(MediaPlaybackService.EXTRA_INTERNAL_COMMAND_TOKEN, flipFirstHexChar(requireNotNull(persistedToken)))
+            }
+            assertFalse(MediaPlaybackService.hasValidInternalCommandToken(tamperedIntent))
+        } finally {
+            MediaPlaybackService.resetInternalCommandTokenCacheForTest(null)
+        }
     }
 
     @Test

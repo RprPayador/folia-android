@@ -86,6 +86,7 @@
     "lint:android": "node dev/android/gradle.mjs :app:lintDebug",
     "lint:android:baseline": "node dev/android/checkLintBaseline.mjs",
     "lint:android:detekt": "node dev/android/gradle.mjs :app:detekt",
+    "lint:android:detekt:baseline": "node dev/android/checkDetektBaseline.mjs",
     "lint:android:release": "node dev/android/gradle.mjs :app:lintVitalRelease",
     "contributors:add": "npx all-contributors-cli add",
     "contributors:generate": "npx all-contributors-cli generate",

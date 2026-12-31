@@ -77,6 +77,8 @@ const migrateStoredLocalSongs = (storedSongs: LocalSong[]): LocalSong[] => {
   return migration.value;
 };
 
+const READ_LOCAL_SONGS_BATCH_SIZE = 200;
+
 export const readLocalSongs = async (): Promise<LocalSong[]> => (
   migrateStoredLocalSongs(await appDatabase.local_music.toArray())
 );
@@ -87,11 +89,20 @@ export const readLocalSong = async (id: string): Promise<LocalSong | undefined> 
   return storedSong ? migrateStoredLocalSongs([storedSong])[0] : undefined;
 };
 
-// 按主键批量读取记录，读时迁移与 readLocalSongs 一致；批量删除等路径只关心目标歌曲时避免整表扫描。
+// 按主键分批批量读取记录，去重并过滤缺失项，对命中记录执行与 readLocalSongs 一致的读时迁移；
+// 用于扫描收尾、批量删除等只关心目标歌曲的热路径，避免整表扫描。
 export const readLocalSongsByIds = async (ids: readonly string[]): Promise<LocalSong[]> => {
-  if (ids.length === 0) return [];
-  const storedSongs = (await appDatabase.local_music.bulkGet([...ids]))
-    .filter((song): song is LocalSong => song !== undefined);
+  const uniqueIds = Array.from(new Set(ids));
+  if (uniqueIds.length === 0) return [];
+  const storedSongs: LocalSong[] = [];
+  for (let i = 0; i < uniqueIds.length; i += READ_LOCAL_SONGS_BATCH_SIZE) {
+    const batch = await appDatabase.local_music.bulkGet(
+      uniqueIds.slice(i, i + READ_LOCAL_SONGS_BATCH_SIZE),
+    );
+    for (const song of batch) {
+      if (song) storedSongs.push(song);
+    }
+  }
   return storedSongs.length > 0 ? migrateStoredLocalSongs(storedSongs) : [];
 };
 

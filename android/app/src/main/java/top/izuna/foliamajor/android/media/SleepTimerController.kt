@@ -70,6 +70,7 @@ internal class SleepTimerController(
             val rescheduled = Runnable { handleTrigger(current.token) }
             activeRunnable = rescheduled
             schedulerClock.postDelayedOnMain(rescheduled, remainingMs)
+            alarmPort.scheduleInexactSleepTimerAlarm(current.triggerAtElapsedMs, current.token)
             return
         }
 

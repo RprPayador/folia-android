@@ -84,14 +84,28 @@ export interface AndroidBridgeCallbacksSnapshot {
     queueMembersKey: string;
 }
 
+export interface AndroidPushMediaStateOptions {
+    progressOnly?: boolean;
+    forceFullSync?: boolean;
+}
+
+export interface AndroidSyncedMediaStructure {
+    mediaId: string;
+    title: string;
+    artist: string;
+    album: string;
+    coverUrl: string;
+    queueSignature: string;
+}
+
 export interface AndroidBridgeSharedRefs {
     callbacksRef: RefObject<AndroidBridgeCallbacksSnapshot>;
-    pushMediaStateRef: RefObject<((overridePositionSec?: number, options?: { progressOnly?: boolean }) => void) | null>;
+    pushMediaStateRef: RefObject<((overridePositionSec?: number, options?: AndroidPushMediaStateOptions) => void) | null>;
     stopPositionSyncTimerRef: RefObject<(() => void) | null>;
     dismissalControllerRef: RefObject<AndroidDismissalController | null>;
     lastCloseGenerationRef: RefObject<number>;
     localCoverCacheRef: RefObject<{ rawCover: string; dataUrl: string } | null>;
-    lastSyncedMediaStructureRef: RefObject<{ mediaId: string; coverUrl: string; queueSignature: string } | null>;
+    lastSyncedMediaStructureRef: RefObject<AndroidSyncedMediaStructure | null>;
     syncSystemBarAppearanceRef: RefObject<(() => void) | null>;
     handledMediaSeqsRef: RefObject<Set<number>>;
     handledSourceAuthSeqsRef: RefObject<Set<number>>;

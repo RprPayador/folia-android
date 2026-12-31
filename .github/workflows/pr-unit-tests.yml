@@ -293,6 +293,9 @@ jobs:
       - name: Check Android Lint baseline ratchet
         run: npm run lint:android:baseline -- ${{ github.event_name == 'pull_request' && '--base HEAD^1 --require-base' || '--no-base' }}
 
+      - name: Check Android Detekt baseline ratchet
+        run: npm run lint:android:detekt:baseline -- ${{ github.event_name == 'pull_request' && '--base HEAD^1 --require-base' || '--no-base' }}
+
       - name: Run Android native unit tests
         run: npm run test:android:native
 

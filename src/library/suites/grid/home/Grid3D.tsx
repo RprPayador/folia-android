@@ -44,6 +44,8 @@ import { openSettings } from '../../../../stores/useSettingsModalStore';
 import { useUpdateIndicator } from '../../../../hooks/useUpdateIndicator';
 import { useIsBottomLayoutCompact } from '../../../../stores/useBottomDockStore';
 import { useComboboxAria } from '../../../../components/shared/useComboboxAria';
+import { hasBlockingAndroidBackOverlay } from '../../../../components/shared/androidBackGuards';
+import { useAndroidBackDismiss } from '../../../../hooks/useAndroidBackDismiss';
 import { buildTablistIds } from '../../../../hooks/useRovingTablist';
 
 // src/library/suites/grid/home/Grid3D.tsx
@@ -309,6 +311,37 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
         };
     }, [isCompact, isCompactTabsOpen]);
 
+    // Android 返回键优先收起紧凑页签下拉菜单，并将焦点交回菜单触发按钮；若有阻塞弹窗则让出。
+    useAndroidBackDismiss(isInteractive && isCompact && isCompactTabsOpen, () => {
+        if (hasBlockingAndroidBackOverlay()) {
+            return false;
+        }
+        setIsCompactTabsOpen(false);
+        compactTabsButtonRef.current?.focus({ preventScroll: true });
+        return true;
+    });
+
+    const hasOpenSearchHistory = isSearchHistoryOpen && searchHistory.length > 0;
+    // Android 返回键按与 Escape 一致的渐进顺序收起：先收起搜索历史，再收起紧凑搜索层并保留输入内容。
+    useAndroidBackDismiss(
+        isInteractive && ((isCompact && isCompactSearchOpen) || hasOpenSearchHistory),
+        () => {
+            if (hasBlockingAndroidBackOverlay()) {
+                return false;
+            }
+            if (hasOpenSearchHistory) {
+                setIsSearchHistoryOpen(false);
+                return true;
+            }
+            if (isCompact && isCompactSearchOpen) {
+                setIsCompactSearchOpen(false);
+                searchInputRef.current?.blur();
+                return true;
+            }
+            return false;
+        },
+    );
+
     useEffect(() => {
         setFocusedIndex(0);
     }, [activeProviderId, activeUser?.id]);
@@ -526,7 +559,7 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                                             exit={{ opacity: 0, y: -6 }}
                                             transition={{ duration: 0.16 }}
                                             data-testid="home-tabs-menu"
-                                            className="absolute left-0 top-full z-40 mt-2 max-h-[calc(100vh-6rem)] w-56 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl border p-1.5 shadow-xl backdrop-blur-2xl theme-glass-panel"
+                                            className="absolute left-0 top-full z-40 mt-2 max-h-[calc(100dvh-6rem-var(--folia-safe-bottom,0px))] w-56 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-2xl border p-1.5 shadow-xl backdrop-blur-2xl theme-glass-panel"
                                         >
                                             {/* 菜单里是一级页签（组），和桌面档的胶囊一致；点一个组去它记住的那一页。 */}
                                             {homeGroups.map(group => (

@@ -34,13 +34,15 @@ type TabsProps = {
     label?: string;
     /** Optional base id to pair tab aria-controls with an external tabpanel id. */
     idPrefix?: string;
+    /** Tab spacing density: default preserves standard settings pages; compact fits dense toolbars. */
+    density?: 'default' | 'compact';
     /** The padding around the tabs. */
     className?: string;
     /** Optional inline styles (e.g. Android safe-area horizontal padding) applied to the tab strip. */
     style?: React.CSSProperties;
 };
 
-export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, contents, label, idPrefix, className = '', style }) => {
+export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, contents, label, idPrefix, density = 'default', className = '', style }) => {
     const { t } = useTranslation();
     const reduced = useKitReducedMotion();
     const stripRef = useRef<HTMLDivElement>(null);
@@ -74,8 +76,16 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
         if (!strip) {
             return;
         }
-        if (tab && (tab.offsetLeft < strip.scrollLeft || tab.offsetLeft + tab.offsetWidth > strip.scrollLeft + strip.clientWidth)) {
-            strip.scrollLeft = tab.offsetLeft - TAB_REVEAL_INSET;
+        const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+        if (tab && maxScroll > 0) {
+            const tabLeft = tab.offsetLeft;
+            const tabRight = tabLeft + tab.offsetWidth;
+            const visibleLeft = strip.scrollLeft + TAB_REVEAL_INSET;
+            const visibleRight = strip.scrollLeft + strip.clientWidth - TAB_REVEAL_INSET;
+            if (tabLeft < visibleLeft || tabRight > visibleRight) {
+                const centered = tabLeft - (strip.clientWidth - tab.offsetWidth) / 2;
+                strip.scrollLeft = Math.max(0, Math.min(maxScroll, centered));
+            }
         }
         updateOverflow();
     }, [activeId, tabs, updateOverflow]);
@@ -139,6 +149,10 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
         actionStyle = Object.keys(nextActionStyle).length > 0 ? nextActionStyle : undefined;
     }
 
+    const isCompact = density === 'compact';
+    const stripGapClass = isCompact ? 'gap-1.5' : 'gap-3 md:gap-[22px]';
+    const stripTrailingPadClass = !isCompact && action === undefined ? 'max-md:pr-6' : '';
+
     return (
         <div className="flex border-b border-[var(--st-line)]">
             <div className="relative flex min-w-0 flex-1">
@@ -149,10 +163,11 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
                     role={contents ? undefined : 'tablist'}
                     aria-label={label}
                     aria-orientation={contents ? undefined : 'horizontal'}
+                    data-density={density}
                     data-can-scroll-left={overflow.left ? 'true' : 'false'}
                     data-can-scroll-right={overflow.right ? 'true' : 'false'}
                     onKeyDown={contents ? handleContentsKeyDown : roving.tablistProps.onKeyDown}
-                    className={`st-tabs-strip relative flex min-w-0 flex-1 gap-[18px] overflow-x-auto [scrollbar-width:none] md:gap-[22px] ${className}`}
+                    className={`st-tabs-strip relative flex min-w-0 flex-1 ${stripGapClass} ${stripTrailingPadClass} overflow-x-auto [scrollbar-width:none] ${className}`.trim()}
                     style={stripStyle}
                 >
                     {tabs.map((tab) => {
@@ -203,20 +218,20 @@ export const Tabs: React.FC<TabsProps> = ({ tabs, activeId, onSelect, action, co
                     <span
                         aria-hidden="true"
                         data-tabs-fade="left"
-                        className="pointer-events-none absolute inset-y-0 left-0 z-10 w-6 bg-gradient-to-r from-[var(--st-win)] to-transparent"
+                        className="pointer-events-none absolute inset-y-0 left-0 z-10 w-8 bg-gradient-to-r from-[var(--st-win)] via-[var(--st-win)]/80 to-transparent md:w-6"
                     />
                 )}
                 {overflow.right && (
                     <span
                         aria-hidden="true"
                         data-tabs-fade="right"
-                        className="pointer-events-none absolute inset-y-0 right-0 z-10 w-7 bg-gradient-to-l from-[var(--st-win)] to-transparent"
+                        className="pointer-events-none absolute inset-y-0 right-0 z-10 w-10 bg-gradient-to-l from-[var(--st-win)] via-[var(--st-win)]/80 to-transparent md:w-7"
                     />
                 )}
             </div>
             {/* On the line of the tabs, whatever padding the strip has above them. */}
             {action !== undefined && (
-                <div className="st-tabs-action flex h-9 shrink-0 items-center self-end pl-3" style={actionStyle}>
+                <div className={`st-tabs-action flex h-9 shrink-0 items-center self-end ${isCompact ? 'pl-2' : 'pl-3'}`} style={actionStyle}>
                     {action}
                 </div>
             )}

@@ -514,6 +514,15 @@ open class FoliaBridgeWebViewClient(
         )
     }
 
+    internal open fun callSuperShouldInterceptRequest(
+        view: WebView,
+        request: WebResourceRequest,
+    ): WebResourceResponse? = super.shouldInterceptRequest(view, request)
+
+    internal open fun convertToWebResourceResponse(
+        response: LocalInterceptResponse,
+    ): WebResourceResponse = response.toWebResourceResponse()
+
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
         val uri = request.url
         val host = uri?.host
@@ -542,10 +551,10 @@ open class FoliaBridgeWebViewClient(
                 )
             }
             if (localResponse != null) {
-                return localResponse.toWebResourceResponse()
+                return convertToWebResourceResponse(localResponse)
             }
         }
-        return super.shouldInterceptRequest(view, request)
+        return callSuperShouldInterceptRequest(view, request)
     }
 
     /**

@@ -52,20 +52,6 @@ export const useRemoteSheet = ({
         lastExportStatusRef.current = exportStatus;
     }, [exportStatus, isDisplayOnly]);
 
-    useEffect(() => {
-        if (!isOpen) {
-            return;
-        }
-
-        const closeOnEscape = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                setTab(null);
-            }
-        };
-        window.addEventListener('keydown', closeOnEscape);
-        return () => window.removeEventListener('keydown', closeOnEscape);
-    }, [isOpen]);
-
     // A size is being typed: a text field has the caret and the window has the system's focus.
     // A window that lost the focus keeps its field as `document.activeElement`, so that alone
     // does not say it. Read again when a recording starts: that takes the size fields away, and a

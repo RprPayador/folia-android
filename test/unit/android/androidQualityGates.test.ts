@@ -3,6 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+    HIGH_RISK_RULE_CEILINGS,
+    HIGH_RISK_RULES,
+    MAX_DETEKT_BASELINE_ISSUES,
+    evaluateDetektBaseline,
+    parseDetektBaselineXml,
+} from '../../../dev/android/checkDetektBaseline.mjs';
+import {
     MAX_LINT_BASELINE_ISSUES,
     evaluateLintBaseline,
     parseLintBaselineXml,
@@ -90,6 +97,171 @@ describe('checkLintBaseline', () => {
             maxIssues: 92,
             base: { total: 92, byId: { UseKtx: 56 } },
             baseRef: 'origin/main',
+        });
+        expect(evaluation.ok).toBe(true);
+        expect(evaluation.canTightenCeiling).toBe(true);
+    });
+});
+
+describe('checkDetektBaseline', () => {
+    it('counts <ID> entries across both <CurrentIssues> and <ManuallySuppressedIssues> while ignoring XML comments', () => {
+        const xml = `<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues>
+    <ID>SwallowedException:Example.kt$Example$e</ID>
+  </ManuallySuppressedIssues>
+  <CurrentIssues>
+    <!-- <ID>LongMethod:CommentedOut.kt$CommentedOut$fun ignored()</ID> -->
+    <ID>LongMethod:Example.kt$Example$fun big()</ID>
+    <ID>LongMethod:Example.kt$Example$fun bigger()</ID>
+    <ID>ImplicitDefaultLocale:Formatter.kt$Formatter$String.format("%d", 1)</ID>
+  </CurrentIssues>
+</SmellBaseline>`;
+
+        const parsed = parseDetektBaselineXml(xml);
+        expect(parsed.total).toBe(4);
+        expect(parsed.currentIssuesCount).toBe(3);
+        expect(parsed.manuallySuppressedCount).toBe(1);
+        expect(parsed.byRule).toEqual({
+            SwallowedException: 1,
+            LongMethod: 2,
+            ImplicitDefaultLocale: 1,
+        });
+    });
+
+    it('matches the current android/app/detekt-baseline.xml at or below the ratchet ceiling', () => {
+        const baselinePath = path.join(repoRoot, 'android/app/detekt-baseline.xml');
+        const parsed = parseDetektBaselineXml(fs.readFileSync(baselinePath, 'utf8'));
+        expect(parsed.total).toBe(MAX_DETEKT_BASELINE_ISSUES);
+        expect(parsed.total).toBeLessThanOrEqual(MAX_DETEKT_BASELINE_ISSUES);
+
+        const evaluation = evaluateDetektBaseline({
+            current: parsed,
+            maxIssues: MAX_DETEKT_BASELINE_ISSUES,
+            base: parsed,
+            baseRef: 'origin/main',
+            highRiskRules: HIGH_RISK_RULES,
+            highRiskCeilings: HIGH_RISK_RULE_CEILINGS,
+        });
+        expect(evaluation.ok).toBe(true);
+        expect(evaluation.violations).toEqual([]);
+        expect(evaluation.highRiskViolations).toEqual([]);
+    });
+
+    it('rejects exceeding the ceiling or growing relative to the base branch', () => {
+        const base = { total: 500, byRule: { LongMethod: 107, SwallowedException: 4 } };
+        const grownWithinCeiling = { total: 501, byRule: { LongMethod: 108, SwallowedException: 4 } };
+        const overCeiling = { total: 511, byRule: { LongMethod: 118, SwallowedException: 4 } };
+
+        const netGrowthEval = evaluateDetektBaseline({
+            current: grownWithinCeiling,
+            maxIssues: 510,
+            base,
+            baseRef: 'origin/main',
+            highRiskCeilings: null,
+        });
+        expect(netGrowthEval.ok).toBe(false);
+        expect(netGrowthEval.violations[0]).toContain('grew by +1');
+        expect(netGrowthEval.increasedRules).toEqual([{ rule: 'LongMethod', previous: 107, current: 108, delta: 1 }]);
+
+        const ceilingEval = evaluateDetektBaseline({
+            current: overCeiling,
+            maxIssues: 510,
+            base: null,
+            baseRef: null,
+            highRiskCeilings: null,
+        });
+        expect(ceilingEval.ok).toBe(false);
+        expect(ceilingEval.violations[0]).toContain('exceeding ceiling 510');
+    });
+
+    it('blocks high-risk rule growth even when low-risk entries decrease and total stays flat', () => {
+        const base = {
+            total: 510,
+            byRule: {
+                LongMethod: 107,
+                SwallowedException: 4,
+                ThrowingExceptionFromFinally: 1,
+                ImplicitDefaultLocale: 1,
+                UnsafeCallOnNullableType: 0,
+            },
+        };
+        const swappedToHighRisk = {
+            total: 510,
+            byRule: {
+                LongMethod: 106,
+                SwallowedException: 5,
+                ThrowingExceptionFromFinally: 1,
+                ImplicitDefaultLocale: 1,
+                UnsafeCallOnNullableType: 0,
+            },
+        };
+
+        const evaluation = evaluateDetektBaseline({
+            current: swappedToHighRisk,
+            maxIssues: 510,
+            base,
+            baseRef: 'origin/main',
+            highRiskRules: HIGH_RISK_RULES,
+            highRiskCeilings: HIGH_RISK_RULE_CEILINGS,
+        });
+        expect(evaluation.ok).toBe(false);
+        expect(evaluation.violations.some(v => v.includes('SwallowedException'))).toBe(true);
+        expect(evaluation.highRiskViolations.some(v => v.rule === 'SwallowedException' && v.delta === 1)).toBe(true);
+
+        const noBaseEval = evaluateDetektBaseline({
+            current: swappedToHighRisk,
+            maxIssues: 510,
+            base: null,
+            baseRef: null,
+            highRiskRules: HIGH_RISK_RULES,
+            highRiskCeilings: HIGH_RISK_RULE_CEILINGS,
+        });
+        expect(noBaseEval.ok).toBe(false);
+        expect(noBaseEval.violations[0]).toContain('SwallowedException');
+    });
+
+    it('detects additions placed under <ManuallySuppressedIssues>', () => {
+        const baseXml = `<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>LongMethod:Example.kt$Example$fun a()</ID>
+  </CurrentIssues>
+</SmellBaseline>`;
+        const grownXml = `<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues>
+    <ID>UnsafeCallOnNullableType:Example.kt$Example$x!!</ID>
+  </ManuallySuppressedIssues>
+  <CurrentIssues>
+    <ID>LongMethod:Example.kt$Example$fun a()</ID>
+  </CurrentIssues>
+</SmellBaseline>`;
+
+        const baseParsed = parseDetektBaselineXml(baseXml);
+        const grownParsed = parseDetektBaselineXml(grownXml);
+        const evaluation = evaluateDetektBaseline({
+            current: grownParsed,
+            maxIssues: 1,
+            base: baseParsed,
+            baseRef: 'origin/main',
+            highRiskRules: HIGH_RISK_RULES,
+            highRiskCeilings: HIGH_RISK_RULE_CEILINGS,
+        });
+        expect(evaluation.ok).toBe(false);
+        expect(evaluation.violations.some(v => v.includes('exceeding ceiling 1'))).toBe(true);
+        expect(evaluation.violations.some(v => v.includes('UnsafeCallOnNullableType'))).toBe(true);
+    });
+
+    it('signals ratchet tightening when issue count drops below the ceiling', () => {
+        const reduced = { total: 500, byRule: { LongMethod: 97, SwallowedException: 4 } };
+        const evaluation = evaluateDetektBaseline({
+            current: reduced,
+            maxIssues: 510,
+            base: { total: 510, byRule: { LongMethod: 107, SwallowedException: 4 } },
+            baseRef: 'origin/main',
+            highRiskCeilings: HIGH_RISK_RULE_CEILINGS,
         });
         expect(evaluation.ok).toBe(true);
         expect(evaluation.canTightenCeiling).toBe(true);
