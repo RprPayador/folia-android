@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { OnlineProviderId, ProviderCollection } from '../../types/onlineMusic';
-import { readStoredString, setStoredString } from '../../stores/storagePrimitives';
+import { isAndroidRuntime } from '../../platform/runtime';
+import { readStoredString, removeStoredKey, setStoredString } from '../../stores/storagePrimitives';
 
 // Local UI state for the Android tablet/phone library shell (Folia / Local / Multi-source Streaming) and split-stage player.
 
@@ -15,6 +16,144 @@ export const ANDROID_STREAMING_SOURCES_STORAGE_KEY = 'android_streaming_selected
 export const ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY = 'android_streaming_menu_expanded';
 export const ANDROID_STREAMING_LAYOUT_STORAGE_KEY = 'android_streaming_multi_source_layout';
 export const ANDROID_CLASSIC_SPLIT_FOCUS_LIST_STORAGE_KEY = 'android_classic_split_focus_list_enabled';
+export const ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY = 'android_ui_session_snapshot_v1';
+
+const VALID_ANDROID_HOME_SECTIONS = new Set<AndroidHomeSection>(['folia', 'local', 'streaming']);
+const VALID_ANDROID_STREAMING_SUB_TABS = new Set<AndroidStreamingSubTab>(['playlists', 'albums', 'recommended']);
+const VALID_ANDROID_STAGE_STYLES = new Set<AndroidStageStyle>(['auto', 'split', 'fullscreen']);
+
+export interface AndroidUiSessionSnapshot {
+    v: 1;
+    activeSection: AndroidHomeSection;
+    activeTab: AndroidStreamingSubTab;
+    selectedCollection: ProviderCollection | null;
+    stageStyle: AndroidStageStyle;
+    manualImmersiveOverride: boolean | null;
+}
+
+/**
+ * Strips oversized or non-serializable fields from a ProviderCollection so only lightweight
+ * identity and display metadata are persisted in the temporary Android shell snapshot.
+ */
+export const sanitizeSelectedCollectionForSnapshot = (value: unknown): ProviderCollection | null => {
+    if (!value || typeof value !== 'object') return null;
+    const candidate = value as Record<string, unknown>;
+    const providerId = typeof candidate.providerId === 'string' ? candidate.providerId.trim() : '';
+    const type = typeof candidate.type === 'string' ? candidate.type.trim() : '';
+    const name = typeof candidate.name === 'string' ? candidate.name : null;
+    const rawId = candidate.id;
+    const id = typeof rawId === 'string'
+        ? (rawId.trim().length > 0 ? rawId : null)
+        : (typeof rawId === 'number' && Number.isFinite(rawId) ? rawId : null);
+    if (!providerId || !type || name === null || id === null) return null;
+
+    const sanitized: ProviderCollection = {
+        providerId: providerId as OnlineProviderId,
+        id,
+        name,
+        type,
+    };
+    if (typeof candidate.coverUrl === 'string' && candidate.coverUrl.length > 0) {
+        sanitized.coverUrl = candidate.coverUrl;
+    }
+    if (typeof candidate.description === 'string') {
+        sanitized.description = candidate.description;
+    }
+    if (typeof candidate.trackCount === 'number' && Number.isFinite(candidate.trackCount)) {
+        sanitized.trackCount = candidate.trackCount;
+    }
+    if (typeof candidate.albumCount === 'number' && Number.isFinite(candidate.albumCount)) {
+        sanitized.albumCount = candidate.albumCount;
+    }
+    if (typeof candidate.isOwned === 'boolean') {
+        sanitized.isOwned = candidate.isOwned;
+    }
+    if (typeof candidate.publisher === 'string') {
+        sanitized.publisher = candidate.publisher;
+    }
+    if (typeof candidate.publishedAt === 'number' && Number.isFinite(candidate.publishedAt)) {
+        sanitized.publishedAt = candidate.publishedAt;
+    }
+    if (typeof candidate.playCount === 'number' && Number.isFinite(candidate.playCount)) {
+        sanitized.playCount = candidate.playCount;
+    }
+    if (typeof candidate.updatedAt === 'number' && Number.isFinite(candidate.updatedAt)) {
+        sanitized.updatedAt = candidate.updatedAt;
+    }
+    if (typeof candidate.tracksUpdatedAt === 'number' && Number.isFinite(candidate.tracksUpdatedAt)) {
+        sanitized.tracksUpdatedAt = candidate.tracksUpdatedAt;
+    }
+    if (typeof candidate.isLiked === 'boolean') {
+        sanitized.isLiked = candidate.isLiked;
+    }
+    return sanitized;
+};
+
+export const parseAndroidUiSessionSnapshot = (raw: string | null): AndroidUiSessionSnapshot | null => {
+    if (!raw) return null;
+    try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== 'object') return null;
+        const record = parsed as Record<string, unknown>;
+        if (record.v !== 1) return null;
+        if (typeof record.activeSection !== 'string' || !VALID_ANDROID_HOME_SECTIONS.has(record.activeSection as AndroidHomeSection)) {
+            return null;
+        }
+        if (typeof record.activeTab !== 'string' || !VALID_ANDROID_STREAMING_SUB_TABS.has(record.activeTab as AndroidStreamingSubTab)) {
+            return null;
+        }
+        if (typeof record.stageStyle !== 'string' || !VALID_ANDROID_STAGE_STYLES.has(record.stageStyle as AndroidStageStyle)) {
+            return null;
+        }
+        if (record.manualImmersiveOverride !== null && typeof record.manualImmersiveOverride !== 'boolean') {
+            return null;
+        }
+        const selectedCollection = record.selectedCollection === null || record.selectedCollection === undefined
+            ? null
+            : sanitizeSelectedCollectionForSnapshot(record.selectedCollection);
+        return {
+            v: 1,
+            activeSection: record.activeSection as AndroidHomeSection,
+            activeTab: record.activeTab as AndroidStreamingSubTab,
+            selectedCollection,
+            stageStyle: record.stageStyle as AndroidStageStyle,
+            manualImmersiveOverride: record.manualImmersiveOverride,
+        };
+    } catch {
+        return null;
+    }
+};
+
+export const readAndroidUiSessionSnapshot = (): AndroidUiSessionSnapshot | null => {
+    const raw = readStoredString(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY);
+    if (raw === null) return null;
+    const parsed = parseAndroidUiSessionSnapshot(raw);
+    if (!parsed) {
+        removeStoredKey(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY);
+        return null;
+    }
+    return parsed;
+};
+
+export const clearAndroidUiSessionSnapshot = (): void => {
+    removeStoredKey(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY);
+};
+
+const persistAndroidUiSessionSnapshot = (state: Pick<
+    AndroidUiSessionSnapshot,
+    'activeSection' | 'activeTab' | 'selectedCollection' | 'stageStyle' | 'manualImmersiveOverride'
+>): void => {
+    if (!isAndroidRuntime()) return;
+    const snapshot: AndroidUiSessionSnapshot = {
+        v: 1,
+        activeSection: state.activeSection,
+        activeTab: state.activeTab,
+        selectedCollection: sanitizeSelectedCollectionForSnapshot(state.selectedCollection),
+        stageStyle: state.stageStyle,
+        manualImmersiveOverride: state.manualImmersiveOverride,
+    };
+    setStoredString(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshot));
+};
 
 const readInitialClassicSplitFocusListEnabled = (): boolean => {
     const raw = readStoredString(ANDROID_CLASSIC_SPLIT_FOCUS_LIST_STORAGE_KEY);
@@ -135,6 +274,7 @@ interface AndroidUiState {
     setCommandPaletteOpen: (open: boolean) => void;
     setKeepScreenOn: (enabled: boolean) => void;
     setManualImmersiveOverride: (override: boolean | null) => void;
+    restoreSessionSnapshot: () => boolean;
     closeTopOverlay: (currentView?: 'home' | 'player' | 'lattice') => boolean;
 }
 
@@ -158,12 +298,18 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     isCommandPaletteOpen: false,
     keepScreenOn: false,
     manualImmersiveOverride: null,
-    setActiveSection: activeSection => set({
-        activeSection,
-        isMobileStreamingMenuOpen: false,
-        expandedCarouselSectionId: null,
-    }),
-    setActiveTab: activeTab => set({ activeTab, expandedCarouselSectionId: null }),
+    setActiveSection: activeSection => {
+        set({
+            activeSection,
+            isMobileStreamingMenuOpen: false,
+            expandedCarouselSectionId: null,
+        });
+        persistAndroidUiSessionSnapshot(get());
+    },
+    setActiveTab: activeTab => {
+        set({ activeTab, expandedCarouselSectionId: null });
+        persistAndroidUiSessionSnapshot(get());
+    },
     setSelectedStreamingSources: sources => {
         const deduped = Array.from(new Set(sources));
         persistSelectedStreamingSources(deduped);
@@ -194,11 +340,20 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     setExpandedCarouselSectionId: expandedCarouselSectionId => set({ expandedCarouselSectionId }),
     setMobileStreamingMenuOpen: isMobileStreamingMenuOpen => set({ isMobileStreamingMenuOpen }),
     toggleMobileStreamingMenuOpen: () => set(state => ({ isMobileStreamingMenuOpen: !state.isMobileStreamingMenuOpen })),
-    setSelectedCollection: selectedCollection => set({ selectedCollection }),
-    setStageStyle: stageStyle => set({ stageStyle }),
-    toggleStageStyle: currentlySplit => set({
-        stageStyle: currentlySplit ? 'fullscreen' : 'split',
-    }),
+    setSelectedCollection: selectedCollection => {
+        set({ selectedCollection });
+        persistAndroidUiSessionSnapshot(get());
+    },
+    setStageStyle: stageStyle => {
+        set({ stageStyle });
+        persistAndroidUiSessionSnapshot(get());
+    },
+    toggleStageStyle: currentlySplit => {
+        set({
+            stageStyle: currentlySplit ? 'fullscreen' : 'split',
+        });
+        persistAndroidUiSessionSnapshot(get());
+    },
     setClassicSplitFocusListEnabled: classicSplitFocusListEnabled => {
         persistClassicSplitFocusListEnabled(classicSplitFocusListEnabled);
         set({ classicSplitFocusListEnabled });
@@ -215,7 +370,22 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     setQualityPickerOpen: isQualityPickerOpen => set({ isQualityPickerOpen }),
     setCommandPaletteOpen: isCommandPaletteOpen => set({ isCommandPaletteOpen }),
     setKeepScreenOn: keepScreenOn => set({ keepScreenOn }),
-    setManualImmersiveOverride: manualImmersiveOverride => set({ manualImmersiveOverride }),
+    setManualImmersiveOverride: manualImmersiveOverride => {
+        set({ manualImmersiveOverride });
+        persistAndroidUiSessionSnapshot(get());
+    },
+    restoreSessionSnapshot: () => {
+        const snapshot = readAndroidUiSessionSnapshot();
+        if (!snapshot) return false;
+        set({
+            activeSection: snapshot.activeSection,
+            activeTab: snapshot.activeTab,
+            selectedCollection: snapshot.selectedCollection,
+            stageStyle: snapshot.stageStyle,
+            manualImmersiveOverride: snapshot.manualImmersiveOverride,
+        });
+        return true;
+    },
     closeTopOverlay: (currentView = 'home') => {
         const state = get();
         if (state.isCookieDialogOpen) {
@@ -240,6 +410,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
         }
         if (currentView === 'home' && state.selectedCollection) {
             set({ selectedCollection: null });
+            persistAndroidUiSessionSnapshot(get());
             return true;
         }
         if (currentView === 'home' && state.expandedCarouselSectionId) {

@@ -2,6 +2,7 @@ import { vi } from 'vitest';
 import type {
     AndroidGestureExclusionRect,
     AndroidImmersiveModeState,
+    AndroidLaunchContext,
     AndroidMediaBridgeReadyResult,
     AndroidNativeThemeMode,
     AndroidPendingExternalIntentResult,
@@ -31,12 +32,14 @@ export interface FakeFoliaAndroidPluginOptions {
     initialSafeAreaInsets?: Partial<AndroidSystemBarsState>;
     initialImmersiveState?: Partial<AndroidImmersiveModeState>;
     initialSystemTheme?: Partial<AndroidSystemThemeState>;
+    initialLaunchContext?: Partial<AndroidLaunchContext>;
     getSafeAreaInsets?: () => Promise<AndroidSystemBarsState>;
     getImmersiveMode?: () => Promise<AndroidImmersiveModeState>;
     setImmersiveMode?: (options: { enabled: boolean }) => Promise<AndroidSystemBarsState>;
     setKeepScreenOn?: (options: { enabled: boolean }) => Promise<void>;
     setSystemBarAppearance?: (options: { light: boolean }) => Promise<void>;
     getSystemTheme?: () => Promise<AndroidSystemThemeState>;
+    getLaunchContext?: () => Promise<AndroidLaunchContext>;
     setNativeTheme?: (options: { mode: AndroidNativeThemeMode }) => Promise<AndroidSystemThemeState>;
     consumePendingExternalIntent?: () => Promise<AndroidPendingExternalIntentResult>;
     notifyMediaBridgeReady?: () => Promise<AndroidMediaBridgeReadyResult>;
@@ -83,6 +86,13 @@ export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOpti
         ...options.initialSystemTheme,
     };
 
+    const launchContextSnapshot: AndroidLaunchContext = {
+        restoredFromSavedState: false,
+        immersiveRequested: false,
+        lightSystemBarsRequested: false,
+        ...options.initialLaunchContext,
+    };
+
     const plugin = {
         updateMediaState: vi.fn(async () => undefined),
         clearMediaState: vi.fn(async () => undefined),
@@ -99,6 +109,7 @@ export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOpti
         setKeepScreenOn: vi.fn(options.setKeepScreenOn ?? (async () => undefined)),
         setSystemBarAppearance: vi.fn(options.setSystemBarAppearance ?? (async () => undefined)),
         getSystemTheme: vi.fn(options.getSystemTheme ?? (async () => ({ ...systemThemeSnapshot }))),
+        getLaunchContext: vi.fn(options.getLaunchContext ?? (async () => ({ ...launchContextSnapshot }))),
         setNativeTheme: vi.fn(options.setNativeTheme ?? (async ({ mode }: { mode: AndroidNativeThemeMode }) => {
             const effectiveIsDaylight = mode === 'light'
                 ? true

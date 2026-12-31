@@ -281,6 +281,7 @@ export default function App() {
         activeDeck: playback.automix.activeDeck,
         isShowingTail: playback.isShowingTail,
         isPlaybackHydrated: sessionStateHydrated,
+        isInitialViewResolved: navigation.isInitialViewResolved,
         unknownArtistLabel: t('player.unknownArtist'),
         currentView,
         isDaylight,

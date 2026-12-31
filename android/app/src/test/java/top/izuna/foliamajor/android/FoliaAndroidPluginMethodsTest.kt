@@ -1679,4 +1679,37 @@ class FoliaAndroidPluginMethodsTest {
             }
         }
     }
+
+    @Test
+    fun getLaunchContextResolvesDefaultColdStartAndRestoredSnapshots() {
+        val plugin = newInlineMainPlugin()
+        try {
+            // Default without attached MainActivity resolves as cold start.
+            val coldCall = CapturingPluginCall("getLaunchContext")
+            plugin.getLaunchContext(coldCall)
+            assertEquals(1, coldCall.resolveCount.get())
+            assertEquals(false, coldCall.resolvedData.get()?.getBoolean("restoredFromSavedState"))
+            assertEquals(false, coldCall.resolvedData.get()?.getBoolean("immersiveRequested"))
+            assertEquals(false, coldCall.resolvedData.get()?.getBoolean("lightSystemBarsRequested"))
+
+            // Restored Activity snapshot propagates all 3 flags accurately.
+            plugin.getLaunchContextOverride = {
+                AndroidLaunchContextSnapshot(
+                    restoredFromSavedState = true,
+                    immersiveRequested = true,
+                    lightSystemBarsRequested = false,
+                )
+            }
+            val restoredCall = CapturingPluginCall("getLaunchContext")
+            plugin.getLaunchContext(restoredCall)
+            assertEquals(1, restoredCall.resolveCount.get())
+            assertEquals(true, restoredCall.resolvedData.get()?.getBoolean("restoredFromSavedState"))
+            assertEquals(true, restoredCall.resolvedData.get()?.getBoolean("immersiveRequested"))
+            assertEquals(false, restoredCall.resolvedData.get()?.getBoolean("lightSystemBarsRequested"))
+        } finally {
+            if (!plugin.isDestroyed.get()) {
+                plugin.handleOnDestroy()
+            }
+        }
+    }
 }

@@ -45,6 +45,7 @@ internal class PluginSystemBridgeHandler(
     var consumePendingExternalIntentOverride: (() -> ExternalIntentPayload?)? = null,
     var systemHealthStatusOverride: (() -> AndroidSystemHealthSnapshot)? = null,
 ) {
+    internal var getLaunchContextOverride: (() -> AndroidLaunchContextSnapshot)? = null
     companion object {
         const val BACKGROUND_BROWSER_EVENT = "folia-android-background"
         const val SYSTEM_THEME_CHANGED_BROWSER_EVENT = SystemThemeStateTracker.WEB_EVENT_NAME
@@ -109,6 +110,12 @@ internal class PluginSystemBridgeHandler(
         put("effectiveIsDaylight", snapshot.effectiveIsDaylight)
         put("surfaceColorHex", snapshot.surfaceColorHex)
         put("seq", snapshot.seq)
+    }
+
+    fun buildLaunchContextPayload(snapshot: AndroidLaunchContextSnapshot): JSObject = JSObject().apply {
+        put("restoredFromSavedState", snapshot.restoredFromSavedState)
+        put("immersiveRequested", snapshot.immersiveRequested)
+        put("lightSystemBarsRequested", snapshot.lightSystemBarsRequested)
     }
 
     fun emitSystemThemeChanged(snapshot: SystemThemeSnapshot) {
@@ -334,6 +341,13 @@ internal class PluginSystemBridgeHandler(
                 systemIsDaylight = false,
             )
         call.resolve(buildSystemThemePayload(snapshot))
+    }
+
+    fun getLaunchContext(call: PluginCall) {
+        val snapshot = getLaunchContextOverride?.invoke()
+            ?: (runtime.resolveActivity() as? MainActivity)?.getLaunchContextSnapshot()
+            ?: AndroidLaunchContextSnapshot(restoredFromSavedState = false)
+        call.resolve(buildLaunchContextPayload(snapshot))
     }
 
     fun setNativeTheme(call: PluginCall) {

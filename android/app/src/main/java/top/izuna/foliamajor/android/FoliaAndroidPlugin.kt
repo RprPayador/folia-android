@@ -412,6 +412,9 @@ class FoliaAndroidPlugin : Plugin() {
     internal var systemHealthStatusOverride: (() -> AndroidSystemHealthSnapshot)?
         get() = systemBridgeHandler.systemHealthStatusOverride
         set(value) { systemBridgeHandler.systemHealthStatusOverride = value }
+    internal var getLaunchContextOverride: (() -> AndroidLaunchContextSnapshot)?
+        get() = systemBridgeHandler.getLaunchContextOverride
+        set(value) { systemBridgeHandler.getLaunchContextOverride = value }
 
     // -------------------------------------------------------------------------
     // Lifecycle
@@ -675,7 +678,7 @@ class FoliaAndroidPlugin : Plugin() {
         safLibraryHandler.emitLocalScanProgress(active, folderName, completedSongs, totalSongs)
 
     // -------------------------------------------------------------------------
-    // @PluginMethod (53) & @ActivityCallback (2) entry points
+    // @PluginMethod (54) & @ActivityCallback (2) entry points
     // -------------------------------------------------------------------------
 
     // --- Media domain (7) ---
@@ -700,7 +703,7 @@ class FoliaAndroidPlugin : Plugin() {
     @PluginMethod
     fun cancelSleepTimer(call: PluginCall) = mediaBridgeHandler.cancelSleepTimer(call)
 
-    // --- System domain (18) ---
+    // --- System domain (19) ---
     @PluginMethod
     fun moveTaskToBack(call: PluginCall) = systemBridgeHandler.moveTaskToBack(call)
 
@@ -727,6 +730,9 @@ class FoliaAndroidPlugin : Plugin() {
 
     @PluginMethod
     fun getSystemTheme(call: PluginCall) = systemBridgeHandler.getSystemTheme(call)
+
+    @PluginMethod
+    fun getLaunchContext(call: PluginCall) = systemBridgeHandler.getLaunchContext(call)
 
     @PluginMethod
     fun setNativeTheme(call: PluginCall) = systemBridgeHandler.setNativeTheme(call)

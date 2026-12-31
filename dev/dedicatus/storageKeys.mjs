@@ -97,6 +97,7 @@ export const STORAGE_KEYS = [
     'web:android_streaming_menu_expanded',
     'web:android_streaming_multi_source_layout',
     'web:android_streaming_selected_sources',
+    'web:android_ui_session_snapshot_v1',
     'web:folia_preview_source_auth',
     'web:audio_equalizer_settings',
     'web:audio_output_device_id',

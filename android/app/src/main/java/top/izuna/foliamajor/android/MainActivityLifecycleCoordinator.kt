@@ -2,9 +2,37 @@ package top.izuna.foliamajor.android
 
 // MainActivity 的纯 Kotlin 生命周期与交互协作者：冷启动待交接缓存、Edge-to-Edge 安全区转发、返回键决策及清理分发。
 import android.os.Build
+import org.json.JSONObject
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
 import top.izuna.foliamajor.android.source.SoundCloudOAuthManager
 import top.izuna.foliamajor.android.source.SourceWebLoginPolicy
+
+/** 原生 Activity 启动上下文只读快照，用于向前端区分冷启动与 savedInstanceState 重建恢复。 */
+internal data class AndroidLaunchContextSnapshot(
+    val restoredFromSavedState: Boolean,
+    val immersiveRequested: Boolean = false,
+    val lightSystemBarsRequested: Boolean = false,
+) {
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put("restoredFromSavedState", restoredFromSavedState)
+        put("immersiveRequested", immersiveRequested)
+        put("lightSystemBarsRequested", lightSystemBarsRequested)
+    }
+}
+
+/** 构造注入到 WebView 的只读启动上下文脚本。 */
+internal object AndroidLaunchContextPolicy {
+    const val WEB_STATE_GLOBAL = "__foliaAndroidLaunchContext"
+
+    fun buildWebSyncScript(snapshot: AndroidLaunchContextSnapshot): String {
+        val detail = snapshot.toJsonObject().toString()
+        return "(function(){" +
+            "var d=Object.freeze($detail);" +
+            "try{Object.defineProperty(window,'$WEB_STATE_GLOBAL',{value:d,configurable:true,writable:false,enumerable:true});}" +
+            "catch(_){window.$WEB_STATE_GLOBAL=d;}" +
+            "})();"
+    }
+}
 
 /** 像素单位的四边安全区边距值对象，避免纯 Kotlin 计算依赖 Android Insets 类。 */
 internal data class EdgeInsetsPx(
