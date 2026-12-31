@@ -974,6 +974,7 @@ export default {
     "close": "Đóng bảng lệnh",
     "runPinnedCommand": "Chạy lệnh đã ghim: {{command}}",
     "empty": "Không tìm thấy lệnh phù hợp",
+    "resultCount": "{{n}} lệnh phù hợp",
     "syncNotConfigured": "Đồng bộ chưa bật. Hãy cấu hình và bật trong cài đặt Lưu trữ trước.",
     "obsCssNoAsset": "Không có tài nguyên OBS nào được dùng. Hãy tải lên hình nền, ảnh nhân vật, biểu cảm hoặc ảnh đại diện trước.",
     "run": "Chạy",

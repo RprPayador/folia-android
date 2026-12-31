@@ -974,6 +974,7 @@ export default {
     "close": "Tutup palette perintah",
     "runPinnedCommand": "Jalankan perintah favorit: {{command}}",
     "empty": "Tidak ada perintah yang cocok",
+    "resultCount": "{{n}} perintah yang cocok",
     "syncNotConfigured": "Sinkronisasi belum diaktifkan. Konfigurasikan dan aktifkan di pengaturan Koneksi & integrasi terlebih dahulu.",
     "obsCssNoAsset": "Belum ada aset unggahan yang aktif. Unggah dulu latar, potret, emoji, atau avatar kustom.",
     "run": "Jalankan",

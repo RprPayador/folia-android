@@ -1452,6 +1452,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                             summary={isSearching
                                 ? (searchHits.length > 0 ? t('options.settingsSearchCount', { n: searchHits.length }) : t('options.settingsSearchEmpty'))
                                 : undefined}
+                            summaryAnnounceKey={isSearching ? searchQuery.trim() : undefined}
+                            announceSummary={isPresent}
                             closeLabel={t('ui.close')}
                             onClose={onClose}
                             showClose={isWideSettingsLayout}
