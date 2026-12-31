@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 export const DEFAULT_BASELINE_PATH = 'android/app/detekt-baseline.xml';
-export const MAX_DETEKT_BASELINE_ISSUES = 510;
+export const MAX_DETEKT_BASELINE_ISSUES = 505;
 
 export const HIGH_RISK_RULES = Object.freeze([
     'SwallowedException',
