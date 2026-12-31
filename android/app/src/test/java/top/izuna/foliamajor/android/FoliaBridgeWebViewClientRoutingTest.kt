@@ -529,9 +529,9 @@ class FoliaBridgeWebViewClientRoutingTest {
             host = "localhost",
             path = "${FoliaBridgeWebViewClient.NETEASE_API_PREFIX}/login/status",
             method = "GET",
-            encodedQuery = null,
+            encodedQuery = "cookie=${encodeUrlParam("MUSIC_U=token_query_1")}",
             targetUrlParam = null,
-            requestHeaders = mapOf("Cookie" to "MUSIC_U=token_upper_1"),
+            requestHeaders = mapOf("Cookie" to "__csrf=csrf_upper_1"),
             neteaseBridge = neteaseBridge,
             sourceHttpProxy = null,
         )
@@ -540,20 +540,22 @@ class FoliaBridgeWebViewClientRoutingTest {
         assertEquals("no-store", upperRes?.headers?.get("Cache-Control"))
         assertEquals("https://localhost", upperRes?.headers?.get("Access-Control-Allow-Origin"))
         assertEquals("true", upperRes?.headers?.get("Access-Control-Allow-Credentials"))
-        assertTrue(capturedCookies.last().contains("MUSIC_U=token_upper_1"))
+        assertTrue(capturedCookies.last().contains("__csrf=csrf_upper_1"))
+        assertTrue(capturedCookies.last().contains("MUSIC_U=token_query_1"))
 
         val lowerRes = FoliaBridgeWebViewClient.interceptLocalRequest(
             host = "127.0.0.1",
             path = "${FoliaBridgeWebViewClient.NETEASE_API_PREFIX}/login/status",
             method = "GET",
-            encodedQuery = null,
+            encodedQuery = "cookie=${encodeUrlParam("MUSIC_U=token_query_2")}",
             targetUrlParam = null,
-            requestHeaders = mapOf("cookie" to "MUSIC_U=token_lower_2"),
+            requestHeaders = mapOf("cookie" to "__csrf=csrf_lower_2"),
             neteaseBridge = neteaseBridge,
             sourceHttpProxy = null,
         )
         assertEquals(200, lowerRes?.statusCode)
-        assertTrue(capturedCookies.last().contains("MUSIC_U=token_lower_2"))
+        assertTrue(capturedCookies.last().contains("__csrf=csrf_lower_2"))
+        assertTrue(capturedCookies.last().contains("MUSIC_U=token_query_2"))
     }
 
     @Test

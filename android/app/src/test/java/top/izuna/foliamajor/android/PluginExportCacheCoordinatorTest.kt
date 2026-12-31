@@ -112,7 +112,12 @@ class PluginExportCacheCoordinatorTest {
     }
 
     private fun awaitBackgroundIoDrained(runtime: PluginBridgeRuntime) {
+        runtime.heavyIoExecutor.shutdown()
         runtime.pluginIoExecutor.shutdown()
+        assertTrue(
+            "Heavy IO executor did not finish finally cleanup in time",
+            runtime.heavyIoExecutor.awaitTermination(5, TimeUnit.SECONDS),
+        )
         assertTrue(
             "Background IO executor did not finish finally cleanup in time",
             runtime.pluginIoExecutor.awaitTermination(5, TimeUnit.SECONDS),
@@ -361,6 +366,7 @@ class PluginExportCacheCoordinatorTest {
             )
             coordinator.exportFile(call)
             assertTrue(call.resolvedLatch.await(5, TimeUnit.SECONDS))
+            awaitBackgroundIoDrained(runtime)
 
             val resolved = call.resolvedData.get()
             assertNormalizeNativeResultContract(resolved, "saved")
@@ -409,6 +415,7 @@ class PluginExportCacheCoordinatorTest {
             )
             coordinator.exportFile(call)
             assertTrue(call.resolvedLatch.await(5, TimeUnit.SECONDS))
+            awaitBackgroundIoDrained(runtime)
             assertNormalizeNativeResultContract(call.resolvedData.get(), "failed", "share-failed")
             val staged = stagedNullUriRef.get()
             assertNotNull(staged)
@@ -448,6 +455,7 @@ class PluginExportCacheCoordinatorTest {
             )
             coordinator.exportFile(call)
             assertTrue(call.resolvedLatch.await(5, TimeUnit.SECONDS))
+            awaitBackgroundIoDrained(runtime)
             assertNormalizeNativeResultContract(call.resolvedData.get(), "failed", "share-failed")
             val staged = stagedThrowRef.get()
             assertNotNull(staged)
