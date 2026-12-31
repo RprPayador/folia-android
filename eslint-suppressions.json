@@ -8392,11 +8392,6 @@
       "count": 1
     }
   },
-  "src/services/lyricExport/resolveExportMetadata.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
   "src/services/lyricSegmentationAi.ts": {
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
@@ -8669,9 +8664,6 @@
   "src/services/repositories/cacheRepository.ts": {
     "@stylistic/indent": {
       "count": 120
-    },
-    "@typescript-eslint/no-unnecessary-type-parameters": {
-      "count": 2
     }
   },
   "src/services/repositories/cacheUsage.ts": {
