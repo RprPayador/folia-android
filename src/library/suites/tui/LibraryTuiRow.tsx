@@ -6,6 +6,7 @@ import { getSongArtistLabel } from '../../../services/onlineMusic/songMetadata';
 import { formatTime } from '../../../utils/appPlaybackHelpers';
 import { canResolveSongCatalogRef } from '../../../services/onlineMusic/catalogRefs';
 import { resolveTrackAlbumLink, resolveTrackArtistLinks, type TrackArtistLink } from '../../core/shared/trackLinks';
+import { InteractiveSurface } from '../../../components/shared/InteractiveSurface';
 
 // src/library/suites/tui/LibraryTuiRow.tsx
 // TUI 的一行：序号、歌名、歌手、专辑、时长，等宽排列。单击移动焦点，双击播放，[+] 入队；
@@ -80,11 +81,16 @@ const LibraryTuiRow = ({
     const hasArtistLink = artistLinks.some(link => link.targetId !== undefined);
     const albumName = track.album?.name || '';
     const canOpenAlbum = Boolean(onOpenAlbumRow && albumName && resolveTrackAlbumLink(track, canResolveSongCatalogRef));
+    const artistLabel = getSongArtistLabel(track);
+    const rowLabel = artistLabel ? `${track.name} · ${artistLabel}` : track.name;
     return (
-        <div
-            role="option"
-            aria-selected={isFocused}
+        <InteractiveSurface
+            role="listitem"
+            aria-label={rowLabel}
+            aria-current={isFocused ? 'true' : undefined}
+            buttonTabIndex={isFocused ? 0 : -1}
             data-tui-row={index}
+            data-tui-focused={isFocused ? 'true' : undefined}
             data-library-entry={entryKey}
             data-tui-pending={isPending || undefined}
             aria-busy={isPending || undefined}
@@ -97,13 +103,13 @@ const LibraryTuiRow = ({
             onDoubleClick={() => onPlayRow(index)}
             className={`grid cursor-default select-none ${LIBRARY_TUI_COLUMNS} items-center gap-x-3 px-4 text-[13px]`}
         >
-            <span style={{ color: isFocused ? accentColor : undefined }}>{isPending ? '~' : isFocused ? '>' : ' '}</span>
-            <span className="tabular-nums opacity-50">{String(displayIndex + 1).padStart(4, '0')}</span>
-            <span className={cell}>
+            <span className="relative z-[1] pointer-events-none" style={{ color: isFocused ? accentColor : undefined }}>{isPending ? '~' : isFocused ? '>' : ' '}</span>
+            <span className="relative z-[1] pointer-events-none tabular-nums opacity-50">{String(displayIndex + 1).padStart(4, '0')}</span>
+            <span className={`${cell} relative z-[1] pointer-events-none`}>
                 {track.name}
                 {tag ? <span className="opacity-70">{`  (${tag})`}</span> : null}
             </span>
-            <span className={`${cell} opacity-70`}>
+            <span className={`${cell} relative z-10 opacity-70`}>
                 {hasArtistLink ? artistLinks.map((link, linkIndex) => (
                     <React.Fragment key={`${link.artist.id ?? 'artist'}-${linkIndex}`}>
                         {linkIndex > 0 ? ', ' : ''}
@@ -121,9 +127,9 @@ const LibraryTuiRow = ({
                             </button>
                         ) : link.artist.name}
                     </React.Fragment>
-                )) : getSongArtistLabel(track)}
+                )) : artistLabel}
             </span>
-            <span className={`${cell} opacity-55`}>
+            <span className={`${cell} relative z-10 opacity-55`}>
                 {canOpenAlbum ? (
                     <button
                         type="button"
@@ -138,8 +144,8 @@ const LibraryTuiRow = ({
                     </button>
                 ) : albumName}
             </span>
-            <span className="tabular-nums opacity-55">{formatTime((track.durationMs || 0) / 1000)}</span>
-            <span className="flex gap-x-1">
+            <span className="relative z-[1] pointer-events-none tabular-nums opacity-55">{formatTime((track.durationMs || 0) / 1000)}</span>
+            <span className="relative z-10 flex gap-x-1">
                 {canMatch ? (
                     <button
                         type="button"
@@ -169,7 +175,7 @@ const LibraryTuiRow = ({
                     [+]
                 </button>
             </span>
-        </div>
+        </InteractiveSurface>
     );
 };
 

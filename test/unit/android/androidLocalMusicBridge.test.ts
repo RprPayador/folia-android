@@ -814,6 +814,103 @@ describe('androidLocalMusicBridge', () => {
             expect(updated.localCoverAssetId).toBe('asset_6');
             expect(dbMocks.saveLocalSong).not.toHaveBeenCalled();
         });
+
+        it('lazily probes newly scanned tracks with undefined androidHasEmbeddedCover and persists positive/negative outcomes', async () => {
+            const { hooks } = createHooks();
+            const docUriWithCover = `${TREE_URI_A}/document/lazy_with_cover`;
+            const docUriNoCover = `${TREE_URI_A}/document/lazy_no_cover`;
+
+            installAndroidPlugin({
+                pickLocalDirectory: vi.fn(() => Promise.resolve({
+                    status: 'selected' as const,
+                    treeUri: TREE_URI_A,
+                    displayName: 'Music',
+                    persisted: true,
+                })),
+                checkLocalDirectoryPermission: vi.fn(() => Promise.resolve({
+                    granted: true,
+                    readable: true,
+                    displayName: 'Music',
+                })),
+                scanLocalDirectory: vi.fn(() => Promise.resolve({
+                    treeUri: TREE_URI_A,
+                    rootFolderName: 'Music',
+                    relevantFileCount: 2,
+                    ignoreRuleCount: 0,
+                    unreadablePaths: [],
+                    files: [],
+                    audioTracks: [
+                        {
+                            documentUri: docUriWithCover,
+                            fileName: '01.flac',
+                            folderName: 'Music',
+                            relativePath: 'Music/01.flac',
+                            size: 1000,
+                            lastModified: 100,
+                            mimeType: 'audio/flac',
+                            reused: false,
+                            durationMs: 180000,
+                            bitrate: 900000,
+                        },
+                        {
+                            documentUri: docUriNoCover,
+                            fileName: '02.mp3',
+                            folderName: 'Music',
+                            relativePath: 'Music/02.mp3',
+                            size: 2000,
+                            lastModified: 200,
+                            mimeType: 'audio/mpeg',
+                            reused: false,
+                            durationMs: 200000,
+                            bitrate: 320000,
+                        },
+                    ],
+                    lyrics: [],
+                    covers: [],
+                })),
+            });
+
+            const scannedSongs = await importAndroidLocalFolder(undefined, hooks);
+            expect(scannedSongs).toHaveLength(2);
+            const [songWithCover, songNoCover] = scannedSongs;
+            if (!songWithCover || !songNoCover) {
+                throw new Error('Expected two scanned songs');
+            }
+            expect(songWithCover.androidHasEmbeddedCover).toBeUndefined();
+            expect(songNoCover.androidHasEmbeddedCover).toBeUndefined();
+
+            const fetchMock = vi.fn((url: string | URL | Request) => {
+                const rawUrl = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url;
+                if (rawUrl.includes(encodeURIComponent(docUriWithCover))) {
+                    return Promise.resolve(makeResponse(new Uint8Array([1, 2, 3, 4, 5, 6, 7])));
+                }
+                return Promise.resolve(makeResponse('', false, 404));
+            });
+            globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+            // 1. Track with embedded cover is lazily probed on demand and persisted as androidHasEmbeddedCover=true.
+            const loadedWithCover = await ensureAndroidLocalSongCoverAsset(songWithCover);
+            expect(loadedWithCover.localCoverSource).toBe('embedded');
+            expect(loadedWithCover.localCoverAssetId).toBe('asset_7');
+            expect(loadedWithCover.androidHasEmbeddedCover).toBe(true);
+            expect(dbState.songs.get(songWithCover.id)?.androidHasEmbeddedCover).toBe(true);
+
+            // 2. Track without embedded cover probes once, caches miss, and writes androidHasEmbeddedCover=false to DB.
+            const afterMiss = await ensureAndroidLocalSongCoverAsset(songNoCover);
+            expect(afterMiss.localCoverAssetId).toBeUndefined();
+            expect(afterMiss.androidHasEmbeddedCover).toBe(false);
+            expect(dbState.songs.get(songNoCover.id)?.androidHasEmbeddedCover).toBe(false);
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+
+            // 3. Repeated calls and fresh DB snapshots with androidHasEmbeddedCover=false do not trigger new fetches.
+            await ensureAndroidLocalSongCoverAsset(songNoCover);
+            const persistedNoCover = dbState.songs.get(songNoCover.id);
+            expect(persistedNoCover).toBeDefined();
+            if (persistedNoCover) {
+                await ensureAndroidLocalSongCoverAsset({ ...persistedNoCover, fileLastModified: 999 });
+            }
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+        });
     });
 
     describe('probeAndroidLocalRootAccess', () => {

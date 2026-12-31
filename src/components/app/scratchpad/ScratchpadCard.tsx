@@ -84,6 +84,11 @@ type ScratchpadCardProps = {
     /** 封面上的「评论」钮（给了才画）：看这首的评论与标签。 */
     onComment?: (entry: CanvasEntry) => void;
     commentLabel?: string;
+    /** 键盘焦点漫游：卡片底层交互按钮的 tabIndex（缺省 0）。 */
+    tabIndex?: number;
+    onSurfaceFocus?: (entry: CanvasEntry) => void;
+    onSurfaceKeyDown?: (entry: CanvasEntry, event: React.KeyboardEvent<HTMLButtonElement>) => void;
+    onSurfaceClick?: (entry: CanvasEntry, event: React.MouseEvent<HTMLButtonElement>) => void;
 };
 
 const SNAP = { type: 'spring', stiffness: 520, damping: 42, mass: 0.7 } as const;
@@ -106,6 +111,10 @@ const ScratchpadCard: React.FC<ScratchpadCardProps> = ({
     onPlay,
     onComment,
     commentLabel = '',
+    tabIndex = 0,
+    onSurfaceFocus,
+    onSurfaceKeyDown,
+    onSurfaceClick,
 }) => {
     const x = useMotionValue(slotX);
     const y = useMotionValue(slotY);
@@ -148,12 +157,14 @@ const ScratchpadCard: React.FC<ScratchpadCardProps> = ({
         entry.isDimmed ? 'is-dimmed' : '',
     ].filter(Boolean).join(' ');
 
+    const artistLabel = entry.meta ?? getSongArtistLabel(entry.song);
+    const cardAriaLabel = [entry.song.name, artistLabel].filter(Boolean).join(' · ');
+
     return (
         <motion.div
             className={className}
             data-scratchpad-key={entry.key}
-            aria-selected={isSelected}
-            role="option"
+            role="listitem"
             style={{
                 x,
                 y,
@@ -167,6 +178,20 @@ const ScratchpadCard: React.FC<ScratchpadCardProps> = ({
             onPointerDown={event => onPointerDown(entry, event)}
             onDoubleClick={() => onPlay(entry)}
         >
+            <button
+                type="button"
+                className="scratchpad-card-surface"
+                data-scratchpad-card-button={entry.key}
+                tabIndex={tabIndex}
+                aria-label={cardAriaLabel}
+                aria-pressed={isSelected}
+                onFocus={() => onSurfaceFocus?.(entry)}
+                onKeyDown={event => onSurfaceKeyDown?.(entry, event)}
+                onClick={event => {
+                    // 鼠标点击已经由外层 onPointerDown/Up 处理；这里只接管无指针的辅助技术或程序化 click()。
+                    if (event.detail === 0) onSurfaceClick?.(entry, event);
+                }}
+            />
             <span className="scratchpad-card-cover">
                 {coverUrl && !coverFailed
                     ? <img src={coverUrl} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setCoverFailed(true)} />

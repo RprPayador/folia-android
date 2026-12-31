@@ -134,7 +134,7 @@ const BravaisStageChrome: React.FC<BravaisStageChromeProps> = ({
                 footer={(
                     <button
                         type="button"
-                        role="menuitemcheckbox"
+                        role="switch"
                         aria-checked={tiltEnabled}
                         className="lattice-tools-action lattice-tools-footer-row"
                         data-bravais-tilt-toggle=""

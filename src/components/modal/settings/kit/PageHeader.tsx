@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { isAndroidRuntime } from '../../../../platform/runtime';
+import { LiveStatus } from '../../../shared/LiveStatus';
 import { Tabs } from './Tabs';
 
 // src/components/modal/settings/kit/PageHeader.tsx
@@ -18,6 +19,10 @@ type PageHeaderProps = {
     onSelect: (id: string) => void;
     /** Shown in place of the tabs, e.g. how many options a search found. */
     summary?: string;
+    /** Changes on consecutive identical summaries (e.g. repeated zero-result queries) so LiveStatus re-announces. */
+    summaryAnnounceKey?: string | number;
+    /** Set to false while a parent modal is exiting so pending live announcements are canceled immediately. */
+    announceSummary?: boolean;
     closeLabel: string;
     onClose: () => void;
     /**
@@ -30,15 +35,32 @@ type PageHeaderProps = {
 };
 
 const UNDER_ROW_PADDING = 'px-4 pt-1 md:px-8 md:pt-2';
+const SUMMARY_LIVE_STATUS_DEBOUNCE_MS = 280;
 const ANDROID_SAFE_HORIZONTAL_STYLE: React.CSSProperties = {
     paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
     paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
 };
 
-export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeId, onSelect, summary, closeLabel, onClose, showClose = true, safeHorizontal = false }) => {
+export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeId, onSelect, summary, summaryAnnounceKey, announceSummary = true, closeLabel, onClose, showClose = true, safeHorizontal = false }) => {
     const isAndroid = isAndroidRuntime();
     const hasTabs = summary === undefined && contents.length > 1;
     const horizontalStyle = safeHorizontal ? ANDROID_SAFE_HORIZONTAL_STYLE : undefined;
+    const normalizedSummary = summary?.trim() ? summary : null;
+    const [announcedSummary, setAnnouncedSummary] = useState<{ text: string; announceKey?: string | number } | null>(null);
+
+    useEffect(() => {
+        if (!announceSummary || normalizedSummary === null) {
+            setAnnouncedSummary(null);
+            return undefined;
+        }
+        const timer = window.setTimeout(() => {
+            setAnnouncedSummary({
+                text: normalizedSummary,
+                announceKey: summaryAnnounceKey,
+            });
+        }, SUMMARY_LIVE_STATUS_DEBOUNCE_MS);
+        return () => window.clearTimeout(timer);
+    }, [announceSummary, normalizedSummary, summaryAnnounceKey]);
 
     return (
         <header className="shrink-0">
@@ -77,6 +99,15 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeI
                     style={horizontalStyle}
                 />
             )}
+            <LiveStatus
+                visuallyHidden
+                politeness="polite"
+                atomic
+                announceKey={announcedSummary?.announceKey}
+                data-testid="settings-search-live-status"
+            >
+                {announcedSummary?.text ?? null}
+            </LiveStatus>
         </header>
     );
 };

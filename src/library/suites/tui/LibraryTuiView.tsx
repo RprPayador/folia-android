@@ -329,7 +329,12 @@ const LibraryTuiView: React.FC<LibraryCollectionSurfaceProps> = ({
                 <span>{t('libraryTui.columnTime')}</span>
                 <span />
             </div>
-            <div ref={listRegionRef} role="listbox" aria-label={collection.name} className="relative min-h-0 flex-1">
+            <div
+                ref={listRegionRef}
+                role={isEmpty ? undefined : 'list'}
+                aria-label={isEmpty ? undefined : collection.name}
+                className="relative min-h-0 flex-1"
+            >
                 {isEmpty ? (
                     <div className="px-4 py-6 text-[13px] opacity-50" data-tui-empty>{emptyText}</div>
                 ) : (

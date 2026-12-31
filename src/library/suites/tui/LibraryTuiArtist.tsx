@@ -249,7 +249,12 @@ const LibraryTuiArtist: React.FC<LibraryArtistSurfaceProps> = ({
                         <span>{t('libraryTui.columnTime')}</span>
                         <span />
                     </div>
-                    <div role="listbox" aria-label={t('libraryTui.artistSongsPane')} className="shrink-0" data-tui-artist-songs>
+                    <div
+                        role={songs.length > 0 ? 'list' : undefined}
+                        aria-label={songs.length > 0 ? t('libraryTui.artistSongsPane') : undefined}
+                        className="shrink-0"
+                        data-tui-artist-songs
+                    >
                         {songs.length === 0 ? (
                             <div className="px-4 py-2 text-[13px] opacity-50">{t('home.loadingLibrary')}</div>
                         ) : songs.map((song, row) => {
@@ -285,8 +290,8 @@ const LibraryTuiArtist: React.FC<LibraryArtistSurfaceProps> = ({
                     </div>
                     <div
                         ref={albumsRegionRef}
-                        role="listbox"
-                        aria-label={t('libraryTui.artistAlbumsPane')}
+                        role={albums.length > 0 ? 'list' : undefined}
+                        aria-label={albums.length > 0 ? t('libraryTui.artistAlbumsPane') : undefined}
                         className="relative min-h-0 flex-1"
                         data-tui-artist-albums
                     >

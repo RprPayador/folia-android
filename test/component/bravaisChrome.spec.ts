@@ -107,12 +107,12 @@ test.describe('[bravais-only] wall chrome and shared appearance settings', () =>
 
         // 面板里关灯、关叠色：写的是 Lattice 的同一个 store（同一份存储），根节点的 class 跟着变。
         await tools(page).click();
-        await panel(page).getByRole('menuitemcheckbox', { name: 'Poster lighting', exact: true }).click();
+        await panel(page).getByRole('switch', { name: 'Poster lighting', exact: true }).click();
         await expect(root).toHaveClass(/\bis-lights-out\b/);
         await expect.poll(() => opacityOf(page, `${plainTile} .lattice-poster-lights-out`)).toBeCloseTo(0.82, 2);
         // 熄灯时叠色归零（与 Lattice 相同），不叠两层。
         await expect.poll(() => opacityOf(page, `${plainTile} .lattice-poster-tint`)).toBe(0);
-        await panel(page).getByRole('menuitemcheckbox', { name: 'Poster focus tint', exact: true }).click();
+        await panel(page).getByRole('switch', { name: 'Poster focus tint', exact: true }).click();
         await expect(root).not.toHaveClass(/\bhas-poster-tint\b/);
         expect(await page.evaluate(() => [localStorage.getItem('lattice_lights_on'), localStorage.getItem('lattice_poster_tint_enabled')]))
             .toEqual(['false', 'false']);
@@ -147,12 +147,12 @@ test.describe('[bravais-only] wall chrome and shared appearance settings', () =>
         await expect(menu).toBeVisible();
         // 定位不在面板里了：它是工具按钮上方单独的一颗（有可定位的页时才出现）。
         await expect(quick(page, 'queue')).toBeVisible();
-        await expect(menu.getByRole('menuitem', { name: 'Locate the playing song', exact: true })).toHaveCount(0);
-        await expect(menu.getByRole('menuitemcheckbox', { name: 'Poster lighting', exact: true })).toBeChecked();
-        await expect(menu.getByRole('menuitemcheckbox', { name: 'Poster focus tint', exact: true })).toBeChecked();
+        await expect(menu.getByRole('button', { name: 'Locate the playing song', exact: true })).toHaveCount(0);
+        await expect(menu.getByRole('switch', { name: 'Poster lighting', exact: true })).toBeChecked();
+        await expect(menu.getByRole('switch', { name: 'Poster focus tint', exact: true })).toBeChecked();
 
         // 透光：点一下换下一档，面板不收起，墙跟着换档。
-        const look = menu.getByRole('menuitem', { name: /^Wall transparency/ });
+        const look = menu.getByRole('button', { name: /^Wall transparency/ });
         await expect(look).toContainText('Partly see-through');
         await look.click();
         await expect(menu).toBeVisible();
@@ -160,7 +160,7 @@ test.describe('[bravais-only] wall chrome and shared appearance settings', () =>
         await expect(stage(page)).toHaveAttribute('data-bravais-look', 'clear');
 
         // 帮助：每行一件事——左边一个说明、右边一个按键，内容是 bravais 实际的键位（bravaisHelp，单测核对键位规则）。
-        await menu.getByRole('menuitem', { name: 'Operation guide', exact: true }).click();
+        await menu.getByRole('button', { name: 'Operation guide', exact: true }).click();
         const help = menu.getByRole('note');
         await expect(help).toBeVisible();
         const rows = await help.locator('li').evaluateAll(items => items.map(item => ({

@@ -1,8 +1,9 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
-import { ArrowDown, ArrowUp, Check, RotateCcw, X } from 'lucide-react';
+import { Check, RotateCcw, X } from 'lucide-react';
 import { PLAYER_BOTTOM_BAR_BASE_OFFSET_PX } from '../../utils/playerBottomBarLayout';
+import { PositionNudgeControls } from '../shared/PositionNudgeControls';
 
 // src/components/floating-player/PlayerBottomBarPositioner.tsx
 // 定位模式的取景框：标出底部基线能移动到哪里，并提供单指针微调 / 复位 / 确认 / 取消与无障碍状态播报。
@@ -87,26 +88,21 @@ const PlayerBottomBarPositioner: React.FC<PlayerBottomBarPositionerProps> = ({
                 >
                     <span className="select-none">{t('options.playerBottomBarPositioningHint')}</span>
                     <span className="h-4 w-px shrink-0 opacity-20" style={{ backgroundColor: 'currentColor' }} />
-                    <button
-                        type="button"
-                        onClick={event => onStepUp(event.shiftKey)}
-                        disabled={isAtMax}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full opacity-75 transition-opacity hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30"
-                        title={t('options.playerBottomBarMoveUp')}
-                        aria-label={t('options.playerBottomBarMoveUp')}
-                    >
-                        <ArrowUp size={15} />
-                    </button>
-                    <button
-                        type="button"
-                        onClick={event => onStepDown(event.shiftKey)}
-                        disabled={isAtMin}
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full opacity-75 transition-opacity hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30"
-                        title={t('options.playerBottomBarMoveDown')}
-                        aria-label={t('options.playerBottomBarMoveDown')}
-                    >
-                        <ArrowDown size={15} />
-                    </button>
+                    <PositionNudgeControls
+                        axis="vertical"
+                        onNudge={(_dx, dy, coarse) => {
+                            if (dy < 0) onStepUp(coarse);
+                            else if (dy > 0) onStepDown(coarse);
+                        }}
+                        disabled={{ up: isAtMax, down: isAtMin }}
+                        labels={{
+                            up: t('options.playerBottomBarMoveUp'),
+                            down: t('options.playerBottomBarMoveDown'),
+                        }}
+                        announcement={announcementText}
+                        buttonClassName="flex h-7 w-7 shrink-0 items-center justify-center rounded-full opacity-75 transition-opacity hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-30"
+                        iconSize={15}
+                    />
                     <button
                         type="button"
                         onClick={onReset}
@@ -135,14 +131,6 @@ const PlayerBottomBarPositioner: React.FC<PlayerBottomBarPositionerProps> = ({
                     >
                         <Check size={15} />
                     </button>
-                    <span
-                        role="status"
-                        aria-live="polite"
-                        aria-atomic="true"
-                        className="sr-only"
-                    >
-                        {announcementText}
-                    </span>
                 </div>
             </motion.div>
         </>

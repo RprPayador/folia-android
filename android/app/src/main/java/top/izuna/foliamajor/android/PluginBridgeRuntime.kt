@@ -101,6 +101,12 @@ internal class PluginBridgeRuntime(
         maxPoolSize = 2,
         queueCapacity = 8,
     )
+    val safScanExecutor: ThreadPoolExecutor = createBoundedExecutor(
+        namePrefix = "folia-plugin-saf-scan",
+        corePoolSize = 2,
+        maxPoolSize = 2,
+        queueCapacity = 16,
+    )
 
     var sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER
     var mainThreadPosterOverride: ((Runnable) -> Unit)? = null
@@ -150,6 +156,7 @@ internal class PluginBridgeRuntime(
         pluginIoExecutor.shutdownNow()
         heavyIoExecutor.shutdownNow()
         stagedExportExecutor.shutdownNow()
+        safScanExecutor.shutdownNow()
     }
 
     fun resolveBridge(): Bridge? = bridgeProvider()
@@ -581,6 +588,12 @@ internal class PluginBridgeRuntime(
         rejectedMessage: String = "Plugin is destroyed",
         task: () -> Unit,
     ): Boolean = submitToExecutor(heavyIoExecutor, "submitHeavyIoTask", call, rejectedMessage, task)
+
+    fun submitSafScanTask(
+        call: PluginCall? = null,
+        rejectedMessage: String = "Plugin is destroyed",
+        task: () -> Unit,
+    ): Boolean = submitToExecutor(safScanExecutor, "submitSafScanTask", call, rejectedMessage, task)
 
     private fun submitToExecutor(
         executor: ExecutorService,

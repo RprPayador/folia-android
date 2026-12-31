@@ -28,10 +28,17 @@ import top.izuna.foliamajor.android.ai.AndroidKeystoreSecretStore
 import top.izuna.foliamajor.android.ai.InMemoryAesGcmCipher
 import top.izuna.foliamajor.android.ai.KeyValueStorage
 import top.izuna.foliamajor.android.ai.SecretCipher
+import top.izuna.foliamajor.android.local.AndroidSafLocalLibrary
+import top.izuna.foliamajor.android.local.SafAudioMetadataSession
 import top.izuna.foliamajor.android.local.SafDirectoryInfo
+import top.izuna.foliamajor.android.local.SafDocumentBackend
 import top.izuna.foliamajor.android.local.SafLocalLibraryClient
 import top.izuna.foliamajor.android.local.SafLyricFileEntry
+import top.izuna.foliamajor.android.local.SafPersistedPermission
+import top.izuna.foliamajor.android.local.SafRawChildDocument
 import top.izuna.foliamajor.android.local.SafScanResult
+import android.net.TestUri
+import java.io.InputStream
 import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
@@ -146,6 +153,7 @@ class FoliaAndroidPluginLifecycleTest {
                 plugin.pluginIoExecutor,
                 plugin.heavyIoExecutor,
                 plugin.stagedExportExecutor,
+                plugin.safScanExecutor,
             )
             for (i in allExecutors.indices) {
                 for (j in i + 1 until allExecutors.size) {
@@ -182,6 +190,12 @@ class FoliaAndroidPluginLifecycleTest {
             assertTrue(plugin.stagedExportExecutor.allowsCoreThreadTimeOut())
             assertTrue(plugin.stagedExportExecutor.queue is LinkedBlockingQueue)
             assertEquals(8, plugin.stagedExportExecutor.queue.remainingCapacity() + plugin.stagedExportExecutor.queue.size)
+
+            assertEquals(2, plugin.safScanExecutor.corePoolSize)
+            assertEquals(2, plugin.safScanExecutor.maximumPoolSize)
+            assertTrue(plugin.safScanExecutor.allowsCoreThreadTimeOut())
+            assertTrue(plugin.safScanExecutor.queue is LinkedBlockingQueue)
+            assertEquals(16, plugin.safScanExecutor.queue.remainingCapacity() + plugin.safScanExecutor.queue.size)
         } finally {
             invokeHandleOnDestroy(plugin)
         }
@@ -345,6 +359,7 @@ class FoliaAndroidPluginLifecycleTest {
         assertTrue(plugin.pluginIoExecutor.isShutdown)
         assertTrue(plugin.heavyIoExecutor.isShutdown)
         assertTrue(plugin.stagedExportExecutor.isShutdown)
+        assertTrue(plugin.safScanExecutor.isShutdown)
         assertFalse("Global OkHttp dispatcher must stay alive", FoliaHttpClients.dispatcher.executorService.isShutdown)
 
         // Wait briefly for the worker thread to finish and confirm call.resolve() was NOT invoked.
@@ -518,7 +533,7 @@ class FoliaAndroidPluginLifecycleTest {
             )
             plugin.scanLocalDirectory(scanCall)
             assertTrue(scanCall.resolvedLatch.await(5, TimeUnit.SECONDS))
-            assertTrue(scanCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-heavy-io-"))
+            assertTrue(scanCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-saf-scan-"))
             val scanData = scanCall.resolvedData.get()
             assertFalse("scanLocalDirectory must not serialize redundant files array", scanData?.has("files") == true)
             val lyricsArr = scanData?.getJSONArray("lyrics")
@@ -621,6 +636,143 @@ class FoliaAndroidPluginLifecycleTest {
         } finally {
             destroyTriggered.countDown()
             releaseExport.countDown()
+            if (!plugin.isDestroyed.get()) {
+                invokeHandleOnDestroy(plugin)
+            }
+        }
+    }
+
+    @Test
+    fun longRunningScanLocalDirectoryRunsOnSafScanExecutorWithoutStarvingPluginIoAndCancelsWorkersOnDestroy() {
+        val plugin = FoliaAndroidPlugin()
+        plugin.isOnMainThreadOverride = { true }
+        plugin.mainThreadPosterOverride = { it.run() }
+
+        val scanThreadName = AtomicReference<String?>()
+        val activeWorkersEntered = CountDownLatch(4)
+        val releaseWorkers = CountDownLatch(1)
+        val openedSessions = AtomicInteger(0)
+        val closedSessions = AtomicInteger(0)
+        val progressAfterDestroy = AtomicInteger(0)
+
+        val treeUriString = "content://com.android.externalstorage.documents/tree/primary%3AMusic"
+        val backend = object : SafDocumentBackend {
+            override fun parseUri(uriString: String): Uri = TestUri(uriString)
+            override fun takePersistableReadPermission(treeUri: Uri) = Unit
+            override fun releasePersistableReadPermission(treeUri: Uri) = Unit
+            override fun getPersistedUriPermissions(): List<SafPersistedPermission> = emptyList()
+            override fun getTreeDocumentId(treeUri: Uri): String = "primary:Music"
+            override fun buildDocumentUriUsingTree(treeUri: Uri, documentId: String): Uri =
+                TestUri("$treeUri/document/$documentId")
+            override fun queryRootDisplayName(treeUri: Uri, treeDocId: String): String = "Music"
+            override fun isTreeRootReadable(treeUri: Uri, treeDocId: String): Boolean = true
+            override fun listChildDocuments(
+                treeUri: Uri,
+                parentDocId: String,
+                checkCancelled: () -> Unit,
+            ): List<SafRawChildDocument> {
+                scanThreadName.set(Thread.currentThread().name)
+                return (1..12).map { idx ->
+                    SafRawChildDocument("doc_$idx", "%02d.mp3".format(idx), "audio/mpeg", 1024L, 100L)
+                }
+            }
+            override fun openInputStream(documentUri: Uri): InputStream? = null
+            override fun openAudioMetadataSession(documentUri: Uri): SafAudioMetadataSession {
+                openedSessions.incrementAndGet()
+                return object : SafAudioMetadataSession {
+                    override fun extractMetadata(keyCode: Int): String? {
+                        activeWorkersEntered.countDown()
+                        try {
+                            releaseWorkers.await(5, TimeUnit.SECONDS)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                        }
+                        return null
+                    }
+                    override fun extractEmbeddedPicture(): ByteArray? = null
+                    override fun close() {
+                        closedSessions.incrementAndGet()
+                    }
+                }
+            }
+        }
+
+        val realSafLibrary = AndroidSafLocalLibrary(backend)
+        val scanExited = CountDownLatch(1)
+        plugin.safLocalLibraryOverride = object : SafLocalLibraryClient by realSafLibrary {
+            override fun scanTree(
+                treeUriString: String,
+                rootFolderNameOverride: String?,
+                ignoredFolderPaths: Set<String>,
+                knownSignatures: Map<String, String>,
+                isCancelled: () -> Boolean,
+                onProgress: (completed: Int, total: Int, folderName: String) -> Unit,
+            ): SafScanResult {
+                try {
+                    return realSafLibrary.scanTree(
+                        treeUriString = treeUriString,
+                        rootFolderNameOverride = rootFolderNameOverride,
+                        ignoredFolderPaths = ignoredFolderPaths,
+                        knownSignatures = knownSignatures,
+                        isCancelled = isCancelled,
+                    ) { completed, total, folder ->
+                        if (plugin.isDestroyed.get()) {
+                            progressAfterDestroy.incrementAndGet()
+                        }
+                        onProgress(completed, total, folder)
+                    }
+                } finally {
+                    scanExited.countDown()
+                }
+            }
+        }
+
+        val aiStorage = MapStorage()
+        plugin.aiSecretStoreOverride = AndroidKeystoreSecretStore(
+            aiStorage,
+            InMemoryAesGcmCipher(KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()),
+        )
+
+        try {
+            val scanCall = CapturingPluginCall(
+                "scanLocalDirectory",
+                JSObject().apply { put("treeUri", treeUriString) },
+            )
+            plugin.scanLocalDirectory(scanCall)
+            assertTrue("Expected 4 concurrent metadata workers to enter", activeWorkersEntered.await(5, TimeUnit.SECONDS))
+            assertTrue(
+                "scanLocalDirectory must run on dedicated safScanExecutor",
+                scanThreadName.get().orEmpty().startsWith("folia-plugin-saf-scan-"),
+            )
+
+            // While scanLocalDirectory occupies safScanExecutor, pluginIoExecutor must still serve credential & permission calls immediately.
+            val ioCall1 = CapturingPluginCall("getAiCredentialStatus")
+            val ioCall2 = CapturingPluginCall(
+                "checkLocalDirectoryPermission",
+                JSObject().apply { put("treeUri", treeUriString) },
+            )
+            plugin.getAiCredentialStatus(ioCall1)
+            plugin.checkLocalDirectoryPermission(ioCall2)
+            assertTrue("Credential I/O must not be starved by SAF scan", ioCall1.resolvedLatch.await(2, TimeUnit.SECONDS))
+            assertTrue("Permission I/O must not be starved by SAF scan", ioCall2.resolvedLatch.await(2, TimeUnit.SECONDS))
+            assertTrue(ioCall1.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-io-"))
+            assertTrue(ioCall2.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-io-"))
+
+            // Destroying the plugin shuts down safScanExecutor and aborts active concurrent metadata workers promptly.
+            invokeHandleOnDestroy(plugin)
+            assertTrue("safScanExecutor must be shut down on destroy", plugin.safScanExecutor.isShutdown)
+            assertTrue("Active scan must exit promptly after destroy", scanExited.await(3, TimeUnit.SECONDS))
+            assertEquals(0, scanCall.resolveCount.get())
+            assertEquals(0, progressAfterDestroy.get())
+            assertTrue("Unstarted tracks should not be opened after destroy", openedSessions.get() < 12)
+            // Wait briefly for interrupted worker finally blocks to finish closing sessions.
+            val deadline = System.currentTimeMillis() + 2_000L
+            while (closedSessions.get() < openedSessions.get() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10)
+            }
+            assertEquals("Every opened metadata session must be closed on destroy", openedSessions.get(), closedSessions.get())
+        } finally {
+            releaseWorkers.countDown()
             if (!plugin.isDestroyed.get()) {
                 invokeHandleOnDestroy(plugin)
             }

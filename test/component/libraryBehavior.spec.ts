@@ -442,7 +442,7 @@ test.describe(`[${renderer}] filter, play and enqueue`, () => {
                 const card = await focusBravaisEntry(page, entryKey);
                 await card.locator('[data-bravais-action="enqueue"]').click();
             } else {
-                await expect(page.locator(entrySelector(entryKey))).toHaveAttribute('aria-selected', 'true');
+                await expect(page.locator(entrySelector(entryKey))).toHaveAttribute('data-tui-focused', 'true');
                 await pressOnGrid(page, 'Shift+Enter');
             }
         };
@@ -546,7 +546,7 @@ const removeEntry = async (page: Page, renderer: Renderer, itemKey: string, occu
     const row = page.locator(`[data-library-entry="${itemKey}-${occurrence}"]`);
     // 点行首（焦点标记那一列）：P4.4 起行中间的歌手 / 专辑名是链接，点中会打开嵌套页。
     await row.click({ position: { x: 6, y: 10 } });
-    await expect(row).toHaveAttribute('aria-selected', 'true');
+    await expect(row).toHaveAttribute('data-tui-focused', 'true');
     await pressOnGrid(page, 'Delete');
 };
 
@@ -960,7 +960,7 @@ test.describe('cross-suite edits', () => {
 });
 
 test.describe('[tui] edits', () => {
-    const focusedEntry = (page: Page) => page.locator('[data-library-entry][aria-selected="true"]');
+    const focusedEntry = (page: Page) => page.locator('[data-library-entry][data-tui-focused="true"]');
 
     test('Delete moves the focus to the next row, or to the previous one when the last row went', async ({ mount, page }) => {
         await mountProbe(mount, page, 'tui');
@@ -1026,9 +1026,9 @@ test.describe('[tui] edits', () => {
         await expect(page.getByRole('dialog')).toBeVisible();
         expect(await isOnTop('[role="dialog"]')).toBe(true);
         // 对话框开着时 TUI 不接键盘（hasBlockingWindow）：方向键不移动焦点。
-        const focusedBefore = await page.locator('[data-library-entry][aria-selected="true"]').getAttribute('data-library-entry');
+        const focusedBefore = await page.locator('[data-library-entry][data-tui-focused="true"]').getAttribute('data-library-entry');
         await page.keyboard.press('ArrowDown');
-        await expect(page.locator('[data-library-entry][aria-selected="true"]')).toHaveAttribute('data-library-entry', focusedBefore!);
+        await expect(page.locator('[data-library-entry][data-tui-focused="true"]')).toHaveAttribute('data-library-entry', focusedBefore!);
         await page.getByRole('dialog').locator('button:has(svg.lucide-x)').first().click();
         await expect(page.getByRole('dialog')).toHaveCount(0);
 
@@ -1233,7 +1233,7 @@ test.describe(`[${renderer}] nested opens from collection entries`, () => {
 // TUI 的键盘入口（P4.4）：Alt+Enter 打开焦点行的专辑、Alt+Shift+Enter 打开它的歌手（与歌手页歌曲栏同一组键）。
 // 只挪焦点、不播放：返回后焦点仍回到那一行，靠的是压栈前与卸载时把焦点写回会话。
 test.describe('[tui-only] nested opens from the keyboard', () => {
-    const focusedEntry = (page: Page) => page.locator('[data-library-entry][aria-selected="true"]');
+    const focusedEntry = (page: Page) => page.locator('[data-library-entry][data-tui-focused="true"]');
 
     test('Alt+Enter opens the focused row\'s album, Alt+Shift+Enter its artist, and the focus survives both round trips', async ({ mount, page }) => {
         await mountProbe(mount, page, 'tui');
@@ -1591,7 +1591,7 @@ test.describe('renderer switch', () => {
         expect(await page.locator('[data-tui-row]').count()).toBeLessThan(80);
 
         await pressOnGrid(page, 'End');
-        await expect(page.locator(`[data-tui-row="${total - 1}"]`)).toHaveAttribute('aria-selected', 'true');
+        await expect(page.locator(`[data-tui-row="${total - 1}"]`)).toHaveAttribute('data-tui-focused', 'true');
         expect(await page.locator('[data-tui-row]').count()).toBeLessThan(80);
     });
 });

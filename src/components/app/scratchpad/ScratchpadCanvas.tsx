@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { SquareCheck, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, SquareCheck, X } from 'lucide-react';
 import ScratchpadCard, { type CanvasEntry, type CardMotion, type CardVariant } from './ScratchpadCard';
 import ScratchpadGroupHeader from './ScratchpadGroupHeader';
+import { computeGroupMoveTarget } from './scratchpadReorder';
 import {
     CONTENT_EDGE,
     DEFAULT_SPACING,
@@ -206,6 +207,10 @@ function ScratchpadCanvas<E extends CanvasEntry>({
     const [columns, setColumns] = useState(1);
     const [drag, setDrag] = useState<Drag | null>(null);
     const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+    const [focusedKey, setFocusedKey] = useState<string | null>(null);
+    const [liveAnnouncement, setLiveAnnouncement] = useState('');
+    const pendingFocusKeyRef = useRef<string | null>(null);
+    const pendingToolbarFocusRef = useRef<{ action: 'move-prev' | 'move-next'; fallbackKey: string } | null>(null);
     const [isBoxSelecting, setIsBoxSelecting] = useState(false);
     const [menu, setMenu] = useState<MenuAnchor | null>(null);
     // 画布滚动、改变大小时加一：浮动菜单据此重新落位（只在有选中时才加，免得滚动时整块画布跟着重渲染）。
@@ -343,6 +348,188 @@ function ScratchpadCanvas<E extends CanvasEntry>({
 
     // 只在浮动菜单出来时才要（框选途中每帧都换选择，不跟着把整块画布的条目过滤一遍）；Delete 键自己现算。
     const selectedEntries = useMemo(() => (menu ? entries.filter(entry => selected.has(entry.key)) : []), [entries, menu, selected]);
+
+    const activeFocusKey = useMemo(() => {
+        if (focusedKey && groupOf.has(focusedKey)) return focusedKey;
+        if (focusKey && groupOf.has(focusKey)) return focusKey;
+        return entries[0]?.key ?? null;
+    }, [entries, focusKey, focusedKey, groupOf]);
+
+    const scrollCardIntoView = useCallback((key: string) => {
+        const group = groupOf.get(key);
+        const scroller = scrollRef.current;
+        const gridTop = group ? gridTops.get(group.key) : undefined;
+        if (!group || !scroller || gridTop === undefined) return;
+        const index = group.entries.findIndex(entry => entry.key === key);
+        if (index < 0) return;
+        const top = gridTop + slotPosition(index, columns, spacing).y;
+        const bottom = top + card.height;
+        if (top < scroller.scrollTop) {
+            scroller.scrollTop = Math.max(0, top - 16);
+        } else if (bottom > scroller.scrollTop + scroller.clientHeight) {
+            scroller.scrollTop = Math.max(0, bottom - scroller.clientHeight + 16);
+        }
+    }, [card.height, columns, gridTops, groupOf, spacing]);
+
+    // 键盘导航或 Alt+方向键重排之后，把焦点稳稳还给目标卡片按钮（含虚拟化窗口滚入）。
+    useLayoutEffect(() => {
+        const targetKey = pendingFocusKeyRef.current;
+        if (!targetKey) return;
+        if (!groupOf.has(targetKey)) {
+            pendingFocusKeyRef.current = null;
+            return;
+        }
+        const root = scrollRef.current;
+        if (!root) return;
+        const buttons = root.querySelectorAll<HTMLButtonElement>('button[data-scratchpad-card-button]');
+        const button = Array.from(buttons).find(element => element.dataset.scratchpadCardButton === targetKey);
+        if (button) {
+            pendingFocusKeyRef.current = null;
+            scrollCardIntoView(targetKey);
+            button.focus({ preventScroll: true });
+        }
+    }, [activeFocusKey, groups, groupOf, scrollCardIntoView]);
+
+    // 浮动工具栏里按「前移 / 后移」到达组边界导致当前按钮禁用时，把焦点移交到另一颗可用移动按钮或目标卡片，不掉回 body。
+    useLayoutEffect(() => {
+        const pending = pendingToolbarFocusRef.current;
+        if (!pending) return;
+        pendingToolbarFocusRef.current = null;
+        const menuEl = menuRef.current;
+        const preferred = menuEl?.querySelector<HTMLButtonElement>(`button[data-scratchpad-selection-action="${pending.action}"]`);
+        if (preferred && !preferred.disabled) {
+            preferred.focus({ preventScroll: true });
+            return;
+        }
+        const oppositeAction = pending.action === 'move-prev' ? 'move-next' : 'move-prev';
+        const opposite = menuEl?.querySelector<HTMLButtonElement>(`button[data-scratchpad-selection-action="${oppositeAction}"]`);
+        if (opposite && !opposite.disabled) {
+            opposite.focus({ preventScroll: true });
+            return;
+        }
+        if (pending.fallbackKey && groupOf.has(pending.fallbackKey)) {
+            const root = scrollRef.current;
+            const buttons = root?.querySelectorAll<HTMLButtonElement>('button[data-scratchpad-card-button]');
+            const cardButton = buttons
+                ? Array.from(buttons).find(element => element.dataset.scratchpadCardButton === pending.fallbackKey)
+                : undefined;
+            if (cardButton) {
+                scrollCardIntoView(pending.fallbackKey);
+                cardButton.focus({ preventScroll: true });
+            }
+        }
+    }, [groups, groupOf, menu, scrollCardIntoView, selected]);
+
+    const moveSelectionInGroup = useCallback((
+        groupKey: string,
+        movingKeys: ReadonlySet<string>,
+        delta: number,
+        focusAfterKey: string | null,
+    ): boolean => {
+        if (!onMove) return false;
+        const group = groups.find(item => item.key === groupKey);
+        if (!group) return false;
+        const target = computeGroupMoveTarget(group.entries.map(item => item.key), movingKeys, delta);
+        if (!target) return false;
+        if (focusAfterKey) {
+            pendingFocusKeyRef.current = focusAfterKey;
+            setFocusedKey(focusAfterKey);
+        }
+        onMove(groupKey, target.orderedKeys, target.targetIndex);
+        const primary = group.entries.find(item => item.key === target.orderedKeys[0]);
+        setLiveAnnouncement(t('scratchpad.movedPositionStatus', {
+            name: primary?.song.name ?? '',
+            position: target.position,
+            total: target.total,
+        }));
+        return true;
+    }, [groups, onMove, t]);
+
+    const handleCardSurfaceFocus = useCallback((entry: CanvasEntry) => {
+        setFocusedKey(entry.key);
+    }, []);
+
+    const selectCardFromKeyboard = useCallback((entry: CanvasEntry, options: { toggle: boolean; shift: boolean }) => {
+        const key = entry.key;
+        const entryGroup = groupOf.get(key);
+        if (options.shift && anchorRef.current && entryGroup && groupOf.get(anchorRef.current) === entryGroup) {
+            const groupEntries = entryGroup.entries;
+            const from = groupEntries.findIndex(item => item.key === anchorRef.current);
+            const to = groupEntries.findIndex(item => item.key === key);
+            const range = groupEntries.slice(Math.min(from, to), Math.max(from, to) + 1).map(item => item.key);
+            setSelected(current => new Set([...(options.toggle ? current : []), ...range]));
+            return;
+        }
+        anchorRef.current = key;
+        const activate = latest.current.onActivate;
+        if (activate && !options.toggle && !options.shift) {
+            activate(entry as E);
+            return;
+        }
+        setSelected(current => {
+            if (!options.toggle) return new Set([key]);
+            const next = new Set(current);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+        });
+    }, [groupOf]);
+
+    const handleCardSurfaceClick = useCallback((entry: CanvasEntry, event: React.MouseEvent<HTMLButtonElement>) => {
+        selectCardFromKeyboard(entry, { toggle: event.ctrlKey || event.metaKey, shift: event.shiftKey });
+    }, [selectCardFromKeyboard]);
+
+    const handleCardSurfaceKeyDown = useCallback((entry: CanvasEntry, event: React.KeyboardEvent<HTMLButtonElement>) => {
+        const isArrow = event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown';
+        if (event.altKey && isArrow) {
+            if (!onMove) return;
+            const group = groupOf.get(entry.key);
+            if (!group) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const delta = event.key === 'ArrowLeft'
+                ? -1
+                : event.key === 'ArrowRight'
+                    ? 1
+                    : event.key === 'ArrowUp'
+                        ? -columns
+                        : columns;
+            const movingKeys = selected.has(entry.key)
+                ? new Set(group.entries.filter(item => selected.has(item.key)).map(item => item.key))
+                : new Set([entry.key]);
+            moveSelectionInGroup(group.key, movingKeys, delta, entry.key);
+            return;
+        }
+
+        if (!event.altKey && (isArrow || event.key === 'Home' || event.key === 'End')) {
+            event.preventDefault();
+            event.stopPropagation();
+            const flatIndex = entries.findIndex(item => item.key === entry.key);
+            if (flatIndex < 0) return;
+            let nextIndex = flatIndex;
+            if (event.key === 'ArrowLeft') nextIndex = Math.max(0, flatIndex - 1);
+            else if (event.key === 'ArrowRight') nextIndex = Math.min(entries.length - 1, flatIndex + 1);
+            else if (event.key === 'ArrowUp') nextIndex = Math.max(0, flatIndex - columns);
+            else if (event.key === 'ArrowDown') nextIndex = Math.min(entries.length - 1, flatIndex + columns);
+            else if (event.key === 'Home') nextIndex = 0;
+            else if (event.key === 'End') nextIndex = entries.length - 1;
+            const nextKey = entries[nextIndex]?.key;
+            if (nextKey && nextKey !== entry.key) {
+                pendingFocusKeyRef.current = nextKey;
+                setFocusedKey(nextKey);
+            }
+            return;
+        }
+
+        if (event.key === ' ' || event.key === 'Enter') {
+            event.preventDefault();
+            event.stopPropagation();
+            selectCardFromKeyboard(entry, {
+                toggle: event.key === ' ' || event.ctrlKey || event.metaKey,
+                shift: event.shiftKey,
+            });
+        }
+    }, [columns, entries, groupOf, moveSelectionInGroup, onMove, selectCardFromKeyboard, selected]);
 
     // —— 卡片：点击选择、拖动排序 ——
 
@@ -688,7 +875,46 @@ function ScratchpadCanvas<E extends CanvasEntry>({
         }
     };
 
-    const menuButtons = menu ? selectionActions(selectedEntries) : [];
+    const singleSelectedGroup = useMemo(() => {
+        if (!onMove || selectedEntries.length === 0) return null;
+        const firstGroup = groupOf.get(selectedEntries[0].key);
+        if (!firstGroup) return null;
+        return selectedEntries.every(entry => groupOf.get(entry.key) === firstGroup) ? firstGroup : null;
+    }, [groupOf, onMove, selectedEntries]);
+
+    const reorderMenuButtons: ScratchpadAction[] = useMemo(() => {
+        if (!menu || !singleSelectedGroup) return [];
+        const groupKeys = singleSelectedGroup.entries.map(item => item.key);
+        const movingKeys = new Set(selectedEntries.map(item => item.key));
+        const canPrev = computeGroupMoveTarget(groupKeys, movingKeys, -1) !== null;
+        const canNext = computeGroupMoveTarget(groupKeys, movingKeys, 1) !== null;
+        return [
+            {
+                id: 'move-prev',
+                label: t('scratchpad.moveEarlier'),
+                icon: ArrowLeft,
+                disabled: !canPrev,
+                run: () => {
+                    if (moveSelectionInGroup(singleSelectedGroup.key, movingKeys, -1, null)) {
+                        pendingToolbarFocusRef.current = { action: 'move-prev', fallbackKey: selectedEntries[0]?.key ?? '' };
+                    }
+                },
+            },
+            {
+                id: 'move-next',
+                label: t('scratchpad.moveLater'),
+                icon: ArrowRight,
+                disabled: !canNext,
+                run: () => {
+                    if (moveSelectionInGroup(singleSelectedGroup.key, movingKeys, 1, null)) {
+                        pendingToolbarFocusRef.current = { action: 'move-next', fallbackKey: selectedEntries[0]?.key ?? '' };
+                    }
+                },
+            },
+        ];
+    }, [menu, moveSelectionInGroup, selectedEntries, singleSelectedGroup, t]);
+
+    const menuButtons = menu ? [...reorderMenuButtons, ...selectionActions(selectedEntries)] : [];
 
     // 跳到栏：一组一项（只有一组、给了 chunk 时一段一项）；上下沿按量到的网格顶边算（还没量到的组不列）。
     const jumpTargets = useMemo(() => {
@@ -742,8 +968,7 @@ function ScratchpadCanvas<E extends CanvasEntry>({
                 ref={scrollRef}
                 className={`scratchpad-canvas${variant ? ` is-${variant}` : ''}${isBoxSelecting ? ' is-box-selecting' : ''}${selected.size > 0 ? ' has-selection' : ''}`}
                 data-testid={testId}
-                role="listbox"
-                aria-multiselectable="true"
+                role="region"
                 aria-label={ariaLabel}
                 tabIndex={-1}
                 onKeyDown={handleKeyDown}
@@ -785,6 +1010,8 @@ function ScratchpadCanvas<E extends CanvasEntry>({
                                         else gridRefs.current.delete(group.key);
                                     }}
                                     className="scratchpad-grid"
+                                    role={group.entries.length > 0 ? 'list' : undefined}
+                                    aria-label={group.entries.length > 0 ? group.label : undefined}
                                     style={{ height: height + spacing.y }}
                                     onPointerMove={handleCardPointerMove}
                                     onPointerUp={handleCardPointerUp}
@@ -795,9 +1022,9 @@ function ScratchpadCanvas<E extends CanvasEntry>({
                                         // 一起挪、但不在叠起来的那几张里的卡：拖动期间不画。
                                         if (isMoving && !drag?.stack.includes(entry.key)) return null;
                                         const slot = slotPosition(preview?.get(entry.key) ?? index, columns, spacing);
-                                        // 只挂看得见的那一档附近的卡片；被拖的卡总在。网格顶边还没量到时（刚打开、刚多出一组）
+                                        // 只挂看得见的那一档附近的卡片；被拖的卡或当前键盘焦点卡总在。网格顶边还没量到时（刚打开、刚多出一组）
                                         // 一张都不挂：layout effect 量完会同步重渲染，画出来之前就补上了，长队列不会先全挂一遍。
-                                        if (!isMoving) {
+                                        if (!isMoving && entry.key !== activeFocusKey) {
                                             if (gridTop === undefined) return null;
                                             const top = gridTop + slot.y;
                                             if (top + card.height < band.top || top > band.bottom) return null;
@@ -822,6 +1049,10 @@ function ScratchpadCanvas<E extends CanvasEntry>({
                                                 onPlay={onPlay as (entry: CanvasEntry) => void}
                                                 onComment={onComment as ((entry: CanvasEntry) => void) | undefined}
                                                 commentLabel={commentLabel}
+                                                tabIndex={entry.key === activeFocusKey ? 0 : -1}
+                                                onSurfaceFocus={handleCardSurfaceFocus}
+                                                onSurfaceKeyDown={handleCardSurfaceKeyDown}
+                                                onSurfaceClick={handleCardSurfaceClick}
                                             />
                                         );
                                     })}
@@ -867,6 +1098,14 @@ function ScratchpadCanvas<E extends CanvasEntry>({
                             </button>
                         </div>
                     )}
+                    <span
+                        role="status"
+                        aria-live="polite"
+                        aria-atomic="true"
+                        className="sr-only"
+                    >
+                        {liveAnnouncement}
+                    </span>
                 </div>
             </div>
 
