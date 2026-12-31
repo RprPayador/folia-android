@@ -210,6 +210,7 @@ function ScratchpadCanvas<E extends CanvasEntry>({
     const [focusedKey, setFocusedKey] = useState<string | null>(null);
     const [liveAnnouncement, setLiveAnnouncement] = useState('');
     const pendingFocusKeyRef = useRef<string | null>(null);
+    const pendingToolbarFocusRef = useRef<{ action: 'move-prev' | 'move-next'; fallbackKey: string } | null>(null);
     const [isBoxSelecting, setIsBoxSelecting] = useState(false);
     const [menu, setMenu] = useState<MenuAnchor | null>(null);
     // 画布滚动、改变大小时加一：浮动菜单据此重新落位（只在有选中时才加，免得滚动时整块画布跟着重渲染）。
@@ -389,6 +390,36 @@ function ScratchpadCanvas<E extends CanvasEntry>({
         }
     }, [activeFocusKey, groups, groupOf, scrollCardIntoView]);
 
+    // 浮动工具栏里按「前移 / 后移」到达组边界导致当前按钮禁用时，把焦点移交到另一颗可用移动按钮或目标卡片，不掉回 body。
+    useLayoutEffect(() => {
+        const pending = pendingToolbarFocusRef.current;
+        if (!pending) return;
+        pendingToolbarFocusRef.current = null;
+        const menuEl = menuRef.current;
+        const preferred = menuEl?.querySelector<HTMLButtonElement>(`button[data-scratchpad-selection-action="${pending.action}"]`);
+        if (preferred && !preferred.disabled) {
+            preferred.focus({ preventScroll: true });
+            return;
+        }
+        const oppositeAction = pending.action === 'move-prev' ? 'move-next' : 'move-prev';
+        const opposite = menuEl?.querySelector<HTMLButtonElement>(`button[data-scratchpad-selection-action="${oppositeAction}"]`);
+        if (opposite && !opposite.disabled) {
+            opposite.focus({ preventScroll: true });
+            return;
+        }
+        if (pending.fallbackKey && groupOf.has(pending.fallbackKey)) {
+            const root = scrollRef.current;
+            const buttons = root?.querySelectorAll<HTMLButtonElement>('button[data-scratchpad-card-button]');
+            const cardButton = buttons
+                ? Array.from(buttons).find(element => element.dataset.scratchpadCardButton === pending.fallbackKey)
+                : undefined;
+            if (cardButton) {
+                scrollCardIntoView(pending.fallbackKey);
+                cardButton.focus({ preventScroll: true });
+            }
+        }
+    }, [groups, groupOf, menu, scrollCardIntoView, selected]);
+
     const moveSelectionInGroup = useCallback((
         groupKey: string,
         movingKeys: ReadonlySet<string>,
@@ -420,8 +451,9 @@ function ScratchpadCanvas<E extends CanvasEntry>({
 
     const selectCardFromKeyboard = useCallback((entry: CanvasEntry, options: { toggle: boolean; shift: boolean }) => {
         const key = entry.key;
-        if (options.shift && anchorRef.current && groupOf.get(anchorRef.current) === groupOf.get(key)) {
-            const groupEntries = groupOf.get(key)!.entries;
+        const entryGroup = groupOf.get(key);
+        if (options.shift && anchorRef.current && entryGroup && groupOf.get(anchorRef.current) === entryGroup) {
+            const groupEntries = entryGroup.entries;
             const from = groupEntries.findIndex(item => item.key === anchorRef.current);
             const to = groupEntries.findIndex(item => item.key === key);
             const range = groupEntries.slice(Math.min(from, to), Math.max(from, to) + 1).map(item => item.key);
@@ -863,7 +895,9 @@ function ScratchpadCanvas<E extends CanvasEntry>({
                 icon: ArrowLeft,
                 disabled: !canPrev,
                 run: () => {
-                    moveSelectionInGroup(singleSelectedGroup.key, movingKeys, -1, null);
+                    if (moveSelectionInGroup(singleSelectedGroup.key, movingKeys, -1, null)) {
+                        pendingToolbarFocusRef.current = { action: 'move-prev', fallbackKey: selectedEntries[0]?.key ?? '' };
+                    }
                 },
             },
             {
@@ -872,7 +906,9 @@ function ScratchpadCanvas<E extends CanvasEntry>({
                 icon: ArrowRight,
                 disabled: !canNext,
                 run: () => {
-                    moveSelectionInGroup(singleSelectedGroup.key, movingKeys, 1, null);
+                    if (moveSelectionInGroup(singleSelectedGroup.key, movingKeys, 1, null)) {
+                        pendingToolbarFocusRef.current = { action: 'move-next', fallbackKey: selectedEntries[0]?.key ?? '' };
+                    }
                 },
             },
         ];

@@ -310,12 +310,15 @@ describe('ScratchpadCanvas ARIA, keyboard reorder, and single-pointer toolbar bu
         expect(movePrev?.disabled).toBe(false);
         expect(moveNext?.disabled).toBe(false);
 
-        // Clicking move-next moves 'a' to the end and disables move-next at the boundary.
+        // Clicking move-next moves 'a' to the end, disables move-next at the boundary, and hands focus to move-prev instead of document.body.
         act(() => {
+            moveNext?.focus();
             moveNext?.click();
         });
         expect(order).toEqual(['b', 'c', 'a']);
         const moveNextAfter = container!.querySelector<HTMLButtonElement>('button[data-scratchpad-selection-action="move-next"]');
+        const movePrevAfter = container!.querySelector<HTMLButtonElement>('button[data-scratchpad-selection-action="move-prev"]');
         expect(moveNextAfter?.disabled).toBe(true);
+        expect(document.activeElement).toBe(movePrevAfter);
     });
 });

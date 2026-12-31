@@ -70,7 +70,7 @@ export const SlideActionButton: React.FC<SlideActionButtonProps> = ({
         if (typeof externalButtonRef === 'function') {
             externalButtonRef(node);
         } else if (externalButtonRef) {
-            (externalButtonRef as React.MutableRefObject<HTMLButtonElement | null>).current = node;
+            externalButtonRef.current = node;
         }
     };
     const trackEndIconRef = useRef<HTMLDivElement>(null);

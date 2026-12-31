@@ -221,13 +221,13 @@ export const MonetSettingsPanel: React.FC<VisualizerSettingsPanelProps<MonetTuni
                             value={resolvedTuning.portraitOffsetX}
                             marks={[{ value: 0, label: '0px' }]}
                             format={(value) => `${Math.round(value)}px`}
-                            onChange={(portraitOffsetX) => onMonetTuningChange?.({ portraitOffsetX })}
+                            onChange={(portraitOffsetX) => onMonetTuningChange({ portraitOffsetX })}
                         />
                         <Button
                             icon={RotateCcw}
                             tip={t('ui.reset')}
                             disabled={resolvedTuning.portraitOffsetX === 0}
-                            onClick={() => onMonetTuningChange?.({ portraitOffsetX: 0 })}
+                            onClick={() => onMonetTuningChange({ portraitOffsetX: 0 })}
                         />
                     </Row>
                 </Reveal>
