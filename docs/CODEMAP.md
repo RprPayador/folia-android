@@ -127,6 +127,7 @@
 - `dev/probes/collectionGrid.probe.tsx`
 - `dev/probes/collectionMorph.probe.tsx`
 - `dev/probes/coverSizeAudit.probe.tsx`
+- `dev/probes/dialogRegressionSuite.probe.tsx`
 - `dev/probes/exploreSurface.probe.tsx`
 - `dev/probes/fmTab.probe.tsx`
 - `dev/probes/foliumSelectField.probe.tsx`
@@ -171,6 +172,7 @@
 - `dev/probes/subtitleOverlayRows.probe.tsx`
 - `dev/probes/themePark.probe.tsx`
 - `dev/probes/trackTitleNavigator.probe.tsx`
+- `dev/probes/userGuideModal.probe.tsx`
 - `dev/probes/visualizerMemory.probe.tsx`
 - `dev/probes/wallToolsIsland.probe.tsx`
 - `dev/probes/wallpaperDisplayRow.probe.tsx`
