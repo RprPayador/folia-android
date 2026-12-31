@@ -57,6 +57,44 @@ const THEME_BUCKET_FETCH_SIZE = 32;
 const MAX_SYNC_HTTP_CONCURRENCY = 4;
 const LIST_PAGE_SIZE = 500;
 
+const runWithConcurrency = async <T, R>(
+    items: readonly T[],
+    limit: number,
+    worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> => {
+    if (items.length === 0) {
+        return [];
+    }
+    const results = new Array<R>(items.length);
+    let nextIndex = 0;
+    let failed = false;
+
+    const runWorker = async () => {
+        while (nextIndex < items.length && !failed) {
+            const currentIndex = nextIndex;
+            nextIndex += 1;
+            try {
+                results[currentIndex] = await worker(items[currentIndex], currentIndex);
+            } catch (error) {
+                failed = true;
+                throw error;
+            }
+        }
+    };
+
+    const concurrency = Math.min(Math.max(limit, 1), items.length);
+    await Promise.all(Array.from({ length: concurrency }, runWorker));
+    return results;
+};
+
+const chunkArray = <T>(items: readonly T[], size: number): T[][] => {
+    const chunks: T[][] = [];
+    for (let index = 0; index < items.length; index += size) {
+        chunks.push(items.slice(index, index + size));
+    }
+    return chunks;
+};
+
 type ThemeSyncWatermark = {
     remoteThemesUpdatedAt: string | null;
     remoteThemeCount: number;
@@ -204,45 +242,6 @@ export const pushRemoteSettings = async (record: SyncedSettingsRecord) => {
     await putRemoteSettings(config, record);
     setSyncStatus({ state: 'success', lastSyncAt: new Date().toISOString(), lastError: null });
     return true;
-};
-
-const chunkItems = <T>(items: readonly T[], chunkSize: number): T[][] => {
-    const chunks: T[][] = [];
-    for (let index = 0; index < items.length; index += chunkSize) {
-        chunks.push(items.slice(index, index + chunkSize));
-    }
-    return chunks;
-};
-
-const runWithBoundedConcurrency = async <TItem, TResult>(
-    items: readonly TItem[],
-    concurrency: number,
-    worker: (item: TItem, index: number) => Promise<TResult>,
-): Promise<TResult[]> => {
-    if (items.length === 0) {
-        return [];
-    }
-
-    const limit = Math.max(1, Math.min(concurrency, items.length));
-    const results = new Array<TResult>(items.length);
-    let nextIndex = 0;
-    let aborted = false;
-
-    const runWorker = async () => {
-        while (!aborted && nextIndex < items.length) {
-            const currentIndex = nextIndex;
-            nextIndex += 1;
-            try {
-                results[currentIndex] = await worker(items[currentIndex], currentIndex);
-            } catch (error) {
-                aborted = true;
-                throw error;
-            }
-        }
-    };
-
-    await Promise.all(Array.from({ length: limit }, () => runWorker()));
-    return results;
 };
 
 const prepareRemoteThemeLocalWrite = (
@@ -431,8 +430,8 @@ const getRemoteThemesForBuckets = async (bucketIds: number[]) => {
         return [];
     }
 
-    const batches = chunkItems(bucketIds, THEME_BUCKET_FETCH_SIZE);
-    const batchResults = await runWithBoundedConcurrency(
+    const batches = chunkArray(bucketIds, THEME_BUCKET_FETCH_SIZE);
+    const batchResults = await runWithConcurrency(
         batches,
         MAX_SYNC_HTTP_CONCURRENCY,
         batch => getRemoteThemesByBuckets(config, batch),
@@ -444,8 +443,11 @@ const uploadThemeBatches = async (
     config: NonNullable<ReturnType<typeof getConfiguredSync>>,
     themes: readonly SyncedThemeRecord[],
 ) => {
-    const batches = chunkItems(themes, THEME_BATCH_SIZE);
-    await runWithBoundedConcurrency(
+    if (themes.length === 0) {
+        return;
+    }
+    const batches = chunkArray(themes, THEME_BATCH_SIZE);
+    await runWithConcurrency(
         batches,
         MAX_SYNC_HTTP_CONCURRENCY,
         batch => putRemoteThemes(config, batch),

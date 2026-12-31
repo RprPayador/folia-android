@@ -151,19 +151,44 @@ const clearUserAlbumsCache = (): void => {
     cachedAlbumSession = null;
 };
 
-let loginStatusAuthSnapshot: { hasCookie: boolean; updatedAt: number | null } | null = null;
+interface BandcampAuthFingerprint {
+    hasCookie: boolean;
+    updatedAt: number | null;
+}
 
-export const resetBandcampRuntimeCache = (): void => {
-    cachedSummary = null;
+let loginStatusAuthSnapshot: BandcampAuthFingerprint | null = null;
+let observedAuthFingerprint: BandcampAuthFingerprint | null = null;
+let observedAccountId: string | null = null;
+
+/** Clears account-scoped Bandcamp runtime caches while keeping non-account indexes and login sessions. */
+const clearBandcampAccountCaches = (options: { keepSummary?: boolean } = {}): void => {
+    if (!options.keepSummary) {
+        cachedSummary = null;
+    }
     cachedFeedCrumb = null;
     clearUserAlbumsCache();
-    collectionUrlIndex.clear();
     fanAvatarCache.clear();
+    clearTralbumPageCache();
+};
+
+const isSameAuthFingerprint = (
+    a: BandcampAuthFingerprint | null,
+    b: BandcampAuthFingerprint,
+): boolean => (
+    a !== null
+    && a.hasCookie === b.hasCookie
+    && a.updatedAt === b.updatedAt
+);
+
+export const resetBandcampRuntimeCache = (): void => {
+    clearBandcampAccountCaches();
+    collectionUrlIndex.clear();
     songCache.clear();
     lyricsCache.clear();
-    clearTralbumPageCache();
     loginSessions.clear();
     loginStatusAuthSnapshot = null;
+    observedAuthFingerprint = null;
+    observedAccountId = null;
 };
 
 const requireTransport = (): BandcampTransport => {
@@ -1156,12 +1181,35 @@ export const createBandcampSource = (): FoliumSourceDef => ({
             async getLoginStatus(): Promise<FoliumSourceUser | null> {
                 const transport = requireTransport();
                 const auth = await transport.getAuthStatus();
-                loginStatusAuthSnapshot = {
+                const nextFingerprint: BandcampAuthFingerprint = {
                     hasCookie: auth.hasCookie,
                     updatedAt: auth.updatedAt ?? null,
                 };
+                loginStatusAuthSnapshot = nextFingerprint;
+
+                const fingerprintChanged = observedAuthFingerprint === null
+                    ? nextFingerprint.hasCookie
+                    : !isSameAuthFingerprint(observedAuthFingerprint, nextFingerprint);
+                if (fingerprintChanged) {
+                    clearBandcampAccountCaches();
+                    observedAuthFingerprint = nextFingerprint;
+                    observedAccountId = null;
+                } else if (observedAuthFingerprint === null) {
+                    observedAuthFingerprint = nextFingerprint;
+                }
+
                 const summary = await fetchCollectionSummary(auth);
-                if (!summary) return null;
+                if (!summary) {
+                    if (observedAccountId !== null) {
+                        clearBandcampAccountCaches();
+                        observedAccountId = null;
+                    }
+                    return null;
+                }
+                if (observedAccountId !== null && observedAccountId !== summary.fanId) {
+                    clearBandcampAccountCaches({ keepSummary: true });
+                }
+                observedAccountId = summary.fanId;
                 return {
                     id: summary.fanId,
                     nickname: summary.name || summary.username,
@@ -1172,24 +1220,19 @@ export const createBandcampSource = (): FoliumSourceDef => ({
             async logout(): Promise<void> {
                 const transport = requireTransport();
                 loginStatusAuthSnapshot = null;
+                observedAuthFingerprint = null;
+                observedAccountId = null;
                 await transport.clearAuth();
-                cachedSummary = null;
-                cachedFeedCrumb = null;
-                clearUserAlbumsCache();
-                fanAvatarCache.clear();
-                clearTralbumPageCache();
+                clearBandcampAccountCaches();
             },
 
             showsKeptAccountAtStart: true,
 
             async signInRanOut(): Promise<void> {
-                cachedSummary = null;
-                cachedFeedCrumb = null;
-                clearUserAlbumsCache();
-                fanAvatarCache.clear();
-                clearTralbumPageCache();
+                clearBandcampAccountCaches();
                 const snapshot = loginStatusAuthSnapshot;
                 loginStatusAuthSnapshot = null;
+                observedAccountId = null;
                 const transport = bandcampEnv().transport;
                 if (!transport) return;
                 try {
@@ -1204,10 +1247,12 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                             return;
                         }
                         if (!current.hasCookie) {
+                            observedAuthFingerprint = { hasCookie: false, updatedAt: currentUpdatedAt };
                             return;
                         }
                     }
                     await transport.clearAuth();
+                    observedAuthFingerprint = { hasCookie: false, updatedAt: null };
                 } catch (error) {
                     console.warn('[Bandcamp] Failed to clear persisted auth after sign-in expired', error);
                 }
@@ -1242,14 +1287,18 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                 }
                 const transport = requireTransport();
                 await transport.saveCookie(cookie);
+                const auth = await transport.getAuthStatus();
+                clearBandcampAccountCaches();
                 let summary: BandcampCollectionSummary | null;
                 try {
-                    summary = await fetchCollectionSummary();
+                    summary = await fetchCollectionSummary(auth);
                     if (!summary) {
                         throw bandcampError('auth-required', 'Bandcamp cookie could not be verified');
                     }
                 } catch (error) {
-                    cachedSummary = null;
+                    clearBandcampAccountCaches();
+                    observedAuthFingerprint = null;
+                    observedAccountId = null;
                     try {
                         await transport.clearAuth();
                     } catch (clearError) {
@@ -1257,8 +1306,11 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                     }
                     throw error;
                 }
-                clearUserAlbumsCache();
-                clearTralbumPageCache();
+                observedAuthFingerprint = {
+                    hasCookie: auth.hasCookie,
+                    updatedAt: auth.updatedAt ?? null,
+                };
+                observedAccountId = summary.fanId;
                 return {
                     id: summary.fanId,
                     nickname: summary.name || summary.username,
@@ -1278,8 +1330,9 @@ export const createBandcampSource = (): FoliumSourceDef => ({
                 const transport = requireTransport();
                 const result = await transport.openWebLogin();
                 if (result.status === 'authenticated' && result.hasCookie) {
-                    clearUserAlbumsCache();
-                    clearTralbumPageCache();
+                    clearBandcampAccountCaches();
+                    observedAuthFingerprint = null;
+                    observedAccountId = null;
                     loginSessions.set(key, { state: { state: 'confirmed' } });
                 } else if (result.status === 'cancelled') {
                     loginSessions.set(key, { state: { state: 'expired', failure: { case: 'browser-closed-early' } } });

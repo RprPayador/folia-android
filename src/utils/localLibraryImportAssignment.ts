@@ -35,6 +35,7 @@ export interface ImportAssignmentLookup {
 interface Resolution {
     index: LocalLibraryIndex;
     created: LocalLibraryEntity[];
+    createdIds: Set<string>;
     createId: () => string;
 }
 
@@ -65,10 +66,13 @@ const resolveNames = (
         if (resolved.created) {
             const { entity } = resolved;
             resolution.created.push(entity);
+            resolution.createdIds.add(entity.id);
             resolution.index.entitiesById.set(entity.id, entity);
             entity.normalizedAliases.forEach(alias => {
                 const key = `${entity.kind}:${alias}`;
-                resolution.index.entityIdsByAlias.set(key, [...(resolution.index.entityIdsByAlias.get(key) || []), entity.id]);
+                const existing = resolution.index.entityIdsByAlias.get(key);
+                if (existing) existing.push(entity.id);
+                else resolution.index.entityIdsByAlias.set(key, [entity.id]);
             });
         }
         ids.push(resolved.entity.id);
@@ -86,9 +90,16 @@ const getProtection = (song: LocalSong, lookup: ImportAssignmentLookup, preserve
 };
 
 /** 同名专辑有歧义时的退路：这首歌的歌手在批前恰好只出现在一张专辑里，就用那张。 */
-const getArtistOverlapAlbumId = (song: LocalSong, lookup: ImportAssignmentLookup): string | undefined => {
+const getArtistOverlapAlbumId = (
+    song: LocalSong,
+    lookup: ImportAssignmentLookup,
+    getArtistNames: () => string[] = () => getImportedArtistNames(song),
+): string | undefined => {
+    if (lookup.artistAliasEntityIds.size === 0 || lookup.albumIdsByArtistEntity.size === 0) {
+        return undefined;
+    }
     const albumIds = new Set<string>();
-    new Set(getImportedArtistNames(song).map(normalizeLocalLibraryName)).forEach(name => {
+    new Set(getArtistNames().map(normalizeLocalLibraryName)).forEach(name => {
         lookup.artistAliasEntityIds.get(name)?.forEach(entityId => {
             lookup.albumIdsByArtistEntity.get(entityId)?.forEach(albumId => albumIds.add(albumId));
         });
@@ -103,6 +114,7 @@ const resolveAlbum = (
     preserveNonImportAssignments: boolean,
     resolution: Resolution,
     batchContext: Map<string, string>,
+    getArtistNames?: () => string[],
 ): string | undefined => {
     const { current, preserveAlbum } = getProtection(song, lookup, preserveNonImportAssignments);
     if (preserveAlbum) return current?.albumEntityId;
@@ -110,7 +122,7 @@ const resolveAlbum = (
     if (!albumName) return undefined;
     const contextKey = getAlbumImportContextKey(song, albumName);
     const contextAlbumId = batchContext.has(contextKey) ? batchContext.get(contextKey) : lookup.contextAlbumIds.get(contextKey);
-    const preferredId = contextAlbumId || current?.albumEntityId || getArtistOverlapAlbumId(song, lookup);
+    const preferredId = contextAlbumId || current?.albumEntityId || getArtistOverlapAlbumId(song, lookup, getArtistNames);
     const albumId = resolveNames(resolution, 'album', [albumName], preferredId ? [preferredId] : [])[0];
     if (albumId) batchContext.set(contextKey, albumId);
     return albumId;
@@ -134,13 +146,18 @@ export const planAlbumMemberLookups = (
 ): string[] => {
     if (!songs.some(song => needsAlbumArtistContext(song, lookup, preserveNonImportAssignments))) return [];
     let placeholder = 0;
-    const dryRun: Resolution = { index: cloneIndex(lookup.index), created: [], createId: () => `dry-run-${placeholder++}` };
+    const dryRun: Resolution = {
+        index: cloneIndex(lookup.index),
+        created: [],
+        createdIds: new Set(),
+        createId: () => `dry-run-${placeholder++}`,
+    };
     const batchContext = new Map<string, string>();
     const albumIds = new Set<string>();
     songs.forEach(song => {
         const albumId = resolveAlbum(song, lookup, preserveNonImportAssignments, dryRun, batchContext);
         if (!albumId || !needsAlbumArtistContext(song, lookup, preserveNonImportAssignments)) return;
-        if (!dryRun.created.some(entity => entity.id === albumId)) albumIds.add(albumId);
+        if (!dryRun.createdIds.has(albumId)) albumIds.add(albumId);
     });
     return Array.from(albumIds);
 };
@@ -152,13 +169,38 @@ export const computeImportedAssignments = (
     preserveNonImportAssignments: boolean,
     createId: () => string,
 ): { assignments: LocalLibraryAssignment[]; created: LocalLibraryEntity[] } => {
-    const resolution: Resolution = { index: cloneIndex(lookup.index), created: [], createId };
+    const resolution: Resolution = { index: cloneIndex(lookup.index), created: [], createdIds: new Set(), createId };
     const batchContext = new Map<string, string>();
     const assignments: LocalLibraryAssignment[] = [];
-    const batchAssignmentsByAlbumId = new Map<string, LocalLibraryAssignment[]>();
+    const albumPreferredArtists = new Map<string, { ids: string[]; seen: Set<string> }>();
+    const ensureAlbumPreferredArtists = (albumId: string) => {
+        const existing = albumPreferredArtists.get(albumId);
+        if (existing) return existing;
+        const ids: string[] = [];
+        const seen = new Set<string>();
+        const existingMembers = lookup.albumMembers.get(albumId);
+        if (existingMembers) {
+            for (const assignment of existingMembers) {
+                if (assignment.albumEntityId !== albumId) continue;
+                for (const artistId of assignment.artistEntityIds) {
+                    if (seen.has(artistId)) continue;
+                    seen.add(artistId);
+                    ids.push(artistId);
+                }
+            }
+        }
+        const entry = { ids, seen };
+        albumPreferredArtists.set(albumId, entry);
+        return entry;
+    };
     songs.forEach(song => {
+        let cachedArtistNames: string[] | undefined;
+        const getArtistNames = () => {
+            if (!cachedArtistNames) cachedArtistNames = getImportedArtistNames(song);
+            return cachedArtistNames;
+        };
         const { current, preserveArtist, preserveAlbum } = getProtection(song, lookup, preserveNonImportAssignments);
-        const albumId = resolveAlbum(song, lookup, preserveNonImportAssignments, resolution, batchContext);
+        const albumId = resolveAlbum(song, lookup, preserveNonImportAssignments, resolution, batchContext, getArtistNames);
         let artistEntityIds: string[];
         if (preserveArtist) {
             artistEntityIds = current?.artistEntityIds || [];
@@ -167,25 +209,11 @@ export const computeImportedAssignments = (
             if (current?.artistEntityIds.length) {
                 preferred = current.artistEntityIds;
             } else if (albumId) {
-                preferred = [];
-                const existingMembers = lookup.albumMembers.get(albumId);
-                if (existingMembers) {
-                    for (const assignment of existingMembers) {
-                        if (assignment.albumEntityId === albumId) {
-                            preferred.push(...assignment.artistEntityIds);
-                        }
-                    }
-                }
-                const batchMembers = batchAssignmentsByAlbumId.get(albumId);
-                if (batchMembers) {
-                    for (const assignment of batchMembers) {
-                        preferred.push(...assignment.artistEntityIds);
-                    }
-                }
+                preferred = ensureAlbumPreferredArtists(albumId).ids;
             } else {
                 preferred = [];
             }
-            artistEntityIds = resolveNames(resolution, 'artist', getImportedArtistNames(song), preferred);
+            artistEntityIds = resolveNames(resolution, 'artist', getArtistNames(), preferred);
         }
         const assignment: LocalLibraryAssignment = {
             songId: song.id,
@@ -196,10 +224,13 @@ export const computeImportedAssignments = (
             updatedAt: Date.now(),
         };
         assignments.push(assignment);
-        if (albumId) {
-            const albumBatch = batchAssignmentsByAlbumId.get(albumId);
-            if (albumBatch) albumBatch.push(assignment);
-            else batchAssignmentsByAlbumId.set(albumId, [assignment]);
+        if (albumId && artistEntityIds.length > 0) {
+            const entry = ensureAlbumPreferredArtists(albumId);
+            for (const artistId of artistEntityIds) {
+                if (entry.seen.has(artistId)) continue;
+                entry.seen.add(artistId);
+                entry.ids.push(artistId);
+            }
         }
     });
     return { assignments, created: resolution.created };

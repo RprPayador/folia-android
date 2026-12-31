@@ -1,6 +1,6 @@
 import type { SongResult } from '../../types';
 import type { FoliaLyricDocumentSong } from '../../utils/lyrics/foliaLyricDocument';
-import { saveToCache } from '../db';
+import { saveManyToCache, saveToCache } from '../db';
 import { getSongResourceCacheKey } from '../onlineMusic/resourceKeys';
 import { getSongAlbumLabel, getSongArtistLabel, getSongDurationMs } from '../onlineMusic/songMetadata';
 
@@ -48,4 +48,23 @@ export const saveLyricCacheSongMetadata = (song: SongResult): void => {
 export const saveLyricCacheSongMetadataBySongKey = async (songKey: string, metadata: LyricCacheSongMetadata): Promise<void> => {
     if (!metadata.title) return;
     await saveToCache(`lyric_${songKey}${LYRIC_CACHE_META_SUFFIX}`, metadata);
+};
+
+export interface LyricCacheSongMetadataBatchEntry {
+    songKey: string;
+    metadata: LyricCacheSongMetadata;
+}
+
+/** Batches sidecar write-backs into one cache transaction, preserving the non-empty title guard. */
+export const saveLyricCacheSongMetadataBatch = async (
+    entries: ReadonlyArray<LyricCacheSongMetadataBatchEntry>,
+): Promise<void> => {
+    const cacheEntries = entries
+        .filter(entry => Boolean(entry.metadata.title))
+        .map(entry => ({
+            key: `lyric_${entry.songKey}${LYRIC_CACHE_META_SUFFIX}`,
+            data: entry.metadata,
+        }));
+    if (cacheEntries.length === 0) return;
+    await saveManyToCache(cacheEntries);
 };

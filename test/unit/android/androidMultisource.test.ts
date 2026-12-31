@@ -87,7 +87,6 @@ describe('Android multi-source streaming store & helpers', () => {
             isStreamingMenuExpanded: false,
             streamingMultiSourceLayout: 'accordion',
             expandedCarouselSectionId: null,
-            isMobileStreamingMenuOpen: false,
             selectedCollection: null,
             isCookieDialogOpen: false,
             cookieDialogProviderId: null,
@@ -149,7 +148,7 @@ describe('Android multi-source streaming store & helpers', () => {
         expect(formatStreamingSectionHeading('SoundCloud', 'Stream 动态流')).toBe('SoundCloud · Stream 动态流');
     });
 
-    it('persists left-rail collapsible streaming submenu state and closes portrait dropdown via Back overlay', () => {
+    it('persists left-rail collapsible streaming submenu state', () => {
         expect(useAndroidUiStore.getState().isStreamingMenuExpanded).toBe(false);
 
         useAndroidUiStore.getState().toggleStreamingMenuExpanded();
@@ -159,16 +158,6 @@ describe('Android multi-source streaming store & helpers', () => {
         useAndroidUiStore.getState().setStreamingMenuExpanded(false);
         expect(useAndroidUiStore.getState().isStreamingMenuExpanded).toBe(false);
         expect(storage.getItem(ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY)).toBe('false');
-
-        // Portrait dropdown opens, closes via Back (closeTopOverlay), and resets on section change.
-        useAndroidUiStore.getState().toggleMobileStreamingMenuOpen();
-        expect(useAndroidUiStore.getState().isMobileStreamingMenuOpen).toBe(true);
-        expect(useAndroidUiStore.getState().closeTopOverlay('home')).toBe(true);
-        expect(useAndroidUiStore.getState().isMobileStreamingMenuOpen).toBe(false);
-
-        useAndroidUiStore.getState().setMobileStreamingMenuOpen(true);
-        useAndroidUiStore.getState().setActiveSection('local');
-        expect(useAndroidUiStore.getState().isMobileStreamingMenuOpen).toBe(false);
     });
 
     it('never leaks another provider fallback playlists into a signed-out or empty provider section', () => {
@@ -403,6 +392,57 @@ describe('Android multi-source streaming store & helpers', () => {
         expect(state3.total).toBe(168);
         expect(state3.hasMore).toBe(false);
         expect(state3.nextOffset).toBe(168);
+    });
+
+    it('keeps hasMore true on empty or fully-deduplicated pages when nextOffset advances and closes on stalled cursor', () => {
+        const makeAlbum = (id: string) => ({
+            id,
+            providerId: 'kugou' as const,
+            type: 'album' as const,
+            name: `Album ${id}`,
+        });
+        const ownerKey = 'kugou:2002:0';
+
+        // Empty filtered page with advancing nextOffset and omitted total.
+        const state1 = mergeProviderAlbumPage(undefined, ownerKey, {
+            items: [],
+            hasMore: true,
+            nextOffset: 500,
+        }, false);
+        expect(state1.albums).toEqual([]);
+        expect(state1.total).toBeUndefined();
+        expect(state1.hasMore).toBe(true);
+        expect(state1.nextOffset).toBe(500);
+
+        // Next page brings real albums.
+        const state2 = mergeProviderAlbumPage(state1, ownerKey, {
+            items: [makeAlbum('a1')],
+            hasMore: true,
+            nextOffset: 550,
+        }, true);
+        expect(state2.albums.map(item => item.id)).toEqual(['a1']);
+        expect(state2.total).toBeUndefined();
+        expect(state2.hasMore).toBe(true);
+        expect(state2.nextOffset).toBe(550);
+
+        // Fully deduplicated page whose cursor still advances keeps hasMore true.
+        const state3 = mergeProviderAlbumPage(state2, ownerKey, {
+            items: [makeAlbum('a1')],
+            hasMore: true,
+            nextOffset: 600,
+        }, true);
+        expect(state3.albums.map(item => item.id)).toEqual(['a1']);
+        expect(state3.hasMore).toBe(true);
+        expect(state3.nextOffset).toBe(600);
+
+        // Empty page with stalled cursor closes hasMore to prevent infinite loops.
+        const state4 = mergeProviderAlbumPage(state3, ownerKey, {
+            items: [],
+            hasMore: true,
+            nextOffset: 600,
+        }, true);
+        expect(state4.hasMore).toBe(false);
+        expect(state4.nextOffset).toBe(600);
     });
 });
 

@@ -19,6 +19,9 @@ import {
 } from '../../../../services/playbackFade';
 import { isAndroidRuntime } from '../../../../platform/runtime';
 import {
+    getExternalInterruptionKind,
+    getLastBecomingNoisyAtMs,
+    getLastExternalMediaConflictAtMs,
     isExternalTransientInterruptionActive,
     isNonTransientAutoRetryBlocked,
     markTransientInterruptionPause,
@@ -46,6 +49,7 @@ import {
     logPlaybackFailure,
 } from '../../../../utils/playbackFailure';
 import { deckMatchesAudioSrc, isHlsAudioUrl } from '../../../../services/hlsAudioPlayback';
+import type { AutoPlaySource } from '../usePlaybackRuntimeRefs';
 
 // src/components/app/playback/bridges/usePlaybackAudioBridge.ts
 
@@ -53,8 +57,11 @@ type UsePlaybackAudioBridgeParams = {
 
     audioRef: RefObject<HTMLAudioElement | null>;
     localSongs: LocalSong[];
-    isLyricsLoading: boolean;
+    /** Kept optional for call-site compatibility; foreground autoplay no longer waits for lyrics loading. */
+    isLyricsLoading?: boolean;
     shouldAutoPlayRef: RefObject<boolean>;
+    /** Distinguishes explicit user starts ('explicit') from automatic/background steps ('auto'). */
+    autoPlaySourceRef?: RefObject<AutoPlaySource>;
     audioContextRef: RefObject<AudioContext | null>;
     analyserRef: RefObject<AnalyserNode | null>;
     gainNodeRef: RefObject<GainNode | null>;
@@ -88,8 +95,8 @@ const ANDROID_BG_PAUSE_RETRY_DEBOUNCE_MS = 480;
 export function usePlaybackAudioBridge({
     audioRef,
     localSongs,
-    isLyricsLoading,
     shouldAutoPlayRef,
+    autoPlaySourceRef,
     audioContextRef,
     analyserRef,
     gainNodeRef,
@@ -469,10 +476,7 @@ export function usePlaybackAudioBridge({
             // source runs this effect again, and that run is the one meant to start it.
             if (audioRef.current.error) return;
 
-            const isHiddenAndroid = isAndroidRuntime()
-                && typeof document !== 'undefined'
-                && document.visibilityState === 'hidden';
-            if (shouldAutoPlayRef.current && (!isLyricsLoading || isHiddenAndroid)) {
+            if (shouldAutoPlayRef.current) {
                 // The deck has its source and is buffering, but its blend is not due yet. Bail
                 // WITHOUT spending the intent - this effect runs again when the hold lifts, and
                 // that run is the one meant to start it.
@@ -489,7 +493,11 @@ export function usePlaybackAudioBridge({
                     return;
                 }
 
+                const autoPlaySource: AutoPlaySource = autoPlaySourceRef?.current ?? 'auto';
                 shouldAutoPlayRef.current = false;
+                if (autoPlaySourceRef) {
+                    autoPlaySourceRef.current = 'auto';
+                }
 
                 // Automix starts the next track seconds early, so a pause can land after the
                 // advance is already in flight and too late to recall. Honour the pause instead:
@@ -500,14 +508,33 @@ export function usePlaybackAudioBridge({
                     return;
                 }
 
-                // Do not start playback into an active external phone/VoIP/alarm interruption or right after
-                // headphone disconnect (ACTION_AUDIO_BECOMING_NOISY) to prevent speaker leakage or focus fighting.
-                if (isAndroidRuntime()) {
+                // Do not start unattended/automatic playback into an active external phone/VoIP/alarm
+                // interruption or right after headphone disconnect / external media conflict to prevent
+                // speaker leakage or focus fighting. Explicit user starts bypass these background gates.
+                if (isAndroidRuntime() && autoPlaySource !== 'explicit') {
                     if (isNonTransientAutoRetryBlocked()) {
+                        const nowMs = Date.now();
+                        const noisyAtMs = getLastBecomingNoisyAtMs();
+                        const conflictAtMs = getLastExternalMediaConflictAtMs();
+                        const blockReasons: string[] = [];
+                        if (noisyAtMs > 0 && nowMs - noisyAtMs <= 10_000) blockReasons.push('becoming_noisy');
+                        if (conflictAtMs > 0 && nowMs - conflictAtMs <= 10_000) blockReasons.push('external_media_conflict');
+                        console.warn('[PlaybackAudioBridge] Blocked auto autoplay due to non-transient Android audio interruption', {
+                            autoPlaySource,
+                            reason: blockReasons.length > 0 ? blockReasons.join(',') : 'non_transient_auto_retry_blocked',
+                            interruptionKind: getExternalInterruptionKind(),
+                            lastBecomingNoisyAtMs: noisyAtMs,
+                            lastExternalMediaConflictAtMs: conflictAtMs,
+                        });
                         setPlayerState(PlayerState.PAUSED);
                         return;
                     }
                     if (isExternalTransientInterruptionActive()) {
+                        console.warn('[PlaybackAudioBridge] Blocked auto autoplay due to active external transient interruption', {
+                            autoPlaySource,
+                            reason: 'external_transient_interruption',
+                            interruptionKind: getExternalInterruptionKind(),
+                        });
                         markTransientInterruptionPause();
                         setPlayerState(PlayerState.PAUSED);
                         return;
@@ -634,6 +661,9 @@ export function usePlaybackAudioBridge({
                                         && !wasExplicitlyPausedSince(attemptIntentMark);
                                     if (replacedBeforeNextPlay) {
                                         shouldAutoPlayRef.current = true;
+                                        if (autoPlaySourceRef) {
+                                            autoPlaySourceRef.current = autoPlaySource;
+                                        }
                                     }
                                     return;
                                 }
@@ -678,7 +708,7 @@ export function usePlaybackAudioBridge({
                 }
             }
         }
-    }, [audioRef, audioSrc, getTargetPlaybackVolume, hlsReadyRevision, isAutoplayHeld, isLyricsLoading, reloadToken, setPlayerState, setStatusMsg, setupAudioAnalyzer, shouldAutoPlayRef, suppressAutoplayRef, syncOutputGain, t]);
+    }, [audioRef, audioSrc, autoPlaySourceRef, getTargetPlaybackVolume, hlsReadyRevision, isAutoplayHeld, reloadToken, setPlayerState, setStatusMsg, setupAudioAnalyzer, shouldAutoPlayRef, suppressAutoplayRef, syncOutputGain, t]);
 
     // Tells this bridge that the active deck ALREADY holds `src` and is sounding it, so the next time
     // `audioSrc` settles on that value the reload effect above treats it as a no-op instead of calling

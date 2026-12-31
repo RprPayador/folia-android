@@ -418,6 +418,19 @@ describeWithLintRuntime('dedicatus project rules (ESLint)', async () => {
         invalid: [restricted('const replaced = live.playQueue !== playQueue;', 'src/components/app/playback/start/usePlay.ts', 2)],
     });
 
+    tester.run('dedicatus/restricted-apis (D447)', plugin.rules['restricted-apis'], {
+        valid: [
+            { code: 'await page.waitForTimeout(500);', filename: inRepo('test/manual/smoke.spec.ts'), options },
+            { code: 'await page.waitForTimeout(500);', filename: inRepo('test/ui/songSwitchPerf.probe.ts'), options },
+            { code: 'await expect.poll(() => ready).toBe(true); await page.clock.fastForward(1000);', filename: inRepo('test/component/demo.spec.ts'), options },
+        ],
+        invalid: [
+            restricted('await page.waitForTimeout(100);', 'test/component/demo.spec.ts'),
+            restricted("await page['waitForTimeout'](100);", 'test/component/demo.spec.ts'),
+            restricted('await frame.waitForTimeout(250);', 'test/ui/demo.spec.ts'),
+        ],
+    });
+
     const jsx = { languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } } };
     tester.run('dedicatus/hot-callback-state', plugin.rules['hot-callback-state'], {
         valid: [

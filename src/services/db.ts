@@ -95,11 +95,42 @@ export const saveToCache = async (key: string, data: unknown): Promise<void> => 
   }
 };
 
+export const saveManyToCache = async (entries: ReadonlyArray<CacheWriteEntry>): Promise<void> => {
+  try {
+    await putCacheEntries(entries);
+  } catch (error) {
+    console.error('[DB] Cache batch save failed', error);
+  }
+};
+
 export const getFromCache = async <T>(key: string): Promise<T | null> => {
   try {
     return await readCacheEntry<T>(key);
   } catch {
     return null;
+  }
+};
+
+export const getManyFromCache = async <T = unknown>(
+  keys: readonly string[],
+): Promise<Map<string, CacheEntryRecord<T>>> => {
+  try {
+    return await readCacheEntriesByKeys<T>(keys);
+  } catch (error) {
+    console.error('[DB] Cache batch read failed', error);
+    return new Map();
+  }
+};
+
+export const readCacheKeysByPrefix = async (
+  prefix: string,
+  tableNames?: readonly CacheTableName[],
+): Promise<string[]> => {
+  try {
+    return await readCacheKeysByPrefixFromRepository(prefix, tableNames);
+  } catch (error) {
+    console.error('[DB] Cache key prefix scan failed', error);
+    return [];
   }
 };
 
@@ -109,33 +140,6 @@ export const hasInCache = async (key: string): Promise<boolean> => {
   } catch {
     return false;
   }
-};
-
-export const saveManyToCache = async (entries: readonly CacheWriteEntry[]): Promise<void> => {
-    await putCacheEntries(entries);
-};
-
-export const getManyFromCache = async <T = unknown>(
-    keys: readonly string[],
-): Promise<Map<string, CacheEntryRecord<T>>> => {
-    try {
-        return await readCacheEntriesByKeys<T>(keys);
-    } catch (error) {
-        console.error('[DB] Cache batch read failed', error);
-        return new Map();
-    }
-};
-
-export const readCacheKeysByPrefix = async (
-    prefix: string,
-    tableNames?: readonly CacheTableName[],
-): Promise<string[]> => {
-    try {
-        return await readCacheKeysByPrefixFromRepository(prefix, tableNames);
-    } catch (error) {
-        console.error('[DB] Cache key prefix scan failed', error);
-        return [];
-    }
 };
 
 export const getCacheEntriesByPrefix = async <T>(prefix: string): Promise<Array<{ key: string; data: T; timestamp: number }>> => {

@@ -18,7 +18,10 @@ type SleepTimerControlProps = {
     onEnabledChange: (enabled: boolean) => void;
     onHoursChange: (hours: number) => void;
     onMinutesChange: (minutes: number) => void;
+    onSelectPreset?: (totalMinutes: number) => void;
 };
+
+const SLEEP_TIMER_PRESET_MINUTES = [15, 30, 45, 60] as const;
 
 const formatRemaining = (remainingMs: number) => {
     const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
@@ -61,9 +64,9 @@ const SleepTimerNumberField: React.FC<NumberFieldProps> = ({ isDaylight, label, 
             onChange={handleChange}
             onFocus={(event) => event.currentTarget.select()}
             aria-label={label}
-            className={`w-16 rounded-lg border px-3 py-2 text-center text-sm transition-colors ${isDaylight
-                ? 'border-black/10 bg-white/60 text-zinc-900'
-                : 'border-white/10 bg-black/40 text-white'
+            className={`h-11 min-h-[44px] w-[72px] min-w-[68px] touch-manipulation rounded-xl border px-3 py-2 text-center text-sm font-medium tabular-nums transition-colors ${isDaylight
+                ? 'border-black/15 bg-white/90 text-zinc-900'
+                : 'border-white/15 bg-black/40 text-white'
                 }`}
         />
     );
@@ -80,6 +83,7 @@ const SleepTimerControl: React.FC<SleepTimerControlProps> = ({
     onEnabledChange,
     onHoursChange,
     onMinutesChange,
+    onSelectPreset,
 }) => {
     const { t } = useTranslation();
     const [nowMs, setNowMs] = useState(() => Date.now());
@@ -107,30 +111,57 @@ const SleepTimerControl: React.FC<SleepTimerControlProps> = ({
             )
                 .replace('{{time}}', formatRemaining(remainingMs ?? (hours * 3600 + minutes * 60) * 1000));
     const hint = queryFeedback?.text ?? timerHint;
+    const isRunningCountdown = enabled && (hours > 0 || minutes > 0) && !queryFeedback;
+    const hintToneClass = queryFeedback?.isError
+        ? (isDaylight ? 'text-red-700 font-medium' : 'text-red-300 font-medium')
+        : isRunningCountdown
+            ? (isDaylight ? 'text-zinc-800 font-medium' : 'text-zinc-100 font-medium')
+            : (isDaylight ? 'text-zinc-600' : 'text-zinc-300');
+    const currentTotalMinutes = hours * 60 + minutes;
+
+    const handlePresetClick = (presetMinutes: number) => {
+        if (onSelectPreset) {
+            onSelectPreset(presetMinutes);
+            return;
+        }
+        onHoursChange(Math.floor(presetMinutes / 60));
+        onMinutesChange(presetMinutes % 60);
+        onEnabledChange(true);
+    };
 
     return (
-        <div className="flex h-full items-center justify-center px-4 py-10">
-            <div className="w-full max-w-lg px-6 py-7">
-                <div className="mb-6 flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                        <Timer size={22} style={{ color: theme.accentColor }} />
-                        <div>
+        <div
+            data-testid="sleep-timer-control"
+            className="flex min-h-0 w-full flex-1 flex-col items-center justify-center px-3 py-3 sm:px-4 sm:py-5"
+        >
+            <div className="w-full max-w-lg px-2 py-2 sm:px-6 sm:py-4">
+                <div className="mb-4 flex items-center justify-between gap-3 sm:mb-5">
+                    <div className="flex min-w-0 items-center gap-3">
+                        <Timer size={22} className="shrink-0" style={{ color: theme.accentColor }} />
+                        <div className="min-w-0">
                             <div className="text-sm font-medium">{t('commandPalette.sleepTimerTitle', 'Sleep timer')}</div>
                             <div
-                                className={`mt-0.5 max-w-[300px] truncate text-xs tabular-nums ${queryFeedback?.isError ? 'text-red-400' : 'opacity-50'}`}
+                                data-testid="sleep-timer-hint"
+                                data-hint-state={queryFeedback?.isError ? 'error' : isRunningCountdown ? 'countdown' : 'idle'}
+                                className={`mt-0.5 max-w-[300px] truncate text-xs tabular-nums ${hintToneClass}`}
                                 aria-live="polite"
                             >
                                 {hint}
                             </div>
                         </div>
                     </div>
-                    <DioramaSettingsToggle
-                        checked={enabled}
-                        label={t('commandPalette.sleepTimerTitle', 'Sleep timer')}
-                        onChange={onEnabledChange}
-                        theme={theme}
-                        isDaylight={isDaylight}
-                    />
+                    <label
+                        data-testid="sleep-timer-toggle-hitbox"
+                        className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer touch-manipulation items-center justify-center"
+                    >
+                        <DioramaSettingsToggle
+                            checked={enabled}
+                            label={t('commandPalette.sleepTimerTitle', 'Sleep timer')}
+                            onChange={onEnabledChange}
+                            theme={theme}
+                            isDaylight={isDaylight}
+                        />
+                    </label>
                 </div>
 
                 <div className="flex items-center justify-center gap-3">
@@ -141,7 +172,7 @@ const SleepTimerControl: React.FC<SleepTimerControlProps> = ({
                         value={hours}
                         onChange={onHoursChange}
                     />
-                    <span className={`text-sm font-semibold ${isDaylight ? 'text-black/50' : 'text-white/50'}`}>h</span>
+                    <span className={`text-sm font-semibold ${isDaylight ? 'text-zinc-600' : 'text-zinc-300'}`}>h</span>
                     <SleepTimerNumberField
                         isDaylight={isDaylight}
                         label={t('commandPalette.sleepTimerMinutesLabel', 'Minutes')}
@@ -149,7 +180,35 @@ const SleepTimerControl: React.FC<SleepTimerControlProps> = ({
                         value={minutes}
                         onChange={onMinutesChange}
                     />
-                    <span className={`text-sm font-semibold ${isDaylight ? 'text-black/50' : 'text-white/50'}`}>min</span>
+                    <span className={`text-sm font-semibold ${isDaylight ? 'text-zinc-600' : 'text-zinc-300'}`}>min</span>
+                </div>
+
+                <div
+                    data-testid="sleep-timer-presets"
+                    className="mt-4 grid grid-cols-4 gap-2 sm:mt-5"
+                >
+                    {SLEEP_TIMER_PRESET_MINUTES.map((presetMinutes) => {
+                        const isSelected = enabled && currentTotalMinutes === presetMinutes;
+                        return (
+                            <button
+                                key={presetMinutes}
+                                type="button"
+                                data-sleep-timer-preset={presetMinutes}
+                                aria-pressed={isSelected}
+                                onClick={() => handlePresetClick(presetMinutes)}
+                                className={`flex min-h-[44px] min-w-[44px] touch-manipulation items-center justify-center rounded-xl border px-2 py-2 text-xs font-medium tabular-nums transition-colors ${
+                                    isSelected
+                                        ? (isDaylight ? 'bg-black/10 text-zinc-950' : 'bg-white/15 text-white')
+                                        : (isDaylight
+                                            ? 'border-black/12 bg-black/[0.04] text-zinc-800 hover:bg-black/[0.08]'
+                                            : 'border-white/12 bg-white/[0.06] text-zinc-100 hover:bg-white/[0.12]')
+                                }`}
+                                style={isSelected ? { borderColor: theme.accentColor } : undefined}
+                            >
+                                {t('commandPalette.sleepTimerPresetMinutes', '{{minutes}} min').replace('{{minutes}}', String(presetMinutes))}
+                            </button>
+                        );
+                    })}
                 </div>
             </div>
         </div>

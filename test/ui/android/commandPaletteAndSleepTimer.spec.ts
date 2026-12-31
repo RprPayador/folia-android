@@ -246,4 +246,240 @@ test.describe('android-touch: command palette Android mode, safe-area dvh & nati
         await dispatchAndroidBack(page);
         await expect(page.getByTestId('command-palette-panel')).toHaveCount(0);
     });
+
+    const matrixCases = [
+        { name: 'phonePortrait-dark (390x844)', viewport: ANDROID_VIEWPORTS.phonePortrait, daylight: false },
+        { name: 'phonePortrait-daylight (390x844)', viewport: ANDROID_VIEWPORTS.phonePortrait, daylight: true },
+        { name: 'phoneLandscape-daylight (844x390)', viewport: ANDROID_VIEWPORTS.phoneLandscape, daylight: true },
+        { name: 'tabletLargeLandscape-dark (1480x924)', viewport: ANDROID_VIEWPORTS.tabletLargeLandscape, daylight: false },
+        { name: 'tabletPortrait-daylight (924x1480)', viewport: ANDROID_VIEWPORTS.tabletPortrait, daylight: true },
+    ] as const;
+
+    for (const item of matrixCases) {
+        test(`${item.name}: opaque surface, >=44px touch targets, 2-item pinned row, hidden Run hint & sleep timer UX`, async ({ page }) => {
+            const parseRgba = (raw: string): [number, number, number, number] | null => {
+                const srgbMatch = raw.match(/color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)/i);
+                if (srgbMatch) {
+                    const alphaRaw = srgbMatch[4];
+                    const a = alphaRaw === undefined
+                        ? 1
+                        : alphaRaw.endsWith('%')
+                            ? Number(alphaRaw.slice(0, -1)) / 100
+                            : Number(alphaRaw);
+                    return [
+                        Math.round(Number(srgbMatch[1]) * 255),
+                        Math.round(Number(srgbMatch[2]) * 255),
+                        Math.round(Number(srgbMatch[3]) * 255),
+                        a,
+                    ];
+                }
+                const match = raw.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+%?))?\s*\)/i);
+                if (!match) return null;
+                const r = Number(match[1]);
+                const g = Number(match[2]);
+                const b = Number(match[3]);
+                const alphaRaw = match[4];
+                const a = alphaRaw === undefined
+                    ? 1
+                    : alphaRaw.endsWith('%')
+                        ? Number(alphaRaw.slice(0, -1)) / 100
+                        : Number(alphaRaw);
+                return [r, g, b, a];
+            };
+
+            const relativeLuminance = (r: number, g: number, b: number): number => {
+                const toLinear = (channel: number) => {
+                    const s = channel / 255;
+                    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+                };
+                return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+            };
+
+            const contrastRatio = (fg: [number, number, number], bg: [number, number, number]): number => {
+                const l1 = relativeLuminance(fg[0], fg[1], fg[2]);
+                const l2 = relativeLuminance(bg[0], bg[1], bg[2]);
+                const lighter = Math.max(l1, l2);
+                const darker = Math.min(l1, l2);
+                return (lighter + 0.05) / (darker + 0.05);
+            };
+
+            await page.setViewportSize(item.viewport);
+            await setupAndroidSession(page, {
+                daylight: item.daylight,
+                language: 'zh-CN',
+                nativeBridge: { safeTop: 28, safeBottom: 20, safeLeft: 0, safeRight: 0 },
+            });
+            await page.addInitScript(() => {
+                localStorage.setItem('command_palette_pinned_commands_v1', JSON.stringify(['playback-prev', 'playback-next', null]));
+            });
+            await waitForAndroidHome(page);
+
+            await openCommandPalette(page);
+            const panel = page.getByTestId('command-palette-panel');
+            const pinnedRow = page.getByTestId('command-palette-pinned-row');
+            await expect(pinnedRow).toBeVisible();
+            await expect.poll(async () => page.evaluate(() => {
+                const panelEl = document.querySelector('[data-testid="command-palette-panel"]');
+                const animated = panelEl?.parentElement;
+                if (!animated) return 'missing';
+                const { transform } = getComputedStyle(animated);
+                return transform === 'none' || transform === 'matrix(1, 0, 0, 1, 0, 0)' ? 'rest' : transform;
+            }), { timeout: 5_000 }).toBe('rest');
+
+            const surfaceMetrics = await page.evaluate(() => {
+                const panelEl = document.querySelector<HTMLElement>('[data-testid="command-palette-panel"]');
+                const pinnedBtn = document.querySelector<HTMLElement>('[data-testid="command-palette-pinned-row"] button');
+                const showAllBtn = document.querySelector<HTMLElement>('[data-palette-action="show-all"]');
+                const closeBtn = document.querySelector<HTMLElement>('[data-palette-action="close"]');
+                const runHint = Array.from(document.querySelectorAll('[data-testid="command-palette-body"] [role="option"] div'))
+                    .some(el => el.textContent?.trim() === '执行' || el.textContent?.trim() === 'Run');
+                return {
+                    panelBg: panelEl ? getComputedStyle(panelEl).backgroundColor : '',
+                    pinnedBg: pinnedBtn ? getComputedStyle(pinnedBtn).backgroundColor : '',
+                    showAllRect: showAllBtn?.getBoundingClientRect() ?? null,
+                    closeRect: closeBtn?.getBoundingClientRect() ?? null,
+                    pinnedRect: pinnedBtn?.getBoundingClientRect() ?? null,
+                    hasRunHint: runHint,
+                };
+            });
+
+            const panelRgba = parseRgba(surfaceMetrics.panelBg);
+            const pinnedRgba = parseRgba(surfaceMetrics.pinnedBg);
+            expect(panelRgba, `${item.name}: panel bg should parse (${surfaceMetrics.panelBg})`).not.toBeNull();
+            expect(pinnedRgba, `${item.name}: pinned bg should parse (${surfaceMetrics.pinnedBg})`).not.toBeNull();
+            expect(panelRgba?.[3] ?? 0, `${item.name}: panel alpha >= 0.9`).toBeGreaterThanOrEqual(0.9);
+            expect(pinnedRgba?.[3] ?? 0, `${item.name}: pinned alpha >= 0.9`).toBeGreaterThanOrEqual(0.9);
+            expect(surfaceMetrics.hasRunHint, `${item.name}: touch should hide desktop Run hint`).toBe(false);
+            expect(surfaceMetrics.showAllRect?.height ?? 0).toBeGreaterThanOrEqual(44);
+            expect(surfaceMetrics.showAllRect?.width ?? 0).toBeGreaterThanOrEqual(44);
+            expect(surfaceMetrics.closeRect?.height ?? 0).toBeGreaterThanOrEqual(44);
+            expect(surfaceMetrics.closeRect?.width ?? 0).toBeGreaterThanOrEqual(44);
+            expect(surfaceMetrics.pinnedRect?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+            // Verify 2-item pinned row has 2 dynamic columns without empty slots or text clipping on 390x844 portrait.
+            if (item.name.startsWith('phonePortrait-dark')) {
+                await expect(pinnedRow).toHaveAttribute('data-pinned-columns', '2');
+                const pinnedCheck = await page.evaluate(() => {
+                    const row = document.querySelector<HTMLElement>('[data-testid="command-palette-pinned-row"]');
+                    const buttons = Array.from(row?.querySelectorAll('button') ?? []);
+                    const emptySlots = Array.from(row?.querySelectorAll('div[aria-hidden="true"]') ?? []);
+                    const clipped = buttons.some(btn => {
+                        const label = btn.querySelector('span');
+                        return label ? label.scrollWidth > label.clientWidth + 1 : false;
+                    });
+                    return { buttonCount: buttons.length, emptySlotCount: emptySlots.length, clipped };
+                });
+                expect(pinnedCheck.buttonCount).toBe(2);
+                expect(pinnedCheck.emptySlotCount).toBe(0);
+                expect(pinnedCheck.clipped).toBe(false);
+            }
+
+            // Verify back-to-search button touch target >= 44px.
+            await page.locator('[data-palette-action="show-all"]').click();
+            const backBtn = page.locator('[data-palette-action="back-to-search"]');
+            await expect(backBtn).toBeVisible();
+            const backBox = await backBtn.boundingBox();
+            expect(backBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+            expect(backBox?.width ?? 0).toBeGreaterThanOrEqual(44);
+            await backBtn.click();
+
+            // Verify Sleep Timer command copy, presets, touch targets, daylight contrast, and syntax hints overflow.
+            if (item.name.startsWith('phonePortrait-daylight')) {
+                await queryCommandPalette(page, '睡眠定时');
+                const sleepOption = page.locator('[data-testid="command-palette-body"] [role="option"]').filter({ hasText: '睡眠定时' }).first();
+                await expect(sleepOption).toBeVisible();
+                const optionText = await sleepOption.innerText();
+                expect(optionText).not.toContain('桌面端');
+                expect(optionText).not.toContain('desktop');
+                await sleepOption.click();
+
+                await expect(page.getByTestId('sleep-timer-control')).toBeVisible();
+                await expect(page.locator('[data-testid="command-palette-panel"] input').first()).toHaveAttribute('placeholder', '分钟 / --on');
+
+                const clearBox = await page.locator('[data-palette-action="clear-active"]').boundingBox();
+                expect(clearBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+                expect(clearBox?.width ?? 0).toBeGreaterThanOrEqual(44);
+
+                const toggleHitboxLocator = page.getByTestId('sleep-timer-toggle-hitbox');
+                const toggleHitbox = await toggleHitboxLocator.boundingBox();
+                expect(toggleHitbox?.height ?? 0).toBeGreaterThanOrEqual(44);
+                expect(toggleHitbox?.width ?? 0).toBeGreaterThanOrEqual(44);
+
+                const hoursInput = page.getByLabel('小时');
+                const minutesInput = page.getByLabel('分钟');
+                expect((await hoursInput.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+                expect((await minutesInput.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+                // Preset buttons: all >= 44px tall and clicking 30 min arms timer + shows readable countdown.
+                for (const preset of [15, 30, 45, 60]) {
+                    const presetBtn = page.locator(`[data-sleep-timer-preset="${preset}"]`);
+                    await expect(presetBtn).toBeVisible();
+                    expect((await presetBtn.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+                }
+                await page.locator('[data-sleep-timer-preset="30"]').click();
+                await expect(page.locator('[data-sleep-timer-preset="30"]')).toHaveAttribute('aria-pressed', 'true');
+                await expect(page.getByTestId('sleep-timer-hint')).toHaveAttribute('data-hint-state', 'countdown');
+
+                // Clicking the outer 44x44 hitbox label padding must toggle the inner switch.
+                const sleepSwitch = toggleHitboxLocator.locator('[role="switch"]');
+                await expect(sleepSwitch).toHaveAttribute('aria-checked', 'true');
+                await toggleHitboxLocator.click({ position: { x: 4, y: 4 } });
+                await expect(sleepSwitch).toHaveAttribute('aria-checked', 'false');
+                await toggleHitboxLocator.click({ position: { x: 4, y: 4 } });
+                await expect(sleepSwitch).toHaveAttribute('aria-checked', 'true');
+
+                // Daylight error contrast >= 4.5:1 when typing illegal option `--foo`.
+                await queryCommandPalette(page, '--foo');
+                await expect(page.getByTestId('sleep-timer-hint')).toHaveAttribute('data-hint-state', 'error');
+                const errorColors = await page.evaluate(() => {
+                    const resolveCssColor = (cssColor: string): [number, number, number, number] | null => {
+                        const canvas = document.createElement('canvas');
+                        canvas.width = 1;
+                        canvas.height = 1;
+                        const ctx = canvas.getContext('2d');
+                        if (!ctx) return null;
+                        ctx.clearRect(0, 0, 1, 1);
+                        ctx.fillStyle = cssColor;
+                        ctx.fillRect(0, 0, 1, 1);
+                        const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+                        return [r, g, b, a / 255];
+                    };
+                    const hintEl = document.querySelector<HTMLElement>('[data-testid="sleep-timer-hint"]');
+                    const panelEl = document.querySelector<HTMLElement>('[data-testid="command-palette-panel"]');
+                    const fg = hintEl ? getComputedStyle(hintEl).color : '';
+                    const bg = panelEl ? getComputedStyle(panelEl).backgroundColor : '';
+                    return {
+                        fg,
+                        bg,
+                        fgRgba: fg ? resolveCssColor(fg) : null,
+                        bgRgba: bg ? resolveCssColor(bg) : null,
+                    };
+                });
+                expect(errorColors.fgRgba).not.toBeNull();
+                expect(errorColors.bgRgba).not.toBeNull();
+                if (errorColors.fgRgba && errorColors.bgRgba) {
+                    const ratio = contrastRatio(
+                        [errorColors.fgRgba[0], errorColors.fgRgba[1], errorColors.fgRgba[2]],
+                        [errorColors.bgRgba[0], errorColors.bgRgba[1], errorColors.bgRgba[2]],
+                    );
+                    expect(ratio, `daylight error contrast (${errorColors.fg} on ${errorColors.bg}) >= 4.5`).toBeGreaterThanOrEqual(4.5);
+                }
+
+                // Expanding `--` syntax hints must not cause vertical overflow in 390x844 portrait.
+                await queryCommandPalette(page, '--');
+                await expect(page.getByTestId('command-palette-syntax-hints')).toBeVisible();
+                const overflowCheck = await page.evaluate(() => {
+                    const bodyEl = document.querySelector<HTMLElement>('[data-testid="command-palette-body"]');
+                    return {
+                        scrollHeight: bodyEl?.scrollHeight ?? 0,
+                        clientHeight: bodyEl?.clientHeight ?? 0,
+                    };
+                });
+                expect(overflowCheck.scrollHeight).toBeLessThanOrEqual(overflowCheck.clientHeight + 2);
+            }
+
+            await page.locator('[data-palette-action="close"]').click();
+            await expect(panel).toHaveCount(0);
+        });
+    }
 });
