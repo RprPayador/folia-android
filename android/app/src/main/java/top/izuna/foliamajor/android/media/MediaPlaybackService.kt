@@ -2665,7 +2665,34 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             TAG,
             "[MediaPlaybackService] Rejected unauthorized onStartCommand intent (action=${action ?: "<null>"})",
         )
-        if (shouldStopIdleServiceOnRejectedCommand()) {
+        val shouldStopIdle = shouldStopIdleServiceOnRejectedCommand()
+        if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider) && !isForeground && !isDestroyed) {
+            var promotedTemporarily = false
+            try {
+                performStartForeground(performBuildNotification())
+                promotedTemporarily = true
+            } catch (err: Exception) {
+                Log.w(
+                    TAG,
+                    "[MediaPlaybackService] Failed to satisfy rejected FGS contract (${err.javaClass.simpleName})",
+                )
+            }
+            if (promotedTemporarily) {
+                try {
+                    if (shouldStopIdle || isStopping) {
+                        performStopForeground()
+                    } else {
+                        performDetachForeground()
+                    }
+                } catch (err: Exception) {
+                    Log.w(
+                        TAG,
+                        "[MediaPlaybackService] Failed to tear down rejected temporary foreground state (${err.javaClass.simpleName})",
+                    )
+                }
+            }
+        }
+        if (shouldStopIdle) {
             performStopSelfResult(startId)
         }
     }
