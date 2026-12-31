@@ -628,7 +628,6 @@ test.describe('wall tools short landscape side-by-side layout', () => {
         await probe(page, api => api.seed({ count: 40, currentIndex: 4 }));
         await openPanel(page);
         await expect(island(page)).toBeVisible();
-        await page.waitForTimeout(300);
 
         const assertLandscapeGeometry = async () => {
             const [panelBox, islandBox, lightsBox, helpBox] = await Promise.all([
@@ -651,13 +650,12 @@ test.describe('wall tools short landscape side-by-side layout', () => {
             expect(panelOverflow).toBeLessThanOrEqual(1);
         };
 
-        await assertLandscapeGeometry();
+        await expect(assertLandscapeGeometry).toPass();
         await page.screenshot({ path: '/tmp/wall-tools-landscape-dark.png' });
 
         await probe(page, api => api.setDaylight(true));
         await expect(page.locator('.lattice-tools')).toHaveClass(/\bis-daylight\b/);
-        await page.waitForTimeout(250);
-        await assertLandscapeGeometry();
+        await expect(assertLandscapeGeometry).toPass();
         await page.screenshot({ path: '/tmp/wall-tools-landscape-daylight.png' });
     });
 });
@@ -672,11 +670,13 @@ test.describe('wall tools queue island touch ergonomics', () => {
         await probe(page, api => api.seed({ count: 30, currentIndex: 0, local: true }));
         await openPanel(page);
         await expect(island(page)).toHaveAttribute('data-queue-touch', 'true');
-        await page.waitForTimeout(250);
 
-        const islandBox = (await island(page).boundingBox())!;
         // 手机竖屏宽度放宽至 340px，且顶边避开左上角返回按钮（top >= 76px）。
-        expect(Math.round(islandBox.width)).toBe(340);
+        await expect.poll(async () => {
+            const box = await island(page).boundingBox();
+            return box ? Math.round(box.width) : 0;
+        }).toBe(340);
+        const islandBox = (await island(page).boundingBox())!;
         expect(islandBox.y).toBeGreaterThanOrEqual(75.5);
 
         // 头部操作按钮、拖拽手柄、歌曲主行与行尾「更多」按钮均不小于 44x44px。
@@ -702,11 +702,13 @@ test.describe('wall tools queue island touch ergonomics', () => {
 
         // 搜索关闭按钮同样不小于 44x44px。
         await island(page).locator('[data-queue-island-action="search"]').click();
-        await page.waitForTimeout(250);
-        const closeSearchBox = (await island(page).locator('[data-queue-island-action="close-search"]').boundingBox())!;
-        expect(closeSearchBox.width).toBeGreaterThanOrEqual(43.5);
-        expect(closeSearchBox.height).toBeGreaterThanOrEqual(43.5);
-        await island(page).locator('[data-queue-island-action="close-search"]').click();
+        const closeSearch = island(page).locator('[data-queue-island-action="close-search"]');
+        await expect(closeSearch).toBeVisible();
+        await expect.poll(async () => {
+            const box = await closeSearch.boundingBox();
+            return !!box && box.width >= 43.5 && box.height >= 43.5;
+        }).toBe(true);
+        await closeSearch.click();
         await expect(island(page).locator('[data-queue-island-search]')).toHaveCount(0);
 
         // 点击「更多」打开锚定菜单，验证各动作与 Esc / 点外部收起。
@@ -746,7 +748,10 @@ test.describe('wall tools queue island touch ergonomics', () => {
 
         // 平板 SM-X900（1480x924）同样保持 >=44px 热区与单枚「更多」按钮。
         await page.setViewportSize({ width: 1480, height: 924 });
-        await page.waitForTimeout(200);
+        await expect.poll(async () => {
+            const box = await island(page).boundingBox();
+            return !!box && box.x > 1000;
+        }).toBe(true);
         const tabletMoreBox = (await row(page, 2).locator('[data-queue-row-more]').boundingBox())!;
         const tabletHandleBox = (await row(page, 2).locator('.lattice-tools-island-handle').boundingBox())!;
         expect(tabletMoreBox.width).toBeGreaterThanOrEqual(43.5);
@@ -770,11 +775,11 @@ test.describe('wall tools queue island touch ergonomics', () => {
         await page.mouse.move(x, y);
         await page.mouse.down();
         // 触屏行高 52px：向下移动 3 行（156px）应准确落到第 4 行。
-        for (let step = 1; step <= 6; step++) {
-            await page.mouse.move(x, y + step * 26);
-            await page.waitForTimeout(20);
-        }
-        const ghostBox = (await island(page).locator('.lattice-tools-island-ghost').boundingBox())!;
+        await page.mouse.move(x, y + 6 * 26, { steps: 6 });
+        const ghost = island(page).locator('.lattice-tools-island-ghost');
+        await expect(ghost).toBeVisible();
+        await expect.poll(() => row(page, 3).evaluate(node => getComputedStyle(node).transform)).toContain('matrix');
+        const ghostBox = (await ghost.boundingBox())!;
         expect(Math.round(ghostBox.height)).toBe(52);
         await page.mouse.up();
 
