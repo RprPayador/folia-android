@@ -13,17 +13,28 @@ export const buildLocalLibraryIndex = (
   entities: LocalLibraryEntity[],
   assignments: LocalLibraryAssignment[] = [],
 ): LocalLibraryIndex => {
+  const entitiesById = new Map<string, LocalLibraryEntity>();
   const entityIdsByAlias = new Map<string, string[]>();
-  entities.forEach(entity => {
-    entity.normalizedAliases.forEach(alias => {
+  for (const entity of entities) {
+    entitiesById.set(entity.id, entity);
+    for (const alias of entity.normalizedAliases) {
       const key = `${entity.kind}:${alias}`;
-      entityIdsByAlias.set(key, [...(entityIdsByAlias.get(key) || []), entity.id]);
-    });
-  });
+      const existing = entityIdsByAlias.get(key);
+      if (existing) {
+        existing.push(entity.id);
+      } else {
+        entityIdsByAlias.set(key, [entity.id]);
+      }
+    }
+  }
+  const assignmentsBySongId = new Map<string, LocalLibraryAssignment>();
+  for (const assignment of assignments) {
+    assignmentsBySongId.set(assignment.songId, assignment);
+  }
   return {
-    entitiesById: new Map(entities.map(entity => [entity.id, entity])),
+    entitiesById,
     entityIdsByAlias,
-    assignmentsBySongId: new Map(assignments.map(assignment => [assignment.songId, assignment])),
+    assignmentsBySongId,
   };
 };
 
@@ -32,6 +43,7 @@ export const followEntityRedirect = (
   entitiesById: Map<string, LocalLibraryEntity>,
 ): string | undefined => {
   let current = entitiesById.get(entityId);
+  if (!current?.mergedInto) return current?.id;
   const visited = new Set<string>();
   while (current?.mergedInto && !visited.has(current.id)) {
     visited.add(current.id);

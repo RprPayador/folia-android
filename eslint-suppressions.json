@@ -9811,16 +9811,50 @@
   "test/component/accountBehavior.spec.ts": {
     "@stylistic/indent": {
       "count": 144
+    },
+    "dedicatus/restricted-apis": {
+      "count": 5
     }
   },
   "test/component/artistBehavior.spec.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 9
     }
   },
   "test/component/bravaisHome.spec.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 4
+    }
+  },
+  "test/component/bravaisLook.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 6
+    }
+  },
+  "test/component/bravaisPlayingCard.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
+  "test/component/bravaisSeamRow.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
+  "test/component/bravaisSeamTab.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "test/component/collectionGrid.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 10
     }
   },
   "test/component/globalLyricOffsetRuler.spec.ts": {
@@ -9831,21 +9865,38 @@
   "test/component/gridEntrancePerf.spec.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 11
+    },
+    "dedicatus/restricted-apis": {
+      "count": 2
     }
   },
   "test/component/homeBehavior.spec.ts": {
     "@stylistic/indent": {
       "count": 752
+    },
+    "dedicatus/restricted-apis": {
+      "count": 10
+    }
+  },
+  "test/component/latticeArtwork.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
     }
   },
   "test/component/latticeExit.spec.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 4
     }
   },
   "test/component/latticeTitle.spec.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 5
     }
   },
   "test/component/libraryBehavior.spec.ts": {
@@ -9853,9 +9904,17 @@
       "count": 660
     }
   },
+  "test/component/monetPortraitImage.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
   "test/component/nowPlayingToastTransitionBorder.spec.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
+    },
+    "dedicatus/restricted-apis": {
+      "count": 7
     }
   },
   "test/component/pendoloSubtitleDualRow.spec.ts": {
@@ -9866,11 +9925,57 @@
   "test/component/pixiVisualizerResize.spec.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
+  "test/component/playerBarModButtons.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "test/component/playerBottomBar.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
+  "test/component/playerLayout.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "test/component/ponderBravaisSeam.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "test/component/ponderHint.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 9
     }
   },
   "test/component/settingsHelpActions.spec.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 2
+    },
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "test/component/wallReflowMotion.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 3
+    }
+  },
+  "test/component/wallToolsIsland.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 8
+    }
+  },
+  "test/component/wallWheelSmoothing.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 7
     }
   },
   "test/fixtures/folium-1.5-mods/k3panel/client.mjs": {
@@ -9980,9 +10085,49 @@
       "count": 65
     }
   },
+  "test/ui/addToPlaylistCommand.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
+  "test/ui/android/foldableAndGestureExclusion.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "test/ui/android/helpers/androidFixtures.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 4
+    }
+  },
+  "test/ui/android/touchLibraryAndFeedQueue.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
   "test/ui/app.screenshot.spec.ts": {
     "@stylistic/indent": {
       "count": 60
+    }
+  },
+  "test/ui/bravaisNowPlayingCard.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "test/ui/bravaisPanelFold.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 1
+    }
+  },
+  "test/ui/bravaisToolsPanel.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
+  "test/ui/bravaisVisualizerMount.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 4
     }
   },
   "test/ui/commandPalette.spec.ts": {
@@ -9995,6 +10140,11 @@
       "count": 1
     }
   },
+  "test/ui/gridCommandFilter.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 3
+    }
+  },
   "test/ui/helpers/appFixtures.ts": {
     "@stylistic/indent": {
       "count": 546
@@ -10005,14 +10155,57 @@
       "count": 3
     }
   },
+  "test/ui/libraryNavigation.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 8
+    }
+  },
+  "test/ui/localPureMusicMark.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
+  "test/ui/modVisualizerRemount.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
   "test/ui/panelControlsTab.spec.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 5
+    },
+    "dedicatus/restricted-apis": {
+      "count": 12
+    }
+  },
+  "test/ui/playbackEntryStay.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
+    }
+  },
+  "test/ui/ponder.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
     }
   },
   "test/ui/renderCounts.probe.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 9
+    }
+  },
+  "test/ui/settingsKeepsLibrary.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 7
+    }
+  },
+  "test/ui/wallHandoff.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 7
+    }
+  },
+  "test/ui/wcagFocusAndTooltipA11y.spec.ts": {
+    "dedicatus/restricted-apis": {
+      "count": 2
     }
   },
   "test/unit/analysis/gpuActivity.test.ts": {

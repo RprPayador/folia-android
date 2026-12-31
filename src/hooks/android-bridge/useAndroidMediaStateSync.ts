@@ -1,8 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { MotionValue } from 'framer-motion';
 import type { SongResult } from '../../types';
 import type { AutomixDeckId } from '../../services/automix/automixSession';
+import { getNavidromeConfig } from '../../services/navidromeService';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl, getSongDurationMs } from '../../services/onlineMusic/songMetadata';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import type {
@@ -12,13 +13,18 @@ import type {
 } from '../../platform/runtime';
 import type { AndroidBridgeRuntime, AndroidBridgeSharedRefs } from './bridgeContext';
 import {
+    ANDROID_QUEUE_INLINE_COVER_CONCURRENCY,
     buildAndroidMediaQueuePayload,
-    isLocalAndroidCoverUrl,
-    MAX_INLINE_COVER_DATA_URL_LENGTH,
+    createBoundedInlineCoverCache,
+    fingerprintAndroidCoverValue,
+    getAndroidInlineCoverCacheKey,
+    isValidInlineAndroidCoverDataUrl,
     resolveAndroidLocalCoverDataUrl,
     resolveSongMediaId,
     resolveTrackRequiresNetwork,
-    SUPPORTED_INLINE_COVER_PREFIX,
+    selectAdjacentInlineCoverTargets,
+    shouldInlineAndroidCoverUrl,
+    type BoundedInlineCoverCache,
 } from './mediaResolution';
 
 // Synchronizes active track metadata, artwork, queue window, and playback progress heartbeats to Android MediaPlaybackService.
@@ -72,6 +78,8 @@ export const useAndroidMediaStateSync = ({
     storeAudioSrc,
     dismissalRecoveryTick,
 }: UseAndroidMediaStateSyncParams): void => {
+    const inlineCoverCacheRef = useRef<BoundedInlineCoverCache | null>(null);
+
     // Push track metadata and playback state to Android 14 MediaPlaybackService.
     // Mirror live playback state and artwork to native MediaPlaybackService.
     useEffect(() => {
@@ -81,11 +89,17 @@ export const useAndroidMediaStateSync = ({
 
         const dismissalController = refs.dismissalControllerRef.current;
         if (!dismissalController) return undefined;
+        if (!inlineCoverCacheRef.current) {
+            inlineCoverCacheRef.current = createBoundedInlineCoverCache();
+        }
+        const inlineCoverCache = inlineCoverCacheRef.current;
+
         if (!currentSong) {
             dismissalController.syncWithPlayback({ hasSong: false, effectiveIsPlaying: false });
             refs.pushMediaStateRef.current = null;
             refs.stopPositionSyncTimerRef.current = null;
             refs.localCoverCacheRef.current = null;
+            inlineCoverCache.clear();
             refs.lastSyncedMediaStructureRef.current = null;
             if (!isPlaybackHydrated) {
                 return undefined;
@@ -102,27 +116,49 @@ export const useAndroidMediaStateSync = ({
             return undefined;
         }
 
-        const rawCover = cachedCoverUrl || getSongCoverUrl(currentSong) || '';
+        const navidromeServerUrl = getNavidromeConfig()?.serverUrl ?? null;
+        const rawCover = (cachedCoverUrl || getSongCoverUrl(currentSong) || '').trim();
+        const currentCoverCacheKey = getAndroidInlineCoverCacheKey(rawCover);
         // Share the 600px player/Monet/expanded-poster bucket so song switches avoid an extra 512px fetch/decode.
         let resolvedCoverUrl = '';
-        let needsLocalCoverResolve = false;
-        if (rawCover.startsWith('https://')) {
-            resolvedCoverUrl = getSizedCoverUrl(rawCover, 600);
-        } else if (SUPPORTED_INLINE_COVER_PREFIX.test(rawCover) && rawCover.length <= MAX_INLINE_COVER_DATA_URL_LENGTH) {
+        let needsCurrentCoverResolve = false;
+        if (isValidInlineAndroidCoverDataUrl(rawCover)) {
             resolvedCoverUrl = rawCover;
-        } else if (isLocalAndroidCoverUrl(rawCover)) {
-            if (refs.localCoverCacheRef.current?.rawCover === rawCover) {
+        } else if (shouldInlineAndroidCoverUrl(rawCover, currentSong, navidromeServerUrl)) {
+            const cachedInline = currentCoverCacheKey ? inlineCoverCache.get(currentCoverCacheKey) : undefined;
+            if (cachedInline !== undefined) {
+                resolvedCoverUrl = cachedInline;
+                refs.localCoverCacheRef.current = { rawCover, dataUrl: cachedInline };
+            } else if (refs.localCoverCacheRef.current?.rawCover === rawCover) {
                 resolvedCoverUrl = refs.localCoverCacheRef.current.dataUrl;
+                if (currentCoverCacheKey) {
+                    inlineCoverCache.set(currentCoverCacheKey, resolvedCoverUrl);
+                }
             } else {
-                needsLocalCoverResolve = true;
+                needsCurrentCoverResolve = true;
             }
+        } else if (rawCover.startsWith('https://')) {
+            resolvedCoverUrl = getSizedCoverUrl(rawCover, 600);
         }
 
         const mediaId = resolveSongMediaId(currentSong);
-        const queue = buildAndroidMediaQueuePayload(playQueue, currentSong, unknownArtistLabel);
-        const queueSignature = queue
-            .map(item => `${item.mediaId}|${item.title}|${item.artist}|${item.album}|${item.coverUrl ?? ''}|${item.durationMs ?? 0}|${item.requiresNetwork ? 1 : 0}`)
-            .join('\n');
+        const buildQueueSnapshot = () => {
+            const nextQueue = buildAndroidMediaQueuePayload(
+                playQueue,
+                currentSong,
+                unknownArtistLabel,
+                undefined,
+                {
+                    inlineCoverByKey: inlineCoverCache.toReadonlyMap(),
+                    navidromeServerUrl,
+                },
+            );
+            const nextQueueSignature = nextQueue
+                .map(item => `${item.mediaId}|${item.title}|${item.artist}|${item.album}|${fingerprintAndroidCoverValue(item.coverUrl ?? '')}|${item.durationMs ?? 0}|${item.requiresNetwork ? 1 : 0}`)
+                .join('\n');
+            return { queue: nextQueue, queueSignature: nextQueueSignature };
+        };
+        let { queue, queueSignature } = buildQueueSnapshot();
 
         let lastStatePushAtMs = 0;
 
@@ -156,9 +192,10 @@ export const useAndroidMediaStateSync = ({
             const activeMediaStreamCount = isPlaying || isBuffering
                 ? (isShowingTail ? 2 : 1)
                 : 0;
+            const coverFingerprint = fingerprintAndroidCoverValue(resolvedCoverUrl);
             const prevSynced = refs.lastSyncedMediaStructureRef.current;
             const isSameSyncedTrack = prevSynced !== null && prevSynced.mediaId === mediaId;
-            const omitCover = Boolean(options?.progressOnly && isSameSyncedTrack && prevSynced.coverUrl === resolvedCoverUrl);
+            const omitCover = Boolean(options?.progressOnly && isSameSyncedTrack && prevSynced.coverUrl === coverFingerprint);
             const omitQueue = Boolean(options?.progressOnly && isSameSyncedTrack && prevSynced.queueSignature === queueSignature);
             const payload: AndroidMediaStatePayload = {
                 title: currentSong.name || 'Folia',
@@ -186,24 +223,62 @@ export const useAndroidMediaStateSync = ({
             }
             refs.lastSyncedMediaStructureRef.current = {
                 mediaId,
-                coverUrl: resolvedCoverUrl,
+                coverUrl: coverFingerprint,
                 queueSignature,
             };
             void plugin.updateMediaState(payload).catch((error: unknown) => console.warn('[AndroidBridge] Failed to sync media state', error));
         };
 
         let cancelled = false;
+        const abortController = typeof AbortController === 'function' ? new AbortController() : null;
+        const signal = abortController?.signal;
+        const isStale = () => cancelled || Boolean(signal?.aborted);
         refs.pushMediaStateRef.current = pushState;
         pushState();
 
-        if (needsLocalCoverResolve) {
-            void resolveAndroidLocalCoverDataUrl(rawCover).then(dataUrl => {
-                if (cancelled) return;
+        if (needsCurrentCoverResolve) {
+            void resolveAndroidLocalCoverDataUrl(rawCover, { signal }).then(dataUrl => {
+                if (isStale()) return;
+                if (currentCoverCacheKey) {
+                    inlineCoverCache.set(currentCoverCacheKey, dataUrl);
+                }
                 refs.localCoverCacheRef.current = { rawCover, dataUrl };
                 if (dataUrl && dismissalController.getState() === 'none') {
                     resolvedCoverUrl = dataUrl;
+                    ({ queue, queueSignature } = buildQueueSnapshot());
                     pushState();
                 }
+            });
+        }
+
+        const adjacentTargets = selectAdjacentInlineCoverTargets(playQueue, currentSong, {
+            navidromeServerUrl,
+            excludeCacheKey: needsCurrentCoverResolve ? currentCoverCacheKey : undefined,
+        }).filter(target => !inlineCoverCache.has(target.cacheKey));
+
+        if (adjacentTargets.length > 0) {
+            let nextIndex = 0;
+            let resolvedAnyAdjacentCover = false;
+            const workerCount = Math.min(ANDROID_QUEUE_INLINE_COVER_CONCURRENCY, adjacentTargets.length);
+            const runWorker = async () => {
+                while (!isStale()) {
+                    const targetIndex = nextIndex;
+                    nextIndex += 1;
+                    if (targetIndex >= adjacentTargets.length) return;
+                    const target = adjacentTargets[targetIndex];
+                    const dataUrl = await resolveAndroidLocalCoverDataUrl(target.rawCover, { signal });
+                    if (isStale()) return;
+                    inlineCoverCache.set(target.cacheKey, dataUrl);
+                    if (dataUrl) {
+                        resolvedAnyAdjacentCover = true;
+                    }
+                }
+            };
+            void Promise.all(Array.from({ length: workerCount }, () => runWorker())).then(() => {
+                if (isStale() || !resolvedAnyAdjacentCover) return;
+                if (dismissalController.getState() !== 'none') return;
+                ({ queue, queueSignature } = buildQueueSnapshot());
+                pushState();
             });
         }
 
@@ -247,6 +322,7 @@ export const useAndroidMediaStateSync = ({
 
         return () => {
             cancelled = true;
+            abortController?.abort();
             stopTimer();
             if (displayAudioEl && typeof displayAudioEl.removeEventListener === 'function') {
                 displayAudioEl.removeEventListener('seeked', handleAudioSeeked);

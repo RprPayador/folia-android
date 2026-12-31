@@ -128,7 +128,7 @@ export const loadAllFavoriteAlbums = async (
             seenIds.add(key);
             albums.push(item);
         }
-        hasMore = page.hasMore && page.items.length > 0 && page.nextOffset > offset;
+        hasMore = page.hasMore && page.nextOffset > offset;
         offset = page.nextOffset;
     }
     return albums;

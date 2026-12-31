@@ -652,22 +652,21 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
 
         /**
-         * Called from MainActivity.onStop before the Activity finishes leaving foreground so any
-         * active playback session is guaranteed to hold foreground priority before backgrounding.
+         * Called from MainActivity.onPause (non-multi-window) and MainActivity.onStop before the
+         * Activity finishes leaving foreground so any active playback session holds foreground
+         * priority without blocking the main-thread transition frame.
          */
         fun ensureForegroundForBackground() {
             val running = activeInstance ?: return
-            if (!running.isAliveForUpdates()) return
-            val promote = Runnable {
-                if (running.isAliveForUpdates() && !dismissedByUser && running.isPlaybackActive && !running.isForeground) {
-                    running.publishNotification(force = true)
-                }
-            }
-            if (running.isOnMainThread()) {
-                promote.run()
-            } else {
-                running.postToMain(promote)
-            }
+            if (!running.isAliveForUpdates() || dismissedByUser) return
+            if (running.isForeground || !running.isPlaybackActive) return
+            running.postToMain(
+                Runnable {
+                    if (!running.isAliveForUpdates() || dismissedByUser) return@Runnable
+                    if (running.isForeground || !running.isPlaybackActive) return@Runnable
+                    running.publishNotification(force = false)
+                },
+            )
         }
 
         /**
@@ -1238,7 +1237,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             maxBufferingLockMs = BUFFERING_LOCK_BUDGET_MS,
         )
 
-    private fun onAudioInterruptionObserved(event: AudioInterruptionEvent) {
+    internal fun onAudioInterruptionObserved(event: AudioInterruptionEvent) {
         if (!isAliveForUpdates()) return
         audioInterruptionListener?.invoke(event)
         audioInterruptionObserver?.syncLegacyModePolling()
@@ -1284,7 +1283,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
     }
 
-    private val controlActionReceiver = object : BroadcastReceiver() {
+    internal val controlActionReceiver: BroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
             if (action == ACTION_CLEAR) {
@@ -2666,7 +2665,34 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             TAG,
             "[MediaPlaybackService] Rejected unauthorized onStartCommand intent (action=${action ?: "<null>"})",
         )
-        if (shouldStopIdleServiceOnRejectedCommand()) {
+        val shouldStopIdle = shouldStopIdleServiceOnRejectedCommand()
+        if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider) && !isForeground && !isDestroyed) {
+            var promotedTemporarily = false
+            try {
+                performStartForeground(performBuildNotification())
+                promotedTemporarily = true
+            } catch (err: Exception) {
+                Log.w(
+                    TAG,
+                    "[MediaPlaybackService] Failed to satisfy rejected FGS contract (${err.javaClass.simpleName})",
+                )
+            }
+            if (promotedTemporarily) {
+                try {
+                    if (shouldStopIdle || isStopping) {
+                        performStopForeground()
+                    } else {
+                        performDetachForeground()
+                    }
+                } catch (err: Exception) {
+                    Log.w(
+                        TAG,
+                        "[MediaPlaybackService] Failed to tear down rejected temporary foreground state (${err.javaClass.simpleName})",
+                    )
+                }
+            }
+        }
+        if (shouldStopIdle) {
             performStopSelfResult(startId)
         }
     }
