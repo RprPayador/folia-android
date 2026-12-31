@@ -620,3 +620,170 @@ test.describe('wall tools queue island search field', () => {
         await page.screenshot({ path: 'test-results/wall-tools-island-search-daylight.png', clip, scale: 'device' });
     });
 });
+
+test.describe('wall tools short landscape side-by-side layout', () => {
+    test('places panel and queue island side-by-side on 844x390 with zero clipping in dark and daylight themes', async ({ mount, page }) => {
+        await page.setViewportSize({ width: 844, height: 390 });
+        await mountProbe(mount, page);
+        await probe(page, api => api.seed({ count: 40, currentIndex: 4 }));
+        await openPanel(page);
+        await expect(island(page)).toBeVisible();
+
+        const assertLandscapeGeometry = async () => {
+            const [panelBox, islandBox, lightsBox, helpBox] = await Promise.all([
+                panel(page).boundingBox(),
+                island(page).boundingBox(),
+                panel(page).locator('.lattice-tools-lights-toggle').boundingBox(),
+                panel(page).locator('.lattice-tools-help-trigger').boundingBox(),
+            ]);
+            // 面板锚定右侧、队列浮岛在左侧并排展开，两者都在视口内且不重叠。
+            expect(islandBox!.x + islandBox!.width).toBeLessThanOrEqual(panelBox!.x + 1);
+            expect(islandBox!.x).toBeGreaterThanOrEqual(0);
+            expect(islandBox!.y).toBeGreaterThanOrEqual(4);
+            expect(panelBox!.y).toBeGreaterThanOrEqual(4);
+            expect(panelBox!.y + panelBox!.height).toBeLessThanOrEqual(390);
+            expect(islandBox!.y + islandBox!.height).toBeLessThanOrEqual(390);
+            // 底部灯光开关与帮助按钮完整落在面板可视区内，零裁切。
+            expect(lightsBox!.y + lightsBox!.height).toBeLessThanOrEqual(panelBox!.y + panelBox!.height + 0.5);
+            expect(helpBox!.y + helpBox!.height).toBeLessThanOrEqual(panelBox!.y + panelBox!.height + 0.5);
+            const panelOverflow = await panel(page).evaluate(node => node.scrollHeight - node.clientHeight);
+            expect(panelOverflow).toBeLessThanOrEqual(1);
+        };
+
+        await expect(assertLandscapeGeometry).toPass();
+        await page.screenshot({ path: '/tmp/wall-tools-landscape-dark.png' });
+
+        await probe(page, api => api.setDaylight(true));
+        await expect(page.locator('.lattice-tools')).toHaveClass(/\bis-daylight\b/);
+        await expect(assertLandscapeGeometry).toPass();
+        await page.screenshot({ path: '/tmp/wall-tools-landscape-daylight.png' });
+    });
+});
+
+test.describe('wall tools queue island touch ergonomics', () => {
+    test.use({ hasTouch: true, isMobile: true });
+
+    test('uses >=44px targets, single More menu, expanded portrait width and top-left clearance', async ({ mount, page }) => {
+        // 先验证手机竖屏 390x844
+        await page.setViewportSize({ width: 390, height: 844 });
+        await mountProbe(mount, page);
+        await probe(page, api => api.seed({ count: 30, currentIndex: 0, local: true }));
+        await openPanel(page);
+        await expect(island(page)).toHaveAttribute('data-queue-touch', 'true');
+
+        // 手机竖屏宽度放宽至 340px，且顶边避开左上角返回按钮（top >= 76px）。
+        await expect.poll(async () => {
+            const box = await island(page).boundingBox();
+            return box ? Math.round(box.width) : 0;
+        }).toBe(340);
+        const islandBox = (await island(page).boundingBox())!;
+        expect(islandBox.y).toBeGreaterThanOrEqual(75.5);
+
+        // 头部操作按钮、拖拽手柄、歌曲主行与行尾「更多」按钮均不小于 44x44px。
+        for (const action of ['search', 'save', 'clear']) {
+            const box = (await island(page).locator(`[data-queue-island-action="${action}"]`).boundingBox())!;
+            expect(box.width).toBeGreaterThanOrEqual(43.5);
+            expect(box.height).toBeGreaterThanOrEqual(43.5);
+        }
+        const handleBox = (await row(page, 2).locator('.lattice-tools-island-handle').boundingBox())!;
+        const songBox = (await song(page, 2).boundingBox())!;
+        const moreBox = (await row(page, 2).locator('[data-queue-row-more]').boundingBox())!;
+        const textBox = (await row(page, 2).locator('.lattice-tools-island-text').boundingBox())!;
+        expect(handleBox.width).toBeGreaterThanOrEqual(43.5);
+        expect(handleBox.height).toBeGreaterThanOrEqual(43.5);
+        expect(songBox.height).toBeGreaterThanOrEqual(43.5);
+        expect(moreBox.width).toBeGreaterThanOrEqual(43.5);
+        expect(moreBox.height).toBeGreaterThanOrEqual(43.5);
+        // 文本区不再被 4-5 枚行内按钮挤压，显著大于原 150-154px。
+        expect(textBox.width).toBeGreaterThan(200);
+        // 触屏下不平铺多枚行内操作按钮，仅渲染单枚「更多」按钮。
+        await expect(row(page, 2).locator('.lattice-tools-island-row-actions')).toHaveCount(0);
+        await expect(row(page, 2).locator('[data-queue-row-more]')).toHaveCount(1);
+
+        // 搜索关闭按钮同样不小于 44x44px。
+        await island(page).locator('[data-queue-island-action="search"]').click();
+        const closeSearch = island(page).locator('[data-queue-island-action="close-search"]');
+        await expect(closeSearch).toBeVisible();
+        await expect.poll(async () => {
+            const box = await closeSearch.boundingBox();
+            return !!box && box.width >= 43.5 && box.height >= 43.5;
+        }).toBe(true);
+        await closeSearch.click();
+        await expect(island(page).locator('[data-queue-island-search]')).toHaveCount(0);
+
+        // 点击「更多」打开锚定菜单，验证各动作与 Esc / 点外部收起。
+        await row(page, 3).locator('[data-queue-row-more]').click();
+        const menu = island(page).locator('[data-queue-row-menu="3"]');
+        await expect(menu).toBeVisible();
+        await page.screenshot({ path: '/tmp/wall-tools-touch-portrait-menu.png' });
+
+        // Esc 只收起「更多」菜单，面板与浮岛保持展开。
+        await page.keyboard.press('Escape');
+        await expect(menu).toHaveCount(0);
+        await expect(island(page)).toBeVisible();
+        await expect(panel(page)).toBeVisible();
+
+        // 再打开并执行「上移一位」「下移一位」「下一首播放」「移到末尾」「移除」。
+        await row(page, 3).locator('[data-queue-row-more]').click();
+        await island(page).locator('[data-queue-row-menu="3"] [data-queue-row-action="move-up"]').click();
+        expect(await calls(page, 'moveQueueSong')).toEqual([{ kind: 'moveQueueSong', from: 3, to: 2 }]);
+        expect((await queueIds(page))[2]).toBe('local-3');
+
+        await row(page, 2).locator('[data-queue-row-more]').click();
+        await island(page).locator('[data-queue-row-menu="2"] [data-queue-row-action="move-down"]').click();
+        expect((await queueIds(page))[3]).toBe('local-3');
+
+        await row(page, 3).locator('[data-queue-row-more]').click();
+        await island(page).locator('[data-queue-row-menu="3"] [data-queue-row-action="play-next"]').click();
+        expect(await calls(page, 'playQueueSongNext')).toEqual([{ kind: 'playQueueSongNext', index: 3 }]);
+        expect((await queueIds(page))[1]).toBe('local-3');
+
+        await row(page, 1).locator('[data-queue-row-more]').click();
+        await island(page).locator('[data-queue-row-menu="1"] [data-queue-row-action="move-to-end"]').click();
+        expect((await queueIds(page)).at(-1)).toBe('local-3');
+
+        await row(page, 2).locator('[data-queue-row-more]').click();
+        await island(page).locator('[data-queue-row-menu="2"] [data-queue-row-action="remove"]').click();
+        expect(await queueIds(page)).toHaveLength(29);
+
+        // 平板 SM-X900（1480x924）同样保持 >=44px 热区与单枚「更多」按钮。
+        await page.setViewportSize({ width: 1480, height: 924 });
+        await expect.poll(async () => {
+            const box = await island(page).boundingBox();
+            return !!box && box.x > 1000;
+        }).toBe(true);
+        const tabletMoreBox = (await row(page, 2).locator('[data-queue-row-more]').boundingBox())!;
+        const tabletHandleBox = (await row(page, 2).locator('.lattice-tools-island-handle').boundingBox())!;
+        expect(tabletMoreBox.width).toBeGreaterThanOrEqual(43.5);
+        expect(tabletMoreBox.height).toBeGreaterThanOrEqual(43.5);
+        expect(tabletHandleBox.width).toBeGreaterThanOrEqual(43.5);
+        expect(tabletHandleBox.height).toBeGreaterThanOrEqual(43.5);
+        await page.screenshot({ path: '/tmp/wall-tools-touch-tablet.png' });
+    });
+
+    test('touch row height drag reorder lands accurately on target row', async ({ mount, page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await mountProbe(mount, page);
+        await probe(page, api => api.seed({ count: 20, currentIndex: 0 }));
+        await openPanel(page);
+        await expect(island(page)).toHaveAttribute('data-queue-touch', 'true');
+
+        const handle = row(page, 1).locator('.lattice-tools-island-handle');
+        const box = (await handle.boundingBox())!;
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        // 触屏行高 52px：向下移动 3 行（156px）应准确落到第 4 行。
+        await page.mouse.move(x, y + 6 * 26, { steps: 6 });
+        const ghost = island(page).locator('.lattice-tools-island-ghost');
+        await expect(ghost).toBeVisible();
+        await expect.poll(() => row(page, 3).evaluate(node => getComputedStyle(node).transform)).toContain('matrix');
+        const ghostBox = (await ghost.boundingBox())!;
+        expect(Math.round(ghostBox.height)).toBe(52);
+        await page.mouse.up();
+
+        expect(await calls(page, 'moveQueueSong')).toEqual([{ kind: 'moveQueueSong', from: 1, to: 4 }]);
+        expect((await queueIds(page)).slice(0, 6)).toEqual(['island-0', 'island-2', 'island-3', 'island-4', 'island-1', 'island-5']);
+    });
+});

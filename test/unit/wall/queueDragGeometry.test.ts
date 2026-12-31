@@ -3,11 +3,13 @@ import {
     QUEUE_AUTOSCROLL_EDGE_PX,
     QUEUE_AUTOSCROLL_MAX_SPEED,
     QUEUE_ISLAND_ROW_HEIGHT,
+    QUEUE_ISLAND_TOUCH_ROW_HEIGHT,
     autoScrollEdgeAt,
     autoScrollVelocity,
     queueRowShift,
     resolveAutoScroll,
     resolveDropIndex,
+    resolveQueueIslandRowHeight,
 } from '../../../src/components/wall/queueDragGeometry';
 import { moveQueueItem } from '../../../src/utils/queueReorder';
 
@@ -35,6 +37,17 @@ describe('resolveDropIndex', () => {
     it('honours a custom row height', () => {
         expect(resolveDropIndex({ centerY: 125, rowHeight: 50, rowCount: 10 })).toBe(2);
     });
+
+    it('resolves desktop and touch row heights cleanly', () => {
+        expect(QUEUE_ISLAND_ROW_HEIGHT).toBe(40);
+        expect(QUEUE_ISLAND_TOUCH_ROW_HEIGHT).toBeGreaterThanOrEqual(48);
+        expect(resolveQueueIslandRowHeight(false)).toBe(QUEUE_ISLAND_ROW_HEIGHT);
+        expect(resolveQueueIslandRowHeight(true)).toBe(QUEUE_ISLAND_TOUCH_ROW_HEIGHT);
+        const touchRow = QUEUE_ISLAND_TOUCH_ROW_HEIGHT;
+        expect(resolveDropIndex({ centerY: touchRow / 2, rowHeight: touchRow, rowCount: 10 })).toBe(0);
+        expect(resolveDropIndex({ centerY: touchRow * 3 + touchRow / 2, rowHeight: touchRow, rowCount: 10 })).toBe(3);
+        expect(resolveDropIndex({ centerY: touchRow * 9 + touchRow / 2, rowHeight: touchRow, rowCount: 10 })).toBe(9);
+    });
 });
 
 describe('queueRowShift', () => {
@@ -56,6 +69,21 @@ describe('queueRowShift', () => {
             const slots: string[] = [];
             queue.forEach((song, index) => {
                 const slot = index === from ? to : index + queueRowShift(index, from, to) / ROW;
+                slots[slot] = song;
+            });
+            expect(slots).toEqual(moveQueueItem(queue, from, to));
+        }
+    });
+
+    it('lands accurately across first, middle and last rows with the touch row height', () => {
+        const touchRow = QUEUE_ISLAND_TOUCH_ROW_HEIGHT;
+        const queue = Array.from({ length: 8 }, (_, index) => `touch-song-${index}`);
+        for (const [from, to] of [[0, 7], [7, 0], [3, 6], [5, 1], [0, 1], [6, 7]]) {
+            const slots: string[] = [];
+            queue.forEach((song, index) => {
+                const shift = queueRowShift(index, from, to, touchRow);
+                expect(Math.abs(shift % touchRow)).toBe(0);
+                const slot = index === from ? to : index + shift / touchRow;
                 slots[slot] = song;
             });
             expect(slots).toEqual(moveQueueItem(queue, from, to));

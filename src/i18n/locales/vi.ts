@@ -547,6 +547,7 @@ export default {
     "queueSaved": "Đã lưu thành danh sách phát “{{name}}”",
     "queueSaveFailed": "Không thể lưu danh sách phát",
     "queueDragHandle": "Kéo để sắp xếp lại",
+    "queueMoreActions": "Thao tác khác",
     "queueMoveUp": "Di chuyển lên",
     "queueMoveDown": "Di chuyển xuống",
     "queueMoved": "Đã chuyển đến vị trí {{position}}",

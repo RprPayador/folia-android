@@ -5,8 +5,14 @@
 // 行高是固定的（虚拟列表的每一行一样高），所以「落点」就是被拖那一行的中线落在第几个槽里：
 // 其余行按 queueRowShift 让开之后，被拖的那首正好占住这个槽，它也就是 moveQueueSong 的 to（移动完成后的下标）。
 
-/** 浮岛里一行的高度（px）。 */
+/** 浮岛里一行的高度（px，桌面精细指针默认档）。 */
 export const QUEUE_ISLAND_ROW_HEIGHT = 40;
+/** 触屏 / Android 端浮岛一行的高度（px）：确保拖拽手柄、歌曲主行与行尾「更多」按钮的有效触控区均不小于 44px。 */
+export const QUEUE_ISLAND_TOUCH_ROW_HEIGHT = 52;
+/** 按是否处于触屏 / Android 密度返回浮岛列表行高（桌面保持 40px，触屏提升至 52px）。 */
+export const resolveQueueIslandRowHeight = (touchMode: boolean): number => (
+    touchMode ? QUEUE_ISLAND_TOUCH_ROW_HEIGHT : QUEUE_ISLAND_ROW_HEIGHT
+);
 /** 指针在手柄上按下后要移动超过这么多才算开始拖（px），免得手抖把一次点击当成拖拽。 */
 export const QUEUE_DRAG_THRESHOLD_PX = 4;
 /** 指针离列表上下边缘这么近时开始自动滚动（px）。 */
