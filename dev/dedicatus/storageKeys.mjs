@@ -94,6 +94,7 @@ export const STORAGE_KEYS = [
     'web:android_ai_settings_v1',
     'web:android_classic_split_focus_list_enabled',
     'web:android_latent_display_mode_explicit',
+    'web:android_nav_session_snapshot_v1',
     'web:android_streaming_menu_expanded',
     'web:android_streaming_multi_source_layout',
     'web:android_streaming_selected_sources',

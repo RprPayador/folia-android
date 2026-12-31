@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { BottomLayout } from '../utils/playerBottomBarLayout';
+import type { AndroidPlayerHudLayout, BottomLayout } from '../utils/playerBottomBarLayout';
 
 // src/stores/useBottomDockStore.ts
 // 底部那一排（进度条胶囊、面板按钮、墙工具按钮、歌曲卡片、字幕）共用的离散状态，progress-bar v3：
@@ -34,6 +34,8 @@ type BottomDockState = {
     openCompanions: Record<string, true>;
     /** 登记了定位动作的墙，按登记先后排，最后登记的生效（进 Lattice 时 Lattice 盖在资料库墙上面）。 */
     wallLocates: ReadonlyArray<{ owner: string; action: WallLocateAction }>;
+    /** Android 播放页 HUD 实时布局契约；非 Android 播放页时恒为 null。 */
+    androidPlayerHud: AndroidPlayerHudLayout | null;
     setLayout: (layout: BottomLayout) => void;
     setTracking: (isTracking: boolean) => void;
     setCapsule: (capsule: DockCapsuleState) => void;
@@ -41,6 +43,23 @@ type BottomDockState = {
     setCompanionHovered: (hovered: boolean) => void;
     setCompanionOpen: (id: string, open: boolean) => void;
     setWallLocate: (owner: string, action: WallLocateAction | null) => void;
+    setAndroidPlayerHud: (hud: AndroidPlayerHudLayout | null) => void;
+};
+
+const isSameAndroidPlayerHud = (
+    prev: AndroidPlayerHudLayout | null,
+    next: AndroidPlayerHudLayout | null,
+): boolean => {
+    if (prev === next) return true;
+    if (!prev || !next) return false;
+    return prev.stage === next.stage
+        && prev.hudVisible === next.hudVisible
+        && prev.footerOccupiedHeightPx === next.footerOccupiedHeightPx
+        && prev.safeTopPx === next.safeTopPx
+        && prev.safeBottomPx === next.safeBottomPx
+        && prev.viewportHeightPx === next.viewportHeightPx
+        && prev.isPhoneLandscape === next.isPhoneLandscape
+        && prev.isTablet === next.isTablet;
 };
 
 const withKey = (record: Record<string, true>, id: string, on: boolean): Record<string, true> => {
@@ -58,6 +77,7 @@ export const useBottomDockStore = create<BottomDockState>(set => ({
     companionHovered: false,
     openCompanions: {},
     wallLocates: [],
+    androidPlayerHud: null,
     setLayout: layout => set(state => (state.layout === layout
         ? state
         : { layout, layoutChangedAt: typeof performance === 'undefined' ? 0 : performance.now() })),
@@ -84,6 +104,11 @@ export const useBottomDockStore = create<BottomDockState>(set => ({
         }
         return { wallLocates: [...state.wallLocates, { owner, action }] };
     }),
+    setAndroidPlayerHud: androidPlayerHud => set(state => (
+        isSameAndroidPlayerHud(state.androidPlayerHud, androidPlayerHud)
+            ? state
+            : { androidPlayerHud }
+    )),
 }));
 
 /**

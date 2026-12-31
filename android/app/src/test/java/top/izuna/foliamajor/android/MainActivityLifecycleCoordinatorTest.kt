@@ -489,6 +489,96 @@ class MainActivityLifecycleCoordinatorTest {
     }
 
     @Test
+    fun edgeToEdgePolicyDeductsOnlyAbsorbedImeBottomPixelsAndPreservesFloatingAndPartialOverlap() {
+        val sysAndCutout = EdgeInsetsPx(left = 0, top = 96, right = 0, bottom = 72)
+        val cutoutOnly = EdgeInsetsPx(left = 0, top = 66, right = 0, bottom = 0)
+
+        // 悬浮键盘 / 分屏上方窗口：imeVisible=true 但 imeBottomPx=0，保留完整底部安全区。
+        val floatingIme = MainActivityEdgeToEdgePolicy.compute(
+            immersive = false,
+            imeVisible = true,
+            imeBottomPx = 0,
+            systemBarsAndCutout = sysAndCutout,
+            displayCutout = cutoutOnly,
+            density = 3f,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+            imeInsets = EdgeInsetsPx(left = 0, top = 0, right = 0, bottom = 0),
+        )
+        assertEquals(0, floatingIme.decorBottomPaddingPx)
+        assertEquals(sysAndCutout, floatingIme.forwardedInsets)
+        assertEquals(EdgeInsetsPx(left = 0, top = 0, right = 0, bottom = 0), floatingIme.forwardedImeInsets)
+        assertEquals(SafeInsetsDp(top = 32, right = 0, bottom = 24, left = 0), floatingIme.systemBarsState.insets)
+
+        // 部分重叠：decorView 吸收 30px，仅扣减 30px，剩余 42px (14dp) 由 forwardedInsets 与 SystemBarsState 一致透传。
+        val partialIme = MainActivityEdgeToEdgePolicy.compute(
+            immersive = false,
+            imeVisible = true,
+            imeBottomPx = 30,
+            systemBarsAndCutout = sysAndCutout,
+            displayCutout = cutoutOnly,
+            density = 3f,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+            imeInsets = EdgeInsetsPx(left = 0, top = 0, right = 0, bottom = 30),
+        )
+        assertEquals(30, partialIme.decorBottomPaddingPx)
+        assertEquals(EdgeInsetsPx(left = 0, top = 96, right = 0, bottom = 42), partialIme.forwardedInsets)
+        assertEquals(sysAndCutout.bottom, partialIme.decorBottomPaddingPx + partialIme.forwardedInsets.bottom)
+        assertEquals(EdgeInsetsPx(left = 0, top = 0, right = 0, bottom = 0), partialIme.forwardedImeInsets)
+        assertEquals(SafeInsetsDp(top = 32, right = 0, bottom = 14, left = 0), partialIme.systemBarsState.insets)
+
+        // 负值 imeBottomPx 钳制为 0，不影响底部安全区。
+        val negativeIme = MainActivityEdgeToEdgePolicy.compute(
+            immersive = false,
+            imeVisible = true,
+            imeBottomPx = -24,
+            systemBarsAndCutout = sysAndCutout,
+            displayCutout = cutoutOnly,
+            density = 3f,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+        )
+        assertEquals(0, negativeIme.decorBottomPaddingPx)
+        assertEquals(72, negativeIme.forwardedInsets.bottom)
+        assertEquals(24, negativeIme.systemBarsState.insets.bottom)
+
+        // 多窗口 + 悬浮键盘：保持非沉浸并完整保留底部导航栏安全区。
+        val multiWindowFloating = MainActivityEdgeToEdgePolicy.compute(
+            immersive = true,
+            imeVisible = true,
+            imeBottomPx = 0,
+            systemBarsAndCutout = sysAndCutout,
+            displayCutout = cutoutOnly,
+            density = 3f,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+            isInMultiWindowMode = true,
+        )
+        assertEquals(0, multiWindowFloating.decorBottomPaddingPx)
+        assertEquals(72, multiWindowFloating.forwardedInsets.bottom)
+        assertEquals(24, multiWindowFloating.systemBarsState.insets.bottom)
+        assertFalse(multiWindowFloating.systemBarsState.immersive)
+        assertTrue(multiWindowFloating.systemBarsState.isInMultiWindowMode)
+
+        // 多窗口 + 部分 IME 重叠：按像素准确扣减。
+        val multiWindowPartial = MainActivityEdgeToEdgePolicy.compute(
+            immersive = true,
+            imeVisible = true,
+            imeBottomPx = 36,
+            systemBarsAndCutout = sysAndCutout,
+            displayCutout = cutoutOnly,
+            density = 3f,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+            isInMultiWindowMode = true,
+        )
+        assertEquals(36, multiWindowPartial.decorBottomPaddingPx)
+        assertEquals(36, multiWindowPartial.forwardedInsets.bottom)
+        assertEquals(12, multiWindowPartial.systemBarsState.insets.bottom)
+    }
+
+    @Test
     fun backPolicyHandlesHandledUnhandledNullAndMissingWebView() {
         assertTrue(MainActivityBackPolicy.BACK_DISPATCH_SCRIPT.contains("folia-android-back"))
         assertEquals(

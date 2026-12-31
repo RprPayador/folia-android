@@ -534,6 +534,42 @@ class FoliaAndroidPluginMethodsTest {
     }
 
     @Test
+    fun getLaunchContextAndInitScriptExposeRestoredFromSavedStateSignal() {
+        val plugin = newInlineMainPlugin()
+        try {
+            // Default without host override resolves restoredFromSavedState = false.
+            val defaultCall = CapturingPluginCall("getLaunchContext")
+            plugin.getLaunchContext(defaultCall)
+            assertEquals(1, defaultCall.resolveCount.get())
+            assertEquals(false, defaultCall.resolvedData.get()?.getBoolean("restoredFromSavedState"))
+
+            // Override true -> resolves restoredFromSavedState = true.
+            plugin.isRestoredFromSavedStateOverride = { true }
+            val restoredCall = CapturingPluginCall("getLaunchContext")
+            plugin.getLaunchContext(restoredCall)
+            assertEquals(1, restoredCall.resolveCount.get())
+            assertEquals(true, restoredCall.resolvedData.get()?.getBoolean("restoredFromSavedState"))
+
+            // Override false -> resolves restoredFromSavedState = false.
+            plugin.isRestoredFromSavedStateOverride = { false }
+            val coldStartCall = CapturingPluginCall("getLaunchContext")
+            plugin.getLaunchContext(coldStartCall)
+            assertEquals(1, coldStartCall.resolveCount.get())
+            assertEquals(false, coldStartCall.resolvedData.get()?.getBoolean("restoredFromSavedState"))
+
+            // Early WebView init script matches contract global name & payload.
+            val restoredScript = PluginSystemBridgeHandler.buildLaunchContextInitScript(true)
+            assertTrue(restoredScript.contains("window.__foliaAndroidLaunchContext="))
+            assertTrue(restoredScript.contains("\"restoredFromSavedState\":true"))
+            val coldScript = PluginSystemBridgeHandler.buildLaunchContextInitScript(false)
+            assertTrue(coldScript.contains("window.__foliaAndroidLaunchContext="))
+            assertTrue(coldScript.contains("\"restoredFromSavedState\":false"))
+        } finally {
+            plugin.handleOnDestroy()
+        }
+    }
+
+    @Test
     fun keepScreenOnMoveTaskToBackAndMediaControlsDispatchExpectedState() {
         val plugin = newInlineMainPlugin()
         val keepScreenValues = mutableListOf<Boolean>()

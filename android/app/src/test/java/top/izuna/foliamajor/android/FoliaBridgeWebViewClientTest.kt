@@ -10,6 +10,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
 import top.izuna.foliamajor.android.local.LocalCoverThumbnailResult
@@ -215,8 +216,9 @@ class FoliaBridgeWebViewClientTest {
             assertEquals("nosniff", hit.headers["X-Content-Type-Options"])
             assertArrayEquals(originalBytes, hit.stream?.use { it.readBytes() })
 
-            // 2. Thumbnail query parameter (?size=512) serves derived WebP.
-            val thumb = FoliaBridgeWebViewClient.interceptLocalRequest(
+            // 2. Thumbnail query parameter (?size=512) falls back to original with no-store on cold miss,
+            //    then serves derived WebP with immutable cache once background generation finishes.
+            val coldThumb = FoliaBridgeWebViewClient.interceptLocalRequest(
                 host = "localhost",
                 path = "/__folia_cover/$assetId",
                 method = "GET",
@@ -227,10 +229,30 @@ class FoliaBridgeWebViewClientTest {
                 sourceHttpProxy = null,
                 localCoverStore = coverStore,
             )
-            assertNotNull(thumb)
-            assertEquals(200, thumb!!.statusCode)
-            assertEquals("image/webp", thumb.mimeType)
-            assertArrayEquals(thumb512Bytes, thumb.stream?.use { it.readBytes() })
+            assertNotNull(coldThumb)
+            assertEquals(200, coldThumb!!.statusCode)
+            assertEquals("image/jpeg", coldThumb.mimeType)
+            assertEquals("no-store", coldThumb.headers["Cache-Control"])
+            assertArrayEquals(originalBytes, coldThumb.stream?.use { it.readBytes() })
+
+            assertTrue("Expected background thumbnail generation to finish", coverStore.awaitPendingThumbnails(5_000L))
+
+            val warmThumb = FoliaBridgeWebViewClient.interceptLocalRequest(
+                host = "localhost",
+                path = "/__folia_cover/$assetId",
+                method = "GET",
+                encodedQuery = "size=512",
+                targetUrlParam = null,
+                requestHeaders = null,
+                neteaseBridge = neteaseBridge,
+                sourceHttpProxy = null,
+                localCoverStore = coverStore,
+            )
+            assertNotNull(warmThumb)
+            assertEquals(200, warmThumb!!.statusCode)
+            assertEquals("image/webp", warmThumb.mimeType)
+            assertEquals("public, max-age=31536000, immutable", warmThumb.headers["Cache-Control"])
+            assertArrayEquals(thumb512Bytes, warmThumb.stream?.use { it.readBytes() })
 
             // 3. Invalid ID / path traversal returns 400 Bad Request.
             val badTraversal = FoliaBridgeWebViewClient.interceptLocalRequest(
@@ -275,6 +297,7 @@ class FoliaBridgeWebViewClientTest {
                 localCoverStore = coverStore,
             )
             assertNull(externalHost)
+            coverStore.close()
         } finally {
             tempDir.deleteRecursively()
         }

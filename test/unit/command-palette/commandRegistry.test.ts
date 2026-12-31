@@ -294,53 +294,53 @@ describe('command palette registry', () => {
         }));
     });
 
-    it('opens settings subviews through the settings command', () => {
+    it('opens settings subviews through the settings command', async () => {
         const context = createContext();
         const [match] = getCommandPaletteMatches('integration');
 
         expect(match.command.id).toBe('settings-integration');
-        match.command.execute(match.input, context);
+        await match.command.execute(match.input, context);
 
         expect(context.settings.openSettings).toHaveBeenCalledWith('options', 'integration');
     });
 
-    it('opens the local lyrics priority setting from the command palette', () => {
+    it('opens the local lyrics priority setting from the command palette', async () => {
         const context = createContext();
         const [match] = getCommandPaletteMatches('在线优先');
 
         expect(match.command.id).toBe('settings-local-lyrics-priority');
-        match.command.execute(match.input, context);
+        await match.command.execute(match.input, context);
 
         // The top of the lyrics page is not the destination — the lyrics group on it is, which is
         // what an anchor-level command exists to reach.
         expect(context.settings.openSettings).toHaveBeenCalledWith('options', 'lyrics', null, 'lyrics');
     });
 
-    it('switches ReplayGain modes from the command palette', () => {
+    it('switches ReplayGain modes from the command palette', async () => {
         const context = createContext();
 
         const [trackMatch] = getCommandPaletteMatches('单曲增益');
         expect(trackMatch.command.id).toBe('playback-replaygain-track');
-        trackMatch.command.execute(trackMatch.input, context);
+        await trackMatch.command.execute(trackMatch.input, context);
         expect(context.playback.setReplayGainMode).toHaveBeenCalledWith('track');
 
         const [albumMatch] = getCommandPaletteMatches('album gain');
         expect(albumMatch.command.id).toBe('playback-replaygain-album');
-        albumMatch.command.execute(albumMatch.input, context);
+        await albumMatch.command.execute(albumMatch.input, context);
         expect(context.playback.setReplayGainMode).toHaveBeenCalledWith('album');
 
         const [offMatch] = getCommandPaletteMatches('关闭音频增益');
         expect(offMatch.command.id).toBe('playback-replaygain-off');
-        offMatch.command.execute(offMatch.input, context);
+        await offMatch.command.execute(offMatch.input, context);
         expect(context.playback.setReplayGainMode).toHaveBeenCalledWith('off');
     });
 
-    it('opens the controls panel and ten-band equalizer', () => {
+    it('opens the controls panel and ten-band equalizer', async () => {
         const context = createContext();
         const [match] = getCommandPaletteMatches('十段均衡器', context);
 
         expect(match.command.id).toBe('playback-equalizer');
-        match.command.execute(match.input, context);
+        await match.command.execute(match.input, context);
 
         expect(context.panel.setPanelTab).toHaveBeenCalledWith('controls');
         expect(context.panel.setIsPanelOpen).toHaveBeenCalledWith(true);
@@ -418,12 +418,12 @@ describe('command palette registry', () => {
         expect(context.settings.setSleepTimerMinutes).not.toHaveBeenCalled();
     });
 
-    it('applies a full sound preset from the command palette', () => {
+    it('applies a full sound preset from the command palette', async () => {
         const context = createContext();
         const [match] = getCommandPaletteMatches('低保真', context);
 
         expect(match.command.id).toBe('playback-sound-preset-lofi');
-        match.command.execute(match.input, context);
+        await match.command.execute(match.input, context);
 
         expect(context.playback.applyAudioSoundPreset).toHaveBeenCalledWith('lofi');
     });
@@ -450,14 +450,14 @@ describe('command palette registry', () => {
 
         const [generalMatch] = getCommandPaletteMatches('通用');
         expect(generalMatch.command.id).toBe('settings-general');
-        generalMatch.command.execute(generalMatch.input, context);
+        await generalMatch.command.execute(generalMatch.input, context);
         expect(context.settings.openSettings).toHaveBeenCalledWith('options', 'general');
 
         const playerControlSlotsCommand = COMMAND_PALETTE_COMMANDS.find(
             command => command.id === 'settings-player-control-slots',
         );
         expect(playerControlSlotsCommand).toBeDefined();
-        playerControlSlotsCommand!.execute('', context);
+        await playerControlSlotsCommand!.execute('', context);
         // 必须带上锚点：槽位选择器在「播放页」的控制栏那一组里，
         // 只传页面的话打开的是这一页的顶部，等于没跳过去。
         expect(context.settings.openSettings).toHaveBeenLastCalledWith('options', 'player', null, 'bottomUiSettings');
@@ -563,52 +563,52 @@ describe('command palette registry', () => {
         expect(getCommandPaletteMatches('xinxiang')[0].command.id).toBe('visualizer-cadenza');
     });
 
-    it('executes transparent player background and daylight theme toggle commands', () => {
+    it('executes transparent player background and daylight theme toggle commands', async () => {
         const context = createContext();
 
         const [matchTransparent] = getCommandPaletteMatches('透明化');
         expect(matchTransparent.command.id).toBe('settings-toggle-transparent');
-        matchTransparent.command.execute(matchTransparent.input, context);
+        await matchTransparent.command.execute(matchTransparent.input, context);
         expect(context.settings.toggleTransparentBackground).toHaveBeenCalled();
 
         const [matchDaylight] = getCommandPaletteMatches('切换明暗');
         expect(matchDaylight.command.id).toBe('settings-toggle-daylight');
-        matchDaylight.command.execute(matchDaylight.input, context);
+        await matchDaylight.command.execute(matchDaylight.input, context);
         expect(context.settings.toggleDaylightMode).toHaveBeenCalled();
 
         const [matchBottomSubtitleOverlay] = getCommandPaletteMatches('隐藏底部字幕层');
         expect(matchBottomSubtitleOverlay.command.id).toBe('settings-toggle-bottom-subtitle-overlay');
-        matchBottomSubtitleOverlay.command.execute(matchBottomSubtitleOverlay.input, context);
+        await matchBottomSubtitleOverlay.command.execute(matchBottomSubtitleOverlay.input, context);
         expect(context.settings.toggleBottomSubtitleOverlay).toHaveBeenCalled();
 
         const [playerBackButtonMatch] = getCommandPaletteMatches('始终显示返回按钮');
         expect(playerBackButtonMatch.command.id).toBe('settings-toggle-player-back-button');
-        playerBackButtonMatch.command.execute(playerBackButtonMatch.input, context);
+        await playerBackButtonMatch.command.execute(playerBackButtonMatch.input, context);
         expect(context.settings.toggleAlwaysShowPlayerBackButton).toHaveBeenCalled();
 
         const [mainWindowTitlebarMatch] = getCommandPaletteMatches('始终显示标题栏');
         expect(mainWindowTitlebarMatch.command.id).toBe('settings-toggle-main-window-titlebar');
-        mainWindowTitlebarMatch.command.execute(mainWindowTitlebarMatch.input, context);
+        await mainWindowTitlebarMatch.command.execute(mainWindowTitlebarMatch.input, context);
         expect(context.settings.toggleAlwaysShowMainWindowTitlebar).toHaveBeenCalled();
 
         const [matchSubtitleCycle] = getCommandPaletteMatches('字幕翻译');
         expect(matchSubtitleCycle.command.id).toBe('settings-cycle-subtitle-content-mode');
-        matchSubtitleCycle.command.execute(matchSubtitleCycle.input, context);
+        await matchSubtitleCycle.command.execute(matchSubtitleCycle.input, context);
         expect(context.settings.cycleSubtitleContentMode).toHaveBeenCalled();
 
         const [matchSubtitleBackground] = getCommandPaletteMatches('字幕背景');
         expect(matchSubtitleBackground.command.id).toBe('settings-toggle-subtitle-background');
-        matchSubtitleBackground.command.execute(matchSubtitleBackground.input, context);
+        await matchSubtitleBackground.command.execute(matchSubtitleBackground.input, context);
         expect(context.settings.toggleSubtitleOverlayBackground).toHaveBeenCalled();
     });
 
-    it('executes the current song AI theme generation command', () => {
+    it('executes the current song AI theme generation command', async () => {
         const context = createContext();
 
         const [match] = getCommandPaletteMatches('生成AI主题', context);
         expect(match.command.id).toBe('theme-generate-current');
 
-        match.command.execute(match.input, context);
+        await match.command.execute(match.input, context);
         expect(context.settings.generateAITheme).toHaveBeenCalled();
     });
 
@@ -622,13 +622,13 @@ describe('command palette registry', () => {
         })).some(match => match.command.id === 'theme-generate-current')).toBe(false);
     });
 
-    it('executes the current editable theme quick editor command', () => {
+    it('executes the current editable theme quick editor command', async () => {
         const context = createContext();
 
         const [match] = getCommandPaletteMatches('快速主题编辑器', context);
         expect(match.command.id).toBe('theme-quick-editor');
 
-        match.command.execute(match.input, context);
+        await match.command.execute(match.input, context);
         expect(context.settings.openThemeQuickEditor).toHaveBeenCalled();
     });
 
@@ -690,7 +690,7 @@ describe('command palette registry', () => {
         setProviderSearchCommands([]);
     });
 
-    it('matches and executes color/theme-park command', () => {
+    it('matches and executes color/theme-park command', async () => {
         const context = createContext();
         
         const matchesColor = getCommandPaletteMatches('color');
@@ -702,7 +702,7 @@ describe('command palette registry', () => {
         const matchesZhuti = getCommandPaletteMatches('zhutigongyuan');
         expect(matchesZhuti[0].command.id).toBe('settings-theme-park');
 
-        matchesColor[0].command.execute('', context);
+        await matchesColor[0].command.execute('', context);
         expect(context.settings.openSettings).toHaveBeenCalledWith('options', 'themePark');
     });
 
@@ -711,12 +711,12 @@ describe('command palette registry', () => {
         
         const [matchHome] = getCommandPaletteMatches('home');
         expect(matchHome.command.id).toBe('navigate-home');
-        matchHome.command.execute('', context);
+        await matchHome.command.execute('', context);
         expect(context.navigation.navigateToHome).toHaveBeenCalled();
 
         const [matchPlayer] = getCommandPaletteMatches('player');
         expect(matchPlayer.command.id).toBe('navigate-player');
-        matchPlayer.command.execute('', context);
+        await matchPlayer.command.execute('', context);
         expect(context.navigation.navigateToPlayer).toHaveBeenCalled();
 
         const [matchFullscreen] = getCommandPaletteMatches('浏览器全屏');
@@ -725,48 +725,48 @@ describe('command palette registry', () => {
         expect(context.navigation.toggleBrowserFullscreen).toHaveBeenCalled();
     });
 
-    it('executes home tab navigation commands', () => {
+    it('executes home tab navigation commands', async () => {
         const context = createContext();
         
         const [matchLocalTab] = getCommandPaletteMatches('local music');
         expect(matchLocalTab.command.id).toBe('home-local');
-        matchLocalTab.command.execute('', context);
+        await matchLocalTab.command.execute('', context);
         expect(context.navigation.selectHomeViewTab).toHaveBeenCalledWith('local');
         expect(context.navigation.navigateToHome).toHaveBeenCalled();
     });
 
-    it('executes playback controls', () => {
+    it('executes playback controls', async () => {
         const context = createContext({ shared: { playerState: PlayerState.PAUSED } });
         
         const [matchPlay] = getCommandPaletteMatches('play');
         expect(matchPlay.command.id).toBe('playback-play');
-        matchPlay.command.execute('', context);
+        await matchPlay.command.execute('', context);
         expect(context.playback.togglePlay).toHaveBeenCalled();
 
         const contextPlaying = createContext({ shared: { playerState: PlayerState.PLAYING } });
         const [matchPause] = getCommandPaletteMatches('pause');
         expect(matchPause.command.id).toBe('playback-pause');
-        matchPause.command.execute('', contextPlaying);
+        await matchPause.command.execute('', contextPlaying);
         expect(contextPlaying.playback.togglePlay).toHaveBeenCalled();
         
         const [matchNext] = getCommandPaletteMatches('next');
         expect(matchNext.command.id).toBe('playback-next');
-        matchNext.command.execute('', context);
+        await matchNext.command.execute('', context);
         expect(context.playback.next).toHaveBeenCalled();
 
         const [matchPrev] = getCommandPaletteMatches('prev');
         expect(matchPrev.command.id).toBe('playback-prev');
-        matchPrev.command.execute('', context);
+        await matchPrev.command.execute('', context);
         expect(context.playback.prev).toHaveBeenCalled();
 
         const [matchLoop] = getCommandPaletteMatches('loop');
         expect(matchLoop.command.id).toBe('playback-loop');
-        matchLoop.command.execute('', context);
+        await matchLoop.command.execute('', context);
         expect(context.playback.toggleLoop).toHaveBeenCalled();
 
         const [matchShuffle] = getCommandPaletteMatches('shuffle');
         expect(matchShuffle.command.id).toBe('playback-shuffle');
-        matchShuffle.command.execute('', context);
+        await matchShuffle.command.execute('', context);
         expect(context.playback.shuffleQueue).toHaveBeenCalled();
     });
 
@@ -864,53 +864,53 @@ describe('command palette registry', () => {
         expect(matches.findIndex(match => match.command.id === 'panel-queue')).toBeGreaterThan(0);
     });
 
-    it('matches and executes background and visualizer monet switching commands', () => {
+    it('matches and executes background and visualizer monet switching commands', async () => {
         const context = createContext();
 
         const [matchMonet] = getCommandPaletteMatches('切换到可视化：莫奈');
         expect(matchMonet.command.id).toBe('visualizer-monet');
-        matchMonet.command.execute('', context);
+        await matchMonet.command.execute('', context);
         expect(context.visualizer.setVisualizerMode).toHaveBeenCalledWith('monet');
 
         const [matchFullOverlay] = getCommandPaletteMatches('全屏叠色');
         expect(matchFullOverlay.command.id).toBe('background-monet-full-overlay');
-        matchFullOverlay.command.execute('', context);
+        await matchFullOverlay.command.execute('', context);
         expect(context.visualizer.setVisualizerBackgroundMode).toHaveBeenCalledWith('monet');
         expect(context.visualizer.setMonetBackgroundTuning).toHaveBeenCalledWith({ backgroundLayout: 'full-overlay' });
 
         const [matchHalfGradient] = getCommandPaletteMatches('半屏渐变');
         expect(matchHalfGradient.command.id).toBe('background-monet-half-gradient');
-        matchHalfGradient.command.execute('', context);
+        await matchHalfGradient.command.execute('', context);
         expect(context.visualizer.setVisualizerBackgroundMode).toHaveBeenCalledWith('monet');
         expect(context.visualizer.setMonetBackgroundTuning).toHaveBeenCalledWith({ backgroundLayout: 'half-pane-gradient' });
 
         const [matchCommon] = getCommandPaletteMatches('通用背景');
         expect(matchCommon.command.id).toBe('background-common');
-        matchCommon.command.execute('', context);
+        await matchCommon.command.execute('', context);
         expect(context.visualizer.setVisualizerBackgroundMode).toHaveBeenCalledWith('common');
 
         const [matchNomand] = getCommandPaletteMatches('像素画');
         expect(matchNomand.command.id).toBe('background-nomand');
-        matchNomand.command.execute('', context);
+        await matchNomand.command.execute('', context);
         expect(context.visualizer.setVisualizerBackgroundMode).toHaveBeenCalledWith('nomand');
 
         const [matchLatent] = getCommandPaletteMatches('隐现背景');
         expect(matchLatent.command.id).toBe('background-latent');
-        matchLatent.command.execute('', context);
+        await matchLatent.command.execute('', context);
         expect(context.visualizer.setVisualizerBackgroundMode).toHaveBeenCalledWith('latent');
 
         const [matchLatentFluid] = getCommandPaletteMatches('隐现流体');
         expect(matchLatentFluid.command.id).toBe('background-latent-mesh');
-        matchLatentFluid.command.execute('', context);
+        await matchLatentFluid.command.execute('', context);
         expect(context.visualizer.setLatentBackgroundTuning).toHaveBeenCalledWith({ displayMode: 'mesh' });
     });
 
-    it('matches and executes the Diorama visualizer command', () => {
+    it('matches and executes the Diorama visualizer command', async () => {
         const context = createContext();
         const [match] = getCommandPaletteMatches('镜台');
 
         expect(match.command.id).toBe('visualizer-diorama');
-        match.command.execute('', context);
+        await match.command.execute('', context);
         expect(context.visualizer.setVisualizerMode).toHaveBeenCalledWith('diorama');
     });
 
@@ -1007,21 +1007,21 @@ describe('command palette registry', () => {
         }
     });
 
-    it('toggles random visualizer mode for each song', () => {
+    it('toggles random visualizer mode for each song', async () => {
         const context = createContext();
         const [match] = getCommandPaletteMatches('每首歌随机动画');
 
         expect(match.command.id).toBe('visualizer-toggle-random-per-song');
-        match.command.execute('', context);
+        await match.command.execute('', context);
         expect(context.visualizer.toggleRandomVisualizerModePerSong).toHaveBeenCalled();
     });
 
-    it('toggles the stepped glow radius', () => {
+    it('toggles the stepped glow radius', async () => {
         const context = createContext();
         const [match] = getCommandPaletteMatches('发光半径分档');
 
         expect(match.command.id).toBe('visualizer-toggle-glow-blur-quantize');
-        match.command.execute('', context);
+        await match.command.execute('', context);
         expect(context.visualizer.toggleGlowBlurQuantize).toHaveBeenCalled();
     });
 });
@@ -1066,9 +1066,9 @@ describe('filter-view stands in for the grids own search box', () => {
         expect(command.getInitialInput!(withFilter('blue').context)).toBe('blue');
     });
 
-    it('writes every keystroke straight through', () => {
+    it('writes every keystroke straight through', async () => {
         const { context, setQuery } = withFilter();
-        surface().onQueryChange!(surfaceArgs(context, 'blu'));
+        await surface().onQueryChange!(surfaceArgs(context, 'blu'));
         expect(setQuery).toHaveBeenCalledWith('blu');
     });
 
@@ -1227,20 +1227,20 @@ describe('transition performance command', () => {
 // outgoing deck is still sounding - given the raw state, Play called toggle (which during a blend
 // pauses) and Pause found no PLAYING to toggle, so both named the opposite of what they did.
 describe('play and pause commands', () => {
-    const execute = (id: string, playerState: PlayerState) => {
+    const execute = async (id: string, playerState: PlayerState) => {
         const context = createContext({ shared: { playerState } });
-        COMMAND_PALETTE_COMMANDS.find(entry => entry.id === id)!.execute('', context);
+        await COMMAND_PALETTE_COMMANDS.find(entry => entry.id === id)!.execute('', context);
         return context.playback.togglePlay;
     };
 
-    it('pauses audible playback and leaves Play alone', () => {
-        expect(execute('playback-pause', PlayerState.PLAYING)).toHaveBeenCalled();
-        expect(execute('playback-play', PlayerState.PLAYING)).not.toHaveBeenCalled();
+    it('pauses audible playback and leaves Play alone', async () => {
+        expect(await execute('playback-pause', PlayerState.PLAYING)).toHaveBeenCalled();
+        expect(await execute('playback-play', PlayerState.PLAYING)).not.toHaveBeenCalled();
     });
 
-    it('starts paused playback and leaves Pause alone', () => {
-        expect(execute('playback-play', PlayerState.PAUSED)).toHaveBeenCalled();
-        expect(execute('playback-pause', PlayerState.PAUSED)).not.toHaveBeenCalled();
+    it('starts paused playback and leaves Pause alone', async () => {
+        expect(await execute('playback-play', PlayerState.PAUSED)).toHaveBeenCalled();
+        expect(await execute('playback-pause', PlayerState.PAUSED)).not.toHaveBeenCalled();
     });
 });
 

@@ -133,6 +133,7 @@ class SystemBarsStateTest {
             statusBarVisible = true,
             navigationBarVisible = true,
             imeVisible = true,
+            imeBottomPx = 840,
         )
         assertEquals(36, imeOpen.top)
         assertEquals(0, imeOpen.bottom)
@@ -150,11 +151,61 @@ class SystemBarsStateTest {
             statusBarVisible = true,
             navigationBarVisible = true,
             imeVisible = false,
+            imeBottomPx = 0,
         )
         assertEquals(24, restored.bottom)
         assertTrue(tracker.update(restored))
         val restoredScript = SystemBarsState.buildWebSyncScript(restored)
         assertTrue(restoredScript.contains("['--android-safe-bottom', '24px']"))
+    }
+
+    @Test
+    fun resolveEffectiveBottomSafeInsetPxHandlesFloatingPartialDockedAndNegativeValues() {
+        // IME 不可见时保留完整 bottomPx（即使残留 imeBottomPx > 0 也不扣减）。
+        assertEquals(48, SystemBarsState.resolveEffectiveBottomSafeInsetPx(48, imeVisible = false, imeBottomPx = 840))
+
+        // 悬浮键盘 / 分屏上方窗口：imeVisible=true 但 imeBottomPx=0，保留完整底部安全区。
+        assertEquals(48, SystemBarsState.resolveEffectiveBottomSafeInsetPx(48, imeVisible = true, imeBottomPx = 0))
+        val floatingIme = SystemBarsState.fromPixels(
+            topPx = 72,
+            rightPx = 0,
+            bottomPx = 48,
+            leftPx = 0,
+            density = 2f,
+            immersive = false,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+            imeVisible = true,
+            imeBottomPx = 0,
+        )
+        assertEquals(24, floatingIme.bottom)
+        assertTrue(SystemBarsState.buildWebSyncScript(floatingIme).contains("['--android-safe-bottom', '24px']"))
+
+        // 部分重叠（如 IME 动画过渡帧或小型扩展条）：仅扣减被 decorView 吸收的 imeBottomPx。
+        assertEquals(42, SystemBarsState.resolveEffectiveBottomSafeInsetPx(72, imeVisible = true, imeBottomPx = 30))
+        val partialIme = SystemBarsState.fromPixels(
+            topPx = 96,
+            rightPx = 0,
+            bottomPx = 72,
+            leftPx = 0,
+            density = 3f,
+            immersive = false,
+            statusBarVisible = true,
+            navigationBarVisible = true,
+            imeVisible = true,
+            imeBottomPx = 30,
+        )
+        assertEquals(14, partialIme.bottom)
+        assertTrue(SystemBarsState.buildWebSyncScript(partialIme).contains("['--android-safe-bottom', '14px']"))
+
+        // 贴底软键盘（imeBottomPx >= bottomPx）：底部安全区归零。
+        assertEquals(0, SystemBarsState.resolveEffectiveBottomSafeInsetPx(72, imeVisible = true, imeBottomPx = 72))
+        assertEquals(0, SystemBarsState.resolveEffectiveBottomSafeInsetPx(72, imeVisible = true, imeBottomPx = 840))
+
+        // 负值输入防越界钳制。
+        assertEquals(0, SystemBarsState.resolveEffectiveBottomSafeInsetPx(-12, imeVisible = false, imeBottomPx = 0))
+        assertEquals(0, SystemBarsState.resolveEffectiveBottomSafeInsetPx(-12, imeVisible = true, imeBottomPx = 30))
+        assertEquals(72, SystemBarsState.resolveEffectiveBottomSafeInsetPx(72, imeVisible = true, imeBottomPx = -24))
     }
 
     @Test

@@ -194,7 +194,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-function mount() {
+function Mount() {
     const refs = usePlaybackRuntimeRefs();
     const persistLastPlaybackCache = vi.fn(async (_song: SongResult | null, _queue: SongResult[]) => undefined);
     const library = useLibraryPlaybackController({
@@ -232,6 +232,7 @@ function mount() {
     } as never);
     return { refs, queue };
 }
+const mount = Mount;
 
 describe('a song the HiFi bridge replays through playSong on the other engine', () => {
     it('a local file falling back to the Web engine starts where HiFi was, stays paused, and shows no "loaded" toast', async () => {

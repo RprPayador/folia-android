@@ -123,6 +123,7 @@ export interface UseAndroidSystemBarsAndBackParams {
     keepScreenOn: boolean;
     preventDisplaySleepDuringPlayback: boolean;
     manualImmersiveOverride?: boolean | null;
+    isInitialNavigationRestoring?: boolean;
 }
 
 export const useAndroidSystemBarsAndBack = ({
@@ -141,6 +142,7 @@ export const useAndroidSystemBarsAndBack = ({
     keepScreenOn,
     preventDisplaySleepDuringPlayback,
     manualImmersiveOverride = null,
+    isInitialNavigationRestoring = false,
 }: UseAndroidSystemBarsAndBackParams): void => {
     const shouldInterceptBack = resolveAndroidBackInterceptionEnabled({
         currentView,
@@ -211,8 +213,10 @@ export const useAndroidSystemBarsAndBack = ({
         };
     }, [runtime]);
 
+    const isInitialNavigationSettled = isInitialViewResolved && !isInitialNavigationRestoring;
+
     useEffect(() => {
-        if (!runtime.isAndroidApp() || !isNativeStateRead || !isInitialViewResolved) return;
+        if (!runtime.isAndroidApp() || !isNativeStateRead || !isInitialNavigationSettled) return;
         const plugin = runtime.getAndroidNativePlugin();
         if (!plugin) return;
         if (requestedImmersiveRef.current === shouldImmerse) return;
@@ -224,12 +228,13 @@ export const useAndroidSystemBarsAndBack = ({
                 requestedImmersiveRef.current = null;
                 console.warn('[AndroidBridge] Failed to set immersive mode', error);
             });
-    }, [isInitialViewResolved, isNativeStateRead, runtime, shouldImmerse]);
+    }, [isInitialNavigationSettled, isNativeStateRead, runtime, shouldImmerse]);
 
     // Sync Android system status/navigation bar icon brightness with current surface polarity.
     // Re-syncs when overlays close or immersive mode toggles so system bar rebuilds keep dark icons in daylight.
+    // Deferred until native state is read and initial Activity-recreation view restoration settles to avoid first-frame flicker.
     useEffect(() => {
-        if (!runtime.isAndroidApp() || !isInitialViewResolved) {
+        if (!runtime.isAndroidApp() || !isInitialNavigationSettled) {
             refs.syncSystemBarAppearanceRef.current = null;
             return undefined;
         }
@@ -263,13 +268,15 @@ export const useAndroidSystemBarsAndBack = ({
         };
         const syncAppearance = () => applyAppearance(true);
         refs.syncSystemBarAppearanceRef.current = syncAppearance;
-        applyAppearance(false);
+        if (isNativeStateRead) {
+            applyAppearance(false);
+        }
         return () => {
             if (refs.syncSystemBarAppearanceRef.current === syncAppearance) {
                 refs.syncSystemBarAppearanceRef.current = null;
             }
         };
-    }, [backgroundColor, currentView, isDaylight, isInitialViewResolved, isOverlayOpen, refs, runtime, shouldImmerse]);
+    }, [backgroundColor, currentView, isDaylight, isInitialNavigationSettled, isNativeStateRead, isOverlayOpen, refs, runtime, shouldImmerse]);
 
     // Keep screen awake whenever the Player toggle is on OR "Prevent display sleep during playback" is enabled while playing.
     const shouldKeepScreenOn = (currentView === 'player' && keepScreenOn)

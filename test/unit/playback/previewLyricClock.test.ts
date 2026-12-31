@@ -51,7 +51,7 @@ vi.mock('@/services/automix/transitionCue', () => ({ getTransitionHandoffProgres
 const lyrics: LyricData = { lines: [{ fullText: 'clip', startTime: 30, endTime: 90, words: [] }] };
 const audio = (url: string, time = 2) => ({ currentSrc: url, currentTime: time, paused: false, ended: false }) as HTMLAudioElement;
 type BridgeParams = Parameters<typeof usePlaybackVisualizerBridge>[0];
-const mount = (incoming: HTMLAudioElement, displayed: HTMLAudioElement | null = null, overrides: Partial<BridgeParams> = {}) => {
+const Mount = (incoming: HTMLAudioElement, displayed: HTMLAudioElement | null = null, overrides: Partial<BridgeParams> = {}) => {
     usePlaybackVisualizerBridge({
         audioRef: { current: incoming }, analyserRef: { current: null }, animationFrameRef: { current: 0 },
         effectiveLoopMode: 'off', isNowPlayingStageActive: false, isPlayerCapStageActive: false,
@@ -68,6 +68,7 @@ const mount = (incoming: HTMLAudioElement, displayed: HTMLAudioElement | null = 
         if (typeof cleanup === 'function') env.cleanup.push(cleanup as () => void);
     }
 };
+const mount = Mount;
 const frame = () => { expect(env.frame).not.toBeNull(); env.frame!(0); };
 // The paused-deck sync listens on the document in the capture phase; a stand-in that keeps the listeners.
 const mediaEvents = () => {

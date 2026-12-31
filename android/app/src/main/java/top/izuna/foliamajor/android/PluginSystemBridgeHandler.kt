@@ -46,10 +46,19 @@ internal class PluginSystemBridgeHandler(
     var systemHealthStatusOverride: (() -> AndroidSystemHealthSnapshot)? = null,
 ) {
     internal var getLaunchContextOverride: (() -> AndroidLaunchContextSnapshot)? = null
+    var isRestoredFromSavedStateOverride: (() -> Boolean)? = null
     companion object {
         const val BACKGROUND_BROWSER_EVENT = "folia-android-background"
         const val SYSTEM_THEME_CHANGED_BROWSER_EVENT = SystemThemeStateTracker.WEB_EVENT_NAME
         const val EXTERNAL_INTENT_BROWSER_EVENT = IncomingIntentParser.WEB_EVENT_NAME
+        const val LAUNCH_CONTEXT_GLOBAL = "__foliaAndroidLaunchContext"
+
+        fun buildLaunchContextInitScript(restoredFromSavedState: Boolean): String {
+            val payload = JSONObject().apply {
+                put("restoredFromSavedState", restoredFromSavedState)
+            }
+            return "(function(){window.$LAUNCH_CONTEXT_GLOBAL=$payload;})();"
+        }
 
         fun buildBackgroundStateDispatchScript(isBackground: Boolean): String {
             val detail = JSONObject().apply {
@@ -345,6 +354,9 @@ internal class PluginSystemBridgeHandler(
 
     fun getLaunchContext(call: PluginCall) {
         val snapshot = getLaunchContextOverride?.invoke()
+            ?: isRestoredFromSavedStateOverride?.invoke()?.let { restored ->
+                AndroidLaunchContextSnapshot(restoredFromSavedState = restored)
+            }
             ?: (runtime.resolveActivity() as? MainActivity)?.getLaunchContextSnapshot()
             ?: AndroidLaunchContextSnapshot(restoredFromSavedState = false)
         call.resolve(buildLaunchContextPayload(snapshot))

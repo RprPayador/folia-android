@@ -77,13 +77,13 @@ describe('provider switch: the player stays', () => {
         useSearchNavigationStore.setState({ searchSourceTab: 'netease', searchQuery: 'kept', searchResults: [neteaseSong] as never });
     });
 
-    it('ends Personal FM and closes the collection, and leaves the song, queue, sound, saved session and search alone', () => {
+    it('ends Personal FM and closes the collection, and leaves the song, queue, sound, saved session and search alone', async () => {
         const endingsBefore = personalFmEndingsSoFar();
         const audio = fakeAudio();
         const automix = { abortTransition: vi.fn() };
         const host = makeHost({ audioRef: { current: audio as unknown as HTMLAudioElement }, automixRef: { current: automix } });
 
-        createLibraryAccountSwitchCleanupPort(() => host).leaveProvider('netease', 'qq');
+        await createLibraryAccountSwitchCleanupPort(() => host).leaveProvider('netease', 'qq');
 
         expect(usePlaybackStore.getState()).toMatchObject({
             audioSrc: 'blob:old-track',
@@ -105,11 +105,11 @@ describe('provider switch: the player stays', () => {
         expect(personalFmEndingsSoFar()).toBe(endingsBefore + 1);
     });
 
-    it('counts the FM ending with FM still off: a play that turns FM on and has not landed yet must not land as FM', () => {
+    it('counts the FM ending with FM still off: a play that turns FM on and has not landed yet must not land as FM', async () => {
         usePlaybackStore.setState({ isFmMode: false });
         const endingsBefore = personalFmEndingsSoFar();
 
-        createLibraryAccountSwitchCleanupPort(() => makeHost()).leaveProvider('netease', 'qq');
+        await createLibraryAccountSwitchCleanupPort(() => makeHost()).leaveProvider('netease', 'qq');
 
         expect(personalFmEndingsSoFar()).toBe(endingsBefore + 1);
         expect(usePlaybackStore.getState().isFmMode).toBe(false);
@@ -131,7 +131,7 @@ describe('provider sign-out: only its own songs leave', () => {
         useOnlineProviderAccountStore.setState({ activeProviderId: 'netease' });
     });
 
-    it('stops the current song of that provider and takes its songs out of the queue', () => {
+    it('stops the current song of that provider and takes its songs out of the queue', async () => {
         const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
         const audio = fakeAudio();
         const automix = { abortTransition: vi.fn() };
@@ -146,7 +146,7 @@ describe('provider sign-out: only its own songs leave', () => {
             setIsLyricsLoading,
         });
 
-        createLibraryAccountSwitchCleanupPort(() => host).dropSongsOf('netease');
+        await createLibraryAccountSwitchCleanupPort(() => host).dropSongsOf('netease');
 
         expect(automix.abortTransition).toHaveBeenCalledTimes(1);
         expect(audio.pause).toHaveBeenCalledTimes(1);
@@ -171,12 +171,12 @@ describe('provider sign-out: only its own songs leave', () => {
         revoke.mockRestore();
     });
 
-    it('keeps playing a song of another provider, edits the queue and prefetches around the new one', () => {
+    it('keeps playing a song of another provider, edits the queue and prefetches around the new one', async () => {
         usePlaybackStore.setState({ currentSong: qqSong, isFmMode: true });
         const audio = fakeAudio();
         const host = makeHost({ audioRef: { current: audio as unknown as HTMLAudioElement } });
 
-        createLibraryAccountSwitchCleanupPort(() => host).dropSongsOf('netease');
+        await createLibraryAccountSwitchCleanupPort(() => host).dropSongsOf('netease');
 
         expect(audio.pause).not.toHaveBeenCalled();
         expect(hifi.leaveHifiRoute).not.toHaveBeenCalled();
@@ -195,16 +195,16 @@ describe('provider sign-out: only its own songs leave', () => {
         expect(playback.persistPlaybackCache).toHaveBeenCalledWith(qqSong, [qqSong, localSong]);
     });
 
-    it('leaves the Personal FM of the active platform on when another platform is signed out of', () => {
+    it('leaves the Personal FM of the active platform on when another platform is signed out of', async () => {
         useOnlineProviderAccountStore.setState({ activeProviderId: 'qq' });
         usePlaybackStore.setState({ currentSong: qqSong, isFmMode: true });
 
-        createLibraryAccountSwitchCleanupPort(() => makeHost()).dropSongsOf('netease');
+        await createLibraryAccountSwitchCleanupPort(() => makeHost()).dropSongsOf('netease');
 
         expect(usePlaybackStore.getState()).toMatchObject({ playQueue: [qqSong, localSong], isFmMode: true });
     });
 
-    it('drops the plays of that provider still on their way, and only those', () => {
+    it('drops the plays of that provider still on their way, and only those', async () => {
         const neteasePlay = startPlay('netease');
         const qqPlay = startPlay('qq');
         const localPlay = startPlay();
@@ -212,7 +212,7 @@ describe('provider sign-out: only its own songs leave', () => {
         const neteaseShown = neteasePlay.onceShown;
         const qqShown = qqPlay.onceShown;
 
-        createLibraryAccountSwitchCleanupPort(() => makeHost()).dropSongsOf('netease');
+        await createLibraryAccountSwitchCleanupPort(() => makeHost()).dropSongsOf('netease');
 
         expect(localPlay()).toBe(true);
         expect(neteaseShown()).toBe(false);
@@ -222,22 +222,22 @@ describe('provider sign-out: only its own songs leave', () => {
         expect(neteaseShown()).toBe(false);
     });
 
-    it('forgets the saved session when nothing is left', () => {
+    it('forgets the saved session when nothing is left', async () => {
         usePlaybackStore.setState({ currentSong: neteaseSong, playQueue: [neteaseSong, neteaseSong2] });
 
-        createLibraryAccountSwitchCleanupPort(() => makeHost()).dropSongsOf('netease');
+        await createLibraryAccountSwitchCleanupPort(() => makeHost()).dropSongsOf('netease');
 
         expect(usePlaybackStore.getState()).toMatchObject({ currentSong: null, playQueue: [] });
         expect(playback.forgetPlaybackCache).toHaveBeenCalledTimes(1);
         expect(playback.persistPlaybackCache).not.toHaveBeenCalled();
     });
 
-    it('touches nothing when the player holds none of its songs and it is not the active platform', () => {
+    it('touches nothing when the player holds none of its songs and it is not the active platform', async () => {
         useOnlineProviderAccountStore.setState({ activeProviderId: 'qq' });
         usePlaybackStore.setState({ currentSong: qqSong, playQueue: [qqSong, localSong], isFmMode: true });
         const audio = fakeAudio();
 
-        createLibraryAccountSwitchCleanupPort(() => makeHost({ audioRef: { current: audio as unknown as HTMLAudioElement } })).dropSongsOf('netease');
+        await createLibraryAccountSwitchCleanupPort(() => makeHost({ audioRef: { current: audio as unknown as HTMLAudioElement } })).dropSongsOf('netease');
 
         expect(audio.pause).not.toHaveBeenCalled();
         expect(usePlaybackStore.getState()).toMatchObject({ currentSong: qqSong, playQueue: [qqSong, localSong], isFmMode: true });
@@ -246,17 +246,17 @@ describe('provider sign-out: only its own songs leave', () => {
         expect(playback.forgetPlaybackCache).not.toHaveBeenCalled();
     });
 
-    it('closes the collection navigation only when it shows a collection of that provider', () => {
+    it('closes the collection navigation only when it shows a collection of that provider', async () => {
         useCollectionNavigationStore.setState({ snapshot: { origin: 'home', stack: [qqCollection] } as never });
-        createLibraryAccountSwitchCleanupPort(() => makeHost()).dropSongsOf('netease');
+        await createLibraryAccountSwitchCleanupPort(() => makeHost()).dropSongsOf('netease');
         expect(useCollectionNavigationStore.getState().snapshot).not.toBeNull();
 
         useCollectionNavigationStore.setState({ snapshot: { origin: 'home', stack: [qqCollection, neteaseCollection] } as never });
-        createLibraryAccountSwitchCleanupPort(() => makeHost()).dropSongsOf('netease');
+        await createLibraryAccountSwitchCleanupPort(() => makeHost()).dropSongsOf('netease');
         expect(useCollectionNavigationStore.getState().snapshot).toBeNull();
     });
 
-    it('reads the host on every call and leaves non-blob sources alone', () => {
+    it('reads the host on every call and leaves non-blob sources alone', async () => {
         const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
         usePlaybackStore.setState({ audioSrc: 'https://example.test/a.mp3' });
         let host = makeHost();
@@ -264,21 +264,21 @@ describe('provider sign-out: only its own songs leave', () => {
         const laterAudio = fakeAudio();
         host = { ...host, audioRef: { current: laterAudio as unknown as HTMLAudioElement } };
 
-        port.dropSongsOf('netease');
+        await port.dropSongsOf('netease');
 
         expect(laterAudio.pause).toHaveBeenCalledTimes(1);
         expect(revoke).not.toHaveBeenCalled();
         revoke.mockRestore();
     });
 
-    it('leaves the HiFi route before the song is cleared: mpv stops while the song is still the one shown', () => {
+    it('leaves the HiFi route before the song is cleared: mpv stops while the song is still the one shown', async () => {
         let shownWhenLeft: unknown = 'not left';
         hifi.leaveHifiRoute.mockImplementationOnce(() => {
             shownWhenLeft = usePlaybackStore.getState().currentSong;
             return true;
         });
 
-        createLibraryAccountSwitchCleanupPort(() => makeHost()).dropSongsOf('netease');
+        await createLibraryAccountSwitchCleanupPort(() => makeHost()).dropSongsOf('netease');
 
         expect(hifi.leaveHifiRoute).toHaveBeenCalledTimes(1);
         expect(shownWhenLeft).toBe(neteaseSong);

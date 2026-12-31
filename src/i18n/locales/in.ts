@@ -547,6 +547,7 @@ export default {
     "queueSaved": "Disimpan sebagai playlist “{{name}}”",
     "queueSaveFailed": "Playlist tidak bisa disimpan",
     "queueDragHandle": "Seret untuk mengurutkan",
+    "queueMoreActions": "Tindakan lainnya",
     "queueMoveUp": "Pindah ke atas",
     "queueMoveDown": "Pindah ke bawah",
     "queueMoved": "Dipindah ke posisi {{position}}",

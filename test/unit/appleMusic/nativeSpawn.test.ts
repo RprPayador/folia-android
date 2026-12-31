@@ -24,13 +24,15 @@ function fixture(
         write(bytes, _encoding, done) {
             const request = JSON.parse(String(bytes));
             commands.push(request);
-            queueMicrotask(async () => {
-                if (request.operation === 'navigate') emit({ event: 'document', generation: ++generation, ready: true, url: request.url });
-                const own = answer(request);
-                if (own === null) return;
-                // The page may answer later (a promise), as a slow start does.
-                const data = request.operation === 'evaluate' ? await evaluate(request.expression) : {};
-                emit({ id: request.id, ...(own ?? { ok: true, data }) });
+            queueMicrotask(() => {
+                void (async () => {
+                    if (request.operation === 'navigate') emit({ event: 'document', generation: ++generation, ready: true, url: request.url });
+                    const own = answer(request);
+                    if (own === null) return;
+                    // The page may answer later (a promise), as a slow start does.
+                    const data = request.operation === 'evaluate' ? await evaluate(request.expression) : {};
+                    emit({ id: request.id, ...(own ?? { ok: true, data }) });
+                })();
             });
             done();
         },

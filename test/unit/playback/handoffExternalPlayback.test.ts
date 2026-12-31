@@ -113,7 +113,7 @@ const handoffOf = (snapshot: PlaybackSnapshot) => ({
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
-const mountHook = (electron: Record<string, unknown>, pendingResumeTimeRef: { current: number | null } = { current: null }) => {
+const MountHook = (electron: Record<string, unknown>, pendingResumeTimeRef: { current: number | null } = { current: null }) => {
     const shouldAutoPlayRef = { current: false };
     const applyTransparentPlayerBackground = vi.fn();
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
@@ -147,6 +147,7 @@ const mountHook = (electron: Record<string, unknown>, pendingResumeTimeRef: { cu
     } as never);
     return { surface, shouldAutoPlayRef, applyTransparentPlayerBackground };
 };
+const mountHook = MountHook;
 
 /** A new window reads the hand-off of `song`; `askedMeanwhile` is asked for while the main process answers. */
 const restoreFrom = async (song: SongResult, askedMeanwhile: SongResult | null = null, playerState = PlayerState.PLAYING) => {

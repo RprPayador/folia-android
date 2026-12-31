@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // test/unit/android/androidPositioningAndDialogs.test.ts
@@ -52,6 +54,9 @@ vi.mock('../../../src/services/temperaLayerImages', async (importOriginal) => {
 });
 
 import { usePlayerBottomBarPositioningEntry } from '../../../src/hooks/usePlayerBottomBarPositioningEntry';
+import { usePlayerSubtitleBottomPx, usePlayerSubtitleYieldsToDock } from '../../../src/hooks/usePlayerBottomBarBottomPx';
+import { PlayerBottomBarLayoutContext } from '../../../src/components/floating-player/PlayerBottomBarLayoutContext';
+import { useBottomDockStore } from '../../../src/stores/useBottomDockStore';
 import { usePlayerBottomBarLayoutStore } from '../../../src/stores/usePlayerBottomBarLayoutStore';
 import { useSettingsModalStore } from '../../../src/stores/useSettingsModalStore';
 import { usePlaybackStore } from '../../../src/stores/usePlaybackStore';
@@ -155,6 +160,7 @@ beforeEach(() => {
     useAppViewStore.setState({ view: 'home' });
     usePlaybackStore.setState({ currentSong: SAMPLE_SONG, transitionDisplay: null });
     useStatusMessageStore.setState({ message: null });
+    useBottomDockStore.setState({ layout: 'desktop', capsule: 'none', androidPlayerHud: null });
     mockUseImportedSnapshot.mockReset();
     mockReadTemperaArchive.mockReset();
     mockClearTemperaImage.mockClear();
@@ -375,5 +381,105 @@ describe('In-app replacements for blocking browser dialogs', () => {
 
         expect(confirmSpy).not.toHaveBeenCalled();
         expect(mockReadTemperaArchive).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('Android player subtitle safe-area & status toast CSS/hook contract', () => {
+    it('decouples Tabletop subtitle overlay from top: 0 and anchors player-stage status toast below --folia-safe-top', () => {
+        const css = readFileSync(resolve(process.cwd(), 'src/components/android/android.css'), 'utf8');
+
+        // Tabletop safe-area & harmony remain stretched to upper half, while subtitle overlay is separated with top: auto.
+        expect(css).toMatch(
+            /html\[data-android-stage='tabletop'\]\s+\[data-testid='player-visual-surface'\]\s+\[data-visualizer-subtitle-overlay='true'\]\s*\{[^}]*top:\s*auto\s*!important;[^}]*bottom:\s*calc\(100%\s*-\s*var\(--android-player-fold-top,\s*var\(--android-fold-top,\s*50%\)\)\s*\+\s*16px\)\s*!important;/,
+        );
+        expect(css).not.toMatch(
+            /html\[data-android-stage='tabletop'\]\s+\[data-testid='player-visual-surface'\]\s+\[data-visualizer-subtitle-overlay='true'\],\s*html\[data-android-stage='tabletop'\]/,
+        );
+
+        // Player-stage status toast moves below --folia-safe-top while non-stage home lift rules remain intact.
+        expect(css).toMatch(
+            /html\[data-android-app='true'\]\[data-android-stage\]\s+\.status-toast-portal\s*\{[^}]*top:\s*calc\(var\(--folia-safe-top,\s*0px\)\s*\+\s*12px\);[^}]*bottom:\s*auto;/,
+        );
+        expect(css).toContain(
+            "html[data-android-app='true']:not([data-android-stage]):not(:has([data-android-settings='true'], [data-android-studio='true'], [data-folia-sheet='true'])):has(.android-bottom-nav) .status-toast-portal",
+        );
+        expect(css).toContain(
+            "html[data-android-app='true']:not([data-android-stage]):not(:has([data-android-settings='true'], [data-android-studio='true'], [data-folia-sheet='true'])):has(.android-mini-player) .status-toast-portal",
+        );
+    });
+
+    it('applies Android HUD subtitle bottom & landscape yield only inside PlayerBottomBarLayoutContext host tree', async () => {
+        let playerBottomValue = 0;
+        let playerYields = false;
+        let previewBottomValue = 0;
+        let previewYields = false;
+
+        const Probe = ({ onRead }: { onRead: (bottom: number, yields: boolean) => void }) => {
+            const bottom = usePlayerSubtitleBottomPx(false);
+            const yields = usePlayerSubtitleYieldsToDock();
+            onRead(bottom.get(), yields);
+            return null;
+        };
+
+        useBottomDockStore.getState().setAndroidPlayerHud({
+            stage: 'fullscreen',
+            hudVisible: true,
+            footerOccupiedHeightPx: 232,
+            safeTopPx: 24,
+            safeBottomPx: 16,
+            viewportHeightPx: 844,
+            isPhoneLandscape: false,
+            isTablet: false,
+        });
+
+        await render(
+            React.createElement(
+                React.Fragment,
+                null,
+                React.createElement(
+                    PlayerBottomBarLayoutContext.Provider,
+                    { value: true },
+                    React.createElement(Probe, {
+                        onRead: (bottom, yields) => {
+                            playerBottomValue = bottom;
+                            playerYields = yields;
+                        },
+                    }),
+                ),
+                React.createElement(
+                    PlayerBottomBarLayoutContext.Provider,
+                    { value: false },
+                    React.createElement(Probe, {
+                        onRead: (bottom, yields) => {
+                            previewBottomValue = bottom;
+                            previewYields = yields;
+                        },
+                    }),
+                ),
+            ),
+        );
+
+        expect(playerBottomValue).toBe(248);
+        expect(playerYields).toBe(false);
+        expect(previewBottomValue).toBe(112);
+        expect(previewYields).toBe(false);
+
+        // Ultra-short phone landscape with visible HUD yields in player host tree, never in preview tree.
+        await act(async () => {
+            useBottomDockStore.getState().setAndroidPlayerHud({
+                stage: 'fullscreen',
+                hudVisible: true,
+                footerOccupiedHeightPx: 112,
+                safeTopPx: 12,
+                safeBottomPx: 12,
+                viewportHeightPx: 340,
+                isPhoneLandscape: true,
+                isTablet: false,
+            });
+        });
+
+        expect(playerYields).toBe(true);
+        expect(previewYields).toBe(false);
+        expect(previewBottomValue).toBe(112);
     });
 });

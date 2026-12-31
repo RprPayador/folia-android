@@ -545,7 +545,7 @@ describe('createMpvRuntimeInstaller', () => {
                 if (event.phase === 'downloading' && event.receivedBytes > 0 && !cancelled) {
                     cancelled = true;
                     partSeen = fs.existsSync(path.join(root, 'mpv-test-win.zip.part'));
-                    installer.cancel();
+                    void installer.cancel();
                 }
             },
         });

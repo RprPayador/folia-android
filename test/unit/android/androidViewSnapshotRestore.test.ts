@@ -204,7 +204,7 @@ describe('androidUiStore session snapshot persistence and sanitization', () => {
 
         const parsed = readAndroidUiSessionSnapshot();
         expect(parsed).toEqual({
-            v: 1,
+            version: 1,
             activeSection: 'local',
             activeTab: 'albums',
             selectedCollection: {

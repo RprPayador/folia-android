@@ -134,7 +134,9 @@ class MainActivity : BridgeActivity() {
     private val localMediaProxy: AndroidLocalMediaProxy by lazy {
         AndroidLocalMediaProxy.create(applicationContext, externalAudioStagingStore)
     }
+    private val localCoverStoreInitialized = AtomicBoolean(false)
     private val localCoverStore: AndroidLocalCoverStore by lazy {
+        localCoverStoreInitialized.set(true)
         AndroidLocalCoverStore.create(applicationContext)
     }
     private val externalAudioStagingExecutor: ThreadPoolExecutor = FoliaAndroidPlugin.createBoundedExecutor(
@@ -219,7 +221,7 @@ class MainActivity : BridgeActivity() {
         val initialPermissionGranted = hasNotificationPermission()
         lastNotificationPermissionGranted = initialPermissionGranted
         lastNotificationsUsable = areNotificationsUsable(runtimePermissionGranted = initialPermissionGranted)
-        val initialLightBars = if (savedInstanceState != null) {
+        val initialLightBars = if (isRestoredFromSavedState) {
             intentState.lightSystemBarsRequested
         } else {
             initialThemeSnapshot.effectiveIsDaylight
@@ -232,7 +234,7 @@ class MainActivity : BridgeActivity() {
         val networkDelegate = requireNetworkHostDelegate()
         networkDelegate.registerNetworkCallback()
         networkDelegate.registerDataSaverReceiver()
-        handleIncomingIntent(intent, isRestoredFromSavedState = savedInstanceState != null)
+        handleIncomingIntent(intent, isRestoredFromSavedState = isRestoredFromSavedState)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -687,6 +689,7 @@ class MainActivity : BridgeActivity() {
                 }
                 val activeInsets = rootInsets.getInsets(insetMask)
                 val imeVisible = rootInsets.isVisible(WindowInsetsCompat.Type.ime())
+                val imeBottomPx = rootInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
                 val statusBarVisible = if (effectiveImmersive) {
                     false
                 } else {
@@ -708,6 +711,7 @@ class MainActivity : BridgeActivity() {
                     navigationBarVisible = navigationBarVisible,
                     imeVisible = imeVisible,
                     isInMultiWindowMode = multiWindowMode,
+                    imeBottomPx = imeBottomPx,
                 )
             } else {
                 currentSystemBarsState.copy(
@@ -766,6 +770,10 @@ class MainActivity : BridgeActivity() {
         postWebViewScript(SystemBarsState.buildWebSyncScript(state))
     }
 
+    private fun pushLaunchContextToWebView() {
+        postWebViewScript(AndroidLaunchContextPolicy.buildWebSyncScript(getLaunchContextSnapshot()))
+    }
+
     internal fun applyWebViewRendererPriority(webView: WebView) {
         if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
             // Keep the sandboxed WebView renderer bound at IMPORTANT priority even when the
@@ -816,15 +824,16 @@ class MainActivity : BridgeActivity() {
             sdkIntProvider = sdkIntProvider,
             onPageReloadStarted = {
                 handlePageReloadStarted()
-                postWebViewScript(AndroidLaunchContextPolicy.buildWebSyncScript(getLaunchContextSnapshot()))
+                pushLaunchContextToWebView()
             },
             onPageCommitVisibleCallback = {
                 splashHoldController.markWebViewReady()
+                pushLaunchContextToWebView()
             },
             onPageReady = {
                 webViewPageLoaded = true
                 splashHoldController.markWebViewReady()
-                postWebViewScript(AndroidLaunchContextPolicy.buildWebSyncScript(getLaunchContextSnapshot()))
+                pushLaunchContextToWebView()
                 systemBarsTracker.markPageReloaded()
                 systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
                 requireFoldablePostureDelegate().onPageReady()
@@ -832,6 +841,7 @@ class MainActivity : BridgeActivity() {
                 flushPendingExternalIntentToWebView()
             },
         )
+        pushLaunchContextToWebView()
     }
 
     private fun syncBackCallbackEnabled(enabled: Boolean) {
@@ -1236,6 +1246,9 @@ class MainActivity : BridgeActivity() {
         networkHostDelegate?.unregisterDataSaverReceiver()
         networkHostDelegate?.unregisterNetworkCallback()
         externalAudioStagingExecutor.shutdownNow()
+        if (localCoverStoreInitialized.get()) {
+            localCoverStore.close()
+        }
         MainActivityLifecycleCleanup.handleDestroy(
             cancelScopedRequests = { FoliaHttpClients.cancelByTag(httpScopeTag) },
             closeNeteaseBridge = { neteaseBridge.close() },

@@ -66,7 +66,7 @@ afterEach(() => {
 });
 
 /* One render of the controller: what it hands out keeps what this render saw. */
-function mount() {
+function Mount() {
     const persistLastPlaybackCache = vi.fn(async (_song: unknown, _queue: UnifiedSong[]) => undefined);
     const mainPlaybackSnapshotRef = { current: null as Record<string, unknown> | null };
     const queue = usePlaybackQueueController({
@@ -81,6 +81,7 @@ function mount() {
     } as never);
     return { queue, persistLastPlaybackCache, mainPlaybackSnapshotRef };
 }
+const mount = Mount;
 
 describe('adds to the queue in a row, before the next render', () => {
     // It used to read the queue this render saw: three adds in a row each started from [now], and the

@@ -93,6 +93,8 @@ type AppViewState = {
     panelTab: PanelTab;
     /** The home surface has finished animating out, so it can stop rendering entirely. */
     isHomeFullyHidden: boolean;
+    /** True on Android while async Activity-recreation launch context / view restoration is still settling. */
+    isInitialNavigationRestoring: boolean;
 
     /** The surface that currently owns typed characters, or null when nothing does. */
     commandFilter: CommandFilterHandle | null;
@@ -114,6 +116,7 @@ type AppViewState = {
     setIsPanelOpen: React.Dispatch<React.SetStateAction<boolean>>;
     setPanelTab: React.Dispatch<React.SetStateAction<PanelTab>>;
     setIsHomeFullyHidden: React.Dispatch<React.SetStateAction<boolean>>;
+    setIsInitialNavigationRestoring: (restoring: boolean) => void;
     /** Returns the unregister function. Registering replaces whoever held it. */
     registerCommandFilter: (handle: CommandFilterHandle) => () => void;
     setIsCommandFilterOpen: (isOpen: boolean) => void;
@@ -134,6 +137,7 @@ export const useAppViewStore = create<AppViewState>((set, get) => ({
     // 面板按钮第一次打开落在控制页；之后切到过哪一页（或者别处指定了一页），这一次运行里再打开就还是那一页。
     panelTab: 'controls',
     isHomeFullyHidden: false,
+    isInitialNavigationRestoring: false,
     commandFilter: null,
     isCommandFilterOpen: false,
     commandPaletteRequest: { seq: 0, kind: 'filter' },
@@ -146,6 +150,7 @@ export const useAppViewStore = create<AppViewState>((set, get) => ({
     setIsPanelOpen: (next) => set({ isPanelOpen: resolve(next, get().isPanelOpen) }),
     setPanelTab: (next) => set({ panelTab: resolve(next, get().panelTab) }),
     setIsHomeFullyHidden: (next) => set({ isHomeFullyHidden: resolve(next, get().isHomeFullyHidden) }),
+    setIsInitialNavigationRestoring: (isInitialNavigationRestoring) => set({ isInitialNavigationRestoring }),
     registerCommandFilter: (handle) => {
         set({ commandFilter: handle });
         // Grids unmount in either order during a view change, so a late teardown from an owner

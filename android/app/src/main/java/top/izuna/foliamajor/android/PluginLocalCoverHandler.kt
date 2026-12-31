@@ -4,6 +4,7 @@ import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
 import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 // 本地歌曲封面资产存储协作者：负责在后台 IO 线程处理内容寻址封面的存在性校验、写入、单删、批删与全量清空。
 internal class PluginLocalCoverHandler(
@@ -31,10 +32,19 @@ internal class PluginLocalCoverHandler(
             return fullGroupsBytes + remBytes
         }
     }
+
+    private val localCoverStoreInitialized = AtomicBoolean(false)
     private val localCoverStore: AndroidLocalCoverStore by lazy {
+        localCoverStoreInitialized.set(true)
         val filesDir = runtime.resolveFilesDir()
             ?: runtime.requireContext().applicationContext.filesDir
         AndroidLocalCoverStore(File(filesDir, AndroidLocalCoverStore.LOCAL_COVER_DIR_NAME))
+    }
+
+    fun close() {
+        if (localCoverStoreInitialized.get()) {
+            localCoverStore.close()
+        }
     }
 
     private fun resolveStore(): AndroidLocalCoverStore = localCoverStoreOverride ?: localCoverStore

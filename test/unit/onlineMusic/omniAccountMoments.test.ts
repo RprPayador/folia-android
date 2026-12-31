@@ -68,7 +68,7 @@ describe('omni account moments', () => {
         const getLikedSongIds = vi.fn(async () => ({ ids: ['kept', 'liked-elsewhere'], whole: true }));
         show({ getLikedSongCount, getLikedSongIds }, ['kept']);
 
-        omni.accountMoment('window-returned');
+        await omni.accountMoment('window-returned');
 
         await vi.waitFor(() => expect(likedIds()).toEqual(['kept', 'liked-elsewhere']));
         expect(getLikedSongCount).toHaveBeenCalledWith('user');
@@ -87,7 +87,7 @@ describe('omni account moments', () => {
         const getLikedSongIds = vi.fn(async () => ({ ids: ['another'], whole: true }));
         show({ getLikedSongCount, getLikedSongIds }, ['kept']);
 
-        omni.accountMoment('home-entered');
+        await omni.accountMoment('home-entered');
 
         await vi.waitFor(() => expect(log).toHaveBeenCalledWith(
             `[Like] ${providerId}: home-entered: the liked list counts 1, 1 held: the liked songs are not read`,
@@ -100,7 +100,7 @@ describe('omni account moments', () => {
         const getLikedSongIds = vi.fn(async () => ({ ids: [], whole: true }));
         show({ getLikedSongCount: async () => 0, getLikedSongIds }, ['unliked-elsewhere']);
 
-        omni.accountMoment('window-returned');
+        await omni.accountMoment('window-returned');
 
         await vi.waitFor(() => expect(likedIds()).toEqual([]));
         expect(log).toHaveBeenCalledWith(`[Like] ${providerId}: liked songs read (whole, 0 ids) applied: 0 added, 1 removed, 0 kept because pressed`);
@@ -111,7 +111,7 @@ describe('omni account moments', () => {
         const getLikedSongIds = vi.fn(async () => ({ ids: [], whole: true }));
         show({ getLikedSongCount: async () => 2, getLikedSongIds }, ['kept']);
 
-        omni.accountMoment('window-returned');
+        await omni.accountMoment('window-returned');
 
         await vi.waitFor(() => expect(getLikedSongIds).toHaveBeenCalled());
         await vi.waitFor(() => expect(log).toHaveBeenCalledWith(expect.stringContaining('not applied: it is empty while items are held')));
@@ -123,7 +123,7 @@ describe('omni account moments', () => {
         const getLikedSongIds = vi.fn(async () => ({ ids: ['another'], whole: true }));
         show({ getLikedSongIds }, ['kept']);
 
-        omni.accountMoment('window-returned');
+        await omni.accountMoment('window-returned');
 
         await vi.waitFor(() => expect(log).toHaveBeenCalledWith(
             `[Like] ${providerId}: window-returned: its adapter has no count of the liked list short of reading it: the liked songs are not read`,

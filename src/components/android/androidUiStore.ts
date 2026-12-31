@@ -23,7 +23,7 @@ const VALID_ANDROID_STREAMING_SUB_TABS = new Set<AndroidStreamingSubTab>(['playl
 const VALID_ANDROID_STAGE_STYLES = new Set<AndroidStageStyle>(['auto', 'split', 'fullscreen']);
 
 export interface AndroidUiSessionSnapshot {
-    v: 1;
+    version: 1;
     activeSection: AndroidHomeSection;
     activeTab: AndroidStreamingSubTab;
     selectedCollection: ProviderCollection | null;
@@ -118,6 +118,9 @@ export const sanitizeSelectedCollectionForSnapshot = (value: unknown): ProviderC
     if (typeof candidate.isLiked === 'boolean') {
         sanitized.isLiked = candidate.isLiked;
     }
+    if (candidate.listeningRank === 'week' || candidate.listeningRank === 'all') {
+        sanitized.listeningRank = candidate.listeningRank;
+    }
     if (candidate.providerData && typeof candidate.providerData === 'object') {
         const rawProviderData = candidate.providerData as Record<string, unknown>;
         const preservedProviderData: Record<string, string> = {};
@@ -134,13 +137,17 @@ export const sanitizeSelectedCollectionForSnapshot = (value: unknown): ProviderC
     return sanitized;
 };
 
+/** Alias preserved for callers importing the PR #301 sanitizer symbol name. */
+export const sanitizeAndroidSessionCollection = sanitizeSelectedCollectionForSnapshot;
+
+/** Parses and strictly validates a persisted Android UI session snapshot; returns null on corruption. */
 export const parseAndroidUiSessionSnapshot = (raw: string | null): AndroidUiSessionSnapshot | null => {
     if (!raw) return null;
     try {
         const parsed = JSON.parse(raw) as unknown;
         if (!parsed || typeof parsed !== 'object') return null;
         const record = parsed as Record<string, unknown>;
-        if (record.v !== 1) return null;
+        if (record.version !== 1 && record.v !== 1) return null;
         if (typeof record.activeSection !== 'string' || !VALID_ANDROID_HOME_SECTIONS.has(record.activeSection as AndroidHomeSection)) {
             return null;
         }
@@ -157,7 +164,7 @@ export const parseAndroidUiSessionSnapshot = (raw: string | null): AndroidUiSess
             ? null
             : sanitizeSelectedCollectionForSnapshot(record.selectedCollection);
         return {
-            v: 1,
+            version: 1,
             activeSection: record.activeSection as AndroidHomeSection,
             activeTab: record.activeTab as AndroidStreamingSubTab,
             selectedCollection,
@@ -180,6 +187,7 @@ export const readAndroidUiSessionSnapshot = (): AndroidUiSessionSnapshot | null 
     return parsed;
 };
 
+/** Clears any persisted Android UI shell session snapshot (e.g. on fresh cold start or corruption). */
 export const clearAndroidUiSessionSnapshot = (): void => {
     removeStoredKey(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY);
 };
@@ -190,7 +198,7 @@ const persistAndroidUiSessionSnapshot = (state: Pick<
 >): void => {
     if (!isAndroidRuntime()) return;
     const snapshot: AndroidUiSessionSnapshot = {
-        v: 1,
+        version: 1,
         activeSection: state.activeSection,
         activeTab: state.activeTab,
         selectedCollection: sanitizeSelectedCollectionForSnapshot(state.selectedCollection),
@@ -198,6 +206,21 @@ const persistAndroidUiSessionSnapshot = (state: Pick<
         manualImmersiveOverride: state.manualImmersiveOverride,
     };
     setStoredString(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshot));
+};
+
+/** Restores the lightweight Android UI shell snapshot when Activity recreation is detected. */
+export const restoreAndroidUiSessionSnapshot = (): AndroidUiSessionSnapshot | null => {
+    const snapshot = readAndroidUiSessionSnapshot();
+    if (!snapshot) return null;
+    useAndroidUiStore.setState({
+        activeSection: snapshot.activeSection,
+        activeTab: snapshot.activeTab,
+        selectedCollection: snapshot.selectedCollection,
+        stageStyle: snapshot.stageStyle,
+        manualImmersiveOverride: snapshot.manualImmersiveOverride,
+        expandedCarouselSectionId: null,
+    });
+    return snapshot;
 };
 
 const readInitialClassicSplitFocusListEnabled = (): boolean => {
@@ -411,18 +434,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
         set({ manualImmersiveOverride });
         persistAndroidUiSessionSnapshot(get());
     },
-    restoreSessionSnapshot: () => {
-        const snapshot = readAndroidUiSessionSnapshot();
-        if (!snapshot) return false;
-        set({
-            activeSection: snapshot.activeSection,
-            activeTab: snapshot.activeTab,
-            selectedCollection: snapshot.selectedCollection,
-            stageStyle: snapshot.stageStyle,
-            manualImmersiveOverride: snapshot.manualImmersiveOverride,
-        });
-        return true;
-    },
+    restoreSessionSnapshot: () => restoreAndroidUiSessionSnapshot() !== null,
     closeTopOverlay: (currentView = 'home') => {
         const state = get();
         if (state.isCookieDialogOpen) {

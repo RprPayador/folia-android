@@ -4,6 +4,8 @@ import { List, useListRef } from 'react-window';
 import { GripVertical } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { isAndroidRuntime } from '../../platform/runtime';
 import { selectDisplaySong, usePlaybackStore } from '../../stores/usePlaybackStore';
 import { getSongArtistLabel } from '../../services/onlineMusic/songMetadata';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
@@ -11,10 +13,15 @@ import { isTextEntryTarget } from '../../utils/keyboardTargets';
 import { canSaveQueueAsPlaylist } from '../../utils/queueReorder';
 import { buildQueueSearchIndex } from '../command-palette/queueSearchIndex';
 import { normalizeSearchText, splitWords } from '../command-palette/search/normalize';
-import { QUEUE_ISLAND_ROW_HEIGHT } from './queueDragGeometry';
+import { QUEUE_ISLAND_ROW_HEIGHT, resolveQueueIslandRowHeight } from './queueDragGeometry';
 import { useQueueDragReorder } from './useQueueDragReorder';
 import { WallToolsQueueIslandHeader } from './WallToolsQueueIslandHeader';
-import { WallToolsQueueRow, type QueueIslandRowActions, type QueueIslandRowProps } from './WallToolsQueueRow';
+import {
+    WallToolsQueueRow,
+    buildQueueRowActions,
+    type QueueIslandRowActions,
+    type QueueIslandRowProps,
+} from './WallToolsQueueRow';
 import type { WallToolsHost } from './wallToolsHost';
 import './WallToolsQueueIsland.css';
 
@@ -30,28 +37,49 @@ import './WallToolsQueueIsland.css';
 //   行号（列表里的位置）经 matches 映射回队列下标，动作都按队列下标走。筛选中不能拖拽排序、不能 Alt+↑↓（挪的是筛掉的行之间的
 //   相对位置，看不出挪到了哪），其余照常。浮岛高度仍按整个队列算，打字时不跳。新的搜索词从顶上看起，清掉搜索词时把当前歌曲
 //   滚回正中。搜索框里 ↓ 进第一行、Enter 播放第一首匹配；第一行上 ↑ 回到搜索框。
-// - 列表：react-window 虚拟列表，行组件 WallToolsQueueRow；点行播放不跳页；悬停 / 聚焦行出现下一首播放、移到末尾、移除；
-//   手柄拖拽排序（useQueueDragReorder）；键盘 Enter 播放、Alt+↑↓ 挪一位并播报、Delete 移除、↑↓ 在行之间移焦，
-//   用掉的按键都 preventDefault（bravais 的 window 按键监听认 defaultPrevented）。Delete 在浮岛里（只读时、当前行上、
-//   焦点在悬停动作按钮或头部按钮上）一律被浮岛消费，不会漏到 bravais 的批量移除；文字输入框里的 Delete 照常删字。
+// - 列表：react-window 虚拟列表，行组件 WallToolsQueueRow；点行播放不跳页；桌面端悬停 / 聚焦行出现行内快捷按钮，触屏 / Android
+//   端提升行高与头部高度并将行内操作收敛为单枚 44px「更多」按钮与锚定操作菜单；手柄拖拽排序（useQueueDragReorder）；
+//   键盘 Enter 播放、Alt+↑↓ 挪一位并播报、Delete 移除、↑↓ 在行之间移焦，用掉的按键都 preventDefault（bravais 的 window 按键
+//   监听认 defaultPrevented）。Delete 在浮岛里（只读时、当前行上、焦点在悬停动作按钮或头部按钮上）一律被浮岛消费，不会漏到
+//   bravais 的批量移除；文字输入框里的 Delete 照常删字。
 // - 滚动：打开后先在 layout 阶段同步量出列表的真实高度，量到之后再把当前歌曲滚到正中；切歌时 smart 平滑滚动，拖拽中跳过。
-// - Esc 分层：拖拽中只撤拖拽；内联输入（命名、搜索）/ 清空待确认时只撤这一步；否则交给面板（WallToolsSurface 一起收起面板与浮岛）。
+// - Esc 分层：拖拽中只撤拖拽；行「更多」菜单开着只收菜单；内联输入（命名、搜索）/ 清空待确认时只撤这一步；否则交给面板
+//   （WallToolsSurface 一起收起面板与浮岛）。
 // - 外部舞台播放（activePlaybackContext === 'stage'）时只读：只能点歌播放。
 
-/** 头部高度（px）；浮岛高度 = 上下边框 + 头部 + 最多 8 行，至少 112px（窗口矮时由 CSS 只压缩浮岛）。 */
+/** 头部高度（px，桌面精细指针默认档 / 触屏 Android 档）；浮岛高度 = 上下边框 + 头部 + 最多 8 行，至少 112px。 */
 const ISLAND_HEADER_HEIGHT = 36;
+const ISLAND_TOUCH_HEADER_HEIGHT = 48;
 const ISLAND_MAX_VISIBLE_ROWS = 8;
 const ISLAND_MIN_HEIGHT = 112;
 /** 浮岛上下各 1px 边框（border-box：高度里要把它们算上，否则 2–8 首时列表少 2px，出滚动条、末行被裁）。 */
 const ISLAND_BORDER_HEIGHT = 2;
+/** 触屏行「更多」菜单单个选项高度与上下内边距估算（px），用于判定向上翻转还是向下展开。 */
+const TOUCH_MENU_ITEM_HEIGHT = 44;
+const TOUCH_MENU_PADDING_Y = 12;
 
-export const queueIslandHeight = (rowCount: number) => Math.max(
+export const queueIslandHeight = (
+    rowCount: number,
+    {
+        rowHeight = QUEUE_ISLAND_ROW_HEIGHT,
+        headerHeight = ISLAND_HEADER_HEIGHT,
+    }: { rowHeight?: number; headerHeight?: number } = {},
+) => Math.max(
     ISLAND_MIN_HEIGHT,
-    ISLAND_BORDER_HEIGHT + ISLAND_HEADER_HEIGHT + Math.min(rowCount, ISLAND_MAX_VISIBLE_ROWS) * QUEUE_ISLAND_ROW_HEIGHT,
+    ISLAND_BORDER_HEIGHT + headerHeight + Math.min(rowCount, ISLAND_MAX_VISIBLE_ROWS) * rowHeight,
 );
 
 /** 按行数算出的列表理想高度（还没量到真实高度时先用它）。 */
-const idealListHeight = (rowCount: number) => queueIslandHeight(rowCount) - ISLAND_BORDER_HEIGHT - ISLAND_HEADER_HEIGHT;
+const idealListHeight = (rowCount: number, rowHeight: number, headerHeight: number) => (
+    queueIslandHeight(rowCount, { rowHeight, headerHeight }) - ISLAND_BORDER_HEIGHT - headerHeight
+);
+
+type TouchRowMenuState = {
+    index: number;
+    anchorTop: number;
+    anchorBottom: number;
+    islandHeight: number;
+};
 
 /** 与面板一起打开时浮岛晚出现的那一拍（秒）：面板入场 0.2s，浮岛在它走了一小半时才开始浮现。 */
 const TRAIL_PANEL_DELAY = 0.09;
@@ -69,6 +97,11 @@ const filterQueue = (searchTexts: readonly string[], query: string): number[] | 
 
 export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePanel }: { id: string; host: WallToolsHost; trailsPanel?: boolean; onClosePanel: () => void }) {
     const { t } = useTranslation();
+    const isCoarsePointer = useMediaQuery('(hover: none), (pointer: coarse)');
+    const touchMode = isAndroidRuntime() || isCoarsePointer;
+    const rowHeight = resolveQueueIslandRowHeight(touchMode);
+    const headerHeight = touchMode ? ISLAND_TOUCH_HEADER_HEIGHT : ISLAND_HEADER_HEIGHT;
+
     const playQueue = usePlaybackStore(state => state.playQueue);
     const currentSong = usePlaybackStore(state => state.currentSong);
     const displaySong = usePlaybackStore(selectDisplaySong);
@@ -100,16 +133,28 @@ export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePan
     const currentRow = matches ? matches.indexOf(currentIndex) : currentIndex;
 
     const listRef = useListRef(null);
+    const islandRef = useRef<HTMLElement>(null);
     const frameRef = useRef<HTMLDivElement>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
+    const menuRef = useRef<HTMLDivElement>(null);
+    const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
     // 列表的像素高度：自己量列表外框（窗口矮时浮岛会被压缩），以数字交给 react-window——它拿到的是确定的高度，
     // 打开那一帧的居中滚动就不会落在「还没量完、高度当 0」的那一刻。量到之前先用按行数算出的理想高度。
     const [measuredListHeight, setMeasuredListHeight] = useState<number | null>(null);
     const [announcement, setAnnouncement] = useState({ text: '', nonce: 0 });
+    const [openMenu, setOpenMenu] = useState<TouchRowMenuState | null>(null);
+
+    const closeMenu = useCallback((restoreFocus = false) => {
+        setOpenMenu(null);
+        if (restoreFocus) {
+            const trigger = menuTriggerRef.current;
+            requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
+        }
+    }, []);
 
     // 行动作与按键处理读这里（身份稳定的 actions 对象，行不因为它重渲染）。
-    const latest = useRef({ playQueue, matches, host, readOnly, currentRow, currentSongKey, playingSongKey, t });
-    latest.current = { playQueue, matches, host, readOnly, currentRow, currentSongKey, playingSongKey, t };
+    const latest = useRef({ playQueue, matches, host, readOnly, currentRow, currentSongKey, playingSongKey, rowHeight, headerHeight, t });
+    latest.current = { playQueue, matches, host, readOnly, currentRow, currentSongKey, playingSongKey, rowHeight, headerHeight, t };
 
     /** 第 row 行（列表里的位置）对应的队列下标（不筛选时就是 row）。 */
     const queueIndexAt = useCallback((row: number) => {
@@ -164,6 +209,7 @@ export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePan
         rowCount: playQueue.length,
         keyAt,
         onDrop: moveSong,
+        rowHeight,
     });
     const { drag, beginDrag, ghostRef, cancel: cancelDrag, isDragging } = reorder;
 
@@ -230,15 +276,36 @@ export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePan
         remove: index => {
             if (!latest.current.readOnly && !isPlayingRow(index)) latest.current.host.removeQueueSong(index);
         },
+        openMenu: (index, trigger) => {
+            if (latest.current.readOnly) return;
+            menuTriggerRef.current = trigger;
+            setOpenMenu(previous => {
+                if (previous?.index === index) return null;
+                const islandRect = islandRef.current?.getBoundingClientRect();
+                const triggerRect = trigger.getBoundingClientRect();
+                const fallbackHeight = queueIslandHeight(latest.current.playQueue.length, {
+                    rowHeight: latest.current.rowHeight,
+                    headerHeight: latest.current.headerHeight,
+                });
+                const islandHeight = islandRect?.height ?? fallbackHeight;
+                const anchorTop = islandRect ? triggerRect.top - islandRect.top : latest.current.headerHeight;
+                const anchorBottom = islandRect ? triggerRect.bottom - islandRect.top : latest.current.headerHeight + latest.current.rowHeight;
+                return { index, anchorTop, anchorBottom, islandHeight };
+            });
+        },
         keyDown: handleRowKeyDown,
         beginDrag: (index, event) => {
-            if (!latest.current.readOnly && !latest.current.matches) beginDrag(index, event);
+            if (!latest.current.readOnly && !latest.current.matches) {
+                setOpenMenu(null);
+                beginDrag(index, event);
+            }
         },
     }), [beginDrag, handleRowKeyDown, isPlayingRow, moveSong]);
 
     const labels = useMemo<QueueIslandRowProps['labels']>(() => ({
         unavailable: t('status.songUnavailableTag'),
         video: t('status.songVideoTag'),
+        more: t('wallTools.queueMoreActions'),
         moveUp: t('wallTools.queueMoveUp'),
         moveDown: t('wallTools.queueMoveDown'),
         playNext: t('queue.playNext'),
@@ -247,9 +314,22 @@ export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePan
         dragHandle: t('wallTools.queueDragHandle'),
     }), [t]);
 
+    const openMenuIndex = openMenu?.index ?? null;
     const rowProps = useMemo<QueueIslandRowProps>(
-        () => ({ playQueue, matches, currentSongKey, playingSongKey, readOnly, drag, actions, labels }),
-        [actions, currentSongKey, drag, labels, matches, playQueue, playingSongKey, readOnly],
+        () => ({
+            playQueue,
+            matches,
+            currentSongKey,
+            playingSongKey,
+            readOnly,
+            rowHeight,
+            touchMode,
+            openMenuIndex,
+            drag,
+            actions,
+            labels,
+        }),
+        [actions, currentSongKey, drag, labels, matches, openMenuIndex, playQueue, playingSongKey, readOnly, rowHeight, touchMode],
     );
 
     useLayoutEffect(() => {
@@ -298,6 +378,7 @@ export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePan
         filterKeyRef.current = filterKey;
         // 拖拽中改了搜索词（按住手柄的同时打字）：落点按的是换过的列表，撤掉这次拖拽。
         if (isDragging()) cancelDrag();
+        setOpenMenu(null);
         if (!centeredRef.current) return;
         const row = latest.current.currentRow;
         if (filterKey !== null) listRef.current?.scrollToRow({ index: 0, align: 'start', behavior: 'instant' });
@@ -326,13 +407,16 @@ export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePan
         open: searching,
         query,
         inputRef: searchInputRef,
-        onOpen: () => setSearching(true),
+        onOpen: () => {
+            setOpenMenu(null);
+            setSearching(true);
+        },
         onClose: closeSearch,
         onQueryChange: setQuery,
         onKeyDown: handleSearchKeyDown,
     }), [closeSearch, handleSearchKeyDown, query, searching]);
 
-    // Esc：拖拽中只撤拖拽（捕获阶段，先于头部与面板的监听）。
+    // Esc：拖拽中只撤拖拽（捕获阶段，先于菜单、头部与面板的监听）。
     const dragging = drag !== null;
     useAndroidBackDismiss(dragging, () => {
         if (!isDragging()) return false;
@@ -350,11 +434,72 @@ export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePan
         return () => document.removeEventListener('keydown', handleKeyDown, true);
     }, [cancelDrag, dragging, isDragging]);
 
+    // 触屏行「更多」菜单：Android 返回键 / Esc / 点外部时只收起菜单，不收面板。
+    const menuOpen = openMenu !== null;
+    useAndroidBackDismiss(menuOpen, () => {
+        closeMenu(false);
+        return true;
+    });
+    useEffect(() => {
+        if (!menuOpen) return undefined;
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || isDragging()) return;
+            closeMenu(true);
+            event.preventDefault();
+        };
+        const handlePointerDown = (event: PointerEvent) => {
+            if (!(event.target instanceof Node)) return;
+            if (menuRef.current?.contains(event.target) || menuTriggerRef.current?.contains(event.target)) return;
+            closeMenu(false);
+        };
+        document.addEventListener('keydown', handleKeyDown, true);
+        document.addEventListener('pointerdown', handlePointerDown, true);
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown, true);
+            document.removeEventListener('pointerdown', handlePointerDown, true);
+        };
+    }, [closeMenu, isDragging, menuOpen]);
+
+    // 切回桌面态、进入只读或目标曲目失效时收起行菜单。
+    useEffect(() => {
+        if (!openMenu) return;
+        if (!touchMode || readOnly || dragging || openMenu.index < 0 || openMenu.index >= playQueue.length) {
+            setOpenMenu(null);
+        }
+    }, [dragging, openMenu, playQueue.length, readOnly, touchMode]);
+
     const count = playQueue.length;
     const ghostSong = drag ? playQueue[drag.from] : undefined;
+    const menuSong = openMenu ? playQueue[openMenu.index] : undefined;
+    const menuSongKey = menuSong ? getPlaybackSongKey(menuSong) : null;
+    const menuIsPlaying = menuSongKey !== null && (menuSongKey === currentSongKey || menuSongKey === playingSongKey);
+    const menuActions = openMenu && menuSong
+        ? buildQueueRowActions({
+            index: openMenu.index,
+            queueLength: count,
+            readOnly,
+            canReorder: !readOnly && !matches,
+            isPlaying: menuIsPlaying,
+            actions,
+            labels,
+        })
+        : [];
+    const menuTop = openMenu && menuActions.length > 0
+        ? (() => {
+            const estimatedHeight = menuActions.length * TOUCH_MENU_ITEM_HEIGHT + TOUCH_MENU_PADDING_Y;
+            if (openMenu.anchorTop + estimatedHeight <= openMenu.islandHeight - 6) {
+                return Math.max(6, Math.round(openMenu.anchorTop));
+            }
+            if (openMenu.anchorBottom - estimatedHeight >= 6) {
+                return Math.max(6, Math.round(openMenu.anchorBottom - estimatedHeight));
+            }
+            return 6;
+        })()
+        : 6;
 
     return (
         <motion.section
+            ref={islandRef}
             id={id}
             role="region"
             aria-label={t('wallTools.queueIsland')}
@@ -362,7 +507,8 @@ export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePan
             data-queue-island=""
             data-queue-readonly={readOnly || undefined}
             data-queue-filtering={filtering || undefined}
-            style={{ height: queueIslandHeight(count) }}
+            data-queue-touch={touchMode ? 'true' : undefined}
+            style={{ height: queueIslandHeight(count, { rowHeight, headerHeight }) }}
             onKeyDown={event => {
                 // Delete 在浮岛里一律消费（行上的按键处理之外：悬停动作按钮、头部按钮、只读时），文字输入框里照常删字。
                 if (event.key === 'Delete' && !isTextEntryTarget(event.target)) event.preventDefault();
@@ -392,16 +538,16 @@ export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePan
                         listRef={listRef}
                         aria-label={t('wallTools.queueIsland')}
                         rowCount={rowCount}
-                        rowHeight={QUEUE_ISLAND_ROW_HEIGHT}
+                        rowHeight={rowHeight}
                         rowComponent={WallToolsQueueRow}
                         rowProps={rowProps}
                         overscanCount={4}
                         className="lattice-tools-island-scroll custom-scrollbar"
-                        style={{ height: measuredListHeight ?? idealListHeight(count) }}
+                        style={{ height: measuredListHeight ?? idealListHeight(count, rowHeight, headerHeight) }}
                     />
                 )}
                 {ghostSong && (
-                    <div ref={ghostRef} className="lattice-tools-island-ghost" aria-hidden="true">
+                    <div ref={ghostRef} className="lattice-tools-island-ghost" style={{ height: rowHeight }} aria-hidden="true">
                         <GripVertical />
                         <span className="lattice-tools-island-text">
                             <span className="lattice-tools-island-name">{ghostSong.name}</span>
@@ -410,6 +556,46 @@ export function WallToolsQueueIsland({ id, host, trailsPanel = false, onClosePan
                     </div>
                 )}
             </div>
+            {openMenu && menuActions.length > 0 && (
+                <>
+                    <div
+                        className="lattice-tools-island-menu-backdrop"
+                        aria-hidden="true"
+                        onPointerDown={event => {
+                            event.stopPropagation();
+                            closeMenu(false);
+                        }}
+                    />
+                    <div
+                        ref={menuRef}
+                        role="menu"
+                        aria-label={labels.more}
+                        className="lattice-tools-island-menu"
+                        data-queue-row-menu={openMenu.index}
+                        style={{ top: menuTop }}
+                        onPointerDown={event => event.stopPropagation()}
+                    >
+                        {menuActions.map(({ id: actionId, label: actionLabel, icon: Icon, disabled, run }) => (
+                            <button
+                                key={actionId}
+                                type="button"
+                                role="menuitem"
+                                disabled={disabled}
+                                className="lattice-tools-island-menu-item"
+                                data-queue-row-action={actionId}
+                                onClick={() => {
+                                    if (disabled) return;
+                                    closeMenu(false);
+                                    run(openMenu.index);
+                                }}
+                            >
+                                <Icon aria-hidden="true" />
+                                <span>{actionLabel}</span>
+                            </button>
+                        ))}
+                    </div>
+                </>
+            )}
             <div className="sr-only" role="status" aria-live="polite" data-queue-island-live="">
                 <span key={announcement.nonce}>{announcement.text}</span>
             </div>

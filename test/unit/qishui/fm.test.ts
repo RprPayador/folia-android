@@ -47,7 +47,7 @@ describe('Qishui radio modes', () => {
         expect(matches).toHaveLength(49);
         expect(buildPersonalFmSections(matches, catalog).map(section => section.key)).toEqual(['mode', 'group-0']);
         const selected = buildPersonalFmMatches(context, '驾车')[0];
-        selected.command.execute('', context);
+        await selected.command.execute('', context);
         expect(context.playback.setPersonalFmSelection).toHaveBeenCalledWith({ mode: 'SCENE_RCMD', scene: '33' });
     });
     it('persists provider choices separately and uses the selected scene for implicit FM top-ups', async () => {

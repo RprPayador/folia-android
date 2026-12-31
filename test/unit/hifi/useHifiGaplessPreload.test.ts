@@ -378,7 +378,7 @@ describe('useHifiGaplessPreload', () => {
         // playSong lands on B: onPlayLocalSong sets the intent, shows B, begins it and marks the player loading.
         const unifiedB = song('b', 'B as playSong built it');
         const outcome = await landPlay(shouldAutoPlayRef, unifiedB);
-        expect(await outcome).toBe('adopted');
+        expect(outcome).toBe('adopted');
         expect(usePlaybackStore.getState()).toMatchObject({ playerState: PlayerState.PLAYING, isLoadingToPlay: false });
         expect(shouldAutoPlayRef.current).toBe(false);
         expect(api.load).toHaveBeenCalledTimes(1);
@@ -511,7 +511,7 @@ describe('useHifiGaplessPreload', () => {
         await advance(GAPLESS_PRELOAD_DELAY_MS);
         const queued = await pushSwitch();
         expect(handleNextTrack).toHaveBeenCalledTimes(1);
-        expect(await landing).toBe('adopted');
+        expect(await (landing as Promise<unknown> | null)).toBe('adopted');
         await advance(0);
         expect(usePlaybackStore.getState()).toMatchObject({ currentSong: B, playerState: PlayerState.PLAYING, isLoadingToPlay: false });
 

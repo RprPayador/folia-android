@@ -16,6 +16,7 @@ import { useLocalFolderAccessStore } from '../components/local-folder-access/loc
 import { useLoginWindowStore } from '../components/login/loginWindowStore';
 import { getOpenDialogCount, subscribeOpenDialogCount } from '../components/shared/useDialogA11y';
 import { useAddToPlaylistStore } from '../stores/useAddToPlaylistStore';
+import { useAppViewStore } from '../stores/useAppViewStore';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 import {
     isPendingNetworkRecoveryActive,
@@ -135,6 +136,7 @@ export const useAndroidNativeBridge = ({
     const expandedCarouselSectionId = useAndroidUiStore(state => state.expandedCarouselSectionId);
     const keepScreenOn = useAndroidUiStore(state => state.keepScreenOn);
     const manualImmersiveOverride = useAndroidUiStore(state => state.manualImmersiveOverride);
+    const isInitialNavigationRestoring = useAppViewStore(state => state.isInitialNavigationRestoring);
     const preventDisplaySleepDuringPlayback = useDisplaySleepStore(state => state.preventDisplaySleepDuringPlayback);
     const isLoginWindowOpen = useLoginWindowStore(state => state.isOpen);
     const isSettingsModalOpen = useSettingsModalStore(state => state.settingsModalState.isOpen);
@@ -347,6 +349,7 @@ export const useAndroidNativeBridge = ({
         keepScreenOn,
         preventDisplaySleepDuringPlayback,
         manualImmersiveOverride,
+        isInitialNavigationRestoring,
     });
 
     useAndroidMediaStateSync({

@@ -107,7 +107,7 @@ const createRefs = () => ({
 let refs: ReturnType<typeof createRefs>;
 
 /** One "render" of the hook with the stores as they are now; the refs live across renders, as in App. */
-const render = () => {
+const Render = () => {
     env.effects.length = 0;
     env.refIndex = 0;
     return useStagePlaybackController({
@@ -124,6 +124,7 @@ const render = () => {
         navigateToPlayer: vi.fn(),
     } as never);
 };
+const render = Render;
 
 /** The main player as it stands on a route: the song current, the idle deck at 3 s, mpv at 90 s. */
 /** A deck as the hook touches it, with what was done to it in order. */

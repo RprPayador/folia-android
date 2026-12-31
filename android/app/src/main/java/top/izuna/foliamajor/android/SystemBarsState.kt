@@ -66,6 +66,23 @@ data class SystemBarsState(
             SafeAreaInsetSource.SYSTEM_BARS_AND_CUTOUT
         }
 
+        /**
+         * Resolves the remaining bottom safe-area inset in physical pixels after subtracting
+         * the bottom IME height actually absorbed by `decorView` padding.
+         * Floating keyboards / split-screen top windows (`imeVisible = true, imeBottomPx = 0`)
+         * preserve the full bottom safe area, while partial overlaps deduct only the absorbed overlap.
+         */
+        fun resolveEffectiveBottomSafeInsetPx(
+            bottomPx: Int,
+            imeVisible: Boolean,
+            imeBottomPx: Int,
+        ): Int {
+            val safeBottomPx = bottomPx.coerceAtLeast(0)
+            val absorbedImeBottomPx = if (imeVisible) imeBottomPx.coerceAtLeast(0) else 0
+            return (safeBottomPx - absorbedImeBottomPx).coerceAtLeast(0)
+        }
+
+        @Suppress("LongParameterList")
         fun fromPixels(
             topPx: Int,
             rightPx: Int,
@@ -77,9 +94,14 @@ data class SystemBarsState(
             navigationBarVisible: Boolean,
             imeVisible: Boolean = false,
             isInMultiWindowMode: Boolean = false,
+            imeBottomPx: Int = 0,
         ): SystemBarsState {
             val safeDensity = density.coerceAtLeast(1f)
-            val effectiveBottomPx = if (imeVisible) 0 else bottomPx.coerceAtLeast(0)
+            val effectiveBottomPx = resolveEffectiveBottomSafeInsetPx(
+                bottomPx = bottomPx,
+                imeVisible = imeVisible,
+                imeBottomPx = imeBottomPx,
+            )
             return SystemBarsState(
                 insets = SafeInsetsDp(
                     top = (topPx.coerceAtLeast(0) / safeDensity).roundToInt(),
