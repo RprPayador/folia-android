@@ -58,8 +58,19 @@ const PLAYER_FOLD_CSS_VARS = [
     '--android-player-fold-bottom',
 ] as const;
 
+const FULLSCREEN_HUD_CSS_VARS = [
+    '--android-fullscreen-hud-top',
+    '--android-fullscreen-hud-bottom',
+] as const;
+
 const clearPlayerFoldCssVars = (root: HTMLElement): void => {
     for (const prop of PLAYER_FOLD_CSS_VARS) {
+        root.style.removeProperty(prop);
+    }
+};
+
+const clearFullscreenHudCssVars = (root: HTMLElement): void => {
+    for (const prop of FULLSCREEN_HUD_CSS_VARS) {
         root.style.removeProperty(prop);
     }
 };
@@ -213,6 +224,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = props => 
     useEffect(() => schedulePrewarmLatticeLyricsChunk(400), []);
 
     // Auto-hide controls after 3.5s idle while playing; paused, sheet open, or focus within HUD pauses idle.
+    const fullscreenHeaderRef = useRef<HTMLElement>(null);
     const fullscreenBackRef = useRef<HTMLButtonElement>(null);
     const fullscreenSettingsRef = useRef<HTMLButtonElement>(null);
     const fullscreenFooterRef = useRef<HTMLElement>(null);
@@ -253,6 +265,70 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = props => 
 
     const showFullscreenHud = !isTabletop && (!isSplitLandscape || (isFullscreenHudMounted && !reduceMicroMotion && isPresent));
     const isFullscreenHudExiting = !isTabletop && isSplitLandscape && showFullscreenHud;
+    const isFullscreenStage = stageMode === 'fullscreen';
+
+    // Sync fullscreen HUD visibility state on <html> so foreground lyric safe-area avoids HUD when visible and expands when idle-hidden.
+    useEffect(() => {
+        const root = document.documentElement;
+        if (!isPresent || !isFullscreenStage) {
+            root.removeAttribute('data-android-fullscreen-hud-visible');
+            return undefined;
+        }
+        root.setAttribute(
+            'data-android-fullscreen-hud-visible',
+            hudVisible && !isFullscreenHudExiting ? 'true' : 'false',
+        );
+        return () => {
+            root.removeAttribute('data-android-fullscreen-hud-visible');
+        };
+    }, [hudVisible, isFullscreenHudExiting, isFullscreenStage, isPresent]);
+
+    // Measure actual fullscreen header/footer heights via ResizeObserver and publish CSS variables for foreground safe-area avoidance.
+    useEffect(() => {
+        const root = document.documentElement;
+        if (!isPresent || !isFullscreenStage) {
+            clearFullscreenHudCssVars(root);
+            return undefined;
+        }
+
+        const headerEl = fullscreenHeaderRef.current;
+        const footerEl = fullscreenFooterRef.current;
+        let lastTopPx = -1;
+        let lastBottomPx = -1;
+
+        const syncHudInsets = () => {
+            const topHeight = headerEl ? Math.max(0, Math.ceil(headerEl.getBoundingClientRect().height)) : 0;
+            const bottomHeight = footerEl ? Math.max(0, Math.ceil(footerEl.getBoundingClientRect().height)) : 0;
+            if (topHeight !== lastTopPx) {
+                lastTopPx = topHeight;
+                root.style.setProperty('--android-fullscreen-hud-top', `${topHeight}px`);
+            }
+            if (bottomHeight !== lastBottomPx) {
+                lastBottomPx = bottomHeight;
+                root.style.setProperty('--android-fullscreen-hud-bottom', `${bottomHeight}px`);
+            }
+        };
+
+        syncHudInsets();
+
+        let observer: ResizeObserver | null = null;
+        if (typeof ResizeObserver !== 'undefined') {
+            observer = new ResizeObserver(syncHudInsets);
+            if (headerEl) observer.observe(headerEl);
+            if (footerEl) observer.observe(footerEl);
+        }
+
+        window.addEventListener('resize', syncHudInsets, { passive: true });
+        const vv = window.visualViewport;
+        vv?.addEventListener('resize', syncHudInsets, { passive: true });
+
+        return () => {
+            observer?.disconnect();
+            window.removeEventListener('resize', syncHudInsets);
+            vv?.removeEventListener('resize', syncHudInsets);
+            clearFullscreenHudCssVars(root);
+        };
+    }, [isFullscreenStage, isPresent, showFullscreenHud]);
     const rawArtwork = coverUrl || (currentSong ? getSongCoverUrl(currentSong) : '') || '';
     const artistLabel = currentSong ? (getSongArtistLabel(currentSong) || t('player.unknownArtist')) : '';
     const safeDuration = Number.isFinite(duration) && duration > 0
@@ -321,6 +397,7 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = props => 
                     isFullscreenHudExiting={isFullscreenHudExiting}
                     isFullscreenHudInteractive={!isFullscreenHudExiting}
                     headerArtwork={rawArtwork ? getSizedCoverUrl(rawArtwork, HEADER_ARTWORK_PX) : ''}
+                    fullscreenHeaderRef={fullscreenHeaderRef}
                     fullscreenBackRef={fullscreenBackRef}
                     fullscreenSettingsRef={fullscreenSettingsRef}
                     fullscreenFooterRef={fullscreenFooterRef}

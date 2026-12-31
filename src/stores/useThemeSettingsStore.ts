@@ -43,6 +43,40 @@ const syncNativeThemePreference = (
 
 export const FOLLOW_SYSTEM_THEME_STORAGE_KEY = 'follow_system_theme';
 
+type WindowWithNativeSystemTheme = Window & {
+    __foliaSystemTheme?: Partial<AndroidSystemThemeState> | null;
+};
+
+export interface ResolveInitialThemeSettingsOptions {
+    storedFollowSystem: string | null;
+    storedDaylight: string | null;
+    isAndroid: boolean;
+    nativeEffectiveIsDaylight?: boolean | null;
+    systemMediaIsDaylight?: boolean | null;
+}
+
+export interface InitialThemeSettings {
+    followSystemTheme: boolean;
+    isDaylight: boolean;
+}
+
+const readNativeEffectiveIsDaylight = (): boolean | null => {
+    if (typeof window === 'undefined') {
+        return null;
+    }
+    const nativeTheme = (window as WindowWithNativeSystemTheme).__foliaSystemTheme;
+    if (!nativeTheme || typeof nativeTheme !== 'object') {
+        return null;
+    }
+    if (typeof nativeTheme.effectiveIsDaylight === 'boolean') {
+        return nativeTheme.effectiveIsDaylight;
+    }
+    if (typeof nativeTheme.systemIsDaylight === 'boolean') {
+        return nativeTheme.systemIsDaylight;
+    }
+    return null;
+};
+
 export const readSystemThemeIsDaylight = (): boolean | null => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
         return null;
@@ -51,11 +85,45 @@ export const readSystemThemeIsDaylight = (): boolean | null => {
     return window.matchMedia('(prefers-color-scheme: light)').matches;
 };
 
-const initialFollowSystemTheme = getStoredBoolean(FOLLOW_SYSTEM_THEME_STORAGE_KEY, false);
-const initialStoredDaylight = getStoredBoolean('default_theme_daylight', false);
-const initialDaylight = initialFollowSystemTheme
-    ? (readSystemThemeIsDaylight() ?? initialStoredDaylight)
-    : initialStoredDaylight;
+/** Resolves initial theme polarity while defaulting Android first-install (no stored keys) to follow system without migrating existing users. */
+export const resolveInitialThemeSettings = ({
+    storedFollowSystem,
+    storedDaylight,
+    isAndroid,
+    nativeEffectiveIsDaylight = null,
+    systemMediaIsDaylight = null,
+}: ResolveInitialThemeSettingsOptions): InitialThemeSettings => {
+    const hasAnyStoredPreference = storedFollowSystem !== null || storedDaylight !== null;
+    if (!hasAnyStoredPreference && isAndroid) {
+        return {
+            followSystemTheme: true,
+            isDaylight: nativeEffectiveIsDaylight ?? systemMediaIsDaylight ?? false,
+        };
+    }
+
+    const followSystemTheme = storedFollowSystem === 'true';
+    const storedDaylightBool = storedDaylight === 'true';
+    const isDaylight = followSystemTheme
+        ? (nativeEffectiveIsDaylight ?? systemMediaIsDaylight ?? storedDaylightBool)
+        : storedDaylightBool;
+
+    return {
+        followSystemTheme,
+        isDaylight,
+    };
+};
+
+const initialIsAndroidRuntime = isAndroidRuntime();
+const {
+    followSystemTheme: initialFollowSystemTheme,
+    isDaylight: initialDaylight,
+} = resolveInitialThemeSettings({
+    storedFollowSystem: readStoredString(FOLLOW_SYSTEM_THEME_STORAGE_KEY),
+    storedDaylight: readStoredString('default_theme_daylight'),
+    isAndroid: initialIsAndroidRuntime,
+    nativeEffectiveIsDaylight: initialIsAndroidRuntime ? readNativeEffectiveIsDaylight() : null,
+    systemMediaIsDaylight: readSystemThemeIsDaylight(),
+});
 
 const DISABLE_HOME_DYNAMIC_BACKGROUND_KEY = 'disable_home_dynamic_background';
 const ENABLE_HOME_DYNAMIC_BACKGROUND_KEY = 'enable_home_dynamic_background';
@@ -124,6 +192,9 @@ export const useThemeSettingsStore = create<ThemeSettingsState>((set, get) => ({
             return;
         }
 
+        if (readStoredString(FOLLOW_SYSTEM_THEME_STORAGE_KEY) === null) {
+            setStoredBoolean(FOLLOW_SYSTEM_THEME_STORAGE_KEY, true);
+        }
         setStoredBoolean('default_theme_daylight', enabled);
         set({ isDaylight: enabled });
         void syncNativeThemePreference('system');
@@ -193,6 +264,9 @@ export const applyAndroidSystemThemeSnapshot = (
         }
         lastAppliedAndroidThemeSeq = state.seq;
     }
+    if (readStoredString(FOLLOW_SYSTEM_THEME_STORAGE_KEY) === null) {
+        setStoredBoolean(FOLLOW_SYSTEM_THEME_STORAGE_KEY, true);
+    }
     setStoredBoolean('default_theme_daylight', state.systemIsDaylight);
     useThemeSettingsStore.setState({ isDaylight: state.systemIsDaylight });
     return true;
@@ -221,9 +295,18 @@ export const selectThemeSettingsSnapshot = (state: ThemeSettingsState) => ({
 // Not from the performance check's window, which may not set it (the main window has, already).
 if (typeof window !== 'undefined' && !isPerfCheckSurface) {
     const initialTheme = useThemeSettingsStore.getState();
-    void syncNativeThemePreference(
+    const initialSyncGen = followSystemSyncGeneration;
+    const startupSyncPromise = syncNativeThemePreference(
         initialTheme.followSystemTheme ? 'system' : (initialTheme.isDaylight ? 'light' : 'dark'),
     );
+    if (initialTheme.followSystemTheme && isAndroidRuntime()) {
+        void startupSyncPromise.then((snapshot) => {
+            if (initialSyncGen !== followSystemSyncGeneration || !useThemeSettingsStore.getState().followSystemTheme) {
+                return;
+            }
+            applyAndroidSystemThemeSnapshot(snapshot);
+        });
+    }
 }
 
 // Module-level handle for the assembly layer; an action needs no subscription.

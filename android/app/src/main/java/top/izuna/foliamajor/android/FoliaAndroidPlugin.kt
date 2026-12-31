@@ -258,7 +258,9 @@ class FoliaAndroidPlugin : Plugin() {
 
     internal val isDestroyed: AtomicBoolean get() = runtime.isDestroyed
     internal val aiExecutor: ThreadPoolExecutor get() = runtime.aiExecutor
+    internal val sourceNetworkExecutor: ThreadPoolExecutor get() = runtime.sourceNetworkExecutor
     internal val pluginIoExecutor: ThreadPoolExecutor get() = runtime.pluginIoExecutor
+    internal val heavyIoExecutor: ThreadPoolExecutor get() = runtime.heavyIoExecutor
     internal val stagedExportExecutor: ThreadPoolExecutor get() = runtime.stagedExportExecutor
     internal val safScanExecutor: ThreadPoolExecutor get() = runtime.safScanExecutor
 
@@ -466,11 +468,23 @@ class FoliaAndroidPlugin : Plugin() {
         task: () -> Unit,
     ): Boolean = runtime.submitNetworkTask(call, rejectedMessage, task)
 
+    internal fun submitSourceNetworkTask(
+        call: PluginCall? = null,
+        rejectedMessage: String = "Plugin is destroyed",
+        task: () -> Unit,
+    ): Boolean = runtime.submitSourceNetworkTask(call, rejectedMessage, task)
+
     internal fun submitIoTask(
         call: PluginCall? = null,
         rejectedMessage: String = "Plugin is destroyed",
         task: () -> Unit,
     ): Boolean = runtime.submitIoTask(call, rejectedMessage, task)
+
+    internal fun submitHeavyIoTask(
+        call: PluginCall? = null,
+        rejectedMessage: String = "Plugin is destroyed",
+        task: () -> Unit,
+    ): Boolean = runtime.submitHeavyIoTask(call, rejectedMessage, task)
 
     internal fun submitBackgroundTask(
         onRejected: (() -> Unit)? = null,

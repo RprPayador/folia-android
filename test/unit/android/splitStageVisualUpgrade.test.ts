@@ -512,8 +512,8 @@ describe('Solutions 2 & 3: Centered vertical rhythm, dual-theme adaptation & sin
         expect(dockBtn?.className).toContain('android-dock-item');
     });
 
-    it('adapts phone-portrait and phone-landscape action bars (neutral and keep-screen-on active states) via semantic HUD classes', () => {
-        const viewports: Array<{ label: string; width: number; height: number }> = [
+    it('adapts phone-portrait (1A transparent dock) and phone-landscape action bars (neutral and keep-screen-on active states) via semantic HUD classes', () => {
+        const viewports: Array<{ label: 'phone-portrait' | 'phone-landscape'; width: number; height: number }> = [
             { label: 'phone-portrait', width: 390, height: 844 },
             { label: 'phone-landscape', width: 844, height: 390 },
         ];
@@ -522,7 +522,10 @@ describe('Solutions 2 & 3: Centered vertical rhythm, dual-theme adaptation & sin
             act(() => {
                 setViewportSize(vp.width, vp.height);
                 useAndroidUiStore.setState({ keepScreenOn: true });
-                root.render(React.createElement(AndroidPlayerOverlay, createProps({ isDaylight: true, onOpenLattice: vi.fn() })));
+                root.render(React.createElement(AndroidPlayerOverlay, {
+                    ...createProps({ isDaylight: true, onOpenLattice: vi.fn() }),
+                    key: vp.label,
+                }));
             });
 
             const daylightFooter = container.querySelector('[data-testid="android-player-footer"]');
@@ -533,35 +536,59 @@ describe('Solutions 2 & 3: Centered vertical rhythm, dual-theme adaptation & sin
             expect(daylightActions, `${vp.label} daylight actions`).not.toBeNull();
 
             const daylightStyleBtn = daylightActions?.querySelector('[data-testid="android-lyric-style-btn"]');
-            expect(daylightStyleBtn?.className).toContain('android-hud-tile');
+            const daylightQualityBtn = daylightActions?.querySelector('[data-testid="android-quality-btn"]');
+            const daylightLatticeBtn = daylightActions?.querySelector('[data-testid="android-player-lattice-btn"]');
+            const daylightKeepScreenBtn = daylightActions?.querySelector('[data-testid="android-keep-screen-on-btn"]');
+
             expect(daylightStyleBtn?.className).not.toContain('text-zinc-900');
             expect(daylightStyleBtn?.className).not.toContain('text-white/92');
-
-            const daylightQualityBtn = daylightActions?.querySelector('[data-testid="android-quality-btn"]');
-            expect(daylightQualityBtn?.className).toContain('android-hud-tile');
-
-            const daylightLatticeBtn = daylightActions?.querySelector('[data-testid="android-player-lattice-btn"]');
-            expect(daylightLatticeBtn?.className).toContain('android-hud-tile');
-
-            const daylightKeepScreenBtn = daylightActions?.querySelector('[data-testid="android-keep-screen-on-btn"]');
-            expect(daylightKeepScreenBtn?.className).toContain('android-hud-tile');
-            expect(daylightKeepScreenBtn?.className).toContain('is-warning-active');
             expect(daylightKeepScreenBtn?.className).not.toContain('text-amber-800');
             expect(daylightKeepScreenBtn?.className).not.toContain('text-amber-100');
 
+            if (vp.label === 'phone-portrait') {
+                expect(daylightActions?.className).toContain('android-utility-dock');
+                for (const btn of [daylightStyleBtn, daylightQualityBtn, daylightLatticeBtn, daylightKeepScreenBtn]) {
+                    const tokens = (btn?.className ?? '').split(/\s+/);
+                    expect(tokens).toContain('android-dock-item');
+                    expect(tokens).not.toContain('android-hud-tile');
+                    expect(tokens).not.toContain('border');
+                    expect(tokens).not.toContain('rounded-2xl');
+                }
+                expect(daylightKeepScreenBtn?.className).toContain('is-active');
+                expect(daylightKeepScreenBtn?.className).not.toContain('is-warning-active');
+            } else {
+                expect(daylightStyleBtn?.className).toContain('android-hud-tile');
+                expect(daylightQualityBtn?.className).toContain('android-hud-tile');
+                expect(daylightLatticeBtn?.className).toContain('android-hud-tile');
+                expect(daylightKeepScreenBtn?.className).toContain('android-hud-tile');
+                expect(daylightKeepScreenBtn?.className).toContain('is-warning-active');
+            }
+
             // Verify dark mode clears is-daylight while retaining semantic HUD classes
             act(() => {
-                root.render(React.createElement(AndroidPlayerOverlay, createProps({ isDaylight: false, onOpenLattice: vi.fn() })));
+                root.render(React.createElement(AndroidPlayerOverlay, {
+                    ...createProps({ isDaylight: false, onOpenLattice: vi.fn() }),
+                    key: vp.label,
+                }));
             });
 
             const darkFooter = container.querySelector('[data-testid="android-player-footer"]');
             expect(darkFooter?.className).not.toContain('is-daylight');
             const darkActions = container.querySelector('[data-testid="android-player-bottom-actions"]');
             const darkStyleBtn = darkActions?.querySelector('[data-testid="android-lyric-style-btn"]');
-            expect(darkStyleBtn?.className).toContain('android-hud-tile');
-
             const darkKeepScreenBtn = darkActions?.querySelector('[data-testid="android-keep-screen-on-btn"]');
-            expect(darkKeepScreenBtn?.className).toContain('is-warning-active');
+
+            if (vp.label === 'phone-portrait') {
+                expect(darkActions?.className).toContain('android-utility-dock');
+                expect(darkStyleBtn?.className).toContain('android-dock-item');
+                expect(darkStyleBtn?.className).not.toContain('android-hud-tile');
+                expect(darkKeepScreenBtn?.className).toContain('android-dock-item');
+                expect(darkKeepScreenBtn?.className).toContain('is-active');
+                expect(darkKeepScreenBtn?.className).not.toContain('is-warning-active');
+            } else {
+                expect(darkStyleBtn?.className).toContain('android-hud-tile');
+                expect(darkKeepScreenBtn?.className).toContain('is-warning-active');
+            }
         }
 
         useAndroidUiStore.setState({ keepScreenOn: false });
