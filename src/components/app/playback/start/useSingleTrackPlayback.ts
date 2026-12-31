@@ -1432,9 +1432,13 @@ export function useSingleTrackPlayback({
         const unsubscribePause = subscribeExplicitPauseIntent(() => {
             controller.clear();
         });
+        const unsubscribeAskedSong = subscribeAskedSongChange(() => {
+            controller.clear();
+        });
         return () => {
             unsubscribe();
             unsubscribePause();
+            unsubscribeAskedSong();
             controller.clear();
         };
     }, [getNetworkResumeController]);

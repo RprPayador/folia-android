@@ -8018,6 +8018,8 @@ export default {
     "skipToContent": "Lompat ke konten utama",
     "playerPanel": "Panel pemutar",
     "playerPanelTabs": "Tab panel pemutar",
+    "openPlayerPanel": "Buka panel pemutar",
+    "closePlayerPanel": "Tutup panel pemutar",
     "playbackControls": "Kontrol pemutaran",
     "playerViewHeading": "Sedang Diputar",
     "latticeViewHeading": "Dinding Antrean",

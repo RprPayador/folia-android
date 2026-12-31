@@ -959,4 +959,158 @@ class NeteaseBridgeRegressionTest {
             hedgeBridge.close()
         }
     }
+
+    @Test
+    fun emptyQueryCookieStripsStaleWebViewAuthTokensWhileKeepingAuxiliaryCookies() {
+        val seenCookies = ArrayList<Pair<String, String>>()
+        val client = mockClient { url, cookie, _ ->
+            seenCookies.add(url to cookie)
+            200 to """{"code":301,"msg":"需要登录"}"""
+        }
+        val bridge = NeteaseBridge(httpClient = client)
+        try {
+            val staleWebViewCookie = "MUSIC_U=stale_webview_user; MUSIC_A=stale_webview_anon; __csrf=keep_csrf; NMTID=keep_nmtid"
+
+            val loginStatusRes = bridge.handleRequest("/login/status", "timestamp=1", extraCookieHeader = staleWebViewCookie)
+            val userAccountRes = bridge.handleRequest("/user/account", null, extraCookieHeader = staleWebViewCookie)
+            val logoutRes = bridge.handleRequest("/logout", null, extraCookieHeader = staleWebViewCookie)
+
+            assertEquals(301, JSONObject(loginStatusRes.bodyJson).getInt("code"))
+            assertEquals(301, JSONObject(userAccountRes.bodyJson).getInt("code"))
+            assertEquals(301, JSONObject(logoutRes.bodyJson).getInt("code"))
+            assertEquals(3, seenCookies.size)
+
+            for ((url, cookie) in seenCookies) {
+                assertFalse("MUSIC_U must be stripped from $url", cookie.contains("MUSIC_U="))
+                assertFalse("MUSIC_A must be stripped from $url", cookie.contains("MUSIC_A="))
+                assertFalse("Stale user token must not leak to $url", cookie.contains("stale_webview_user"))
+                assertFalse("Stale anon token must not leak to $url", cookie.contains("stale_webview_anon"))
+                assertTrue("Auxiliary __csrf cookie must be preserved on $url", cookie.contains("__csrf=keep_csrf"))
+            }
+        } finally {
+            bridge.close()
+        }
+    }
+
+    @Test
+    fun anonymousWeapiAndEapiAuthRefusalClearsCachedAnonTokenAndInvalidatesBridgeCache() {
+        val keyResponseJson = buildEncryptedXeapiKeyResponse("v-anon-refusal")
+        val seenAlbumCookies = ArrayList<String>()
+        val seenPlaylistCookies = ArrayList<String>()
+        val albumHits = AtomicInteger(0)
+        val failNextAlbum = AtomicBoolean(false)
+        val failNextPlaylist = AtomicBoolean(false)
+        val anonIssueCount = AtomicInteger(0)
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                val cookie = req.header("Cookie") ?: ""
+                val builder = Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                val body = when {
+                    url.contains("/api/bsr/sk/get") -> keyResponseJson
+                    url.contains("/xeapi/register/anonimous") -> {
+                        val seq = anonIssueCount.incrementAndGet()
+                        builder.addHeader("Set-Cookie", "MUSIC_A=anon_token_v$seq; Path=/")
+                        """{"code":200,"userId":9000$seq}"""
+                    }
+                    url.contains("/weapi/v1/album/") -> {
+                        seenAlbumCookies.add(cookie)
+                        albumHits.incrementAndGet()
+                        if (failNextAlbum.compareAndSet(true, false)) """{"code":301,"msg":"需要登录"}"""
+                        else """{"code":200,"album":{"id":42,"name":"Anon Album"}}"""
+                    }
+                    url.contains("/eapi/v6/playlist/detail") -> {
+                        seenPlaylistCookies.add(cookie)
+                        if (failNextPlaylist.compareAndSet(true, false)) """{"code":403,"msg":"无权限"}"""
+                        else """{"code":200,"playlist":{"id":77,"trackIds":[]}}"""
+                    }
+                    else -> """{"code":200}"""
+                }
+                builder.body(body.toResponseBody(jsonMediaType)).build()
+            })
+            .build()
+
+        val bridge = NeteaseBridge(httpClient = client)
+        try {
+            assertEquals(200, JSONObject(bridge.handleRequest("/register/anonimous", null).bodyJson).getInt("code"))
+            assertEquals(200, JSONObject(bridge.handleRequest("/album", "id=42").bodyJson).getInt("code"))
+            assertEquals(1, albumHits.get())
+            assertTrue(seenAlbumCookies.last().contains("MUSIC_A=anon_token_v1"))
+
+            // Cached hit before refusal does not call upstream.
+            assertEquals(200, JSONObject(bridge.handleRequest("/album", "id=42").bodyJson).getInt("code"))
+            assertEquals(1, albumHits.get())
+
+            // WEAPI 301 clears cachedAnonToken and invalidates anon cache.
+            failNextAlbum.set(true)
+            assertEquals(301, JSONObject(bridge.handleRequest("/album", "id=42&refresh=true").bodyJson).getInt("code"))
+            assertEquals(200, JSONObject(bridge.handleRequest("/album", "id=42").bodyJson).getInt("code"))
+            assertEquals("Expected anon cache entry to be invalidated after 301 refusal", 3, albumHits.get())
+            assertFalse("Stale anon_token_v1 must not be injected after WEAPI 301", seenAlbumCookies.last().contains("anon_token_v1"))
+
+            // Re-register anon token v2, then EAPI 403 clears cachedAnonToken.
+            bridge.handleRequest("/register/anonimous", null)
+            failNextPlaylist.set(true)
+            assertEquals(403, JSONObject(bridge.handleRequest("/playlist/detail", "id=77").bodyJson).getInt("code"))
+            assertTrue(seenPlaylistCookies.last().contains("MUSIC_A=anon_token_v2"))
+
+            bridge.handleRequest("/playlist/detail", "id=77")
+            assertFalse("Stale anon_token_v2 must not be injected after EAPI 403", seenPlaylistCookies.last().contains("anon_token_v2"))
+        } finally {
+            bridge.close()
+        }
+    }
+
+    @Test
+    fun anonymousSongUrlProbeAuthRefusalClearsCachedAnonToken() {
+        val keyResponseJson = buildEncryptedXeapiKeyResponse("v-song-url-refusal")
+        val seenSongUrlCookies = ArrayList<String>()
+        val seenAlbumCookies = ArrayList<String>()
+        val failNextSongUrl = AtomicBoolean(true)
+
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                val cookie = req.header("Cookie") ?: ""
+                val builder = Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                val body = when {
+                    url.contains("/api/bsr/sk/get") -> keyResponseJson
+                    url.contains("/xeapi/register/anonimous") -> {
+                        builder.addHeader("Set-Cookie", "MUSIC_A=anon_song_url_token; Path=/")
+                        """{"code":200,"userId":90099}"""
+                    }
+                    url.contains("/xeapi/song/enhance/player/url/v1") || url.contains("/eapi/song/enhance/player/url/v1") -> {
+                        seenSongUrlCookies.add(cookie)
+                        if (failNextSongUrl.compareAndSet(true, false)) """{"code":401,"msg":"token expired"}"""
+                        else """{"code":200,"data":[{"id":101,"url":"http://m8.music.126.net/ok.mp3","code":200}]}"""
+                    }
+                    url.contains("/weapi/v1/album/") -> {
+                        seenAlbumCookies.add(cookie)
+                        """{"code":200,"album":{"id":42,"name":"Anon Album"}}"""
+                    }
+                    else -> """{"code":200}"""
+                }
+                builder.body(body.toResponseBody(jsonMediaType)).build()
+            })
+            .build()
+
+        val bridge = NeteaseBridge(httpClient = client)
+        try {
+            bridge.handleRequest("/register/anonimous", null)
+            val songUrlRefused = bridge.handleRequest("/song/url/v1", "id=101&level=exhigh")
+            assertEquals(401, JSONObject(songUrlRefused.bodyJson).getInt("code"))
+            assertTrue(seenSongUrlCookies.last().contains("MUSIC_A=anon_song_url_token"))
+
+            bridge.handleRequest("/album", "id=42&refresh=true")
+            assertFalse(
+                "Stale anon_song_url_token must not be injected after song/url/v1 401",
+                seenAlbumCookies.last().contains("anon_song_url_token"),
+            )
+        } finally {
+            bridge.close()
+        }
+    }
 }

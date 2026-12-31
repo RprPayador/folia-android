@@ -225,7 +225,7 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
 .android-player-overlay {
     --android-player-ink: #ffffff;
     --android-player-ink-soft: rgba(255, 255, 255, 0.72);
-    --android-player-ink-muted: rgba(255, 255, 255, 0.52);
+    --android-player-ink-muted: rgba(255, 255, 255, 0.54);
     --android-player-focus-ring: rgba(255, 255, 255, 0.92);
     --android-split-text-shadow: 0 1px 10px rgba(4, 6, 14, 0.56), 0 1px 2px rgba(4, 6, 14, 0.42);
     --android-glass-bg: linear-gradient(180deg, rgba(28, 32, 46, 0.72) 0%, rgba(16, 19, 30, 0.64) 100%);
@@ -242,7 +242,7 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
 .android-player-overlay.is-daylight {
     --android-player-ink: #18181b;
     --android-player-ink-soft: rgba(24, 24, 27, 0.72);
-    --android-player-ink-muted: rgba(24, 24, 27, 0.52);
+    --android-player-ink-muted: rgba(24, 24, 27, 0.64);
     --android-player-focus-ring: rgba(24, 24, 27, 0.88);
     --android-split-text-shadow: 0 1px 10px rgba(255, 255, 255, 0.72), 0 1px 2px rgba(255, 255, 255, 0.52);
     --android-glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.84) 0%, rgba(244, 241, 236, 0.76) 100%);
@@ -259,7 +259,7 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
     .android-player-overlay {
         --android-player-ink: var(--text-primary, #f7f4ee);
         --android-player-ink-soft: color-mix(in srgb, var(--text-primary, #f7f4ee) 72%, transparent);
-        --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #f7f4ee) 52%, transparent);
+        --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #f7f4ee) 54%, transparent);
         --android-player-focus-ring: color-mix(in srgb, var(--text-primary, #f7f4ee) 92%, transparent);
         --android-split-text-shadow: 0 1px 10px color-mix(in srgb, var(--bg-color, #070707) 56%, transparent), 0 1px 2px color-mix(in srgb, var(--bg-color, #070707) 42%, transparent);
         --android-glass-bg: linear-gradient(180deg, color-mix(in srgb, color-mix(in srgb, var(--bg-color, #070707) 88%, var(--text-primary, #f7f4ee)) 72%, transparent) 0%, color-mix(in srgb, var(--bg-color, #070707) 64%, transparent) 100%);
@@ -273,7 +273,7 @@ html[data-android-stage='split-landscape'] [data-visualizer-split-intro-active='
     .android-player-overlay.is-daylight {
         --android-player-ink: var(--text-primary, #1c1917);
         --android-player-ink-soft: color-mix(in srgb, var(--text-primary, #1c1917) 72%, transparent);
-        --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #1c1917) 52%, transparent);
+        --android-player-ink-muted: color-mix(in srgb, var(--text-primary, #1c1917) 64%, transparent);
         --android-player-focus-ring: color-mix(in srgb, var(--text-primary, #1c1917) 88%, transparent);
         --android-split-text-shadow: 0 1px 10px color-mix(in srgb, var(--bg-color, #f5f5f4) 72%, transparent), 0 1px 2px color-mix(in srgb, var(--bg-color, #f5f5f4) 52%, transparent);
         --android-glass-bg: linear-gradient(180deg, color-mix(in srgb, var(--bg-color, #f5f5f4) 84%, transparent) 0%, color-mix(in srgb, color-mix(in srgb, var(--bg-color, #f5f5f4) 94%, var(--text-primary, #1c1917)) 76%, transparent) 100%);
@@ -2263,8 +2263,8 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
 .android-touch-home {
     --android-ink: var(--text-primary, #f7f4ee);
     --android-bg: var(--bg-color, #070707);
-    --android-ink-soft: rgba(247, 244, 238, 0.58);
-    --android-ink-faint: rgba(247, 244, 238, 0.38);
+    --android-ink-soft: rgba(247, 244, 238, 0.68);
+    --android-ink-faint: rgba(247, 244, 238, 0.54);
     --android-paper: #17171a;
     --android-hairline: rgba(247, 244, 238, 0.08);
     --android-rule: rgba(247, 244, 238, 0.14);
@@ -2287,7 +2287,7 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     --android-seam-overflow-edge-fallback: rgba(255, 255, 255, 0.34);
     --android-accent: var(--text-accent, var(--text-primary, #f7f4ee));
     --android-queue-active-accent: var(--android-accent);
-    --android-switch-track-off: rgba(247, 244, 238, 0.24);
+    --android-switch-track-off: rgba(247, 244, 238, 0.44);
     --android-switch-track-on: #0284c7;
     --android-switch-thumb: #ffffff;
     --android-shadow: 0 24px 64px rgb(0 0 0 / 42%);
@@ -2306,8 +2306,8 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
 .android-touch-home.is-daylight {
     --android-ink: var(--text-primary, #1c1917);
     --android-bg: var(--bg-color, #f5f5f4);
-    --android-ink-soft: rgba(28, 25, 23, 0.68);
-    --android-ink-faint: rgba(28, 25, 23, 0.46);
+    --android-ink-soft: rgba(28, 25, 23, 0.76);
+    --android-ink-faint: rgba(28, 25, 23, 0.66);
     --android-paper: #eeece8;
     --android-hairline: rgba(28, 25, 23, 0.08);
     --android-rule: rgba(28, 25, 23, 0.14);
@@ -2329,7 +2329,7 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     --android-seam-overflow-edge: rgba(28, 25, 23, 0.2);
     --android-seam-overflow-edge-fallback: rgba(28, 25, 23, 0.3);
     --android-queue-active-accent: #7c2d12;
-    --android-switch-track-off: rgba(28, 25, 23, 0.26);
+    --android-switch-track-off: rgba(28, 25, 23, 0.54);
     --android-switch-track-on: #0369a1;
     --android-switch-thumb: #ffffff;
     --android-shadow: 0 24px 64px rgb(42 35 27 / 18%);
@@ -2344,8 +2344,8 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     .android-touch-home.is-daylight,
     .android-surface-tokens,
     .android-surface-tokens.is-daylight {
-        --android-ink-soft: color-mix(in srgb, var(--android-ink) 55%, transparent);
-        --android-ink-faint: color-mix(in srgb, var(--android-ink) 36%, transparent);
+        --android-ink-soft: color-mix(in srgb, var(--android-ink) 68%, transparent);
+        --android-ink-faint: color-mix(in srgb, var(--android-ink) 54%, transparent);
         --android-paper: color-mix(in srgb, var(--android-bg) 90%, var(--android-ink));
         --android-hairline: color-mix(in srgb, var(--android-ink) 7%, transparent);
         --android-rule: color-mix(in srgb, var(--android-ink) 12%, transparent);
@@ -2363,7 +2363,7 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
         --android-like-cloud-border: color-mix(in srgb, var(--android-like-cloud-ink) 42%, transparent);
         --android-seam-overflow-edge: color-mix(in srgb, var(--android-ink) 24%, transparent);
         --android-seam-overflow-edge-fallback: color-mix(in srgb, var(--android-ink) 34%, transparent);
-        --android-switch-track-off: color-mix(in srgb, var(--android-ink) 24%, transparent);
+        --android-switch-track-off: color-mix(in srgb, var(--android-ink) 44%, transparent);
         --android-switch-track-on: color-mix(in srgb, var(--android-accent) 82%, var(--android-ink));
         --android-switch-thumb: var(--android-bg);
     }
@@ -2371,8 +2371,8 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     .android-surface-tokens.is-daylight,
     .android-touch-home.is-daylight {
         --android-paper: color-mix(in srgb, var(--android-bg) 94%, var(--android-ink));
-        --android-ink-soft: color-mix(in srgb, var(--android-ink) 70%, transparent);
-        --android-ink-faint: color-mix(in srgb, var(--android-ink) 56%, transparent);
+        --android-ink-soft: color-mix(in srgb, var(--android-ink) 76%, transparent);
+        --android-ink-faint: color-mix(in srgb, var(--android-ink) 66%, transparent);
         --android-hairline: color-mix(in srgb, var(--android-ink) 8%, transparent);
         --android-rule: color-mix(in srgb, var(--android-ink) 16%, transparent);
         --android-check-border: color-mix(in srgb, var(--android-ink) 50%, transparent);
@@ -2382,6 +2382,7 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
         --android-seam-overflow-edge: color-mix(in srgb, var(--android-ink) 20%, transparent);
         --android-seam-overflow-edge-fallback: color-mix(in srgb, var(--android-ink) 30%, transparent);
         --android-queue-active-accent: color-mix(in srgb, var(--android-accent) 78%, var(--android-ink));
+        --android-switch-track-off: color-mix(in srgb, var(--android-ink) 54%, transparent);
         --android-switch-track-on: color-mix(in srgb, var(--android-accent) 76%, var(--android-ink));
     }
 
@@ -4273,7 +4274,7 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     }
 
     .android-player-controls-surface.is-daylight .android-hud-transport-btn.is-muted {
-        color: var(--android-ink-faint, color-mix(in srgb, var(--text-primary, #1c1917) 45%, transparent));
+        color: var(--android-ink-faint, color-mix(in srgb, var(--text-primary, #1c1917) 52%, transparent));
     }
 
     .android-player-controls-surface.is-daylight .android-hud-play-btn,

@@ -298,6 +298,7 @@ const UnifiedPanel: React.FC<UnifiedPanelProps> = ({
     };
 
     const panelTabsId = useId();
+    const panelSurfaceId = `${panelTabsId}-surface`;
     // 关闭面板并导航回首页，同时打开设置页面
     const handleOpenSettings = () => {
         onToggle();
@@ -312,6 +313,7 @@ const UnifiedPanel: React.FC<UnifiedPanelProps> = ({
             tabKey={currentTab}
             panelId={`${panelTabsId}-panel-${currentTab}`}
             panelLabelledBy={`${panelTabsId}-tab-${currentTab}`}
+            surfaceId={panelSurfaceId}
             theme={theme}
             isDaylight={isDaylight}
             header={(
@@ -378,6 +380,7 @@ const UnifiedPanel: React.FC<UnifiedPanelProps> = ({
                     hideToggleButton={hideToggleButton}
                     onOpenCommandPalette={onOpenCommandPalette}
                     isCommandPaletteOpen={isCommandPaletteOpen}
+                    ariaControls={isOpen ? panelSurfaceId : undefined}
                 />
             )}
         >

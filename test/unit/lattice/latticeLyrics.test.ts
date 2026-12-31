@@ -124,6 +124,80 @@ describe('Lattice wrapping and long-line following', () => {
         expect(pieces.find(p => p.text.startsWith('cd'))?.row).toBeGreaterThan(0);
         expect(pieces.every(p => p.width <= 55)).toBe(true);
     });
+    it('wraps English translations at word boundaries without mid-word splits or leading spaces', () => {
+        const samples = [
+            { text: 'Writing every longing into this unfinished melody tonight', width: 320 },
+            { text: 'The starlight river flows slowly in the distance guiding us home', width: 320 },
+        ];
+        for (const { text, width } of samples) {
+            const lyric = { ...line('主歌词'), translation: text };
+            const type = resolveLatticeTypography(input(), width, 300, measure);
+            const sub = layoutLatticeLine(lyric, type, width, measure, false).pieces.filter(p => p.translation);
+            const rows = new Map<number, typeof sub>();
+            for (const piece of sub) {
+                const list = rows.get(piece.row) ?? [];
+                list.push(piece);
+                rows.set(piece.row, list);
+            }
+            expect(rows.size).toBe(2);
+            const row0Text = rows.get(0)!.map(p => p.text).join('');
+            const row1Text = rows.get(1)!.map(p => p.text).join('');
+            expect(row0Text.endsWith(' ')).toBe(false);
+            expect(row1Text.startsWith(' ')).toBe(false);
+            expect(rows.get(1)![0].x).toBe(0);
+            expect(`${row0Text} ${row1Text}`).toBe(text);
+            // Every rendered non-space piece matches an intact word from the original translation.
+            const originalWords = new Set(text.split(' '));
+            for (const piece of sub) {
+                if (piece.text.trim().length > 0) {
+                    expect(originalWords.has(piece.text)).toBe(true);
+                }
+            }
+        }
+    });
+    it('falls back to grapheme wrapping for an oversized unspaced translation word', () => {
+        const longWord = 'supercalifragilisticexpialidocious';
+        const lyric = { ...line('词'), translation: longWord };
+        const type = resolveLatticeTypography(input(), 140, 200, measure);
+        const sub = layoutLatticeLine(lyric, type, 140, measure, false).pieces.filter(p => p.translation);
+        expect(sub.length).toBe(2);
+        expect(sub.every(p => p.width <= 140)).toBe(true);
+        expect(sub[0].row).toBe(0);
+        expect(sub[1].row).toBe(1);
+        expect(sub[1].x).toBe(0);
+        expect(longWord.startsWith(sub.map(p => p.text).join(''))).toBe(true);
+    });
+    it('preserves CJK wrapping, mixed CJK-Latin boundaries, and emoji ZWJ graphemes in translations', () => {
+        const lyric = { ...line('主歌词'), translation: '当微风吹过 guiding 👨‍👩‍👧‍👦 home' };
+        const type = resolveLatticeTypography(input(), 140, 200, measure);
+        const sub = layoutLatticeLine(lyric, type, 140, measure, false).pieces.filter(p => p.translation);
+        expect(sub.filter(p => p.text.includes('👨')).map(p => p.text)).toEqual(['👨‍👩‍👧‍👦']);
+        expect(sub.some(p => p.text === 'guiding')).toBe(true);
+        expect(sub.every(p => p.width <= 140)).toBe(true);
+    });
+    it('honors explicit newlines in translations and trims leading spaces after breaks', () => {
+        const lyric = { ...line('主歌词'), translation: 'first line \n second line' };
+        const type = resolveLatticeTypography(input(), 400, 300, measure);
+        const sub = layoutLatticeLine(lyric, type, 400, measure, false).pieces.filter(p => p.translation);
+        const row0 = sub.filter(p => p.row === 0);
+        const row1 = sub.filter(p => p.row === 1);
+        expect(row0.map(p => p.text).join('')).toBe('first line');
+        expect(row1.map(p => p.text).join('')).toBe('second line');
+        expect(row1[0].x).toBe(0);
+    });
+    it('wraps RTL translations at word boundaries while keeping rows flush to the lyric edge', () => {
+        const lyric = { ...line('when the wind blows'), translation: 'ئەگەر شامال يەلپۈپ كەتسە' };
+        const type = resolveLatticeTypography(input(), 140, 260, measure);
+        const sub = layoutLatticeLine(lyric, type, 140, measure, false).pieces.filter(p => p.translation);
+        const row0 = sub.filter(p => p.row === 0);
+        const row1 = sub.filter(p => p.row === 1);
+        expect(row0.length).toBeGreaterThan(0);
+        expect(row1.length).toBeGreaterThan(0);
+        expect(sub.every(p => p.rtl)).toBe(true);
+        expect(Math.min(...row0.map(p => p.x))).toBeCloseTo(0);
+        expect(Math.min(...row1.map(p => p.x))).toBeCloseTo(0);
+        expect(row1[0].text.trim()).toBe(row1[0].text);
+    });
 });
 
 describe('shared Monet absolute-time envelopes', () => {

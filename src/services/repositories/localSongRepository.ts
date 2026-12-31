@@ -87,6 +87,14 @@ export const readLocalSong = async (id: string): Promise<LocalSong | undefined> 
   return storedSong ? migrateStoredLocalSongs([storedSong])[0] : undefined;
 };
 
+// 按主键批量读取记录，读时迁移与 readLocalSongs 一致；批量删除等路径只关心目标歌曲时避免整表扫描。
+export const readLocalSongsByIds = async (ids: readonly string[]): Promise<LocalSong[]> => {
+  if (ids.length === 0) return [];
+  const storedSongs = (await appDatabase.local_music.bulkGet([...ids]))
+    .filter((song): song is LocalSong => song !== undefined);
+  return storedSongs.length > 0 ? migrateStoredLocalSongs(storedSongs) : [];
+};
+
 export const removeLocalSong = async (id: string): Promise<void> => {
   await appDatabase.local_music.delete(id);
 };

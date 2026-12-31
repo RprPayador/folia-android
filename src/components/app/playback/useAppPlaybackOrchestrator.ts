@@ -57,8 +57,8 @@ import { useExternalAutomixGate } from './externalPlaybackGate';
 import { startExternalSong, seekExternalSongIfNotLoaded } from './start/externalSongStart';
 import { createLyricsSetter } from './createLyricsSetter';
 import { createLyricSegmentationActions } from './createLyricSegmentationActions';
-import { handleOnlineMediaFailure } from './handleOnlineMediaFailure';
 import { handleNavidromeMediaFailure } from './handleNavidromeMediaFailure';
+import { handleOnlineMediaFailure } from './handleOnlineMediaFailure';
 import { createOnlineRecoveryController } from './restore/createOnlineRecoveryController';
 import { createNonOnlineRecoveryController } from './restore/createNonOnlineRecoveryController';
 import { notePreviewPlaying } from './source/previewNotice';
@@ -697,13 +697,14 @@ export const useAppPlaybackOrchestrator = ({
                 return;
             }
             endLoadingToPlay();
-            if (currentSong && isNavidromePlaybackSong(currentSong)) {
+            if (currentSong && failedSrc && isNavidromePlaybackSong(currentSong)) {
                 void handleNavidromeMediaFailure({
                     audioElement: element,
                     song: currentSong,
                     hlsError,
                     recoverNonOnlinePlaybackSource,
                     skipAfterPlaybackFailure,
+                    lastAudioRecoverySourceRef,
                     autoplay: (!element.paused && !element.ended) || playerState === PlayerState.PLAYING || shouldAutoPlay.current,
                 });
                 return;
@@ -1233,12 +1234,13 @@ export const useAppPlaybackOrchestrator = ({
                 }
 
                 const failedSrc = getEffectiveDeckSource(audioElement) || audioSrc;
-                if (currentSong && isNavidromePlaybackSong(currentSong)) {
+                if (currentSong && failedSrc && isNavidromePlaybackSong(currentSong)) {
                     void handleNavidromeMediaFailure({
                         audioElement,
                         song: currentSong,
                         recoverNonOnlinePlaybackSource,
                         skipAfterPlaybackFailure,
+                        lastAudioRecoverySourceRef,
                         autoplay: (!audioElement.paused && !audioElement.ended) || playerState === PlayerState.PLAYING || shouldAutoPlay.current,
                     });
                     return;

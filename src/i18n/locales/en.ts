@@ -8021,6 +8021,8 @@ export default {
     "skipToContent": "Skip to main content",
     "playerPanel": "Player panel",
     "playerPanelTabs": "Player panel tabs",
+    "openPlayerPanel": "Open player panel",
+    "closePlayerPanel": "Close player panel",
     "playbackControls": "Playback controls",
     "playerViewHeading": "Now Playing",
     "latticeViewHeading": "Queue Wall",

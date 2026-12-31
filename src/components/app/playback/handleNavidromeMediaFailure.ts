@@ -1,6 +1,7 @@
+import type { RefObject } from 'react';
 import type { SongResult } from '../../../types';
 import { isNetworkDefinitelyOffline } from '../../../services/androidNetworkState';
-import { captureTransportIntentMark, type TransportIntentMark } from '../../../services/playbackFade';
+import { captureTransportIntentMark } from '../../../services/playbackFade';
 import type { HlsFatalErrorDetail } from '../../../services/hlsAudioPlayback';
 import {
     logOnlineFailure,
@@ -10,35 +11,29 @@ import {
 } from '../../../services/onlineMusic/failure/onlineFailureCase';
 import { getPlaybackSongKey } from '../../../utils/appPlaybackGuards';
 import { logPlaybackFailure } from '../../../utils/playbackFailure';
-import { startOfAskedSong } from './currentSong';
+import { askedSongKeyRef, startOfAskedSong } from './currentSong';
 import type { NonOnlineRecovery, NonOnlineRecoveryOptions } from './restore/createNonOnlineRecoveryController';
 import type { PlaybackFailureSkipOptions } from './start/usePlaybackQueueController';
 
-// Coordinates Navidrome <audio> and HLS fatal media failures with non-online stream rebuild and network resume recovery.
+// src/components/app/playback/handleNavidromeMediaFailure.ts
+// Handles `<audio>` and HLS fatal media errors for Navidrome tracks by coordinating single-shot
+// stream URL reconstruction (`recoverNonOnlinePlaybackSource`) with unified weak-network pause
+// and automatic breakpoint resume (`skipAfterPlaybackFailure` -> `networkResumeController`).
 
 // The load was stopped on purpose (a new source was set): not a failure.
 const MEDIA_ERR_ABORTED = 1;
 
-interface ImmediateRecoveryAttempt {
-    attemptKey: string;
-    resumeAt: number;
+export interface NavidromeMediaFailureInput {
+    audioElement: HTMLAudioElement;
+    song: SongResult;
+    autoplay: boolean;
+    hlsError?: HlsFatalErrorDetail;
+    recoverNonOnlinePlaybackSource: (options: NonOnlineRecoveryOptions) => Promise<NonOnlineRecovery>;
+    skipAfterPlaybackFailure: (shown?: OnlineFailure, options?: PlaybackFailureSkipOptions) => void;
+    lastAudioRecoverySourceRef?: RefObject<string | null>;
 }
 
-// Guards against infinite online reload loops when a rebuilt Navidrome stream immediately fails again at the same point.
-let lastImmediateRecoveryAttempt: ImmediateRecoveryAttempt | null = null;
-
-export const resetNavidromeMediaFailureStateForTests = (): void => {
-    lastImmediateRecoveryAttempt = null;
-};
-
-const hasAlreadyAttemptedImmediateRecovery = (attemptKey: string, resumeAt: number): boolean => {
-    if (!lastImmediateRecoveryAttempt || lastImmediateRecoveryAttempt.attemptKey !== attemptKey) {
-        return false;
-    }
-    return resumeAt === 0 || Math.abs(resumeAt - lastImmediateRecoveryAttempt.resumeAt) < 1;
-};
-
-const mapNavidromeRecoveryFailure = (
+const failureFromNonOnlineRecovery = (
     recovery: Extract<NonOnlineRecovery, { recovered: false }>,
     fallback: OnlineFailure,
 ): OnlineFailure => {
@@ -51,16 +46,8 @@ const mapNavidromeRecoveryFailure = (
     return fallback;
 };
 
-export interface NavidromeMediaFailureInput {
-    audioElement: HTMLAudioElement;
-    song: SongResult;
-    autoplay: boolean;
-    hlsError?: HlsFatalErrorDetail;
-    recoverNonOnlinePlaybackSource: (options: NonOnlineRecoveryOptions) => Promise<NonOnlineRecovery>;
-    skipAfterPlaybackFailure: (shown?: OnlineFailure, options?: PlaybackFailureSkipOptions) => void;
-    isOffline?: () => boolean;
-}
-
+// Classifies a Navidrome media error, runs at most one immediate stream rebuild while online,
+// and delegates offline / failed / non-network errors to `skipAfterPlaybackFailure`.
 export const handleNavidromeMediaFailure = async ({
     audioElement,
     song,
@@ -68,9 +55,9 @@ export const handleNavidromeMediaFailure = async ({
     hlsError,
     recoverNonOnlinePlaybackSource,
     skipAfterPlaybackFailure,
-    isOffline = isNetworkDefinitelyOffline,
+    lastAudioRecoverySourceRef,
 }: NavidromeMediaFailureInput): Promise<void> => {
-    // Capture all error and breakpoint context synchronously before any async wait.
+    // Read all element and playback identity state before the first await.
     const mediaError = audioElement.error;
     if (mediaError?.code === MEDIA_ERR_ABORTED) return;
 
@@ -96,57 +83,70 @@ export const handleNavidromeMediaFailure = async ({
     logPlaybackFailure({
         stage: 'media-error',
         song,
+        providerId: mediaFailure.providerId,
         code: mediaFailure.facts.code ?? 'MEDIA_ERROR',
         reason: mediaFailure.facts.message ?? mediaFailure.case,
         mediaElement: audioElement,
     });
 
-    const buildSkipOptions = (
-        attemptFailedAtMs: number,
-        attemptTransportIntent: TransportIntentMark,
-        failure: OnlineFailure,
-    ): PlaybackFailureSkipOptions => ({
-        failedSongKey,
-        failedStart,
-        retry,
-        failedAtMs: attemptFailedAtMs,
-        originatedFromMediaNetworkError: originatedFromMediaNetworkError && failure.case === 'unreachable',
-        transportIntent: attemptTransportIntent,
-        ...(resumeAt > 0 ? { resumeTimeSec: resumeAt } : {}),
-    });
+    const isStillCurrent = (): boolean => (
+        askedSongKeyRef.current === failedSongKey && startOfAskedSong() === failedStart
+    );
+
+    const resumeTimeOption = resumeAt > 0 ? { resumeTimeSec: resumeAt } : {};
 
     const retry = (): void => {
+        if (!isStillCurrent()) return;
         const retriedAtMs = Date.now();
         const retriedTransportIntent = captureTransportIntentMark();
         void recoverNonOnlinePlaybackSource({ song, resumeAt, autoplay: true })
             .then(retried => {
-                if (!retried.recovered && !retried.stale) {
-                    const failure = mapNavidromeRecoveryFailure(retried, mediaFailure);
-                    skipAfterPlaybackFailure(failure, buildSkipOptions(retriedAtMs, retriedTransportIntent, failure));
+                if (!retried.recovered && !retried.stale && isStillCurrent()) {
+                    const failure = failureFromNonOnlineRecovery(retried, mediaFailure);
+                    skipAfterPlaybackFailure(failure, {
+                        failedSongKey,
+                        failedStart,
+                        retry,
+                        failedAtMs: retriedAtMs,
+                        originatedFromMediaNetworkError: originatedFromMediaNetworkError && failure.case === 'unreachable',
+                        transportIntent: retriedTransportIntent,
+                        ...resumeTimeOption,
+                    });
                 }
             });
     };
 
-    if (mediaFailure.case !== 'unreachable') {
-        skipAfterPlaybackFailure(mediaFailure, buildSkipOptions(failedAtMs, transportIntent, mediaFailure));
+    const handoffToQueue = (failure: OnlineFailure): void => {
+        if (!isStillCurrent()) return;
+        skipAfterPlaybackFailure(failure, {
+            failedSongKey,
+            failedStart,
+            retry,
+            failedAtMs,
+            originatedFromMediaNetworkError: originatedFromMediaNetworkError && failure.case === 'unreachable',
+            transportIntent,
+            ...resumeTimeOption,
+        });
+    };
+
+    // Definitely offline or non-network media error: skip immediate reload and delegate directly.
+    if (!originatedFromMediaNetworkError || isNetworkDefinitelyOffline()) {
+        handoffToQueue(mediaFailure);
         return;
     }
 
-    if (isOffline()) {
-        skipAfterPlaybackFailure(mediaFailure, buildSkipOptions(failedAtMs, transportIntent, mediaFailure));
+    // Online transient network error: attempt at most one immediate stream rebuild per playback start
+    // (cleared again by `onPlaying` once playback actually resumes).
+    const recoveryGuardKey = `navidrome::${failedSongKey}#${failedStart}`;
+    if (lastAudioRecoverySourceRef?.current === recoveryGuardKey) {
+        handoffToQueue(mediaFailure);
         return;
     }
-
-    const attemptKey = `${failedSongKey}#${failedStart}`;
-    if (hasAlreadyAttemptedImmediateRecovery(attemptKey, resumeAt)) {
-        skipAfterPlaybackFailure(mediaFailure, buildSkipOptions(failedAtMs, transportIntent, mediaFailure));
-        return;
+    if (lastAudioRecoverySourceRef) {
+        lastAudioRecoverySourceRef.current = recoveryGuardKey;
     }
-    lastImmediateRecoveryAttempt = { attemptKey, resumeAt };
 
     const recovery = await recoverNonOnlinePlaybackSource({ song, resumeAt, autoplay });
     if (recovery.recovered || recovery.stale) return;
-
-    const failure = mapNavidromeRecoveryFailure(recovery, mediaFailure);
-    skipAfterPlaybackFailure(failure, buildSkipOptions(failedAtMs, transportIntent, failure));
+    handoffToQueue(failureFromNonOnlineRecovery(recovery, mediaFailure));
 };

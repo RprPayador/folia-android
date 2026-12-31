@@ -6,10 +6,11 @@ import {
     deleteLocalSongs as dbDeleteLocalSongs,
     getDirHandles,
     getLocalSongs,
+    getLocalSongsByIds,
 } from '../db';
 import i18n from '../../i18n/config';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
-import { removeCachedCover } from '../coverCache';
+import { removeCachedCover, removeCachedCovers } from '../coverCache';
 import { getLocalLibraryAvailability } from '../localLibraryAvailability';
 import { normalizeLocalFolderPath, runLocalFolderMutation, setLocalFolderIgnored } from '../localLibraryFolderIgnore';
 import { hasAndroidLocalLibraryBridge } from '../../platform/runtime';
@@ -30,7 +31,7 @@ import {
 } from './pathAndSnapshot';
 import {
     bumpRemovedRootGeneration,
-    cleanupDirHandleIfUnused,
+    cleanupDirHandlesIfUnused,
     clearSongRuntimeCaches,
     deleteSongFileHandle,
     getImportDirectoryHandle,
@@ -86,28 +87,30 @@ export function deleteSongsByIds(songIds: string[]): Promise<void> {
     return runLocalFolderMutation(() => deleteSongsByIdsContents(uniqueSongIds));
 }
 
-async function deleteSongsByIdsContents(songIds: string[]): Promise<void> {
+async function deleteSongsByIdsContents(
+    songIds: string[],
+    options: { skipUnusedRootCleanup?: boolean } = {},
+): Promise<void> {
     const uniqueSongIds = Array.from(new Set(songIds));
     if (uniqueSongIds.length === 0) return;
-    const allSongs = await getLocalSongs();
-    const deletedIdSet = new Set(uniqueSongIds);
-    const affectedRoots = new Set(
-        allSongs
-            .filter(song => deletedIdSet.has(song.id))
-            .map(song => resolveLocalSongRootFolderName(song))
-            .filter((root): root is string => Boolean(root)),
-    );
+    const affectedRoots = options.skipUnusedRootCleanup
+        ? new Set<string>()
+        : new Set(
+            (await getLocalSongsByIds(uniqueSongIds))
+                .map(song => resolveLocalSongRootFolderName(song))
+                .filter((root): root is string => Boolean(root)),
+        );
     uniqueSongIds.forEach(id => {
         clearSongRuntimeCaches(id);
     });
     await Promise.all([
         dbDeleteLocalSongs(uniqueSongIds),
-        ...uniqueSongIds.map(id => removeCachedCover(`cover_local_${id}`)),
+        removeCachedCovers(uniqueSongIds.map(id => `cover_local_${id}`)),
     ]);
     await dropDeletedSongsFromPlaylists(uniqueSongIds);
-    // One root at a time: each cleanup reads and rewrites the same handle row, and side by side
-    // the last write would put back the roots the others had just removed.
-    for (const root of affectedRoots) await cleanupDirHandleIfUnused(root);
+    if (!options.skipUnusedRootCleanup && affectedRoots.size > 0) {
+        await cleanupDirHandlesIfUnused(affectedRoots);
+    }
     notifyLocalMusicUpdated();
     console.log(`[LocalMusic] Deleted ${uniqueSongIds.length} songs by ID`);
 }
@@ -128,7 +131,7 @@ async function removeImportedRootContents(rootFolderName: string): Promise<void>
         .map(song => song.id);
 
     if (songIds.length > 0) {
-        await deleteSongsByIdsContents(songIds);
+        await deleteSongsByIdsContents(songIds, { skipUnusedRootCleanup: true });
     }
     await Promise.all([
         deleteDirHandle(normalizedRoot),
@@ -371,7 +374,7 @@ async function deleteFolderContents(folderName: string): Promise<void> {
     });
     await Promise.all([
         dbDeleteLocalSongs(songIdsToDelete),
-        ...songIdsToDelete.map(id => removeCachedCover(`cover_local_${id}`)),
+        removeCachedCovers(songIdsToDelete.map(id => `cover_local_${id}`)),
     ]);
     await dropDeletedSongsFromPlaylists(songIdsToDelete);
 
