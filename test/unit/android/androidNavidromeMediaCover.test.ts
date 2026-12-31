@@ -567,13 +567,18 @@ describe('useAndroidMediaStateSync Navidrome cover resolution & adjacent queue p
         });
         expect(fetchSpy).toHaveBeenCalledTimes(1);
 
-        // Re-rendering with play/pause change reuses negative cache entry and does not re-fetch 404 endlessly.
+        // Re-rendering with play/pause change reuses negative cache entry, does not re-fetch 404 endlessly,
+        // and omits unchanged coverUrl under global structural diff sync.
         await harness.render({ playerState: PlayerState.PAUSED });
         expect(fetchSpy).toHaveBeenCalledTimes(1);
-        expect(fakeNative.plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+        const pausedPayload = getMediaStateCall(
+            fakeNative.plugin.updateMediaState.mock.calls,
+            fakeNative.plugin.updateMediaState.mock.calls.length - 1,
+        );
+        expect(pausedPayload).toMatchObject({
             mediaId: 'navidrome:nv-1',
-            coverUrl: '',
             isPlaying: false,
-        }));
+        });
+        expect(pausedPayload).not.toHaveProperty('coverUrl');
     });
 });

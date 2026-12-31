@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { motionValue } from 'framer-motion';
 import type * as ReactI18next from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as mediaResolution from '@/hooks/android-bridge/mediaResolution';
 import {
     ANDROID_CLOSING_FALLBACK_TIMEOUT_MS,
     createAndroidDismissalController,
@@ -25,7 +26,7 @@ import { useAndroidUiStore } from '@/components/android/androidUiStore';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
 import { useSettingsModalStore } from '@/stores/useSettingsModalStore';
 import { useStatusMessageStore } from '@/stores/useStatusMessageStore';
-import { PlayerState, type SongResult } from '@/types';
+import { PlayerState, type SongResult, type StageLoopMode } from '@/types';
 import {
     ANDROID_BACKGROUND_EVENT,
     ANDROID_MEDIA_ACTION_EVENT,
@@ -2225,5 +2226,429 @@ describe('useAndroidNativeBridge display-deck alignment and unified seek delegat
         expect(nextQueue.map(item => item.id).slice().sort()).toEqual([10086, 10087, 10088]);
         expect(persistLastPlaybackCache).toHaveBeenCalledTimes(1);
         expect(persistLastPlaybackCache).toHaveBeenCalledWith(sampleSong, nextQueue);
+    });
+
+    it('omits unchanged coverUrl and queue across non-structural state changes and avoids rebuilding queue payload', async () => {
+        const { plugin } = installPlugin();
+        const queueSpy = vi.spyOn(mediaResolution, 'buildAndroidMediaQueuePayload');
+        const deck = createDeckElement(12, 226, 'https://m8.music.126.net/song.mp3');
+        const audioRef = { current: deck as unknown as HTMLAudioElement };
+        const timeSignal = motionValue(12);
+        const inlineCover = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/';
+        const nextSong: SongResult = {
+            id: 20101,
+            name: '晴天',
+            artists: [{ id: 1, name: '周杰伦' }],
+            album: { id: 3, name: '叶惠美' },
+            durationMs: 269000,
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '20101' },
+        };
+
+        usePlaybackStore.setState({
+            currentSong: sampleSong,
+            playQueue: [sampleSong, nextSong],
+            isLoadingToPlay: false,
+        });
+
+        type ProbeProps = {
+            playerState: PlayerState;
+            duration: number;
+            loopMode: StageLoopMode;
+            canShuffleQueue?: boolean;
+        };
+
+        function Probe({ playerState, duration, loopMode, canShuffleQueue = true }: ProbeProps) {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: inlineCover,
+                playerState,
+                duration,
+                currentTime: timeSignal,
+                audioRef,
+                getDisplayAudioElement: () => deck as unknown as HTMLAudioElement,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                loopMode,
+                isFmMode: false,
+                canShuffleQueue,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+                onSetLoopMode: vi.fn(),
+                onShuffleQueue: vi.fn(),
+            });
+            return null;
+        }
+
+        const getLastPayload = (): Record<string, unknown> => {
+            const calls = plugin.updateMediaState.mock.calls as unknown as [Record<string, unknown>][];
+            return calls[calls.length - 1][0];
+        };
+
+        try {
+            root = createRoot(document.createElement('div'));
+            await act(async () => {
+                root!.render(React.createElement(Probe, {
+                    playerState: PlayerState.PLAYING,
+                    duration: 226,
+                    loopMode: 'all',
+                }));
+                await Promise.resolve();
+            });
+
+            expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+            expect(queueSpy).toHaveBeenCalledTimes(1);
+            const initialPayload = getLastPayload();
+            expect(initialPayload.coverUrl).toBe(inlineCover);
+            expect(Array.isArray(initialPayload.queue)).toBe(true);
+
+            // Pause -> omits coverUrl and queue, no queue rebuild.
+            plugin.updateMediaState.mockClear();
+            await act(async () => {
+                root!.render(React.createElement(Probe, {
+                    playerState: PlayerState.PAUSED,
+                    duration: 226,
+                    loopMode: 'all',
+                }));
+                await Promise.resolve();
+            });
+            expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+            expect(getLastPayload().isPlaying).toBe(false);
+            expect(getLastPayload().coverUrl).toBeUndefined();
+            expect(getLastPayload().queue).toBeUndefined();
+            expect(queueSpy).toHaveBeenCalledTimes(1);
+
+            // Buffering (isLoadingToPlay=true while paused) -> omits coverUrl and queue, no queue rebuild.
+            plugin.updateMediaState.mockClear();
+            await act(async () => {
+                usePlaybackStore.setState({ isLoadingToPlay: true });
+                await Promise.resolve();
+            });
+            expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+            expect(getLastPayload().isBuffering).toBe(true);
+            expect(getLastPayload().coverUrl).toBeUndefined();
+            expect(getLastPayload().queue).toBeUndefined();
+            expect(queueSpy).toHaveBeenCalledTimes(1);
+
+            // Resume playing + duration update + loopMode change -> omits coverUrl and queue, no queue rebuild.
+            plugin.updateMediaState.mockClear();
+            await act(async () => {
+                usePlaybackStore.setState({ isLoadingToPlay: false });
+                root!.render(React.createElement(Probe, {
+                    playerState: PlayerState.PLAYING,
+                    duration: 228,
+                    loopMode: 'one',
+                }));
+                await Promise.resolve();
+            });
+            expect(plugin.updateMediaState).toHaveBeenCalled();
+            expect(getLastPayload().isPlaying).toBe(true);
+            expect(getLastPayload().durationMs).toBe(228_000);
+            expect(getLastPayload().repeatMode).toBe('one');
+            expect(getLastPayload().coverUrl).toBeUndefined();
+            expect(getLastPayload().queue).toBeUndefined();
+            expect(queueSpy).toHaveBeenCalledTimes(1);
+
+            // Shuffle mode toggle via native mediaAction -> omits coverUrl and queue, no queue rebuild.
+            plugin.updateMediaState.mockClear();
+            await act(async () => {
+                window.dispatchEvent(new CustomEvent<AndroidMediaActionEvent>(ANDROID_MEDIA_ACTION_EVENT, {
+                    detail: { seq: 601, action: 'setShuffleMode', shuffleMode: 'all' },
+                }));
+                await Promise.resolve();
+            });
+            expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+            expect(getLastPayload().shuffleMode).toBe('all');
+            expect(getLastPayload().coverUrl).toBeUndefined();
+            expect(getLastPayload().queue).toBeUndefined();
+            expect(queueSpy).toHaveBeenCalledTimes(1);
+        } finally {
+            queueSpy.mockRestore();
+        }
+    });
+
+    it('re-sends coverUrl and queue on track/metadata/cover/queue changes, dismissal resume, foreground forceFullSync, and failed sync retry', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const { plugin } = installPlugin();
+        const deck = createDeckElement(5, 226, 'https://m8.music.126.net/song.mp3');
+        const audioRef = { current: deck as unknown as HTMLAudioElement };
+        const timeSignal = motionValue(5);
+        const coverA = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/AAAA';
+        const coverB = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/BBBB';
+        const nextSong: SongResult = {
+            id: 20102,
+            name: '七里香',
+            artists: [{ id: 1, name: '周杰伦' }],
+            album: { id: 4, name: '七里香' },
+            durationMs: 299000,
+            sourceRef: { kind: 'online', providerId: 'netease', mediaId: '20102' },
+        };
+
+        usePlaybackStore.setState({
+            currentSong: sampleSong,
+            playQueue: [sampleSong, nextSong],
+            isLoadingToPlay: false,
+        });
+
+        type ProbeProps = {
+            song: SongResult;
+            cover: string | null;
+            playerState: PlayerState;
+        };
+
+        function Probe({ song, cover, playerState }: ProbeProps) {
+            useAndroidNativeBridge({
+                currentSong: song,
+                cachedCoverUrl: cover,
+                playerState,
+                duration: (song.durationMs ?? 226_000) / 1000,
+                currentTime: timeSignal,
+                audioRef,
+                getDisplayAudioElement: () => deck as unknown as HTMLAudioElement,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        const getLastPayload = (): Record<string, unknown> => {
+            const calls = plugin.updateMediaState.mock.calls as unknown as [Record<string, unknown>][];
+            return calls[calls.length - 1][0];
+        };
+
+        try {
+            root = createRoot(document.createElement('div'));
+            await act(async () => {
+                root!.render(React.createElement(Probe, {
+                    song: sampleSong,
+                    cover: coverA,
+                    playerState: PlayerState.PLAYING,
+                }));
+                await Promise.resolve();
+            });
+            expect(getLastPayload().coverUrl).toBe(coverA);
+            expect(Array.isArray(getLastPayload().queue)).toBe(true);
+
+            // 1) Updating cachedCoverUrl re-sends coverUrl while omitting unchanged queue.
+            plugin.updateMediaState.mockClear();
+            await act(async () => {
+                root!.render(React.createElement(Probe, {
+                    song: sampleSong,
+                    cover: coverB,
+                    playerState: PlayerState.PLAYING,
+                }));
+                await Promise.resolve();
+            });
+            expect(getLastPayload().coverUrl).toBe(coverB);
+            expect(getLastPayload().queue).toBeUndefined();
+
+            // 2) Updating playQueue re-sends queue while omitting unchanged coverUrl.
+            plugin.updateMediaState.mockClear();
+            await act(async () => {
+                usePlaybackStore.setState({ playQueue: [nextSong, sampleSong] });
+                await Promise.resolve();
+            });
+            expect(getLastPayload().coverUrl).toBeUndefined();
+            expect(Array.isArray(getLastPayload().queue)).toBe(true);
+
+            // 3) Same mediaId with hydrated title/artist/album metadata re-sends full coverUrl and queue.
+            plugin.updateMediaState.mockClear();
+            const hydratedSameIdSong: SongResult = {
+                ...sampleSong,
+                name: '夜曲 (Remastered)',
+            };
+            await act(async () => {
+                root!.render(React.createElement(Probe, {
+                    song: hydratedSameIdSong,
+                    cover: coverB,
+                    playerState: PlayerState.PLAYING,
+                }));
+                await Promise.resolve();
+            });
+            expect(getLastPayload().coverUrl).toBe(coverB);
+            expect(Array.isArray(getLastPayload().queue)).toBe(true);
+
+            // 4) Background -> foreground resume triggers forceFullSync with full coverUrl and queue.
+            plugin.updateMediaState.mockClear();
+            await act(async () => {
+                window.dispatchEvent(new CustomEvent(ANDROID_BACKGROUND_EVENT, { detail: { background: true } }));
+                window.dispatchEvent(new CustomEvent(ANDROID_BACKGROUND_EVENT, { detail: { background: false } }));
+                await Promise.resolve();
+            });
+            expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+            expect(getLastPayload().coverUrl).toBe(coverB);
+            expect(Array.isArray(getLastPayload().queue)).toBe(true);
+
+            // 5) Notification close + resume re-sends full coverUrl and queue.
+            plugin.updateMediaState.mockClear();
+            await act(async () => {
+                window.dispatchEvent(new CustomEvent<AndroidMediaActionEvent>(ANDROID_MEDIA_ACTION_EVENT, {
+                    detail: { seq: 610, action: 'close', closeGeneration: 3 },
+                }));
+                root!.render(React.createElement(Probe, {
+                    song: hydratedSameIdSong,
+                    cover: coverB,
+                    playerState: PlayerState.PAUSED,
+                }));
+                await Promise.resolve();
+            });
+            expect(plugin.updateMediaState).not.toHaveBeenCalled();
+
+            await act(async () => {
+                root!.render(React.createElement(Probe, {
+                    song: hydratedSameIdSong,
+                    cover: coverB,
+                    playerState: PlayerState.PLAYING,
+                }));
+                await Promise.resolve();
+            });
+            expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+            expect(getLastPayload().coverUrl).toBe(coverB);
+            expect(Array.isArray(getLastPayload().queue)).toBe(true);
+
+            // 6) Failed updateMediaState rolls back synced structure snapshot so next sync resends full coverUrl and queue.
+            plugin.updateMediaState.mockClear();
+            plugin.updateMediaState.mockRejectedValueOnce(new Error('bridge unavailable'));
+            await act(async () => {
+                root!.render(React.createElement(Probe, {
+                    song: nextSong,
+                    cover: coverA,
+                    playerState: PlayerState.PLAYING,
+                }));
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+
+            plugin.updateMediaState.mockClear();
+            await act(async () => {
+                root!.render(React.createElement(Probe, {
+                    song: nextSong,
+                    cover: coverA,
+                    playerState: PlayerState.PAUSED,
+                }));
+                await Promise.resolve();
+            });
+            expect(plugin.updateMediaState).toHaveBeenCalledTimes(1);
+            expect(getLastPayload().coverUrl).toBe(coverA);
+            expect(Array.isArray(getLastPayload().queue)).toBe(true);
+        } finally {
+            warnSpy.mockRestore();
+        }
+    });
+
+    it('reduces cross-bridge serialized payload bytes by >95% across 20 non-structural switches on a 20-track inline-cover queue', async () => {
+        const { plugin } = installPlugin();
+        const queueSpy = vi.spyOn(mediaResolution, 'buildAndroidMediaQueuePayload');
+        const deck = createDeckElement(10, 240, '/__folia_local_media?id=1');
+        const audioRef = { current: deck as unknown as HTMLAudioElement };
+        const timeSignal = motionValue(10);
+        const inlineCover100KiB = `data:image/jpeg;base64,${'A'.repeat(100 * 1024)}`;
+        const localQueue: SongResult[] = Array.from({ length: 20 }, (_, index) => ({
+            id: 30000 + index,
+            name: `Local Track ${index + 1}`,
+            artists: [{ id: index + 1, name: `Artist ${index + 1}` }],
+            album: { id: index + 1, name: `Album ${index + 1}`, coverUrl: inlineCover100KiB },
+            coverUrl: inlineCover100KiB,
+            durationMs: 240_000,
+            sourceRef: { kind: 'local', mediaId: `local-${index + 1}` },
+        }));
+
+        usePlaybackStore.setState({
+            currentSong: localQueue[0],
+            playQueue: localQueue,
+            isLoadingToPlay: false,
+        });
+
+        type ProbeProps = {
+            playerState: PlayerState;
+            loopMode: StageLoopMode;
+            duration: number;
+        };
+
+        function Probe({ playerState, loopMode, duration }: ProbeProps) {
+            useAndroidNativeBridge({
+                currentSong: localQueue[0],
+                cachedCoverUrl: inlineCover100KiB,
+                playerState,
+                duration,
+                currentTime: timeSignal,
+                audioRef,
+                getDisplayAudioElement: () => deck as unknown as HTMLAudioElement,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                loopMode,
+                isFmMode: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+                onSetLoopMode: vi.fn(),
+                onShuffleQueue: vi.fn(),
+            });
+            return null;
+        }
+
+        try {
+            root = createRoot(document.createElement('div'));
+            await act(async () => {
+                root!.render(React.createElement(Probe, {
+                    playerState: PlayerState.PLAYING,
+                    loopMode: 'all',
+                    duration: 240,
+                }));
+                await Promise.resolve();
+            });
+
+            const initialPayload = (plugin.updateMediaState.mock.calls[0] as unknown as [Record<string, unknown>])[0];
+            const fullPayloadBytes = JSON.stringify(initialPayload).length;
+            expect(fullPayloadBytes).toBeGreaterThan(400_000);
+            expect(queueSpy).toHaveBeenCalledTimes(1);
+
+            plugin.updateMediaState.mockClear();
+            queueSpy.mockClear();
+
+            const loopModes: StageLoopMode[] = ['all', 'one', 'off'];
+            for (let step = 0; step < 20; step += 1) {
+                const nextState = step % 2 === 0 ? PlayerState.PAUSED : PlayerState.PLAYING;
+                const nextLoop = loopModes[step % loopModes.length];
+                await act(async () => {
+                    root!.render(React.createElement(Probe, {
+                        playerState: nextState,
+                        loopMode: nextLoop,
+                        duration: 240 + (step % 3),
+                    }));
+                    await Promise.resolve();
+                });
+            }
+
+            const calls = plugin.updateMediaState.mock.calls as unknown as [Record<string, unknown>][];
+            expect(calls.length).toBe(20);
+            const optimizedTotalBytes = calls.reduce((sum, [payload]) => sum + JSON.stringify(payload).length, 0);
+            const baselineTotalBytes = fullPayloadBytes * 20;
+            const reductionRatio = 1 - (optimizedTotalBytes / baselineTotalBytes);
+
+            expect(queueSpy).toHaveBeenCalledTimes(0);
+            expect(reductionRatio).toBeGreaterThan(0.95);
+        } finally {
+            queueSpy.mockRestore();
+        }
     });
 });
