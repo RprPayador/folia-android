@@ -1,10 +1,10 @@
 package top.izuna.foliamajor.android.local
 
+import top.izuna.foliamajor.android.AndroidUriParser
 import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -157,10 +157,13 @@ object AndroidLocalLibraryHelper {
         return if (cleanChildren.isEmpty()) cleanRoot else "$cleanRoot/${cleanChildren.joinToString("/")}"
     }
 
+    internal fun encodeQueryParamRfc3986(value: String): String =
+        URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
+
     fun buildLocalMediaUrl(treeUri: String, documentUri: String, kind: String = "audio"): String {
-        val encTree = URLEncoder.encode(treeUri, "UTF-8")
-        val encDoc = URLEncoder.encode(documentUri, "UTF-8")
-        val encKind = URLEncoder.encode(kind, "UTF-8")
+        val encTree = encodeQueryParamRfc3986(treeUri)
+        val encDoc = encodeQueryParamRfc3986(documentUri)
+        val encKind = encodeQueryParamRfc3986(kind)
         return "$LOCAL_MEDIA_PROXY_PATH?$QUERY_PARAM_TREE_URI=$encTree&$QUERY_PARAM_DOCUMENT_URI=$encDoc&$QUERY_PARAM_KIND=$encKind"
     }
 
@@ -196,19 +199,14 @@ object AndroidLocalLibraryHelper {
      * NUL bytes, and `..` path traversal segments.
      */
     fun isValidExternalAudioSourceUri(rawUri: String?): Boolean {
-        val trimmed = rawUri?.trim().orEmpty()
-        if (trimmed.isEmpty() || trimmed.contains('\u0000')) return false
-        val uri = try {
-            URI(trimmed)
-        } catch (_: Exception) {
-            return false
-        }
-        val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
-        if (scheme != "content") return false
-        val rawPath = uri.rawPath.orEmpty()
+        val parsed = AndroidUriParser.parse(rawUri) ?: return false
+        if (parsed.scheme != "content") return false
+        if (parsed.rawAuthority.isNullOrBlank() || parsed.rawPath.isBlank()) return false
+        val rawPath = parsed.rawPath
         val decodedPath = decodePercent(rawPath)
-        if (containsTraversalSegment(decodedPath)) return false
-        return !uri.rawAuthority.isNullOrBlank() && rawPath.isNotBlank()
+        if (AndroidUriParser.containsAsciiControlChar(decodedPath)) return false
+        if (containsTraversalSegment(rawPath) || containsTraversalSegment(decodedPath)) return false
+        return true
     }
 
     /**
@@ -250,43 +248,37 @@ object AndroidLocalLibraryHelper {
     }
 
     internal fun parseSafTreeUri(rawUri: String?): ParsedSafTreeUri? {
-        val trimmed = rawUri?.trim().orEmpty()
-        if (trimmed.isEmpty()) return null
-        val uri = try {
-            URI(trimmed)
-        } catch (_: Exception) {
-            return null
-        }
-        if (!uri.scheme.equals("content", ignoreCase = true)) return null
-        val authority = uri.rawAuthority?.trim().orEmpty()
+        val parsed = AndroidUriParser.parse(rawUri) ?: return null
+        if (parsed.scheme != "content") return null
+        val authority = parsed.rawAuthority?.trim().orEmpty()
         if (authority.isEmpty()) return null
-        val rawPath = uri.rawPath.orEmpty()
-        val segments = rawPath.split('/').filter { it.isNotEmpty() }
+        val segments = parsed.rawPath.split('/').filter { it.isNotEmpty() }
         // Standard SAF tree URI: content://<authority>/tree/<encodedTreeId>
         if (segments.size < 2 || segments[0] != "tree") return null
-        val treeDocId = decodePercent(segments[1]).trim()
-        if (treeDocId.isEmpty() || containsTraversalSegment(treeDocId)) return null
+        val rawTreeSegment = segments[1]
+        if (containsTraversalSegment(rawTreeSegment)) return null
+        val treeDocId = decodePercent(rawTreeSegment).trim()
+        if (treeDocId.isEmpty() || AndroidUriParser.containsAsciiControlChar(treeDocId) || containsTraversalSegment(treeDocId)) {
+            return null
+        }
         return ParsedSafTreeUri(authority = authority, treeDocumentId = treeDocId)
     }
 
     internal fun parseSafDocumentUri(rawUri: String?): ParsedSafDocumentUri? {
-        val trimmed = rawUri?.trim().orEmpty()
-        if (trimmed.isEmpty()) return null
-        val uri = try {
-            URI(trimmed)
-        } catch (_: Exception) {
-            return null
-        }
-        if (!uri.scheme.equals("content", ignoreCase = true)) return null
-        val authority = uri.rawAuthority?.trim().orEmpty()
+        val parsed = AndroidUriParser.parse(rawUri) ?: return null
+        if (parsed.scheme != "content") return null
+        val authority = parsed.rawAuthority?.trim().orEmpty()
         if (authority.isEmpty()) return null
-        val rawPath = uri.rawPath.orEmpty()
-        val segments = rawPath.split('/').filter { it.isNotEmpty() }
+        val segments = parsed.rawPath.split('/').filter { it.isNotEmpty() }
         // Standard SAF tree-scoped document URI: content://<authority>/tree/<treeId>/document/<docId>
         if (segments.size != 4 || segments[0] != "tree" || segments[2] != "document") return null
-        val treeDocId = decodePercent(segments[1]).trim()
-        val docId = decodePercent(segments[3]).trim()
+        val rawTreeSegment = segments[1]
+        val rawDocSegment = segments[3]
+        if (containsTraversalSegment(rawTreeSegment) || containsTraversalSegment(rawDocSegment)) return null
+        val treeDocId = decodePercent(rawTreeSegment).trim()
+        val docId = decodePercent(rawDocSegment).trim()
         if (treeDocId.isEmpty() || docId.isEmpty()) return null
+        if (AndroidUriParser.containsAsciiControlChar(treeDocId) || AndroidUriParser.containsAsciiControlChar(docId)) return null
         if (containsTraversalSegment(treeDocId) || containsTraversalSegment(docId)) return null
         return ParsedSafDocumentUri(
             authority = authority,
