@@ -1125,4 +1125,62 @@ class MainActivityLifecycleCoordinatorTest {
         )
         assertTrue(offlineEnabled?.shouldNotifyWeb == true)
     }
+
+    @Test
+    fun backgroundTransitionCoordinatorThrottlesEarlyOnNonMultiWindowPauseAndRecoversOnResume() {
+        val events = mutableListOf<String>()
+
+        MainActivityBackgroundTransitionCoordinator.onStart(
+            emitBackgroundState = { bg -> events.add("bg:$bg") },
+        )
+        MainActivityBackgroundTransitionCoordinator.onResume(
+            emitBackgroundState = { bg -> events.add("bg:$bg") },
+        )
+        // Non-multi-window onPause emits background=true and requests foreground service promotion early.
+        MainActivityBackgroundTransitionCoordinator.onPause(
+            isInMultiWindowMode = false,
+            ensureForegroundForBackground = { events.add("ensure_fg") },
+            emitBackgroundState = { bg -> events.add("bg:$bg") },
+        )
+        // Transient cancel gesture / system dialog dismissal returns directly to onResume without onStop/onStart.
+        MainActivityBackgroundTransitionCoordinator.onResume(
+            emitBackgroundState = { bg -> events.add("bg:$bg") },
+        )
+
+        assertEquals(
+            listOf("bg:false", "bg:false", "bg:true", "ensure_fg", "bg:false"),
+            events,
+        )
+    }
+
+    @Test
+    fun backgroundTransitionCoordinatorSkipsMultiWindowPauseAndFallsBackOnStop() {
+        val events = mutableListOf<String>()
+
+        // Split-screen / multi-window onPause must not freeze the still-visible pane.
+        MainActivityBackgroundTransitionCoordinator.onPause(
+            isInMultiWindowMode = true,
+            ensureForegroundForBackground = { events.add("ensure_fg") },
+            emitBackgroundState = { bg -> events.add("bg:$bg") },
+        )
+        assertTrue("Multi-window onPause must not emit background state or promote", events.isEmpty())
+
+        // When the multi-window activity actually stops, onStop provides the fallback.
+        MainActivityBackgroundTransitionCoordinator.onStop(
+            ensureForegroundForBackground = { events.add("ensure_fg") },
+            emitBackgroundState = { bg -> events.add("bg:$bg") },
+        )
+        // Returning to foreground via onStart -> onResume restores background=false.
+        MainActivityBackgroundTransitionCoordinator.onStart(
+            emitBackgroundState = { bg -> events.add("bg:$bg") },
+        )
+        MainActivityBackgroundTransitionCoordinator.onResume(
+            emitBackgroundState = { bg -> events.add("bg:$bg") },
+        )
+
+        assertEquals(
+            listOf("ensure_fg", "bg:true", "bg:false", "bg:false"),
+            events,
+        )
+    }
 }

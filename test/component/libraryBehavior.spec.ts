@@ -27,6 +27,58 @@ import {
 } from '../../dev/probes/libraryBehavior/fixtureRules';
 import '../../dev/probes/libraryBehavior/probeApi';
 
+const waitAnimationFrames = (page: Page, frames = 8) => page.evaluate(
+    count => new Promise<void>(resolve => {
+        let remaining = count;
+        const tick = () => {
+            remaining -= 1;
+            if (remaining <= 0) {
+                resolve();
+                return;
+            }
+            requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    }),
+    frames,
+);
+
+const waitAnimationsFinished = (page: Page) => page.waitForFunction(() => !document.getAnimations().some(animation => (
+    animation.playState === 'running'
+    && (!(animation.effect instanceof KeyframeEffect) || animation.effect.getTiming().iterations !== Infinity)
+)), undefined, { polling: 'raf', timeout: 8_000 });
+
+const waitBravaisTileAnimationsFinished = (page: Page) => page.waitForFunction(() => !document.getAnimations().some(animation => {
+    if (animation.playState !== 'running' || animation instanceof CSSTransition || animation instanceof CSSAnimation) {
+        return false;
+    }
+    const target = (animation.effect as KeyframeEffect | null)?.target;
+    return target instanceof Element && target.classList.contains('bravais-tile-face');
+}), undefined, { polling: 'raf', timeout: 8_000 });
+
+const settleRendererSurface = async (page: Page, renderer: Renderer, frames = 6, waitOtherAnimations = true) => {
+    if (renderer === 'bravais') {
+        await waitForBravaisWall(page);
+    } else if (waitOtherAnimations) {
+        await waitAnimationsFinished(page);
+    }
+    await waitAnimationFrames(page, frames);
+};
+
+const focusNextEntryAndSettle = async (page: Page, renderer: Renderer) => {
+    if (renderer === 'bravais') {
+        await expect(page.locator('.bravais-tile').first()).toBeVisible();
+        await waitForBravaisWall(page);
+        await waitBravaisTileAnimationsFinished(page);
+    }
+    await pressOnGrid(page, renderer === 'tui' ? 'ArrowDown' : 'ArrowRight');
+    if (renderer === 'bravais') {
+        await expect(page.locator('.bravais-tile[data-bravais-focused]')).toHaveCount(1);
+    } else {
+        await waitAnimationFrames(page, 10);
+    }
+};
+
 // test/component/libraryBehavior.spec.ts
 // 集合详情的行为回归闸门（Library Core 重构期间每一步都跑）。
 //
@@ -127,7 +179,7 @@ const backAndSettle = async (page: Page) => {
  */
 const waitForFilteredGrid = async (page: Page, hiddenKey: string) => {
     await expect(page.locator(entrySelector(hiddenKey))).toHaveCount(0);
-    await page.waitForTimeout(300);
+    await waitAnimationFrames(page, 6);
 };
 
 /** 键盘事件要落在 body 上：网格的键盘处理会忽略按钮、输入框里的按键。 */
@@ -235,7 +287,7 @@ test.describe(`[${renderer}] online paging and cache`, () => {
 
         await open(page, 'online-big');
         await waitForScope(page, bigKeys().length);
-        await page.waitForTimeout(500);
+        await waitAnimationFrames(page, 12);
         expect(await requests(page, 'playlistTracks')).toEqual([]);
     });
 
@@ -293,13 +345,14 @@ test.describe(`[${renderer}] online paging and cache`, () => {
     });
 
     test('a slow first page from a closed playlist never lands in the next one', async ({ mount, page }) => {
+        await page.clock.install();
         await mountProbe(mount, page, renderer);
         await open(page, 'online-slow');
-        await page.waitForTimeout(100);
+        await page.clock.fastForward(100);
         await back(page);
         await open(page, 'online-big');
         await waitForScope(page, bigKeys().length);
-        await page.waitForTimeout(1_500);
+        await page.clock.fastForward(1_500);
 
         expect(await stack(page)).toEqual(['Big Playlist']);
         const ids = await playFilteredIds(page);
@@ -310,11 +363,12 @@ test.describe(`[${renderer}] online paging and cache`, () => {
     // P1.3 之前：首页在网格卸载之后才返回时，补页循环自己换了一代，卸载时的取消拦不住它，
     // 关掉的歌单会在后台继续分页并写缓存。现在请求归属在资源上，释放即停。
     test('closing a playlist before its first page lands stops all further paging', async ({ mount, page }) => {
+        await page.clock.install();
         await mountProbe(mount, page, renderer);
         await open(page, 'online-slow');
-        await page.waitForTimeout(300);
+        await page.clock.fastForward(300);
         await back(page);
-        await page.waitForTimeout(4_000);
+        await page.clock.fastForward(4_000);
         const later = (await requests(page, 'playlistTracks', 'probe-a:playlist:slow')).filter(request => (request.offset ?? 0) > 0);
         expect(later).toEqual([]);
     });
@@ -538,7 +592,7 @@ test.describe(`[${renderer}] edits`, () => {
         await clearLog(page);
         await open(page, 'online-owned');
         await waitForScope(page, 11);
-        await page.waitForTimeout(500);
+        await waitAnimationFrames(page, 12);
         expect(await requests(page, 'playlistTracks')).toEqual([]);
         expect(await playFilteredIds(page)).not.toContain(onlinePlaybackKey(PROBE_PROVIDER_A, 'owned-0'));
     });
@@ -647,7 +701,7 @@ test.describe(`[${renderer}] edits`, () => {
 
         await page.evaluate(() => window.__libraryProbe!.releaseRefresh('refreshUser'));
         await expect.poll(() => calls(page, 'refreshUser')).not.toEqual([]);
-        await page.waitForTimeout(500);
+        await waitAnimationFrames(page, 12);
         await waitForScope(page, expectedAfter.length);
         expect(await playFilteredIds(page)).toEqual(keysOf(PROBE_PROVIDER_A, rule.prefix, expectedAfter));
     });
@@ -675,7 +729,7 @@ test.describe(`[${renderer}] edits`, () => {
         if (renderer !== 'grid') {
             await waitForScope(page, expectedPlayableIndexes(expectedLoadedIndexes(rule.rawIndexes)).length);
         } else {
-            await page.waitForTimeout(500);
+            await waitAnimationFrames(page, 12);
             expect(await scopeCount(page)).toBe(expectedPlayableIndexes(rule.rawIndexes.slice(0, PROBE_FIRST_PAGE)).length);
         }
 
@@ -699,7 +753,7 @@ test.describe(`[${renderer}] edits`, () => {
         await backAndSettle(page);
         await page.evaluate(() => window.__libraryProbe!.releaseMutations());
         await expect.poll(() => calls(page, 'refreshUser')).not.toEqual([]);
-        await page.waitForTimeout(500);
+        await waitAnimationFrames(page, 12);
 
         await open(page, 'online-owned');
         await waitForScope(page, 11);
@@ -718,12 +772,12 @@ test.describe(`[${renderer}] edits`, () => {
         await expect.poll(() => requests(page, 'updatePlaylistTracks:del')).toHaveLength(1);
 
         await removeAgain(page, renderer, key);
-        await page.waitForTimeout(300);
+        await waitAnimationFrames(page, 10);
         expect(await requests(page, 'updatePlaylistTracks:del')).toHaveLength(1);
 
         await page.evaluate(() => window.__libraryProbe!.releaseMutations());
         await waitForScope(page, 11);
-        await page.waitForTimeout(300);
+        await waitAnimationFrames(page, 10);
         expect(await requests(page, 'updatePlaylistTracks:del')).toHaveLength(1);
     });
 
@@ -899,7 +953,7 @@ test.describe('cross-suite edits', () => {
         expect(await playFilteredIds(page)).not.toContain(localKey(1));
 
         await page.evaluate(() => window.__libraryProbe!.releaseRefresh('refreshLocalSongs'));
-        await page.waitForTimeout(300);
+        await waitAnimationFrames(page, 10);
         expect(await scopeCount(page)).toBe(5);
         expect(await playFilteredIds(page)).not.toContain(localKey(1));
     });
@@ -937,7 +991,7 @@ test.describe('[tui] edits', () => {
         // 不支持删除的集合按 Delete 什么都不做。
         await clearLog(page);
         await pressOnGrid(page, 'Delete');
-        await page.waitForTimeout(300);
+        await waitAnimationFrames(page, 10);
         expect(await scopeCount(page)).toBe(8);
         expect(await calls(page, 'refreshLocalSongs')).toEqual([]);
     });
@@ -999,7 +1053,7 @@ test.describe('navigation', () => {
 
         // 先把焦点挪离第一张，恢复才有区分度。
         await pressOnGrid(page, 'ArrowRight');
-        await page.waitForTimeout(400);
+        await waitAnimationFrames(page, 10);
         await pressOnGrid(page, 'Enter');
         await expect.poll(() => calls(page, 'playSong')).toHaveLength(1);
         const focusedKey = (await lastCall(page, 'playSong'))!.ids[0];
@@ -1012,14 +1066,15 @@ test.describe('navigation', () => {
         // 专辑里的曲目卡片指回同一张专辑：再点不压栈。
         const albumCard = cardSelector(onlinePlaybackKey(PROBE_PROVIDER_A, `${PROBE_ALBUM.prefix}-0`));
         await page.locator(albumCard).getByText(PROBE_ALBUM.name, { exact: true }).click();
-        await page.waitForTimeout(300);
+        await waitAnimationFrames(page, 8);
         expect(await stack(page)).toEqual(['Big Playlist', PROBE_ALBUM.name]);
 
         await back(page);
         await expect.poll(() => stack(page)).toEqual(['Big Playlist']);
         await waitForScope(page, bigKeys('cedar').length);
         expect(await getQuery(page)).toBe('cedar');
-        await page.waitForTimeout(400);
+        await waitAnimationsFinished(page);
+        await waitAnimationFrames(page, 6);
         await clearLog(page);
         await pressOnGrid(page, 'Enter');
         await expect.poll(() => calls(page, 'playSong')).toHaveLength(1);
@@ -1038,7 +1093,10 @@ test.describe('navigation', () => {
             .locator(`[data-folia-grid-item-id="${cardId}"]`)
             .getByText(new RegExp(`^${name},?$`)).first();
         const songKey = (prefix: string, index: number) => `${onlinePlaybackKey(PROBE_PROVIDER_A, onlineSongId(prefix, index))}-0`;
-        const settle = () => page.waitForTimeout(600);
+        const settle = async () => {
+            await waitAnimationsFinished(page);
+            await waitAnimationFrames(page, 4);
+        };
 
         // A 歌单 → B 专辑（第 1 首的专辑）→ C 客座歌手（专辑第 7 首带客座）→ D 主歌手（客座热门第 1 首）。
         await link('collection', songKey('public', 1), PROBE_ALBUM.name).dispatchEvent('click');
@@ -1092,8 +1150,7 @@ test.describe(`[${renderer}] nested opens from collection entries`, () => {
     );
     /** 把焦点挪离第一项再播放它：返回这一项的条目键（同时把焦点写进了会话）。 */
     const focusAwayFromFirst = async (page: Page) => {
-        await pressOnGrid(page, renderer === 'tui' ? 'ArrowDown' : 'ArrowRight');
-        await page.waitForTimeout(400);
+        await focusNextEntryAndSettle(page, renderer);
         await clearLog(page);
         await playFocused(page, renderer);
         await expect.poll(() => calls(page, 'playSong')).toHaveLength(1);
@@ -1105,7 +1162,7 @@ test.describe(`[${renderer}] nested opens from collection entries`, () => {
         await expect.poll(() => stack(page)).toEqual([rootName]);
         await waitForRenderer(page, renderer);
         await waitForScope(page, scope);
-        await page.waitForTimeout(400);
+        await settleRendererSurface(page, renderer, 6, true);
         await clearLog(page);
         await playFocused(page, renderer);
         await expect.poll(() => calls(page, 'playSong')).toHaveLength(1);
@@ -1212,7 +1269,7 @@ test.describe('[tui-only] nested opens from the keyboard', () => {
         await waitForScope(page, scope);
         // 网格里播放第二张：会话记下它。
         await pressOnGrid(page, 'ArrowRight');
-        await page.waitForTimeout(400);
+        await waitAnimationFrames(page, 10);
         await pressOnGrid(page, 'Enter');
         await expect.poll(() => calls(page, 'playSong')).toHaveLength(1);
         const focusedKey = (await lastCall(page, 'playSong'))!.ids[0];
@@ -1262,10 +1319,9 @@ test.describe(`[${renderer}] done and leave`, () => {
         if (query) {
             await setQuery(page, query);
             await waitForScope(page, expectedPlayableIndexes(fixture['online-public'].rawIndexes, query).length);
-            await page.waitForTimeout(400);
+            await settleRendererSurface(page, renderer, 8, false);
         }
-        await pressOnGrid(page, renderer === 'tui' ? 'ArrowDown' : 'ArrowRight');
-        await page.waitForTimeout(400);
+        await focusNextEntryAndSettle(page, renderer);
         await clearLog(page);
         await playFocused(page, renderer);
         await expect.poll(() => calls(page, 'playSong')).toHaveLength(1);
@@ -1321,7 +1377,7 @@ test.describe('done clears every suite\'s layout records', () => {
         await open(page, 'online-public');
         await waitForScope(page, expectedPlayableIndexes(fixture['online-public'].rawIndexes).length);
         await pressOnGrid(page, 'ArrowRight');
-        await page.waitForTimeout(400);
+        await waitAnimationFrames(page, 10);
         await pressOnGrid(page, 'Enter');
         await expect.poll(() => gridLayoutRecord(page)).not.toBeNull();
 
@@ -1335,7 +1391,7 @@ test.describe('done clears every suite\'s layout records', () => {
         await open(page, 'online-public');
         await waitForScope(page, expectedPlayableIndexes(fixture['online-public'].rawIndexes).length);
         await pressOnGrid(page, 'ArrowRight');
-        await page.waitForTimeout(400);
+        await waitAnimationFrames(page, 10);
         await pressOnGrid(page, 'Enter');
         await expect.poll(() => calls(page, 'playSong')).toHaveLength(1);
         const focusedKey = (await lastCall(page, 'playSong'))!.ids[0];
@@ -1353,7 +1409,8 @@ test.describe('done clears every suite\'s layout records', () => {
         await open(page, 'online-public');
         await waitForRenderer(page, 'grid');
         await waitForScope(page, expectedPlayableIndexes(fixture['online-public'].rawIndexes).length);
-        await page.waitForTimeout(600);
+        await waitAnimationsFinished(page);
+        await waitAnimationFrames(page, 6);
         await clearLog(page);
         await pressOnGrid(page, 'Enter');
         await expect.poll(() => calls(page, 'playSong')).toHaveLength(1);
@@ -1430,7 +1487,9 @@ test.describe('browser back and the suite transitions', () => {
         await expect.poll(() => stack(page)).toEqual(['Public Playlist', PROBE_ALBUM.name]);
         await waitForScope(page, PROBE_ALBUM.rawIndexes.length);
         // 等嵌套层的级联入场落定，退场才有 hero 可量。
-        await page.waitForTimeout(1500);
+        await expect(page.locator('[data-folia-collection-morph="cover"]')).toHaveCount(0, { timeout: 5_000 });
+        await waitAnimationsFinished(page);
+        await waitAnimationFrames(page, 6);
     };
 
     test('[grid] browser back from a nested album plays the reverse transition', async ({ mount, page }) => {
@@ -1455,7 +1514,7 @@ test.describe('browser back and the suite transitions', () => {
         await expect.poll(() => stack(page)).toEqual(['Public Playlist']);
         await expect.poll(() => exitLayersSeen(page)).toBe(1);
         await expect(page.locator('[data-folia-collection-morph="cover"][data-folia-collection-morph-direction="out"]')).toHaveCount(0, { timeout: 5_000 });
-        await page.waitForTimeout(300);
+        await waitAnimationFrames(page, 10);
         expect(await exitLayersSeen(page)).toBe(1);
     });
 });
@@ -1469,7 +1528,7 @@ test.describe('renderer switch', () => {
         await waitForScope(page, bigKeys('cedar').length);
         await waitForFilteredGrid(page, onlinePlaybackKey(PROBE_PROVIDER_A, 'big-0'));
         await pressOnGrid(page, 'ArrowRight');
-        await page.waitForTimeout(400);
+        await waitAnimationFrames(page, 10);
         await pressOnGrid(page, 'Enter');
         await expect.poll(() => calls(page, 'playSong')).toHaveLength(1);
         const focusedKey = (await lastCall(page, 'playSong'))!.ids[0];
@@ -1488,7 +1547,8 @@ test.describe('renderer switch', () => {
         await setRenderer(page, 'grid');
         await waitForRenderer(page, 'grid');
         await expect(page.locator('[data-library-renderer="tui"]')).toHaveCount(0);
-        await page.waitForTimeout(400);
+        await waitAnimationsFinished(page);
+        await waitAnimationFrames(page, 6);
         await pressOnGrid(page, 'Enter');
         await expect.poll(() => calls(page, 'playSong')).toHaveLength(2);
         expect((await lastCall(page, 'playSong'))?.ids).toEqual([focusedKey]);
@@ -1646,7 +1706,11 @@ test.describe('[bravais-only] collection page', () => {
         [...document.querySelectorAll<HTMLElement>('.bravais-tile[data-library-entry]')]
             .map(tile => [tile.dataset.bravaisSlot ?? '', tile.dataset.libraryEntry ?? '']),
     ));
-    const settleFlips = (page: Page) => page.waitForTimeout(1200);
+    const settleFlips = async (page: Page) => {
+        await waitForBravaisWall(page);
+        await waitBravaisTileAnimationsFinished(page);
+        await waitAnimationFrames(page, 4);
+    };
     const openPublic = async (mount: (id: string) => Promise<unknown>, page: Page) => {
         await mountProbe(mount, page, 'bravais');
         await open(page, 'online-public');
@@ -1865,7 +1929,7 @@ test.describe('[bravais-only] collection page', () => {
     /** 等整层转到位（刚进歌单页时还在转过去）：转的途中内容的缩进逐像素在变，前后两次量到的不是同一个样子。 */
     const tiltSettled = (page: Page) => expect.poll(async () => {
         const before = await seamAngle(page);
-        await page.waitForTimeout(150);
+        await waitAnimationFrames(page, 6);
         return Math.abs(await seamAngle(page) - before) < 1e-6;
     }, { timeout: 10_000 }).toBe(true);
     const layoutBoxOf = async (page: Page, selector: string) => {
@@ -2057,7 +2121,7 @@ test.describe('[bravais-only] collection page', () => {
         await page.mouse.move(x + 2, box.y + 30, { steps: 3 });
         await page.mouse.move(x + 6, box.y + 60, { steps: 4 });
         await page.mouse.up();
-        await page.waitForTimeout(400);
+        await waitAnimationFrames(page, 10);
         await expect(seam).toHaveAttribute('data-bravais-seam-level', 'full');
         await expect(seam).toHaveAttribute('data-bravais-seam', 'full');
         // 原地点一下照常收起。
@@ -2208,7 +2272,7 @@ test.describe('[bravais-only] collection page, more', () => {
         const host = page.locator('[data-library-stage="bravais"] [data-bravais-filter-input]');
         await host.dispatchEvent('compositionstart');
         await setQuery(page, 'amber');
-        await page.waitForTimeout(500);
+        await waitAnimationFrames(page, 12);
         await expect(collectionAnchor(page)).toHaveAttribute('data-bravais-mode', 'infinite');
         await host.dispatchEvent('compositionend');
         await expect(collectionAnchor(page)).toHaveAttribute('data-bravais-mode', 'finite');
@@ -2257,7 +2321,7 @@ test.describe('[bravais-only] collection page, more', () => {
         await open(page, 'online-public');
         await waitForScope(page, expectedPlayableIndexes(fixture['online-public'].rawIndexes).length);
         await pressOnGrid(page, 'ArrowRight');
-        await page.waitForTimeout(400);
+        await waitAnimationFrames(page, 10);
         await pressOnGrid(page, 'Enter');
         await expect.poll(() => calls(page, 'playSong')).toHaveLength(1);
         const focusedKey = (await lastCall(page, 'playSong'))!.ids[0];
@@ -2371,7 +2435,8 @@ test.describe('[bravais-only] N1 fold', () => {
         await expect.poll(() => stack(page)).toEqual(['Public Playlist']);
         await expect.poll(() => layerKey(page)).toBe(playlist);
         await waitForBravaisWall(page);
-        await page.waitForTimeout(400);
+        await waitBravaisTileAnimationsFinished(page);
+        await waitAnimationFrames(page, 6);
 
         const watch = await stageWatch(page);
         expect(watch.layers).toEqual([playlist]);
@@ -2386,7 +2451,8 @@ test.describe('[bravais-only] N1 fold', () => {
         await expect.poll(() => stack(page)).toEqual(['Public Playlist', fixture['online-owned'].name]);
         await expect.poll(() => layerKey(page)).toBe(owned);
         await waitForBravaisWall(page);
-        await page.waitForTimeout(400);
+        await waitBravaisTileAnimationsFinished(page);
+        await waitAnimationFrames(page, 6);
         expect((await stageWatch(page)).flips).toBe(1);
     });
 
@@ -2408,14 +2474,16 @@ test.describe('[bravais-only] N1 fold', () => {
             await expect(artistAnchor).toHaveCount(1);
             await expect.poll(() => layerKey(page)).toBe(artistKey);
             await waitForBravaisWall(page);
-            await page.waitForTimeout(400);
+            await waitBravaisTileAnimationsFinished(page);
+            await waitAnimationFrames(page, 6);
         };
         const expectAlbumBack = async (album: string) => {
             await expect.poll(() => stack(page)).toEqual(['Public Playlist', PROBE_ALBUM.name]);
             await expect(page.locator('[data-library-surface="collection"][data-library-renderer="bravais"]')).toHaveCount(1);
             await waitForScope(page, PROBE_ALBUM.rawIndexes.length);
             await waitForBravaisWall(page);
-            await page.waitForTimeout(400);
+            await waitBravaisTileAnimationsFinished(page);
+            await waitAnimationFrames(page, 6);
             expect(await layerKey(page)).toBe(album);
             return stageWatch(page);
         };
@@ -2535,12 +2603,14 @@ test.describe('[bravais-only] B11 navigation and transitions', () => {
         ]);
 
         // 点第 1 层的 Public：同一个集合、深度从 4 变 1——是一次返回，翻一次，层还是 Public。
-        await page.waitForTimeout(300);
+        await waitBravaisTileAnimationsFinished(page);
+        await waitAnimationFrames(page, 4);
         await watchShifts(page);
         await stageRoot(page).locator('[data-bravais-crumb="layer"][data-bravais-crumb-depth="1"]').click();
         await expect.poll(() => stack(page)).toEqual([PUBLIC]);
         await waitForBravaisWall(page);
-        await page.waitForTimeout(400);
+        await waitBravaisTileAnimationsFinished(page);
+        await waitAnimationFrames(page, 6);
         expect(await shifts(page)).toEqual(['back']);
         await expect(stageRoot(page)).toHaveAttribute('data-bravais-layer', publicKey);
         await expect.poll(() => crumbKinds(page)).toEqual(['root0:Library', `current:${PUBLIC}`]);
@@ -2564,12 +2634,14 @@ test.describe('[bravais-only] B11 navigation and transitions', () => {
 
         // 再开面板，点上一层：调用方不先关面板，落地后面板不在了，翻一次。
         await openBravaisList(page);
-        await page.waitForTimeout(300);
+        await waitBravaisTileAnimationsFinished(page);
+        await waitAnimationFrames(page, 4);
         await stageRoot(page).locator('[data-bravais-crumb="layer"][data-bravais-crumb-depth="2"]').click();
         await expect.poll(() => stack(page)).toEqual([PUBLIC, OWNED]);
         await expect(page.locator('[data-bravais-list]')).toHaveCount(0);
         await waitForBravaisWall(page);
-        await page.waitForTimeout(400);
+        await waitBravaisTileAnimationsFinished(page);
+        await waitAnimationFrames(page, 6);
         expect(await shifts(page)).toEqual(['back']);
     });
 
@@ -2596,7 +2668,8 @@ test.describe('[bravais-only] B11 navigation and transitions', () => {
         await page.addInitScript(() => localStorage.setItem('reduce_motion_lattice', 'true'));
         await mountProbe(mount, page, 'bravais');
         await openFixture(page, 'online-public');
-        await page.waitForTimeout(300);
+        await waitBravaisTileAnimationsFinished(page);
+        await waitAnimationFrames(page, 4);
 
         const settleStarted = Date.now();
         expect(await push(page, 'online-owned')).toBe(true);
@@ -2608,7 +2681,8 @@ test.describe('[bravais-only] B11 navigation and transitions', () => {
         // 落定按 0.18s 算（加上换层前后的余量），不是翻牌的错开上限。
         expect(Date.now() - settleStarted).toBeLessThan(2000);
 
-        await page.waitForTimeout(300);
+        await waitBravaisTileAnimationsFinished(page);
+        await waitAnimationFrames(page, 4);
         await back(page);
         await expect.poll(async () => (await tileAnimations(page)).length).toBeGreaterThan(0);
         expect((await tileAnimations(page)).every(animation => animation.fadesOnly)).toBe(true);

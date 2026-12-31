@@ -92,6 +92,7 @@ const GridViewSettingsSection: React.FC<GridViewSettingsSectionProps> = ({
                 step={0.01}
                 value={value}
                 onChange={event => onChange(Number(event.currentTarget.value))}
+                data-android-gesture-exclusion="slider"
                 className="w-full accent-current"
                 style={{ accentColor: theme?.accentColor }}
                 aria-label={label}

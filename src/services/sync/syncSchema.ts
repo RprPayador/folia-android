@@ -165,9 +165,16 @@ export const parseSyncLibraryExportBundle = (value: unknown): SyncLibraryExportB
         return null;
     }
 
-    const themes = value.themes.map(parseSyncedThemeRecord);
-    if (themes.some(theme => !theme)) {
-        return null;
+    const dedupedThemeMap = new Map<string, SyncedThemeRecord>();
+    for (const rawTheme of value.themes) {
+        const parsedTheme = parseSyncedThemeRecord(rawTheme);
+        if (!parsedTheme) {
+            return null;
+        }
+        const existing = dedupedThemeMap.get(parsedTheme.fingerprint);
+        if (!existing || Date.parse(parsedTheme.updatedAt) >= Date.parse(existing.updatedAt)) {
+            dedupedThemeMap.set(parsedTheme.fingerprint, parsedTheme);
+        }
     }
 
     const settings = value.settings === null
@@ -182,7 +189,7 @@ export const parseSyncLibraryExportBundle = (value: unknown): SyncLibraryExportB
         schemaVersion: SYNC_SCHEMA_VERSION,
         exportedAt: value.exportedAt,
         settings,
-        themes: themes as SyncedThemeRecord[],
+        themes: Array.from(dedupedThemeMap.values()),
     };
 };
 

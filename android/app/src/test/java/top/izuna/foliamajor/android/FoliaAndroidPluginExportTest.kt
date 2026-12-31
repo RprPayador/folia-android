@@ -103,6 +103,7 @@ class FoliaAndroidPluginExportTest {
         assertFalse("Task body must not execute after destroy", taskInvoked.get())
         assertFalse("Pending temp file must be cleaned up on rejection", pendingFile.exists())
         assertTrue("Export lock must be released on rejection", plugin.activePendingExportIdsSnapshot().isEmpty())
+        assertTrue("heavyIoExecutor must be shut down on destroy", plugin.heavyIoExecutor.isShutdown)
         assertTrue("stagedExportExecutor must be shut down on destroy", plugin.stagedExportExecutor.isShutdown)
     }
 
@@ -120,8 +121,8 @@ class FoliaAndroidPluginExportTest {
             )
             assertTrue(bgLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
             assertTrue(
-                "submitBackgroundTask must run on pluginIoExecutor (was ${bgThread.get()})",
-                bgThread.get().orEmpty().startsWith("folia-plugin-io-"),
+                "submitBackgroundTask must run on heavyIoExecutor (was ${bgThread.get()})",
+                bgThread.get().orEmpty().startsWith("folia-plugin-heavy-io-"),
             )
 
             val exportThread = java.util.concurrent.atomic.AtomicReference<String?>()

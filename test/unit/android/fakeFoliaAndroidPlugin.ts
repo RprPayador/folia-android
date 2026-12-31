@@ -1,16 +1,26 @@
 import { vi } from 'vitest';
 import type {
+    AndroidAppInfo,
+    AndroidAudioInterruptionEvent,
     AndroidGestureExclusionRect,
     AndroidImmersiveModeState,
     AndroidLaunchContext,
     AndroidMediaBridgeReadyResult,
+    AndroidMediaStatePayload,
     AndroidNativeThemeMode,
+    AndroidNetworkStateEvent,
     AndroidPendingExternalIntentResult,
+    AndroidPluginListenerHandle,
     AndroidSystemBarsState,
     AndroidSystemThemeState,
 } from '@/utils/androidRuntime';
 
 // Reusable controllable `FoliaAndroid` native plugin test double for Android bridge unit tests.
+
+export type FakeAddListenerFn = (
+    eventName: string,
+    listener: (event: unknown) => void,
+) => Promise<AndroidPluginListenerHandle>;
 
 export interface DeferredHandle<T> {
     promise: Promise<T>;
@@ -34,6 +44,9 @@ export interface FakeFoliaAndroidPluginOptions {
     initialLaunchContext?: Partial<AndroidLaunchContext>;
     initialSystemTheme?: Partial<AndroidSystemThemeState>;
     getSafeAreaInsets?: () => Promise<AndroidSystemBarsState>;
+    getAppInfo?: () => Promise<AndroidAppInfo>;
+    getAudioInterruptionState?: () => Promise<AndroidAudioInterruptionEvent>;
+    getNetworkState?: () => Promise<AndroidNetworkStateEvent>;
     getImmersiveMode?: () => Promise<AndroidImmersiveModeState>;
     getLaunchContext?: () => Promise<AndroidLaunchContext>;
     setImmersiveMode?: (options: { enabled: boolean }) => Promise<AndroidSystemBarsState>;
@@ -45,6 +58,11 @@ export interface FakeFoliaAndroidPluginOptions {
     notifyMediaBridgeReady?: () => Promise<AndroidMediaBridgeReadyResult>;
     setBackInterceptionEnabled?: (options: { enabled: boolean }) => Promise<void>;
     setGestureExclusionRects?: (options: { rects: AndroidGestureExclusionRect[] }) => Promise<void>;
+    addListener?: (
+        eventName: string,
+        listener: (event: unknown) => void,
+        defaultAddListener: FakeAddListenerFn,
+    ) => Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle;
 }
 
 const DEFAULT_SYSTEM_BARS_STATE: AndroidSystemBarsState = {
@@ -90,12 +108,39 @@ export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOpti
         ...options.initialSystemTheme,
     };
 
+    const defaultAddListener: FakeAddListenerFn = async (eventName, listener) => {
+        let bucket = listeners.get(eventName);
+        if (!bucket) {
+            bucket = new Set();
+            listeners.set(eventName, bucket);
+        }
+        bucket.add(listener);
+        const remove = vi.fn(async () => {
+            bucket?.delete(listener);
+        });
+        const spyBucket = removeSpies.get(eventName) ?? [];
+        spyBucket.push(remove);
+        removeSpies.set(eventName, spyBucket);
+        return { remove };
+    };
+
     const plugin = {
-        updateMediaState: vi.fn(async () => undefined),
+        updateMediaState: vi.fn<(payload: AndroidMediaStatePayload) => Promise<void>>(async () => undefined),
         clearMediaState: vi.fn(async () => undefined),
         notifyMediaBridgeReady: vi.fn(options.notifyMediaBridgeReady ?? (async () => ({ pendingAction: null }))),
         moveTaskToBack: vi.fn(async () => undefined),
         getSafeAreaInsets: vi.fn(options.getSafeAreaInsets ?? (async () => ({ ...safeAreaSnapshot }))),
+        getAppInfo: vi.fn(options.getAppInfo ?? (async () => ({ versionName: '', versionCode: 0 }))),
+        getAudioInterruptionState: vi.fn(options.getAudioInterruptionState ?? (async () => ({
+            active: false,
+            phase: 'idle' as const,
+            kind: 'none' as const,
+        }))),
+        getNetworkState: vi.fn(options.getNetworkState ?? (async () => ({
+            connected: true,
+            validated: true,
+            transport: 'wifi' as const,
+        }))),
         getImmersiveMode: vi.fn(options.getImmersiveMode ?? (async () => ({ ...immersiveSnapshot }))),
         getLaunchContext: vi.fn(options.getLaunchContext ?? (async () => ({ ...launchContextSnapshot }))),
         setImmersiveMode: vi.fn(options.setImmersiveMode ?? (async ({ enabled }: { enabled: boolean }) => ({
@@ -124,21 +169,11 @@ export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOpti
         consumePendingExternalIntent: vi.fn(options.consumePendingExternalIntent ?? (async () => ({ intent: null }))),
         setBackInterceptionEnabled: vi.fn(options.setBackInterceptionEnabled ?? (async () => undefined)),
         setGestureExclusionRects: vi.fn(options.setGestureExclusionRects ?? (async () => undefined)),
-        addListener: vi.fn(async (eventName: string, listener: (event: unknown) => void) => {
-            let bucket = listeners.get(eventName);
-            if (!bucket) {
-                bucket = new Set();
-                listeners.set(eventName, bucket);
-            }
-            bucket.add(listener);
-            const remove = vi.fn(async () => {
-                bucket?.delete(listener);
-            });
-            const spyBucket = removeSpies.get(eventName) ?? [];
-            spyBucket.push(remove);
-            removeSpies.set(eventName, spyBucket);
-            return { remove };
-        }),
+        addListener: vi.fn((eventName: string, listener: (event: unknown) => void) => (
+            options.addListener
+                ? options.addListener(eventName, listener, defaultAddListener)
+                : defaultAddListener(eventName, listener)
+        )),
     };
 
     let previousCapacitor: unknown;

@@ -1,3 +1,4 @@
+import { clearExternalMediaConflictBlock } from './androidAudioInterruption';
 import { rampGain } from './automix/crossfadeGraph';
 import { useAudioSettingsStore } from '../stores/useAudioSettingsStore';
 
@@ -303,6 +304,7 @@ export const noteExplicitPauseIntent = (atMs = Date.now()) => {
 /** Records an explicit user/notification play/resume request, superseding an earlier explicit pause. */
 export const noteExplicitResumeIntent = () => {
     lastExplicitResumeIntentSeq = ++transportIntentSeq;
+    clearExternalMediaConflictBlock();
 };
 
 /** True when an explicit pause occurred after `mark` and has not been superseded by a newer explicit resume. */
