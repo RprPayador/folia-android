@@ -8018,6 +8018,8 @@ export default {
     "skipToContent": "跳至主要内容",
     "playerPanel": "播放面板",
     "playerPanelTabs": "播放面板标签页",
+    "openPlayerPanel": "打开播放面板",
+    "closePlayerPanel": "关闭播放面板",
     "playbackControls": "播放控制",
     "playerViewHeading": "正在播放",
     "latticeViewHeading": "队列墙",
