@@ -275,6 +275,7 @@ describe('Android player stage HUD behavioral tests', () => {
 
     describe('FullscreenLyricsHud', () => {
         it('isolates header and footer during exit window (isFullscreenHudExiting) and forwards refs', async () => {
+            const headerRef = createRef<HTMLElement>();
             const backRef = createRef<HTMLButtonElement>();
             const settingsRef = createRef<HTMLButtonElement>();
             const footerRef = createRef<HTMLElement>();
@@ -299,6 +300,7 @@ describe('Android player stage HUD behavioral tests', () => {
                         likeState: makeLikeState(),
                         transport: makeTransportState(),
                         actions: makeActionBarState(),
+                        fullscreenHeaderRef: headerRef,
                         fullscreenBackRef: backRef,
                         fullscreenSettingsRef: settingsRef,
                         fullscreenFooterRef: footerRef,
@@ -317,6 +319,7 @@ describe('Android player stage HUD behavioral tests', () => {
             expect(footer.getAttribute('data-hud-exiting')).toBe('true');
             expect(footer.hasAttribute('inert')).toBe(true);
             expect(footer.className).toContain('pointer-events-none');
+            expect(headerRef.current).toBe(header);
             expect(backRef.current).not.toBeNull();
             expect(backRef.current?.getAttribute('data-testid')).toBeNull();
             expect(settingsRef.current).not.toBeNull();
@@ -340,6 +343,7 @@ describe('Android player stage HUD behavioral tests', () => {
                 likeState: makeLikeState(),
                 transport: makeTransportState(),
                 actions: makeActionBarState(),
+                fullscreenHeaderRef: createRef<HTMLElement>(),
                 fullscreenBackRef: createRef<HTMLButtonElement>(),
                 fullscreenSettingsRef: createRef<HTMLButtonElement>(),
                 fullscreenFooterRef: createRef<HTMLElement>(),
@@ -407,6 +411,7 @@ describe('Android player stage HUD behavioral tests', () => {
                 likeState: makeLikeState(),
                 transport: makeTransportState(),
                 actions: makeActionBarState(),
+                fullscreenHeaderRef: createRef<HTMLElement>(),
                 fullscreenBackRef: createRef<HTMLButtonElement>(),
                 fullscreenSettingsRef: createRef<HTMLButtonElement>(),
                 fullscreenFooterRef: createRef<HTMLElement>(),
