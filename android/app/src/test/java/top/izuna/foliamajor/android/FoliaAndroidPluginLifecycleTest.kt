@@ -140,22 +140,44 @@ class FoliaAndroidPluginLifecycleTest {
     fun executorsAreDistinctBoundedThreadPoolsWithBoundedQueues() {
         val plugin = FoliaAndroidPlugin()
         try {
-            assertNotSame(plugin.aiExecutor, plugin.pluginIoExecutor)
-            assertEquals(2, plugin.aiExecutor.corePoolSize)
-            assertEquals(6, plugin.aiExecutor.maximumPoolSize)
+            val allExecutors = listOf(
+                plugin.aiExecutor,
+                plugin.sourceNetworkExecutor,
+                plugin.pluginIoExecutor,
+                plugin.heavyIoExecutor,
+                plugin.stagedExportExecutor,
+            )
+            for (i in allExecutors.indices) {
+                for (j in i + 1 until allExecutors.size) {
+                    assertNotSame(allExecutors[i], allExecutors[j])
+                }
+            }
+
+            assertEquals(4, plugin.aiExecutor.corePoolSize)
+            assertEquals(4, plugin.aiExecutor.maximumPoolSize)
             assertTrue(plugin.aiExecutor.allowsCoreThreadTimeOut())
             assertTrue(plugin.aiExecutor.queue is LinkedBlockingQueue)
             assertEquals(64, plugin.aiExecutor.queue.remainingCapacity() + plugin.aiExecutor.queue.size)
 
-            assertEquals(2, plugin.pluginIoExecutor.corePoolSize)
+            assertEquals(4, plugin.sourceNetworkExecutor.corePoolSize)
+            assertEquals(4, plugin.sourceNetworkExecutor.maximumPoolSize)
+            assertTrue(plugin.sourceNetworkExecutor.allowsCoreThreadTimeOut())
+            assertTrue(plugin.sourceNetworkExecutor.queue is LinkedBlockingQueue)
+            assertEquals(64, plugin.sourceNetworkExecutor.queue.remainingCapacity() + plugin.sourceNetworkExecutor.queue.size)
+
+            assertEquals(4, plugin.pluginIoExecutor.corePoolSize)
             assertEquals(4, plugin.pluginIoExecutor.maximumPoolSize)
             assertTrue(plugin.pluginIoExecutor.allowsCoreThreadTimeOut())
             assertTrue(plugin.pluginIoExecutor.queue is LinkedBlockingQueue)
             assertEquals(64, plugin.pluginIoExecutor.queue.remainingCapacity() + plugin.pluginIoExecutor.queue.size)
 
-            assertNotSame(plugin.aiExecutor, plugin.stagedExportExecutor)
-            assertNotSame(plugin.pluginIoExecutor, plugin.stagedExportExecutor)
-            assertEquals(1, plugin.stagedExportExecutor.corePoolSize)
+            assertEquals(2, plugin.heavyIoExecutor.corePoolSize)
+            assertEquals(2, plugin.heavyIoExecutor.maximumPoolSize)
+            assertTrue(plugin.heavyIoExecutor.allowsCoreThreadTimeOut())
+            assertTrue(plugin.heavyIoExecutor.queue is LinkedBlockingQueue)
+            assertEquals(32, plugin.heavyIoExecutor.queue.remainingCapacity() + plugin.heavyIoExecutor.queue.size)
+
+            assertEquals(2, plugin.stagedExportExecutor.corePoolSize)
             assertEquals(2, plugin.stagedExportExecutor.maximumPoolSize)
             assertTrue(plugin.stagedExportExecutor.allowsCoreThreadTimeOut())
             assertTrue(plugin.stagedExportExecutor.queue is LinkedBlockingQueue)
@@ -319,7 +341,10 @@ class FoliaAndroidPluginLifecycleTest {
         assertTrue(plugin.isDestroyed.get())
         assertTrue("Expected mainHandler callbacks to be cleared on destroy", mainCallbacksCleared.get())
         assertTrue(plugin.aiExecutor.isShutdown)
+        assertTrue(plugin.sourceNetworkExecutor.isShutdown)
         assertTrue(plugin.pluginIoExecutor.isShutdown)
+        assertTrue(plugin.heavyIoExecutor.isShutdown)
+        assertTrue(plugin.stagedExportExecutor.isShutdown)
         assertFalse("Global OkHttp dispatcher must stay alive", FoliaHttpClients.dispatcher.executorService.isShutdown)
 
         // Wait briefly for the worker thread to finish and confirm call.resolve() was NOT invoked.
@@ -494,7 +519,7 @@ class FoliaAndroidPluginLifecycleTest {
             )
             plugin.scanLocalDirectory(scanCall)
             assertTrue(scanCall.resolvedLatch.await(5, TimeUnit.SECONDS))
-            assertTrue(scanCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-io-"))
+            assertTrue(scanCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-heavy-io-"))
             val lyricsArr = scanCall.resolvedData.get()?.getJSONArray("lyrics")
             assertEquals(1, lyricsArr?.length())
             val lyricObj = lyricsArr?.getJSONObject(0)

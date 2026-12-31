@@ -10,12 +10,24 @@ const WATERMARK_KEY = 'folia_sync_theme_watermark_v1';
 const dbMocks = vi.hoisted(() => ({
     getCacheEntriesByPrefix: vi.fn(),
     getFromCache: vi.fn(),
+    getManyFromCache: vi.fn(),
+    readCacheKeysByPrefix: vi.fn(),
     removeCacheEntriesByPrefix: vi.fn(),
+    saveManyToCache: vi.fn(),
     saveToCache: vi.fn(),
 }));
 
 const registryMocks = vi.hoisted(() => ({
-    createLegacyNeteaseThemeSyncRecord: vi.fn(),
+    createLegacyNeteaseThemeSyncRecord: vi.fn((cacheKey: string, timestamp: number) => {
+        const match = /^dual_theme_(\d+)$/.exec(cacheKey);
+        if (!match) return null;
+        return {
+            fingerprint: `netease:id:${match[1]}`,
+            cacheKey,
+            updatedAt: new Date(timestamp || 1).toISOString(),
+            source: 'manual' as const,
+        };
+    }),
     readThemeSyncRegistry: vi.fn(),
     getThemeCacheKeyFromFingerprint: vi.fn((fingerprint: string) => {
         const match = /^netease:id:(\d+)$/.exec(fingerprint);
@@ -85,10 +97,15 @@ describe('syncRepository saveSyncLibraryBundleToLocalCache', () => {
         vi.stubGlobal('localStorage', localStorage);
 
         dbMocks.getCacheEntriesByPrefix.mockResolvedValue([]);
+        dbMocks.getManyFromCache.mockResolvedValue(new Map());
+        dbMocks.readCacheKeysByPrefix.mockResolvedValue([]);
         dbMocks.removeCacheEntriesByPrefix.mockResolvedValue(undefined);
+        dbMocks.saveManyToCache.mockResolvedValue(undefined);
         dbMocks.saveToCache.mockResolvedValue(undefined);
+        registryMocks.readThemeSyncRegistry.mockResolvedValue({});
         registryMocks.getThemeSyncRegistryRecords.mockResolvedValue([]);
         registryMocks.replaceThemeSyncRecords.mockResolvedValue(undefined);
+        registryMocks.upsertThemeSyncRecords.mockResolvedValue(undefined);
     });
 
     it('clears stale dual_theme_ cache entries, clears watermark, writes imported themes, and replaces the registry', async () => {
@@ -123,8 +140,11 @@ describe('syncRepository saveSyncLibraryBundleToLocalCache', () => {
 
         expect(dbMocks.removeCacheEntriesByPrefix).toHaveBeenCalledWith(['dual_theme_']);
         expect(localStorage.getItem(WATERMARK_KEY)).toBeNull();
-        expect(dbMocks.saveToCache).toHaveBeenCalledTimes(1);
-        expect(dbMocks.saveToCache).toHaveBeenCalledWith('dual_theme_123', expect.any(Object));
+        expect(dbMocks.saveToCache).not.toHaveBeenCalled();
+        expect(dbMocks.saveManyToCache).toHaveBeenCalledTimes(1);
+        expect(dbMocks.saveManyToCache).toHaveBeenCalledWith([
+            { key: 'dual_theme_123', data: expect.any(Object) },
+        ]);
         expect(registryMocks.replaceThemeSyncRecords).toHaveBeenCalledWith([
             {
                 fingerprint: 'netease:id:123',
@@ -188,9 +208,34 @@ describe('syncRepository saveSyncLibraryBundleToLocalCache', () => {
         const { saveSyncLibraryBundleToLocalCache } = await import('@/services/sync/syncRepository');
         await expect(saveSyncLibraryBundleToLocalCache(bundle)).rejects.toThrow('IndexedDB quota exceeded');
 
-        expect(dbMocks.saveToCache).toHaveBeenLastCalledWith('dual_theme_77', oldTheme);
+        expect(dbMocks.saveToCache).not.toHaveBeenCalled();
+        expect(dbMocks.saveManyToCache).toHaveBeenLastCalledWith([
+            { key: 'dual_theme_77', data: oldTheme },
+        ]);
         expect(registryMocks.replaceThemeSyncRecords).toHaveBeenLastCalledWith(oldRegistry);
         expect(JSON.parse(localStorage.getItem(WATERMARK_KEY) ?? 'null')).toEqual(oldWatermark);
+    });
+
+    it('writes multiple imported themes in one batch instead of one saveToCache per theme', async () => {
+        const bundle: SyncLibraryExportBundle = {
+            kind: 'folia-sync-export',
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            exportedAt: '2026-07-08T00:00:00.000Z',
+            settings: null,
+            themes: Array.from({ length: 20 }, (_, index) => ({
+                fingerprint: `netease:id:${index + 1}`,
+                theme: makeTheme(`Imported ${index + 1}`),
+                updatedAt: '2026-07-08T00:00:00.000Z',
+                source: 'manual' as const,
+            })),
+        };
+
+        const { saveSyncLibraryBundleToLocalCache } = await import('@/services/sync/syncRepository');
+        await saveSyncLibraryBundleToLocalCache(bundle);
+
+        expect(dbMocks.saveToCache).not.toHaveBeenCalled();
+        expect(dbMocks.saveManyToCache).toHaveBeenCalledTimes(1);
+        expect(dbMocks.saveManyToCache.mock.calls[0][0]).toHaveLength(20);
     });
 });
 
@@ -233,5 +278,191 @@ describe('syncRepository pushSyncLibraryBundleToRemote', () => {
             expect.objectContaining({ workerBaseUrl: 'https://sync.example.com' }),
             [expect.objectContaining({ fingerprint: 'netease:id:123', updatedAt: refreshedAt })],
         );
+    });
+
+    it('uploads 10 theme batches with bounded concurrency of 4 and propagates failures', async () => {
+        const themes = Array.from({ length: 1000 }, (_, index) => ({
+            fingerprint: `netease:id:${index + 1}`,
+            theme: makeTheme(`Theme ${index + 1}`),
+            updatedAt: '2026-12-29T00:00:00.001Z',
+            source: 'manual' as const,
+        }));
+        const bundle: SyncLibraryExportBundle = {
+            kind: 'folia-sync-export',
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            exportedAt: '2026-07-08T00:00:00.000Z',
+            settings: null,
+            themes,
+        };
+
+        let inFlight = 0;
+        let maxInFlight = 0;
+        syncClientMocks.putRemoteThemes.mockImplementation(async () => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise(resolve => setTimeout(resolve, 25));
+            inFlight -= 1;
+            return { ok: true, savedCount: 100 };
+        });
+
+        const { pushSyncLibraryBundleToRemote } = await import('@/services/sync/syncRepository');
+        const startedAt = Date.now();
+        await expect(pushSyncLibraryBundleToRemote(bundle)).resolves.toBe(true);
+        const elapsedMs = Date.now() - startedAt;
+
+        expect(syncClientMocks.putRemoteThemes).toHaveBeenCalledTimes(10);
+        expect(maxInFlight).toBeGreaterThan(1);
+        expect(maxInFlight).toBeLessThanOrEqual(4);
+        // 10 sequential 25ms batches would take >= 250ms; concurrency 4 completes in ~3 rounds (~75ms).
+        expect(elapsedMs).toBeLessThan(200);
+
+        syncClientMocks.putRemoteThemes.mockReset();
+        let attempt = 0;
+        syncClientMocks.putRemoteThemes.mockImplementation(async () => {
+            attempt += 1;
+            if (attempt === 3) {
+                throw new Error('batch upload failed');
+            }
+            return { ok: true, savedCount: 100 };
+        });
+
+        await expect(pushSyncLibraryBundleToRemote(bundle)).rejects.toThrow('batch upload failed');
+    });
+});
+
+describe('syncRepository pushMissingLocalThemesToRemote batching and concurrency', () => {
+    let localStorage: ReturnType<typeof createLocalStorageMock>;
+
+    beforeEach(() => {
+        vi.resetModules();
+        vi.clearAllMocks();
+        localStorage = createLocalStorageMock();
+        vi.stubGlobal('window', { localStorage });
+        vi.stubGlobal('localStorage', localStorage);
+
+        syncConfigMocks.isSyncConfigured.mockReturnValue(true);
+        dbMocks.readCacheKeysByPrefix.mockResolvedValue([]);
+        dbMocks.getManyFromCache.mockResolvedValue(new Map());
+        dbMocks.saveManyToCache.mockResolvedValue(undefined);
+        registryMocks.readThemeSyncRegistry.mockResolvedValue({});
+        registryMocks.getThemeSyncRegistryRecords.mockResolvedValue([]);
+        registryMocks.upsertThemeSyncRecords.mockResolvedValue(undefined);
+        syncClientMocks.putRemoteThemes.mockResolvedValue({ ok: true, savedCount: 0 });
+    });
+
+    it('uses batch cache reads/writes for downloads, uploads, and metadata alignment', async () => {
+        const { getThemeBucketId } = await import('@/services/sync/syncMerkle');
+        const equalTheme = makeTheme('Equal');
+        const localNewerTheme = makeTheme('LocalNewer');
+        const remoteNewerTheme = makeTheme('RemoteNewer');
+
+        const localRecords = [
+            { fingerprint: 'netease:id:1', cacheKey: 'dual_theme_1', updatedAt: '2026-07-09T00:00:00.000Z', source: 'manual' as const },
+            { fingerprint: 'netease:id:2', cacheKey: 'dual_theme_2', updatedAt: '2026-07-09T00:00:00.000Z', source: 'edited' as const },
+            { fingerprint: 'netease:id:3', cacheKey: 'dual_theme_3', updatedAt: '2026-07-01T00:00:00.000Z', source: 'manual' as const },
+        ];
+        const remoteRecords = [
+            { fingerprint: 'netease:id:1', theme: equalTheme, updatedAt: '2026-07-08T00:00:00.000Z', source: 'auto' as const },
+            { fingerprint: 'netease:id:3', theme: remoteNewerTheme, updatedAt: '2026-07-10T00:00:00.000Z', source: 'edited' as const },
+            { fingerprint: 'netease:id:4', theme: makeTheme('RemoteOnly'), updatedAt: '2026-07-10T00:00:00.000Z', source: 'manual' as const },
+        ];
+
+        const diffBucketIds = Array.from(new Set([
+            ...localRecords.map(record => getThemeBucketId(record.fingerprint)),
+            ...remoteRecords.map(record => getThemeBucketId(record.fingerprint)),
+        ]));
+
+        registryMocks.getThemeSyncRegistryRecords.mockResolvedValue(localRecords);
+        syncClientMocks.getRemoteThemeManifest.mockResolvedValue({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            bucketCount: 64,
+            themeCount: 3,
+            themesUpdatedAt: '2026-07-10T00:00:00.000Z',
+            buckets: diffBucketIds.map(bucketId => ({
+                bucketId,
+                count: 99,
+                hash: `remote-${bucketId}`,
+                updatedAt: '2026-07-10T00:00:00.000Z',
+            })),
+        });
+        syncClientMocks.getRemoteThemesByBuckets.mockResolvedValue(remoteRecords);
+        dbMocks.getManyFromCache.mockResolvedValue(new Map([
+            ['dual_theme_1', { key: 'dual_theme_1', data: equalTheme, timestamp: 1 }],
+            ['dual_theme_2', { key: 'dual_theme_2', data: localNewerTheme, timestamp: 2 }],
+        ]));
+
+        const { pushMissingLocalThemesToRemote } = await import('@/services/sync/syncRepository');
+        const result = await pushMissingLocalThemesToRemote({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            settingsUpdatedAt: null,
+            themesUpdatedAt: '2026-07-10T00:00:00.000Z',
+            themeCount: 3,
+        });
+
+        expect(result.downloadedCount).toBe(2);
+        expect(result.uploadedCount).toBe(1);
+        expect(dbMocks.getFromCache).not.toHaveBeenCalled();
+        expect(dbMocks.saveToCache).not.toHaveBeenCalled();
+        expect(registryMocks.upsertThemeSyncRecord).not.toHaveBeenCalled();
+        expect(dbMocks.saveManyToCache).toHaveBeenCalledTimes(1);
+        expect(dbMocks.saveManyToCache.mock.calls[0][0]).toHaveLength(2);
+        expect(dbMocks.getManyFromCache).toHaveBeenCalledTimes(1);
+        expect(dbMocks.getManyFromCache).toHaveBeenCalledWith(['dual_theme_1', 'dual_theme_2']);
+        // One batch upsert for downloaded records + one batch upsert for aligned equal-theme record.
+        expect(registryMocks.upsertThemeSyncRecords).toHaveBeenCalledTimes(2);
+        expect(syncClientMocks.putRemoteThemes).toHaveBeenCalledTimes(1);
+        expect(syncClientMocks.putRemoteThemes.mock.calls[0][1]).toEqual([
+            expect.objectContaining({ fingerprint: 'netease:id:2' }),
+        ]);
+    });
+
+    it('fetches bucket batches with bounded concurrency of 4 and preserves batch order', async () => {
+        const diffBuckets = Array.from({ length: 64 }, (_, bucketId) => ({
+            bucketId,
+            count: 1,
+            hash: `remote-${bucketId}`,
+            updatedAt: '2026-07-10T00:00:00.000Z',
+        }));
+
+        syncClientMocks.getRemoteThemeManifest.mockResolvedValue({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            bucketCount: 64,
+            themeCount: 64,
+            themesUpdatedAt: '2026-07-10T00:00:00.000Z',
+            buckets: diffBuckets,
+        });
+
+        let inFlight = 0;
+        let maxInFlight = 0;
+        syncClientMocks.getRemoteThemesByBuckets.mockImplementation(async (_config: unknown, batch: number[]) => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            // Make earlier batches slower to prove ordering is preserved by batch index.
+            await new Promise(resolve => setTimeout(resolve, batch[0] === 0 ? 30 : 10));
+            inFlight -= 1;
+            return [{
+                fingerprint: `netease:id:${batch[0] + 1}`,
+                theme: makeTheme(`Bucket ${batch[0]}`),
+                updatedAt: '2026-07-10T00:00:00.000Z',
+                source: 'manual' as const,
+            }];
+        });
+
+        const { pushMissingLocalThemesToRemote } = await import('@/services/sync/syncRepository');
+        const result = await pushMissingLocalThemesToRemote({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            settingsUpdatedAt: null,
+            themesUpdatedAt: '2026-07-10T00:00:00.000Z',
+            themeCount: 64,
+        });
+
+        expect(syncClientMocks.getRemoteThemesByBuckets).toHaveBeenCalledTimes(2);
+        expect(maxInFlight).toBe(2);
+        expect(result.downloadedCount).toBe(2);
+        expect(dbMocks.saveManyToCache).toHaveBeenCalledTimes(1);
+        expect(dbMocks.saveManyToCache.mock.calls[0][0].map((entry: { key: string }) => entry.key)).toEqual([
+            'dual_theme_1',
+            'dual_theme_33',
+        ]);
     });
 });

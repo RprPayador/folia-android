@@ -15,6 +15,7 @@ import {
     formatReleaseNotesLines,
 } from '../../services/androidUpdateService';
 import { openOutsideLink } from '../../utils/system/outsideLink';
+import { AndroidUpdateLiveStatus } from './AndroidUpdateLiveStatus';
 import { useAndroidVersionInfo, useAndroidVersionStore } from './androidVersionStore';
 
 // Folia Android release notes content displayed inside ReleaseNotesDialog instead of upstream desktop Severance notes.
@@ -37,6 +38,7 @@ export const AndroidReleaseNotesContent: React.FC = () => {
 
     return (
         <div data-testid="android-release-notes">
+            <AndroidUpdateLiveStatus />
             <div className="mb-2.5 flex flex-wrap items-center gap-2">
                 <span
                     data-testid="android-release-badge"
