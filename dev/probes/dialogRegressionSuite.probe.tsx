@@ -61,7 +61,7 @@ const DialogRegressionSuiteProbe: React.FC = () => {
     const eqEnabled = useAudioSettingsStore(state => state.audioEqualizerSettings.enabled);
     const eqPreset = useAudioSettingsStore(state => state.audioEqualizerSettings.preset);
 
-    const loadPreviewLyrics = useCallback(async () => SAMPLE_LYRICS, []);
+    const loadPreviewLyrics = useCallback(() => Promise.resolve(SAMPLE_LYRICS), []);
     const panes = useMemo(() => [
         { id: 'folia', label: 'Folia' },
         { id: 'netease', label: 'NetEase' },
@@ -187,14 +187,15 @@ const DialogRegressionSuiteProbe: React.FC = () => {
                     setLastAction('playlist:close');
                     setActiveDialog(null);
                 }}
-                onSelect={async (playlistId) => {
+                onSelect={(playlistId) => {
                     setSelectedPlaylist(String(playlistId));
                     setLastAction(`playlist:select:${String(playlistId)}`);
                 }}
-                onCreateNamed={async (name) => {
+                onCreateNamed={(name) => {
                     const id = `created-${playlists.length + 1}`;
                     setPlaylists(prev => [...prev, { id, name }]);
                     setLastAction(`playlist:create:${name}`);
+                    return Promise.resolve();
                 }}
             />
 
