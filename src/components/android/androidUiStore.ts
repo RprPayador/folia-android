@@ -97,8 +97,6 @@ interface AndroidUiState {
     streamingMultiSourceLayout: AndroidStreamingMultiSourceLayout;
     /** Active expanded section id in Scheme 3 (`carousel`) full-grid sub-view; cleared by Back or tab/source changes. */
     expandedCarouselSectionId: string | null;
-    /** Transient open/close state for the phone portrait collapsible Streaming dropdown panel. */
-    isMobileStreamingMenuOpen: boolean;
     selectedCollection: ProviderCollection | null;
     stageStyle: AndroidStageStyle;
     /** Opt-in toggle for replacing Classic lyrics with the multi-line focus list in Android tablet split-landscape (default false). */
@@ -121,8 +119,6 @@ interface AndroidUiState {
     toggleStreamingMenuExpanded: () => void;
     setStreamingMultiSourceLayout: (layout: AndroidStreamingMultiSourceLayout) => void;
     setExpandedCarouselSectionId: (sectionId: string | null) => void;
-    setMobileStreamingMenuOpen: (open: boolean) => void;
-    toggleMobileStreamingMenuOpen: () => void;
     setSelectedCollection: (collection: ProviderCollection | null) => void;
     setStageStyle: (style: AndroidStageStyle) => void;
     toggleStageStyle: (currentlySplit: boolean) => void;
@@ -145,7 +141,6 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     isStreamingMenuExpanded: readInitialStreamingMenuExpanded(),
     streamingMultiSourceLayout: readInitialStreamingMultiSourceLayout(),
     expandedCarouselSectionId: null,
-    isMobileStreamingMenuOpen: false,
     selectedCollection: null,
     stageStyle: 'auto',
     classicSplitFocusListEnabled: readInitialClassicSplitFocusListEnabled(),
@@ -160,7 +155,6 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
     manualImmersiveOverride: null,
     setActiveSection: activeSection => set({
         activeSection,
-        isMobileStreamingMenuOpen: false,
         expandedCarouselSectionId: null,
     }),
     setActiveTab: activeTab => set({ activeTab, expandedCarouselSectionId: null }),
@@ -192,8 +186,6 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
         set({ streamingMultiSourceLayout, expandedCarouselSectionId: null });
     },
     setExpandedCarouselSectionId: expandedCarouselSectionId => set({ expandedCarouselSectionId }),
-    setMobileStreamingMenuOpen: isMobileStreamingMenuOpen => set({ isMobileStreamingMenuOpen }),
-    toggleMobileStreamingMenuOpen: () => set(state => ({ isMobileStreamingMenuOpen: !state.isMobileStreamingMenuOpen })),
     setSelectedCollection: selectedCollection => set({ selectedCollection }),
     setStageStyle: stageStyle => set({ stageStyle }),
     toggleStageStyle: currentlySplit => set({
@@ -220,10 +212,6 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
         const state = get();
         if (state.isCookieDialogOpen) {
             set({ isCookieDialogOpen: false, cookieDialogProviderId: null });
-            return true;
-        }
-        if (state.isMobileStreamingMenuOpen) {
-            set({ isMobileStreamingMenuOpen: false });
             return true;
         }
         if (state.isQualityPickerOpen) {
