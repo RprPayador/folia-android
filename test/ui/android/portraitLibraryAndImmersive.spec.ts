@@ -169,19 +169,78 @@ test.describe('android-touch: portrait library, player back hitbox & immersive c
         expect(visibleBack!.rect.w).toBeGreaterThanOrEqual(48);
         expect(visibleBack!.rect.h).toBeGreaterThanOrEqual(48);
 
-        // Wait past 3.5s idle threshold -> HUD fades out and disables pointer-events.
+        // Verify fullscreen HUD foreground safe-area avoids header/footer with zero overlap while background stays 100% full-bleed.
+        const inspectFullscreenSafeArea = () => page.evaluate(() => {
+            const root = document.documentElement;
+            const header = document.querySelector<HTMLElement>('[data-testid="android-player-header"]');
+            const footer = document.querySelector<HTMLElement>('[data-testid="android-player-footer"]');
+            const safeArea = document.querySelector<HTMLElement>('[data-testid="player-visual-surface"] [data-visualizer-safe-area="true"]');
+            const subtitle = document.querySelector<HTMLElement>('[data-testid="player-visual-surface"] [data-visualizer-subtitle-overlay="true"]');
+            const bgStyle = document.querySelector<HTMLElement>('[data-testid="player-visual-surface"] [data-visualizer-style]');
+            const toBox = (el: HTMLElement | null) => {
+                if (!el) return null;
+                const r = el.getBoundingClientRect();
+                return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height };
+            };
+            return {
+                hudVisibleAttr: root.getAttribute('data-android-fullscreen-hud-visible'),
+                hudTopVar: root.style.getPropertyValue('--android-fullscreen-hud-top').trim(),
+                hudBottomVar: root.style.getPropertyValue('--android-fullscreen-hud-bottom').trim(),
+                headerBg: header ? getComputedStyle(header).backgroundColor : null,
+                headerBox: toBox(header),
+                footerBox: toBox(footer),
+                safeAreaBox: toBox(safeArea),
+                subtitleBox: toBox(subtitle),
+                bgStyleBox: toBox(bgStyle),
+                viewport: { width: window.innerWidth, height: window.innerHeight },
+            };
+        });
+
+        await expect.poll(async () => {
+            const metrics = await inspectFullscreenSafeArea();
+            if (!metrics.headerBox || !metrics.footerBox || !metrics.safeAreaBox || !metrics.bgStyleBox) return false;
+            const safeAreaClearsFooter = metrics.safeAreaBox.bottom <= metrics.footerBox.top + 1;
+            const safeAreaClearsHeader = metrics.safeAreaBox.top >= metrics.headerBox.bottom - 1;
+            const subtitleClearsFooter = !metrics.subtitleBox || metrics.subtitleBox.height === 0
+                || metrics.subtitleBox.bottom <= metrics.footerBox.top + 1;
+            const bgFullBleed = metrics.bgStyleBox.width >= metrics.viewport.width - 1
+                && metrics.bgStyleBox.height >= metrics.viewport.height - 1;
+            return metrics.hudVisibleAttr === 'true'
+                && safeAreaClearsFooter
+                && safeAreaClearsHeader
+                && subtitleClearsFooter
+                && bgFullBleed;
+        }, { timeout: 3000 }).toBe(true);
+
+        const visibleSafeMetrics = await inspectFullscreenSafeArea();
+        expect(visibleSafeMetrics.headerBg).toBe('rgba(0, 0, 0, 0)');
+        expect(parseFloat(visibleSafeMetrics.hudTopVar)).toBeGreaterThan(0);
+        expect(parseFloat(visibleSafeMetrics.hudBottomVar)).toBeGreaterThan(100);
+        expect(visibleSafeMetrics.safeAreaBox!.bottom).toBeLessThanOrEqual(visibleSafeMetrics.footerBox!.top + 1);
+        expect(visibleSafeMetrics.safeAreaBox!.top).toBeGreaterThanOrEqual(visibleSafeMetrics.headerBox!.bottom - 1);
+        expect(visibleSafeMetrics.bgStyleBox!.width).toBeGreaterThanOrEqual(visibleSafeMetrics.viewport.width - 1);
+        expect(visibleSafeMetrics.bgStyleBox!.height).toBeGreaterThanOrEqual(visibleSafeMetrics.viewport.height - 1);
+
+        // Wait past 3.5s idle threshold -> HUD fades out, disables pointer-events, and safe-area expands to full viewport.
         await expect.poll(async () => {
             const snap = await inspectPlayerBack(page);
             const btn = snap.backButtons.find(b => b.inViewport);
-            return btn ? {
+            const metrics = await inspectFullscreenSafeArea();
+            return btn && metrics.safeAreaBox && metrics.bgStyleBox ? {
                 opacity: btn.opacity,
                 pointerEvents: btn.pointerEvents,
                 hitLandsOnSelf: btn.hitLandsOnSelf,
+                hudVisibleAttr: metrics.hudVisibleAttr,
+                safeAreaExpanded: metrics.safeAreaBox.top <= 1 && metrics.safeAreaBox.bottom >= metrics.viewport.height - 1,
+                bgFullBleed: metrics.bgStyleBox.width >= metrics.viewport.width - 1 && metrics.bgStyleBox.height >= metrics.viewport.height - 1,
             } : null;
         }, { timeout: 8000 }).toEqual({
             opacity: '0',
             pointerEvents: 'none',
             hitLandsOnSelf: false,
+            hudVisibleAttr: 'false',
+            safeAreaExpanded: true,
+            bgFullBleed: true,
         });
 
         // Touch wake by tapping lyric area -> HUD restores visibility and hit-test.
