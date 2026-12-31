@@ -50,8 +50,7 @@ import { getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import type { HomeSurfaceProps } from '../../components/app/home/homeSurfaceTypes';
 import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import { useAppViewStore } from '../../stores/useAppViewStore';
-import { useSettingsModalStore } from '../../stores/useSettingsModalStore';
-import { useLoginWindowStore } from '../../components/login/loginWindowStore';
+import { hasBlockingAndroidBackOverlay } from '../../components/shared/androidBackGuards';
 import { isAndroidRuntime, registerAndroidBackHandler } from '../../platform/runtime';
 import { countRender } from '../../dev/renderCount';
 import { useLibraryBackdrop } from './useLibraryBackdrop';
@@ -475,7 +474,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
             return undefined;
         }
         return registerAndroidBackHandler(() => {
-            if (useSettingsModalStore.getState().settingsModalState.isOpen || useLoginWindowStore.getState().isOpen) {
+            if (hasBlockingAndroidBackOverlay()) {
                 return false;
             }
             handleBackCollectionRef.current();

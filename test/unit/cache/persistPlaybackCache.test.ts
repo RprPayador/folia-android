@@ -124,4 +124,25 @@ describe('persistPlaybackCache', () => {
         expect(usePlaybackStore.getState().sessionCacheOverwriteFrozen).toBe(false);
         expect(usePlaybackStore.getState().sessionStateHydrated).toBe(true);
     });
+
+    it('persists a shuffled queue order alongside the current song', async () => {
+        const current = song(1, 'Current');
+        const second = song(2, 'Second');
+        const third = song(3, 'Third');
+
+        const result = await persistPlaybackCache(current, [current, third, second]);
+
+        expect(result).toEqual({ ok: true });
+        expect(saveToCacheResult).toHaveBeenCalledWith('last_song', expect.objectContaining({ id: 1, name: 'Current' }));
+        expect(saveToCacheResult).toHaveBeenCalledWith('last_queue', [
+            expect.objectContaining({ id: 1, name: 'Current' }),
+            expect.objectContaining({ id: 3, name: 'Third' }),
+            expect.objectContaining({ id: 2, name: 'Second' }),
+        ]);
+    });
+
+    it('returns safely without writing cache when currentSong is null', async () => {
+        await expect(persistPlaybackCache(null, [song(1, 'A'), song(2, 'B')])).resolves.toEqual({ ok: true });
+        expect(saveToCacheResult).not.toHaveBeenCalled();
+    });
 });

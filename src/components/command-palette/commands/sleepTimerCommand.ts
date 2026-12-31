@@ -1,4 +1,5 @@
 import { Timer } from 'lucide-react';
+import { isAndroidRuntime } from '../../../platform/runtime';
 import { defineCommand } from '../commandFactories';
 import { describeSleepTimerQuery, parseSleepTimerQuery, SLEEP_TIMER_SYNTAX_SPEC } from '../sleepTimerQuery';
 import { sleepTimerSurface } from '../surfaces/sleepTimerSurface';
@@ -6,16 +7,27 @@ import type { CommandPaletteCommand } from '../types';
 
 // src/components/command-palette/commands/sleepTimerCommand.ts
 
+const isNarrowViewport = () => typeof window !== 'undefined' && window.innerWidth < 640;
+
 export const sleepTimerCommand: CommandPaletteCommand = defineCommand({
     id: 'sleep-timer',
     group: 'settings',
     title: 'Sleep timer',
     description: 'Pause playback after a chosen duration, or close the desktop app',
+    getDescription: (t) => (
+        isAndroidRuntime()
+            ? t('commandPalette.commands.sleep-timer.androidDescription', { defaultValue: 'Pause playback after a chosen duration' })
+            : t('commandPalette.commands.sleep-timer.description', { defaultValue: 'Pause playback after a chosen duration, or close the desktop app' })
+    ),
     keywords: ['auto close', 'auto quit', 'shutdown timer', '定时关闭', '睡眠定时', '自动关闭', '到时关闭', '倒计时退出'],
     icon: Timer,
     surface: sleepTimerSurface,
     syntax: SLEEP_TIMER_SYNTAX_SPEC,
-    placeholder: context => context.shared.t('commandPalette.sleepTimerInputPlaceholder', 'Enter minutes, --on, or --off'),
+    placeholder: context => (
+        isAndroidRuntime() && isNarrowViewport()
+            ? context.shared.t('commandPalette.sleepTimerInputPlaceholderCompact', 'Min / --on')
+            : context.shared.t('commandPalette.sleepTimerInputPlaceholder', 'Enter minutes, --on, or --off')
+    ),
     requiresInput: true,
     getPreview: (input, context) => {
         const configuredTotalMinutes = context.settings.sleepTimerHours * 60 + context.settings.sleepTimerMinutes;

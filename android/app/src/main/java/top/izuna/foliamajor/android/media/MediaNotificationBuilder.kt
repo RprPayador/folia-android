@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import android.view.KeyEvent
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.media.app.NotificationCompat.MediaStyle
@@ -69,6 +70,14 @@ internal class MediaNotificationBuilder(
             } else {
                 NotificationActionDeliveryMode.SERVICE
             }
+        }
+
+        internal fun resolveMediaButtonKeyCode(intentAction: String): Int? = when (intentAction) {
+            MediaPlaybackService.ACTION_PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
+            MediaPlaybackService.ACTION_TOGGLE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            MediaPlaybackService.ACTION_NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+            MediaPlaybackService.ACTION_PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> null
         }
 
         internal fun resolveNotificationSmallIcon(isPlaying: Boolean): Int =
@@ -537,22 +546,46 @@ internal class MediaNotificationBuilder(
                 serviceActionIntent(actionSpec.intentAction, actionSpec.requestCode)
         }
 
+    private fun buildServiceChannelActionIntent(
+        action: String,
+        startedForeground: Boolean,
+        intentFactory: (Context) -> Intent,
+        keyEventFactory: (Int, Int) -> KeyEvent,
+    ): Intent = intentFactory(context).apply {
+        val keyCode = resolveMediaButtonKeyCode(action)
+        if (keyCode != null) {
+            this.action = Intent.ACTION_MEDIA_BUTTON
+            putExtra(Intent.EXTRA_KEY_EVENT, keyEventFactory(KeyEvent.ACTION_DOWN, keyCode))
+        } else {
+            this.action = action
+            if (startedForeground) {
+                putExtra(MediaPlaybackService.EXTRA_STARTED_FOREGROUND, true)
+            }
+            MediaPlaybackService.attachInternalCommandToken(this)
+        }
+    }
+
     internal fun buildForegroundServiceActionIntent(
         action: String,
         intentFactory: (Context) -> Intent = { ctx -> Intent(ctx, MediaPlaybackService::class.java) },
-    ): Intent = intentFactory(context).apply {
-        this.action = action
-        putExtra(MediaPlaybackService.EXTRA_STARTED_FOREGROUND, true)
-        MediaPlaybackService.attachInternalCommandToken(this)
-    }
+        keyEventFactory: (Int, Int) -> KeyEvent = { eventAction, keyCode -> KeyEvent(eventAction, keyCode) },
+    ): Intent = buildServiceChannelActionIntent(
+        action = action,
+        startedForeground = true,
+        intentFactory = intentFactory,
+        keyEventFactory = keyEventFactory,
+    )
 
     internal fun buildServiceActionIntent(
         action: String,
         intentFactory: (Context) -> Intent = { ctx -> Intent(ctx, MediaPlaybackService::class.java) },
-    ): Intent = intentFactory(context).apply {
-        this.action = action
-        MediaPlaybackService.attachInternalCommandToken(this)
-    }
+        keyEventFactory: (Int, Int) -> KeyEvent = { eventAction, keyCode -> KeyEvent(eventAction, keyCode) },
+    ): Intent = buildServiceChannelActionIntent(
+        action = action,
+        startedForeground = false,
+        intentFactory = intentFactory,
+        keyEventFactory = keyEventFactory,
+    )
 
     private fun foregroundServiceActionIntent(action: String, requestCode: Int): PendingIntent {
         val intent = buildForegroundServiceActionIntent(action)

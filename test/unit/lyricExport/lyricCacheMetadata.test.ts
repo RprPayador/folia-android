@@ -4,15 +4,18 @@ import type { SongResult } from '@/types';
 // Unit tests for lyricCacheMetadata sidecar key generation, QQ songId preservation, and empty-title guard.
 
 const saveToCacheMock = vi.hoisted(() => vi.fn());
+const saveManyToCacheMock = vi.hoisted(() => vi.fn());
 
 vi.mock('@/services/db', () => ({
     saveToCache: saveToCacheMock,
+    saveManyToCache: saveManyToCacheMock,
 }));
 
 const {
     getLyricCacheMetadataKey,
     LYRIC_CACHE_META_SUFFIX,
     saveLyricCacheSongMetadata,
+    saveLyricCacheSongMetadataBatch,
     saveLyricCacheSongMetadataBySongKey,
     songToExportMetadata,
 } = await import('@/services/lyricExport/lyricCacheMetadata');
@@ -31,6 +34,8 @@ describe('lyricCacheMetadata', () => {
     beforeEach(() => {
         saveToCacheMock.mockReset();
         saveToCacheMock.mockResolvedValue(undefined);
+        saveManyToCacheMock.mockReset();
+        saveManyToCacheMock.mockResolvedValue(undefined);
     });
 
     describe('songToExportMetadata', () => {
@@ -114,6 +119,43 @@ describe('lyricCacheMetadata', () => {
             await saveLyricCacheSongMetadataBySongKey('netease:43', { artist: 'World' });
 
             expect(saveToCacheMock).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('saveLyricCacheSongMetadataBatch', () => {
+        it('writes 50 valid metadata entries in a single saveManyToCache call and filters empty titles', async () => {
+            const batch = [
+                ...Array.from({ length: 50 }, (_, index) => ({
+                    songKey: `online:netease:${index + 1}`,
+                    metadata: { title: `Song ${index + 1}`, artist: 'Artist', songId: index + 1 },
+                })),
+                { songKey: 'online:netease:empty1', metadata: { title: '', artist: 'Artist' } },
+                { songKey: 'online:netease:empty2', metadata: { artist: 'Artist' } },
+            ];
+
+            await saveLyricCacheSongMetadataBatch(batch);
+
+            expect(saveToCacheMock).not.toHaveBeenCalled();
+            expect(saveManyToCacheMock).toHaveBeenCalledTimes(1);
+            const written = saveManyToCacheMock.mock.calls[0][0] as Array<{ key: string; data: unknown }>;
+            expect(written).toHaveLength(50);
+            expect(written[0]).toEqual({
+                key: 'lyric_online:netease:1_meta',
+                data: { title: 'Song 1', artist: 'Artist', songId: 1 },
+            });
+            expect(written[49]).toEqual({
+                key: 'lyric_online:netease:50_meta',
+                data: { title: 'Song 50', artist: 'Artist', songId: 50 },
+            });
+        });
+
+        it('does not call saveManyToCache when every entry has an empty or missing title', async () => {
+            await saveLyricCacheSongMetadataBatch([
+                { songKey: 'online:netease:1', metadata: { title: '', artist: 'A' } },
+                { songKey: 'online:netease:2', metadata: { artist: 'B' } },
+            ]);
+
+            expect(saveManyToCacheMock).not.toHaveBeenCalled();
         });
     });
 });

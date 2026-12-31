@@ -457,3 +457,149 @@ test.describe('player control slots', () => {
         expect(await page.locator(ROOT).getAttribute('data-probe-slot-hits')).toBe('cmd:queue');
     });
 });
+
+test.describe('keyboard accessibility (WCAG 2.2)', () => {
+    const TRIGGER = '[data-capsule-trigger="true"]';
+    const PLAY_BUTTON = 'button[aria-label="Pause"], button[aria-label="Play"], button[aria-label="暂停"], button[aria-label="播放"]';
+
+    test('focusing the collapsed progress slider expands the capsule and keeps focus without dropping to body', async ({ page }) => {
+        const range = page.locator('[data-ponder="player-bar"] input[type="range"]').first();
+        await expect(page.locator(PLAY_BUTTON)).toHaveCount(0);
+
+        await range.focus();
+
+        // ExpandedView and quick actions appear immediately on keyboard focus.
+        await expect(page.locator(PLAY_BUTTON)).toBeVisible();
+        await expect(page.getByTestId('capsule-quick-actions')).toBeVisible();
+
+        // Focus stayed on the newly mounted range input rather than being lost to document.body.
+        const activeInfo = await page.evaluate(() => ({
+            tag: document.activeElement?.tagName.toLowerCase(),
+            type: (document.activeElement as HTMLInputElement | null)?.type ?? null,
+            inCapsule: Boolean(document.activeElement?.closest('[data-ponder="player-bar"]')),
+        }));
+        expect(activeInfo).toEqual({ tag: 'input', type: 'range', inCapsule: true });
+    });
+
+    test('focusing the semantic trigger button expands the capsule, exposes accessible name/role, and has no nested interactive elements', async ({ page }) => {
+        await setPlaybackEntryView(page, 'player');
+        const trigger = page.locator(TRIGGER);
+        await expect(trigger).toBeVisible();
+        await expect(trigger).toHaveAttribute('type', 'button');
+
+        const semantics = await trigger.evaluate((el) => ({
+            tag: el.tagName.toLowerCase(),
+            ariaLabel: el.getAttribute('aria-label'),
+            nestedInteractiveCount: el.querySelectorAll('button, a, input, textarea, select, [role="button"]').length,
+        }));
+        expect(semantics.tag).toBe('button');
+        expect(semantics.ariaLabel).toBeTruthy();
+        expect(semantics.nestedInteractiveCount).toBe(0);
+
+        await trigger.focus();
+        await expect(page.locator(PLAY_BUTTON)).toBeVisible();
+        await expect(page.getByTestId('capsule-quick-actions')).toBeVisible();
+
+        // Play/pause button has explicit type="button" and accessible name.
+        const playBtn = page.locator(PLAY_BUTTON).first();
+        await expect(playBtn).toHaveAttribute('type', 'button');
+        await expect(playBtn).toHaveAttribute('aria-label', /pause|play|暂停|播放/i);
+    });
+
+    test('Enter and Space on the semantic trigger button activate player, home, and lattice actions', async ({ page }) => {
+        // 1. Player view -> opens command palette
+        await setPlaybackEntryView(page, 'player');
+        const trigger = page.locator(TRIGGER);
+        await trigger.focus();
+        await page.keyboard.press('Enter');
+        await expect.poll(() => paletteRequestSeq(page)).toBe(1);
+        await expect(page.locator(ROOT)).toHaveAttribute('data-probe-player-navigations', '0');
+
+        await page.keyboard.press('Space');
+        await expect.poll(() => paletteRequestSeq(page)).toBe(2);
+
+        // 2. Home view -> navigates to player
+        await page.locator('[data-probe-action="view-home"]').click();
+        await trigger.focus();
+        await expect(trigger).toHaveAttribute('aria-label', /open the player|前往播放页/i);
+        await page.keyboard.press('Enter');
+        await expect(page.locator(ROOT)).toHaveAttribute('data-probe-player-navigations', '1');
+
+        await page.keyboard.press('Space');
+        await expect(page.locator(ROOT)).toHaveAttribute('data-probe-player-navigations', '2');
+
+        // 3. Lattice view -> locates current song
+        await page.locator('[data-probe-action="view-lattice"]').click();
+        await trigger.focus();
+        await expect(trigger).toHaveAttribute('aria-label', /find now playing|定位正在播放/i);
+        await page.keyboard.press('Enter');
+        await expect(page.locator(ROOT)).toHaveAttribute('data-probe-lattice-focus', '1');
+
+        await page.keyboard.press('Space');
+        await expect(page.locator(ROOT)).toHaveAttribute('data-probe-lattice-focus', '2');
+    });
+
+    test('Escape dismisses focus expansion without stealing focus and does not interfere with positioning or slot picker', async ({ page }) => {
+        const trigger = page.locator(TRIGGER);
+        await trigger.focus();
+        await expect(page.locator(PLAY_BUTTON)).toBeVisible();
+        await expect(page.getByTestId('capsule-quick-actions')).toBeVisible();
+
+        // Escape collapses the capsule while keeping focus on the trigger button.
+        await page.keyboard.press('Escape');
+        await expect(page.locator(PLAY_BUTTON)).toHaveCount(0);
+        await expect(page.getByTestId('capsule-quick-actions')).toHaveCount(0);
+        const stillOnTrigger = await trigger.evaluate(el => document.activeElement === el);
+        expect(stillOnTrigger).toBe(true);
+
+        // Blurring out and refocusing re-expands the capsule.
+        await page.locator('[data-probe-action="toggle-chrome"]').focus();
+        await trigger.focus();
+        await expect(page.locator(PLAY_BUTTON)).toBeVisible();
+
+        // Pressing Escape from an ExpandedView-only control (Play button) collapses and moves focus to the trigger button rather than body.
+        await page.locator(PLAY_BUTTON).first().focus();
+        await page.keyboard.press('Escape');
+        await expect(page.locator(PLAY_BUTTON)).toHaveCount(0);
+        const restoredToTrigger = await trigger.evaluate(el => document.activeElement === el);
+        expect(restoredToTrigger).toBe(true);
+
+        // Positioning mode still receives Escape cleanly.
+        await enterPositioning(page);
+        await expect(page.locator(TRIGGER)).toHaveCount(0);
+        await page.keyboard.press('Escape');
+        await expect(page.locator(ROOT)).toHaveAttribute('data-probe-positioning', 'off');
+
+        // Slot picker still receives Escape without collapsing while open.
+        await trigger.focus();
+        await expect(page.locator(PLAY_BUTTON)).toBeVisible();
+        const loopBtn = page.getByRole('button', { name: /^(loop (all|one|off)|列表循环|单曲循环|关闭循环)$/i });
+        await loopBtn.click({ button: 'right' });
+        const slotPickerMenu = page.locator('[role="dialog"], [role="menu"]').first();
+        await expect(slotPickerMenu).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(slotPickerMenu).toHaveCount(0);
+    });
+
+    test('TrackTitleNavigator prev/next arrows become visible when focused via keyboard', async ({ page }) => {
+        await page.locator('[data-probe-action="enable-track-nav"]').click();
+        const trigger = page.locator(TRIGGER);
+        await trigger.focus();
+
+        const prevArrow = page.getByRole('button', { name: 'Previous track' });
+        const nextArrow = page.getByRole('button', { name: 'Next track' });
+        await expect(prevArrow).toBeVisible();
+        await expect(nextArrow).toBeVisible();
+
+        // Focus the previous track arrow via keyboard Tab from trigger.
+        await page.keyboard.press('Tab');
+        const isActive = await prevArrow.evaluate(el => document.activeElement === el);
+        expect(isActive).toBe(true);
+        await expect.poll(() => prevArrow.evaluate(el => Number(getComputedStyle(el).opacity))).toBe(1);
+
+        // Activating with Enter invokes onPrev without triggering capsule navigation.
+        await page.keyboard.press('Enter');
+        await expect(page.locator(ROOT)).toHaveAttribute('data-probe-slot-hits', 'prev');
+        await expect(page.locator(ROOT)).toHaveAttribute('data-probe-player-navigations', '0');
+    });
+});

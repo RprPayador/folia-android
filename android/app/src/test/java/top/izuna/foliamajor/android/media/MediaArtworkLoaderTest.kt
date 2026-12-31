@@ -246,6 +246,371 @@ class MediaArtworkLoaderTest {
             // Cancelling prefetches cancels all in-flight calls.
             loader.cancelQueueArtworkPrefetches()
             assertTrue(activeCalls.all { it.isCanceled() })
+            assertEquals(0, loader.activeQueuePrefetchCountForTest())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private fun buildResponse(
+        request: Request,
+        code: Int,
+        location: String? = null,
+        bodyBytes: ByteArray = ByteArray(0),
+        contentType: String = "image/jpeg",
+    ): Response = Response.Builder()
+        .request(request)
+        .protocol(Protocol.HTTP_1_1)
+        .code(code)
+        .message(if (code == 200) "OK" else "Redirect")
+        .apply {
+            if (location != null) {
+                header("Location", location)
+            }
+            if (code == 200) {
+                header("Content-Type", contentType)
+                body(bodyBytes.toResponseBody(contentType.toMediaType()))
+            } else {
+                body(ByteArray(0).toResponseBody("text/plain".toMediaType()))
+            }
+        }
+        .build()
+
+    @Test
+    fun fetchArtworkRejectsHttpAndDisallowedRedirectsWithoutCaching() {
+        val tempDir = Files.createTempDirectory("media_artwork_redirect_reject_test").toFile()
+        try {
+            val cache = MediaArtworkCache(tempDir)
+            val stubBitmap = allocateTestBitmap()
+            val disallowedTargets = listOf(
+                "http://p1.music.126.net/downgrade.jpg",
+                "https://evil.example.com/ssrf.jpg",
+                "http://127.0.0.1/internal.jpg",
+                null,
+            )
+
+            for ((index, targetLocation) in disallowedTargets.withIndex()) {
+                val coverUrl = "https://p1.music.126.net/cover-reject-$index.jpg"
+                val seenRequests = CopyOnWriteArrayList<Request>()
+                val deliveredUrls = CopyOnWriteArrayList<String>()
+
+                val factory = Call.Factory { request ->
+                    FakeCall(request) { call, callback ->
+                        seenRequests.add(request)
+                        if (request.cacheControl.onlyIfCached) {
+                            callback.onResponse(call, buildResponse(request, code = 504))
+                        } else {
+                            callback.onResponse(call, buildResponse(request, code = 302, location = targetLocation))
+                        }
+                    }
+                }
+
+                val loader = MediaArtworkLoader(
+                    isAlive = { true },
+                    currentCoverUrl = { coverUrl },
+                    callFactory = { factory },
+                    networkPolicy = { ArtworkNetworkPolicy(online = true, dataSaverRestricted = false, metered = false) },
+                    artworkCache = { cache },
+                    submitInlineDecodeTask = { null },
+                    decodeBitmap = { stubBitmap },
+                    postToMain = { it.run() },
+                    onArtworkLoaded = { url, _ -> deliveredUrls.add(url) },
+                    onQueueArtworkCached = {},
+                )
+
+                loader.fetchArtworkAsync(coverUrl)
+
+                // Initial network request + FORCE_CACHE fallback only; redirect target is never requested.
+                assertEquals(2, seenRequests.size)
+                assertEquals(coverUrl, seenRequests[0].url.toString())
+                assertEquals(coverUrl, seenRequests[1].url.toString())
+                assertTrue(seenRequests[1].cacheControl.onlyIfCached)
+                assertTrue(deliveredUrls.isEmpty())
+                assertNull(cache.resolveCachedFile(coverUrl))
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fetchArtworkFollowsAllowlistedHttpsRedirectsWithinHopLimitAndPreservesOriginalCacheKey() {
+        val tempDir = Files.createTempDirectory("media_artwork_redirect_ok_test").toFile()
+        try {
+            val cache = MediaArtworkCache(tempDir)
+            val originalUrl = "https://p1.music.126.net/start.jpg"
+            val hop1Url = "https://p1.music.126.net/cdn/hop1.jpg"
+            val hop2Url = "https://f4.bcbits.com/img/hop2.jpg"
+            val hop3Url = "https://i1.sndcdn.com/artworks-final.jpg"
+            val payload = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+            val seenRequests = CopyOnWriteArrayList<Request>()
+            val deliveredUrls = CopyOnWriteArrayList<String>()
+            val stubBitmap = allocateTestBitmap()
+
+            val factory = Call.Factory { request ->
+                FakeCall(request) { call, callback ->
+                    seenRequests.add(request)
+                    val response = when (request.url.toString()) {
+                        originalUrl -> buildResponse(request, code = 302, location = "/cdn/hop1.jpg")
+                        hop1Url -> buildResponse(request, code = 307, location = hop2Url)
+                        hop2Url -> buildResponse(request, code = 301, location = hop3Url)
+                        hop3Url -> buildResponse(request, code = 200, bodyBytes = payload)
+                        else -> buildResponse(request, code = 404)
+                    }
+                    callback.onResponse(call, response)
+                }
+            }
+
+            val loader = MediaArtworkLoader(
+                isAlive = { true },
+                currentCoverUrl = { originalUrl },
+                callFactory = { factory },
+                networkPolicy = { ArtworkNetworkPolicy(online = true, dataSaverRestricted = false, metered = false) },
+                artworkCache = { cache },
+                submitInlineDecodeTask = { null },
+                decodeBitmap = { stubBitmap },
+                postToMain = { it.run() },
+                onArtworkLoaded = { url, _ -> deliveredUrls.add(url) },
+                onQueueArtworkCached = {},
+            )
+
+            loader.fetchArtworkAsync(originalUrl)
+
+            assertEquals(listOf(originalUrl, hop1Url, hop2Url, hop3Url), seenRequests.map { it.url.toString() })
+            assertNull(seenRequests[0].header("Referer"))
+            assertNull(seenRequests[1].header("Referer"))
+            assertEquals("https://bandcamp.com/", seenRequests[2].header("Referer"))
+            assertEquals("https://soundcloud.com/", seenRequests[3].header("Referer"))
+            assertEquals(listOf(originalUrl), deliveredUrls)
+            assertNotNull(cache.resolveCachedFile(originalUrl))
+            assertNull(cache.resolveCachedFile(hop3Url))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fetchArtworkRejectsRedirectsExceedingMaxHops() {
+        val tempDir = Files.createTempDirectory("media_artwork_redirect_hops_test").toFile()
+        try {
+            val cache = MediaArtworkCache(tempDir)
+            val originalUrl = "https://p1.music.126.net/hop-0.jpg"
+            val seenNetworkUrls = CopyOnWriteArrayList<String>()
+            val deliveredUrls = CopyOnWriteArrayList<String>()
+            val stubBitmap = allocateTestBitmap()
+
+            val factory = Call.Factory { request ->
+                FakeCall(request) { call, callback ->
+                    if (request.cacheControl.onlyIfCached) {
+                        callback.onResponse(call, buildResponse(request, code = 504))
+                        return@FakeCall
+                    }
+                    val currentUrl = request.url.toString()
+                    seenNetworkUrls.add(currentUrl)
+                    val nextHop = seenNetworkUrls.size
+                    callback.onResponse(
+                        call,
+                        buildResponse(request, code = 302, location = "https://p1.music.126.net/hop-$nextHop.jpg"),
+                    )
+                }
+            }
+
+            val loader = MediaArtworkLoader(
+                isAlive = { true },
+                currentCoverUrl = { originalUrl },
+                callFactory = { factory },
+                networkPolicy = { ArtworkNetworkPolicy(online = true, dataSaverRestricted = false, metered = false) },
+                artworkCache = { cache },
+                submitInlineDecodeTask = { null },
+                decodeBitmap = { stubBitmap },
+                postToMain = { it.run() },
+                onArtworkLoaded = { url, _ -> deliveredUrls.add(url) },
+                onQueueArtworkCached = {},
+            )
+
+            loader.fetchArtworkAsync(originalUrl)
+
+            // Initial request + 3 followed redirects = 4 network requests; 4th redirect is rejected.
+            assertEquals(MediaArtworkLoader.MAX_ARTWORK_REDIRECT_HOPS + 1, seenNetworkUrls.size)
+            assertEquals(
+                listOf(
+                    "https://p1.music.126.net/hop-0.jpg",
+                    "https://p1.music.126.net/hop-1.jpg",
+                    "https://p1.music.126.net/hop-2.jpg",
+                    "https://p1.music.126.net/hop-3.jpg",
+                ),
+                seenNetworkUrls,
+            )
+            assertTrue(deliveredUrls.isEmpty())
+            assertNull(cache.resolveCachedFile(originalUrl))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun prefetchAdjacentQueueArtworkValidatesRedirectsAndReusesConcurrencySlot() {
+        val tempDir = Files.createTempDirectory("media_artwork_prefetch_redirect_test").toFile()
+        try {
+            val cache = MediaArtworkCache(tempDir)
+            val payload = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+            val cachedNotifications = CopyOnWriteArrayList<String>()
+            val seenUrls = CopyOnWriteArrayList<String>()
+            val maxObservedActiveSlots = AtomicInteger(0)
+            lateinit var loader: MediaArtworkLoader
+
+            val queue = listOf(
+                RecentPlaybackTrack("track-1", "T1", "A", "Al", "https://p1.music.126.net/active.jpg"),
+                RecentPlaybackTrack("track-2", "T2", "A", "Al", "https://p1.music.126.net/blocked.jpg"),
+                RecentPlaybackTrack("track-3", "T3", "A", "Al", "https://p1.music.126.net/allowed-start.jpg"),
+            )
+
+            val factory = Call.Factory { request ->
+                FakeCall(request) { call, callback ->
+                    val currentSlots = loader.activeQueuePrefetchCountForTest()
+                    maxObservedActiveSlots.accumulateAndGet(currentSlots, ::maxOf)
+                    val url = request.url.toString()
+                    seenUrls.add(url)
+                    val response = when (url) {
+                        "https://p1.music.126.net/blocked.jpg" ->
+                            buildResponse(request, code = 302, location = "http://evil.example.com/cover.jpg")
+                        "https://p1.music.126.net/allowed-start.jpg" ->
+                            buildResponse(request, code = 302, location = "/relative/step1.jpg")
+                        "https://p1.music.126.net/relative/step1.jpg" ->
+                            buildResponse(request, code = 302, location = "https://f4.bcbits.com/img/final.jpg")
+                        "https://f4.bcbits.com/img/final.jpg" ->
+                            buildResponse(request, code = 200, bodyBytes = payload, contentType = "image/png")
+                        else -> buildResponse(request, code = 404)
+                    }
+                    callback.onResponse(call, response)
+                }
+            }
+
+            loader = MediaArtworkLoader(
+                isAlive = { true },
+                currentCoverUrl = { queue[0].coverUrl },
+                callFactory = { factory },
+                networkPolicy = { ArtworkNetworkPolicy(online = true, dataSaverRestricted = false, metered = false) },
+                artworkCache = { cache },
+                submitInlineDecodeTask = { null },
+                decodeBitmap = { null },
+                postToMain = { it.run() },
+                onArtworkLoaded = { _, _ -> },
+                onQueueArtworkCached = { cachedNotifications.add(it) },
+            )
+
+            loader.prefetchAdjacentQueueArtwork(queue, activeMediaId = "track-1")
+
+            assertFalse(seenUrls.contains("http://evil.example.com/cover.jpg"))
+            assertNull(cache.resolveCachedFile("https://p1.music.126.net/blocked.jpg"))
+            assertNotNull(cache.resolveCachedFile("https://p1.music.126.net/allowed-start.jpg"))
+            assertNull(cache.resolveCachedFile("https://f4.bcbits.com/img/final.jpg"))
+            assertEquals(listOf("https://p1.music.126.net/allowed-start.jpg"), cachedNotifications)
+            assertEquals(0, loader.activeQueuePrefetchCountForTest())
+            assertTrue(maxObservedActiveSlots.get() <= MediaArtworkLoader.MAX_CONCURRENT_QUEUE_PREFETCH_CALLS)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelQueueArtworkPrefetchesIsIdempotentAcrossAsyncCallbacksAndPreservesConcurrencyCap() {
+        val tempDir = Files.createTempDirectory("media_artwork_prefetch_cancel_race_test").toFile()
+        try {
+            val cache = MediaArtworkCache(tempDir)
+            val pendingCalls = CopyOnWriteArrayList<Pair<FakeCall, Callback>>()
+            val cachedNotifications = CopyOnWriteArrayList<String>()
+            val queue = (1..6).map { idx ->
+                RecentPlaybackTrack(
+                    mediaId = "track-$idx",
+                    title = "Track $idx",
+                    artist = "Artist",
+                    album = "Album",
+                    coverUrl = "https://p1.music.126.net/race-cover-$idx.jpg",
+                )
+            }
+
+            val factory = Call.Factory { request ->
+                FakeCall(request) { call, callback ->
+                    pendingCalls.add(call to callback)
+                }
+            }
+
+            val loader = MediaArtworkLoader(
+                isAlive = { true },
+                currentCoverUrl = { queue[0].coverUrl },
+                callFactory = { factory },
+                networkPolicy = { ArtworkNetworkPolicy(online = true, dataSaverRestricted = false, metered = false) },
+                artworkCache = { cache },
+                submitInlineDecodeTask = { null },
+                decodeBitmap = { null },
+                postToMain = { it.run() },
+                onArtworkLoaded = { _, _ -> },
+                onQueueArtworkCached = { cachedNotifications.add(it) },
+            )
+
+            loader.prefetchAdjacentQueueArtwork(queue, activeMediaId = "track-1")
+            assertEquals(MediaArtworkLoader.MAX_CONCURRENT_QUEUE_PREFETCH_CALLS, pendingCalls.size)
+            assertEquals(MediaArtworkLoader.MAX_CONCURRENT_QUEUE_PREFETCH_CALLS, loader.activeQueuePrefetchCountForTest())
+
+            // Cancel while both calls are still in flight.
+            loader.cancelQueueArtworkPrefetches()
+            assertEquals(0, loader.activeQueuePrefetchCountForTest())
+            assertTrue(pendingCalls.all { (call, _) -> call.isCanceled() })
+
+            // Simulate late asynchronous OkHttp callbacks firing after cancellation.
+            val (firstCall, firstCallback) = pendingCalls[0]
+            val (secondCall, secondCallback) = pendingCalls[1]
+            firstCallback.onFailure(firstCall, IOException("Canceled"))
+            secondCallback.onResponse(
+                secondCall,
+                buildResponse(secondCall.request(), code = 200, bodyBytes = byteArrayOf(1, 2, 3, 4)),
+            )
+
+            // Active count must stay at 0 (never negative) and canceled response must not be cached.
+            assertEquals(0, loader.activeQueuePrefetchCountForTest())
+            assertTrue(cachedNotifications.isEmpty())
+            assertNull(cache.resolveCachedFile(secondCall.request().url.toString()))
+
+            // Subsequent prefetch must still strictly respect MAX_CONCURRENT_QUEUE_PREFETCH_CALLS (2).
+            pendingCalls.clear()
+            loader.prefetchAdjacentQueueArtwork(queue, activeMediaId = "track-1")
+            assertEquals(MediaArtworkLoader.MAX_CONCURRENT_QUEUE_PREFETCH_CALLS, pendingCalls.size)
+            assertEquals(MediaArtworkLoader.MAX_CONCURRENT_QUEUE_PREFETCH_CALLS, loader.activeQueuePrefetchCountForTest())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun prefetchAdjacentQueueArtworkReleasesSlotOnEnqueueException() {
+        val tempDir = Files.createTempDirectory("media_artwork_prefetch_exception_test").toFile()
+        try {
+            val cache = MediaArtworkCache(tempDir)
+            val queue = listOf(
+                RecentPlaybackTrack("track-1", "T1", "A", "Al", "https://p1.music.126.net/a.jpg"),
+                RecentPlaybackTrack("track-2", "T2", "A", "Al", "https://p1.music.126.net/b.jpg"),
+            )
+            val factory = Call.Factory { request ->
+                FakeCall(request) { _, _ ->
+                    throw IllegalStateException("dispatcher shutdown")
+                }
+            }
+            val loader = MediaArtworkLoader(
+                isAlive = { true },
+                currentCoverUrl = { queue[0].coverUrl },
+                callFactory = { factory },
+                networkPolicy = { ArtworkNetworkPolicy(online = true, dataSaverRestricted = false, metered = false) },
+                artworkCache = { cache },
+                submitInlineDecodeTask = { null },
+                decodeBitmap = { null },
+                postToMain = { it.run() },
+                onArtworkLoaded = { _, _ -> },
+                onQueueArtworkCached = {},
+            )
+
+            loader.prefetchAdjacentQueueArtwork(queue, activeMediaId = "track-1")
+            assertEquals(0, loader.activeQueuePrefetchCountForTest())
         } finally {
             tempDir.deleteRecursively()
         }

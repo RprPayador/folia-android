@@ -44,6 +44,12 @@ export const sleepTimerSurface: CommandPaletteSurface = {
                 setQuery('');
                 context.settings.setSleepTimerMinutes(minutes);
             },
+            onSelectPreset: (totalMinutes: number) => {
+                setQuery('');
+                context.settings.setSleepTimerHours(Math.floor(totalMinutes / 60));
+                context.settings.setSleepTimerMinutes(totalMinutes % 60);
+                context.settings.setSleepTimerEnabled(true);
+            },
         };
     },
 };

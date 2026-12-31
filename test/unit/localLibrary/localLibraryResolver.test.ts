@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { LocalLibraryEntity } from '../../../src/types/localLibrary';
+import { buildLocalLibraryIndex } from '../../../src/utils/localLibraryIndex';
 import {
     getImportedArtistNames,
     getMatchedArtistNames,
@@ -64,6 +65,28 @@ describe('localLibraryResolver', () => {
             createId: () => 'legacy-entity',
         });
         expect(result?.entity.aliases).toEqual(['A, B / C']);
+    });
+
+    it('skips scanning preferredEntityIds when a single candidate matches uniquely', () => {
+        const unique = entity('artist-unique', 'Unique Artist');
+        const otherA = entity('artist-other-a', 'Other A');
+        const otherB = entity('artist-other-b', 'Other B');
+        const index = buildLocalLibraryIndex([unique, otherA, otherB]);
+        const getSpy = vi.spyOn(index.entitiesById, 'get');
+
+        const result = resolveLocalLibraryEntity({
+            entities: [],
+            index,
+            kind: 'artist',
+            name: 'Unique Artist',
+            currentEntityId: otherA.id,
+            preferredEntityIds: [otherA.id, otherB.id],
+        });
+
+        expect(result).toEqual({ entity: unique, created: false });
+        const queriedIds = getSpy.mock.calls.map(([id]) => id);
+        expect(queriedIds).not.toContain(otherA.id);
+        expect(queriedIds).not.toContain(otherB.id);
     });
 });
 

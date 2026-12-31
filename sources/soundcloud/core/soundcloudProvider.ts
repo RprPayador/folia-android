@@ -154,7 +154,14 @@ const exploreCursorUrls = new Map<string, string>();
 let exploreCursorCounter = 0;
 const loginSessions = new Map<string, LoginSessionRecord>();
 let loginSessionCounter = 0;
-let loginStatusAuthSnapshot: { hasCookie: boolean; updatedAt: number | null } | null = null;
+interface SoundCloudAuthFingerprint {
+    hasCookie: boolean;
+    updatedAt: number | null;
+}
+
+let loginStatusAuthSnapshot: SoundCloudAuthFingerprint | null = null;
+let observedAuthFingerprint: SoundCloudAuthFingerprint | null = null;
+let observedAccountId: string | null = null;
 
 const clearSystemPlaylistCache = (): void => {
     systemPlaylistCacheEpoch += 1;
@@ -168,17 +175,35 @@ const clearPlaylistCache = (): void => {
     inflightPlaylists.clear();
 };
 
-/** Resets all SoundCloud runtime caches (optionally preserving the persisted client_id TTL cache). */
-export const resetSoundCloudRuntimeCache = (options: { keepPersistedClientId?: boolean } = {}): void => {
-    cachedProfile = null;
+/** Clears account-scoped SoundCloud runtime caches while keeping persisted client_id and login sessions. */
+const clearSoundCloudAccountCaches = (options: { keepProfile?: boolean } = {}): void => {
+    if (!options.keepProfile) {
+        cachedProfile = null;
+    }
     cachedLibrary = null;
     cachedLikes = null;
-    songCache.clear();
+    exploreCursorUrls.clear();
     clearSystemPlaylistCache();
     clearPlaylistCache();
-    exploreCursorUrls.clear();
+};
+
+const isSameAuthFingerprint = (
+    a: SoundCloudAuthFingerprint | null,
+    b: SoundCloudAuthFingerprint,
+): boolean => (
+    a !== null
+    && a.hasCookie === b.hasCookie
+    && a.updatedAt === b.updatedAt
+);
+
+/** Resets all SoundCloud runtime caches (optionally preserving the persisted client_id TTL cache). */
+export const resetSoundCloudRuntimeCache = (options: { keepPersistedClientId?: boolean } = {}): void => {
+    clearSoundCloudAccountCaches();
+    songCache.clear();
     loginSessions.clear();
     loginStatusAuthSnapshot = null;
+    observedAuthFingerprint = null;
+    observedAccountId = null;
     resetSoundCloudClientIdCache({ keepPersisted: options.keepPersistedClientId });
 };
 
@@ -1072,12 +1097,35 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
             async getLoginStatus(): Promise<FoliumSourceUser | null> {
                 const transport = requireTransport();
                 const auth = await transport.getAuthStatus();
-                loginStatusAuthSnapshot = {
+                const nextFingerprint: SoundCloudAuthFingerprint = {
                     hasCookie: auth.hasCookie,
                     updatedAt: auth.updatedAt ?? null,
                 };
+                loginStatusAuthSnapshot = nextFingerprint;
+
+                const fingerprintChanged = observedAuthFingerprint === null
+                    ? nextFingerprint.hasCookie
+                    : !isSameAuthFingerprint(observedAuthFingerprint, nextFingerprint);
+                if (fingerprintChanged) {
+                    clearSoundCloudAccountCaches();
+                    observedAuthFingerprint = nextFingerprint;
+                    observedAccountId = null;
+                } else if (observedAuthFingerprint === null) {
+                    observedAuthFingerprint = nextFingerprint;
+                }
+
                 const profile = await fetchAccountProfile(auth);
-                if (!profile) return null;
+                if (!profile) {
+                    if (observedAccountId !== null) {
+                        clearSoundCloudAccountCaches();
+                        observedAccountId = null;
+                    }
+                    return null;
+                }
+                if (observedAccountId !== null && observedAccountId !== profile.id) {
+                    clearSoundCloudAccountCaches({ keepProfile: true });
+                }
+                observedAccountId = profile.id;
                 return {
                     id: profile.id,
                     nickname: profile.nickname,
@@ -1088,26 +1136,19 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
             async logout(): Promise<void> {
                 const transport = requireTransport();
                 loginStatusAuthSnapshot = null;
+                observedAuthFingerprint = null;
+                observedAccountId = null;
                 await transport.clearAuth();
-                cachedProfile = null;
-                cachedLibrary = null;
-                cachedLikes = null;
-                exploreCursorUrls.clear();
-                clearSystemPlaylistCache();
-                clearPlaylistCache();
+                clearSoundCloudAccountCaches();
             },
 
             showsKeptAccountAtStart: true,
 
             async signInRanOut(): Promise<void> {
-                cachedProfile = null;
-                cachedLibrary = null;
-                cachedLikes = null;
-                exploreCursorUrls.clear();
-                clearSystemPlaylistCache();
-                clearPlaylistCache();
+                clearSoundCloudAccountCaches();
                 const snapshot = loginStatusAuthSnapshot;
                 loginStatusAuthSnapshot = null;
+                observedAccountId = null;
                 const transport = soundcloudEnv().transport;
                 if (!transport) return;
                 try {
@@ -1122,10 +1163,12 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                             return;
                         }
                         if (!current.hasCookie) {
+                            observedAuthFingerprint = { hasCookie: false, updatedAt: currentUpdatedAt };
                             return;
                         }
                     }
                     await transport.clearAuth();
+                    observedAuthFingerprint = { hasCookie: false, updatedAt: null };
                 } catch (error) {
                     console.warn('[SoundCloud] Failed to clear persisted auth after sign-in expired', error);
                 }
@@ -1160,14 +1203,18 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 }
                 const transport = requireTransport();
                 await transport.saveCookie(cookie);
+                const auth = await transport.getAuthStatus();
+                clearSoundCloudAccountCaches();
                 let profile: SoundCloudAccountProfile | null;
                 try {
-                    profile = await fetchAccountProfile();
+                    profile = await fetchAccountProfile(auth);
                     if (!profile) {
                         throw soundcloudError('auth-required', 'SoundCloud oauth_token cookie could not be verified');
                     }
                 } catch (error) {
-                    cachedProfile = null;
+                    clearSoundCloudAccountCaches();
+                    observedAuthFingerprint = null;
+                    observedAccountId = null;
                     try {
                         await transport.clearAuth();
                     } catch (clearError) {
@@ -1175,11 +1222,11 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                     }
                     throw error;
                 }
-                cachedLibrary = null;
-                cachedLikes = null;
-                exploreCursorUrls.clear();
-                clearSystemPlaylistCache();
-                clearPlaylistCache();
+                observedAuthFingerprint = {
+                    hasCookie: auth.hasCookie,
+                    updatedAt: auth.updatedAt ?? null,
+                };
+                observedAccountId = profile.id;
                 return {
                     id: profile.id,
                     nickname: profile.nickname,
@@ -1199,11 +1246,9 @@ export const createSoundCloudSource = (): FoliumSourceDef => ({
                 const transport = requireTransport();
                 const result = await transport.openWebLogin();
                 if (result.status === 'authenticated' && result.hasCookie) {
-                    cachedProfile = null;
-                    cachedLibrary = null;
-                    cachedLikes = null;
-                    clearSystemPlaylistCache();
-                    clearPlaylistCache();
+                    clearSoundCloudAccountCaches();
+                    observedAuthFingerprint = null;
+                    observedAccountId = null;
                     loginSessions.set(key, { state: { state: 'confirmed' } });
                 } else if (result.status === 'cancelled') {
                     loginSessions.set(key, { state: { state: 'expired', failure: { case: 'browser-closed-early' } } });
