@@ -61,10 +61,17 @@ export const prefetchImportAssignmentLookup = async (
     aliasEntities.forEach(entity => entity.normalizedAliases.forEach(alias => {
         if (allNames.has(alias)) {
             const key = `${entity.kind}:${alias}`;
-            entityIdsByAlias.set(key, [...(entityIdsByAlias.get(key) || []), entity.id]);
+            const existing = entityIdsByAlias.get(key);
+            if (existing) existing.push(entity.id);
+            else entityIdsByAlias.set(key, [entity.id]);
         }
-        if (artistNames.has(alias) && !artistAliasEntityIds.get(alias)?.includes(entity.id)) {
-            artistAliasEntityIds.set(alias, [...(artistAliasEntityIds.get(alias) || []), entity.id]);
+        if (artistNames.has(alias)) {
+            const existing = artistAliasEntityIds.get(alias);
+            if (!existing) {
+                artistAliasEntityIds.set(alias, [entity.id]);
+            } else if (existing[existing.length - 1] !== entity.id) {
+                existing.push(entity.id);
+            }
         }
     }));
 
@@ -161,7 +168,10 @@ export const prefetchImportAssignmentLookup = async (
             const members = new Map<string, LocalLibraryAssignment[]>();
             rows.sort((left, right) => byPrimaryKey(left.songId, right.songId)).forEach(assignment => {
                 const { albumEntityId } = assignment;
-                if (albumEntityId) members.set(albumEntityId, [...(members.get(albumEntityId) || []), assignment]);
+                if (!albumEntityId) return;
+                const existing = members.get(albumEntityId);
+                if (existing) existing.push(assignment);
+                else members.set(albumEntityId, [assignment]);
             });
             lookup.albumMembers = members;
             pending = pendingOf(rows.flatMap(assignment => assignment.artistEntityIds));
