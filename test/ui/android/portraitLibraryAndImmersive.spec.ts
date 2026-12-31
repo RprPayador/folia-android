@@ -252,6 +252,62 @@ test.describe('android-touch: portrait library, player back hitbox & immersive c
         expect(visibleSafeMetrics.bgStyleBox!.width).toBeGreaterThanOrEqual(visibleSafeMetrics.viewport.width - 1);
         expect(visibleSafeMetrics.bgStyleBox!.height).toBeGreaterThanOrEqual(visibleSafeMetrics.viewport.height - 1);
 
+        // Verify phone-portrait dual-like row uses centered compact pills (not full-width 2-col grid boxes).
+        const dualLikeAudit = await page.evaluate(() => {
+            const row = document.querySelector<HTMLElement>('[data-testid="android-dual-like-row"]');
+            if (!row) return null;
+            const rowRect = row.getBoundingClientRect();
+            const rowStyle = getComputedStyle(row);
+            const buttons = [...row.querySelectorAll<HTMLButtonElement>('button')].map(btn => {
+                const rect = btn.getBoundingClientRect();
+                const cs = getComputedStyle(btn);
+                return {
+                    testId: btn.dataset.testid ?? null,
+                    width: Math.round(rect.width),
+                    height: Math.round(rect.height),
+                    left: Math.round(rect.left),
+                    right: Math.round(rect.right),
+                    borderRadius: parseFloat(cs.borderTopLeftRadius) || 0,
+                    disabled: btn.disabled,
+                    ariaPressed: btn.getAttribute('aria-pressed'),
+                    className: btn.className,
+                };
+            });
+            return {
+                display: rowStyle.display,
+                justifyContent: rowStyle.justifyContent,
+                rowWidth: Math.round(rowRect.width),
+                rowLeft: Math.round(rowRect.left),
+                rowRight: Math.round(rowRect.right),
+                buttons,
+            };
+        });
+        expect(dualLikeAudit).not.toBeNull();
+        expect(dualLikeAudit!.display).toBe('flex');
+        expect(dualLikeAudit!.justifyContent).toBe('center');
+        expect(dualLikeAudit!.buttons.length).toBeGreaterThanOrEqual(1);
+        for (const btn of dualLikeAudit!.buttons) {
+            expect(btn.height).toBeGreaterThanOrEqual(44);
+            expect(btn.borderRadius).toBeGreaterThanOrEqual(20);
+            expect(btn.left).toBeGreaterThanOrEqual(0);
+            expect(btn.right).toBeLessThanOrEqual(390);
+            expect(btn.width).toBeLessThan(dualLikeAudit!.rowWidth - 24);
+        }
+        if (dualLikeAudit!.buttons.length >= 2) {
+            const totalButtonsWidth = dualLikeAudit!.buttons.reduce((sum, btn) => sum + btn.width, 0);
+            expect(totalButtonsWidth).toBeLessThan(dualLikeAudit!.rowWidth - 16);
+        }
+
+        // Verify local like pill toggles active highlight state cleanly and toggles back.
+        const localLikeBtn = page.getByTestId('android-local-like-btn');
+        await expect(localLikeBtn).toHaveAttribute('aria-pressed', 'false');
+        await wakePlayerHudAndClick(page, localLikeBtn);
+        await expect(localLikeBtn).toHaveAttribute('aria-pressed', 'true');
+        await expect(localLikeBtn).toHaveClass(/is-liked-local/);
+        await wakePlayerHudAndClick(page, localLikeBtn);
+        await expect(localLikeBtn).toHaveAttribute('aria-pressed', 'false');
+        await expect(localLikeBtn).not.toHaveClass(/is-liked-local/);
+
         // Wait past 3.5s idle threshold -> HUD fades out, disables pointer-events, and safe-area expands to full viewport.
         await expect.poll(async () => {
             const snap = await inspectPlayerBack(page);
