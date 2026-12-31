@@ -1165,10 +1165,15 @@ class AndroidSourceProxyTest {
             assertNull(aiProxy.cache)
             assertNull(oauth.cache)
 
-            // Cover proxy and notification artwork share the exact same bounded disk Cache instance.
+            // Cover proxy and notification artwork share the exact same bounded disk Cache instance
+            // and both disable automatic redirects to enforce per-hop allowlist validation.
             assertNotNull(cover.cache)
             assertSame(cover.cache, artwork.cache)
             assertEquals(FoliaHttpClients.COVER_CACHE_MAX_BYTES, cover.cache!!.maxSize())
+            assertFalse(cover.followRedirects)
+            assertFalse(cover.followSslRedirects)
+            assertFalse(artwork.followRedirects)
+            assertFalse(artwork.followSslRedirects)
 
             // Real OkHttp disk cache test via local loopback HTTP server:
             // 1st fetch via coverClient populates disk cache; 2nd fetch via artworkClient hits disk cache with 0 upstream requests.

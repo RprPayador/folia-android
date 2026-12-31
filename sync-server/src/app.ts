@@ -397,7 +397,16 @@ api.post('/themes/put', async (c) => {
         return c.json({ ok: true, savedCount: 0 });
     }
 
-    const fingerprints = validThemes.map(t => t.fingerprint);
+    const dedupedThemeMap = new Map<string, (typeof validThemes)[number]>();
+    for (const theme of validThemes) {
+        const existing = dedupedThemeMap.get(theme.fingerprint);
+        if (!existing || theme.updatedAt >= existing.updatedAt) {
+            dedupedThemeMap.set(theme.fingerprint, theme);
+        }
+    }
+    const dedupedThemes = Array.from(dedupedThemeMap.values());
+
+    const fingerprints = dedupedThemes.map(t => t.fingerprint);
     const placeholders = fingerprints.map(() => '?').join(',');
 
     const oldRows = await c.env.FOLIA_SYNC_DB
@@ -409,7 +418,12 @@ api.post('/themes/put', async (c) => {
     const oldThemesMap = new Map(existingThemeRows.map(r => [r.fingerprint, r.updated_at]));
     const bucketDiffs = new Map<number, { countDelta: number; hashDelta: number; maxUpdatedAt: string }>();
 
-    validThemes.forEach(theme => {
+    dedupedThemes.forEach(theme => {
+        const oldUpdatedAt = oldThemesMap.get(theme.fingerprint);
+        if (oldUpdatedAt && theme.updatedAt < oldUpdatedAt) {
+            return;
+        }
+
         const bucketId = getThemeBucketId(theme.fingerprint);
         let bucketDiff = bucketDiffs.get(bucketId);
         if (!bucketDiff) {
@@ -417,11 +431,10 @@ api.post('/themes/put', async (c) => {
             bucketDiffs.set(bucketId, bucketDiff);
         }
 
-        const oldUpdatedAt = oldThemesMap.get(theme.fingerprint);
         if (!oldUpdatedAt) {
             bucketDiff.countDelta += 1;
             bucketDiff.hashDelta ^= hashSyncString(`${theme.fingerprint}\u0000${theme.updatedAt}`);
-        } else if (theme.updatedAt >= oldUpdatedAt) {
+        } else {
             bucketDiff.hashDelta ^= hashSyncString(`${theme.fingerprint}\u0000${oldUpdatedAt}`);
             bucketDiff.hashDelta ^= hashSyncString(`${theme.fingerprint}\u0000${theme.updatedAt}`);
         }
@@ -433,7 +446,7 @@ api.post('/themes/put', async (c) => {
 
     const batchStatements: D1PreparedStatement[] = [];
 
-    validThemes.forEach(theme => {
+    dedupedThemes.forEach(theme => {
         batchStatements.push(c.env.FOLIA_SYNC_DB.prepare(`
       INSERT INTO themes (fingerprint, bucket_id, theme_json, source, updated_at)
       VALUES (?, ?, ?, ?, ?)
@@ -470,8 +483,8 @@ api.post('/themes/put', async (c) => {
 
     await c.env.FOLIA_SYNC_DB.batch(batchStatements);
 
-    console.log(`[Sync] Saved ${validThemes.length} themes (batch update)`);
-    return c.json({ ok: true, savedCount: validThemes.length });
+    console.log(`[Sync] Saved ${dedupedThemes.length} themes (batch update)`);
+    return c.json({ ok: true, savedCount: dedupedThemes.length });
 });
 
 api.post('/themes/bucket', async (c) => {

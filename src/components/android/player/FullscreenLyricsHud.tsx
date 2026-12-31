@@ -33,6 +33,7 @@ export interface FullscreenLyricsHudProps {
     likeState: PlayerLikeControlState;
     transport: PlayerTransportControlState;
     actions: PlayerActionBarState;
+    fullscreenHeaderRef: RefObject<HTMLElement | null>;
     fullscreenBackRef: RefObject<HTMLButtonElement | null>;
     fullscreenSettingsRef: RefObject<HTMLButtonElement | null>;
     fullscreenFooterRef: RefObject<HTMLElement | null>;
@@ -56,6 +57,7 @@ export const FullscreenLyricsHud: FC<FullscreenLyricsHudProps> = ({
     likeState,
     transport,
     actions,
+    fullscreenHeaderRef,
     fullscreenBackRef,
     fullscreenSettingsRef,
     fullscreenFooterRef,
@@ -71,6 +73,7 @@ export const FullscreenLyricsHud: FC<FullscreenLyricsHudProps> = ({
     return (
         <>
             <header
+                ref={fullscreenHeaderRef}
                 data-testid="android-player-header"
                 data-hud-exiting={isFullscreenHudExiting ? 'true' : 'false'}
                 inert={isFullscreenHudExiting || undefined}

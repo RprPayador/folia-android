@@ -147,7 +147,7 @@ export const mergeProviderAlbumPage = (
         : prevOffset + page.items.length;
 
     const hasMore = Boolean(page.hasMore)
-        && added.length > 0
+        && nextOffset > prevOffset
         && (total === undefined || mergedAlbums.length < total);
 
     return {
@@ -862,7 +862,9 @@ export const useAndroidStreamingFeeds = ({
                     });
                 }
             } else {
-                const totalCount = state?.total !== undefined ? Math.max(state.total, other.length) : undefined;
+                const totalCount = state?.total !== undefined
+                    ? Math.max(state.total, other.length)
+                    : (state?.status === 'ready' && !state.hasMore ? other.length : undefined);
                 blocks.push({
                     id: `albums:${provider.providerId}:saved`,
                     providerId: provider.providerId,

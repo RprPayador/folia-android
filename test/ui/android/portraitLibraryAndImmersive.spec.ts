@@ -169,19 +169,165 @@ test.describe('android-touch: portrait library, player back hitbox & immersive c
         expect(visibleBack!.rect.w).toBeGreaterThanOrEqual(48);
         expect(visibleBack!.rect.h).toBeGreaterThanOrEqual(48);
 
-        // Wait past 3.5s idle threshold -> HUD fades out and disables pointer-events.
+        // Verify 390x844 player header stays transparent (PR #257) and bottom 4 utility buttons follow 1A frameless dock.
+        const portraitHudAudit = await page.evaluate(() => {
+            const header = document.querySelector<HTMLElement>('[data-testid="android-player-header"]');
+            const actions = document.querySelector<HTMLElement>('[data-testid="android-player-bottom-actions"]');
+            const buttons = [...(actions?.querySelectorAll<HTMLButtonElement>('button') ?? [])].map(btn => {
+                const cs = getComputedStyle(btn);
+                const rect = btn.getBoundingClientRect();
+                return {
+                    testId: btn.dataset.testid ?? null,
+                    backgroundColor: cs.backgroundColor,
+                    borderTopWidth: cs.borderTopWidth,
+                    height: rect.height,
+                };
+            });
+            return {
+                headerBackgroundColor: header ? getComputedStyle(header).backgroundColor : null,
+                actionsBackgroundColor: actions ? getComputedStyle(actions).backgroundColor : null,
+                actionsBorderTopWidth: actions ? getComputedStyle(actions).borderTopWidth : null,
+                buttons,
+            };
+        });
+        expect(portraitHudAudit.headerBackgroundColor).toBe('rgba(0, 0, 0, 0)');
+        expect(portraitHudAudit.actionsBackgroundColor).toBe('rgba(0, 0, 0, 0)');
+        expect(portraitHudAudit.actionsBorderTopWidth).toBe('0px');
+        expect(portraitHudAudit.buttons.length).toBe(4);
+        for (const btn of portraitHudAudit.buttons) {
+            expect(btn.backgroundColor, `${btn.testId} backgroundColor`).toBe('rgba(0, 0, 0, 0)');
+            expect(btn.borderTopWidth, `${btn.testId} borderTopWidth`).toBe('0px');
+            expect(btn.height, `${btn.testId} height`).toBeGreaterThanOrEqual(44);
+        }
+
+        // Verify fullscreen HUD foreground safe-area avoids header/footer with zero overlap while background stays 100% full-bleed.
+        const inspectFullscreenSafeArea = () => page.evaluate(() => {
+            const root = document.documentElement;
+            const header = document.querySelector<HTMLElement>('[data-testid="android-player-header"]');
+            const footer = document.querySelector<HTMLElement>('[data-testid="android-player-footer"]');
+            const safeArea = document.querySelector<HTMLElement>('[data-testid="player-visual-surface"] [data-visualizer-safe-area="true"]');
+            const subtitle = document.querySelector<HTMLElement>('[data-testid="player-visual-surface"] [data-visualizer-subtitle-overlay="true"]');
+            const bgStyle = document.querySelector<HTMLElement>('[data-testid="player-visual-surface"] [data-visualizer-style]');
+            const toBox = (el: HTMLElement | null) => {
+                if (!el) return null;
+                const r = el.getBoundingClientRect();
+                return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height };
+            };
+            return {
+                hudVisibleAttr: root.getAttribute('data-android-fullscreen-hud-visible'),
+                hudTopVar: root.style.getPropertyValue('--android-fullscreen-hud-top').trim(),
+                hudBottomVar: root.style.getPropertyValue('--android-fullscreen-hud-bottom').trim(),
+                headerBg: header ? getComputedStyle(header).backgroundColor : null,
+                headerBox: toBox(header),
+                footerBox: toBox(footer),
+                safeAreaBox: toBox(safeArea),
+                subtitleBox: toBox(subtitle),
+                bgStyleBox: toBox(bgStyle),
+                viewport: { width: window.innerWidth, height: window.innerHeight },
+            };
+        });
+
+        await expect.poll(async () => {
+            const metrics = await inspectFullscreenSafeArea();
+            if (!metrics.headerBox || !metrics.footerBox || !metrics.safeAreaBox || !metrics.bgStyleBox) return false;
+            const safeAreaClearsFooter = metrics.safeAreaBox.bottom <= metrics.footerBox.top + 1;
+            const safeAreaClearsHeader = metrics.safeAreaBox.top >= metrics.headerBox.bottom - 1;
+            const subtitleClearsFooter = !metrics.subtitleBox || metrics.subtitleBox.height === 0
+                || metrics.subtitleBox.bottom <= metrics.footerBox.top + 1;
+            const bgFullBleed = metrics.bgStyleBox.width >= metrics.viewport.width - 1
+                && metrics.bgStyleBox.height >= metrics.viewport.height - 1;
+            return metrics.hudVisibleAttr === 'true'
+                && safeAreaClearsFooter
+                && safeAreaClearsHeader
+                && subtitleClearsFooter
+                && bgFullBleed;
+        }, { timeout: 3000 }).toBe(true);
+
+        const visibleSafeMetrics = await inspectFullscreenSafeArea();
+        expect(visibleSafeMetrics.headerBg).toBe('rgba(0, 0, 0, 0)');
+        expect(parseFloat(visibleSafeMetrics.hudTopVar)).toBeGreaterThan(0);
+        expect(parseFloat(visibleSafeMetrics.hudBottomVar)).toBeGreaterThan(100);
+        expect(visibleSafeMetrics.safeAreaBox!.bottom).toBeLessThanOrEqual(visibleSafeMetrics.footerBox!.top + 1);
+        expect(visibleSafeMetrics.safeAreaBox!.top).toBeGreaterThanOrEqual(visibleSafeMetrics.headerBox!.bottom - 1);
+        expect(visibleSafeMetrics.bgStyleBox!.width).toBeGreaterThanOrEqual(visibleSafeMetrics.viewport.width - 1);
+        expect(visibleSafeMetrics.bgStyleBox!.height).toBeGreaterThanOrEqual(visibleSafeMetrics.viewport.height - 1);
+
+        // Verify phone-portrait dual-like row uses centered compact pills (not full-width 2-col grid boxes).
+        const dualLikeAudit = await page.evaluate(() => {
+            const row = document.querySelector<HTMLElement>('[data-testid="android-dual-like-row"]');
+            if (!row) return null;
+            const rowRect = row.getBoundingClientRect();
+            const rowStyle = getComputedStyle(row);
+            const buttons = [...row.querySelectorAll<HTMLButtonElement>('button')].map(btn => {
+                const rect = btn.getBoundingClientRect();
+                const cs = getComputedStyle(btn);
+                return {
+                    testId: btn.dataset.testid ?? null,
+                    width: Math.round(rect.width),
+                    height: Math.round(rect.height),
+                    left: Math.round(rect.left),
+                    right: Math.round(rect.right),
+                    borderRadius: parseFloat(cs.borderTopLeftRadius) || 0,
+                    disabled: btn.disabled,
+                    ariaPressed: btn.getAttribute('aria-pressed'),
+                    className: btn.className,
+                };
+            });
+            return {
+                display: rowStyle.display,
+                justifyContent: rowStyle.justifyContent,
+                rowWidth: Math.round(rowRect.width),
+                rowLeft: Math.round(rowRect.left),
+                rowRight: Math.round(rowRect.right),
+                buttons,
+            };
+        });
+        expect(dualLikeAudit).not.toBeNull();
+        expect(dualLikeAudit!.display).toBe('flex');
+        expect(dualLikeAudit!.justifyContent).toBe('center');
+        expect(dualLikeAudit!.buttons.length).toBeGreaterThanOrEqual(1);
+        for (const btn of dualLikeAudit!.buttons) {
+            expect(btn.height).toBeGreaterThanOrEqual(44);
+            expect(btn.borderRadius).toBeGreaterThanOrEqual(20);
+            expect(btn.left).toBeGreaterThanOrEqual(0);
+            expect(btn.right).toBeLessThanOrEqual(390);
+            expect(btn.width).toBeLessThan(dualLikeAudit!.rowWidth - 24);
+        }
+        if (dualLikeAudit!.buttons.length >= 2) {
+            const totalButtonsWidth = dualLikeAudit!.buttons.reduce((sum, btn) => sum + btn.width, 0);
+            expect(totalButtonsWidth).toBeLessThan(dualLikeAudit!.rowWidth - 16);
+        }
+
+        // Verify local like pill toggles active highlight state cleanly and toggles back.
+        const localLikeBtn = page.getByTestId('android-local-like-btn');
+        await expect(localLikeBtn).toHaveAttribute('aria-pressed', 'false');
+        await wakePlayerHudAndClick(page, localLikeBtn);
+        await expect(localLikeBtn).toHaveAttribute('aria-pressed', 'true');
+        await expect(localLikeBtn).toHaveClass(/is-liked-local/);
+        await wakePlayerHudAndClick(page, localLikeBtn);
+        await expect(localLikeBtn).toHaveAttribute('aria-pressed', 'false');
+        await expect(localLikeBtn).not.toHaveClass(/is-liked-local/);
+
+        // Wait past 3.5s idle threshold -> HUD fades out, disables pointer-events, and safe-area expands to full viewport.
         await expect.poll(async () => {
             const snap = await inspectPlayerBack(page);
             const btn = snap.backButtons.find(b => b.inViewport);
-            return btn ? {
+            const metrics = await inspectFullscreenSafeArea();
+            return btn && metrics.safeAreaBox && metrics.bgStyleBox ? {
                 opacity: btn.opacity,
                 pointerEvents: btn.pointerEvents,
                 hitLandsOnSelf: btn.hitLandsOnSelf,
+                hudVisibleAttr: metrics.hudVisibleAttr,
+                safeAreaExpanded: metrics.safeAreaBox.top <= 1 && metrics.safeAreaBox.bottom >= metrics.viewport.height - 1,
+                bgFullBleed: metrics.bgStyleBox.width >= metrics.viewport.width - 1 && metrics.bgStyleBox.height >= metrics.viewport.height - 1,
             } : null;
         }, { timeout: 8000 }).toEqual({
             opacity: '0',
             pointerEvents: 'none',
             hitLandsOnSelf: false,
+            hudVisibleAttr: 'false',
+            safeAreaExpanded: true,
+            bgFullBleed: true,
         });
 
         // Touch wake by tapping lyric area -> HUD restores visibility and hit-test.

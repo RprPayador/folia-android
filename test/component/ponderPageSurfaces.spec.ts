@@ -393,6 +393,7 @@ test('「常用操作示例」复用三个已有命令骨架', async ({ page }) 
 });
 
 test('读条期间按任意键就取消，画面停在这一章', async ({ page }) => {
+    await page.clock.install();
     await page.locator('[data-probe-open="lattice-style-tint"]').click();
     const stage = page.locator('[data-testid="ponder-stage"]');
     await expect(stage).toBeVisible();
@@ -403,7 +404,7 @@ test('读条期间按任意键就取消，画面停在这一章', async ({ page 
     await page.keyboard.press('KeyQ');
     await expect(countdown).toHaveCount(0);
 
-    await page.waitForTimeout(7000);
+    await page.clock.fastForward(7000);
     await expect(stage.getByText('1 / 2').first()).toBeVisible();
 });
 
@@ -431,7 +432,7 @@ test('设置里的歌词动画与主题两组各自能单独思索', async ({ pa
     // 点那一条打开的是歌词样式窗口，不是又一屏设置。
     await expect(stage.locator('[data-ponder-lyrics-playground]')).toHaveCount(1);
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(stage).toHaveCount(0);
 
     await page.locator('[data-probe-open="theme-settings"]').click();
     stage = page.locator('[data-testid="ponder-stage"]');
@@ -454,7 +455,7 @@ test('设置里剩下那四组：骨架锚点和合成界面里的真实元素�
     await expectAligned(stage, 'capKey', '[data-ponder-shortcut-key]');
     await expectAligned(stage, 'command', '[data-ponder-shortcut-command]');
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(stage).toHaveCount(0);
 
     await page.locator('[data-probe-open="pinned-commands-slots"]').click();
     stage = page.locator('[data-testid="ponder-stage"]');
@@ -463,7 +464,7 @@ test('设置里剩下那四组：骨架锚点和合成界面里的真实元素�
     await expectAligned(stage, 'slotFirst', '[data-ponder-pinned-slot-first]');
     await expectAligned(stage, 'slotThird', '[data-ponder-pinned-slot-third]');
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(stage).toHaveCount(0);
 
     await page.locator('[data-probe-open="replay-gain-modes"]').click();
     stage = page.locator('[data-testid="ponder-stage"]');
@@ -472,7 +473,7 @@ test('设置里剩下那四组：骨架锚点和合成界面里的真实元素�
     await expectAligned(stage, 'modeOff', '[data-ponder-replay-gain-off]');
     await expectAligned(stage, 'modeAlbum', '[data-ponder-replay-gain-album]');
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(stage).toHaveCount(0);
 
     await page.locator('[data-probe-open="import-export-scope"]').click();
     stage = page.locator('[data-testid="ponder-stage"]');
@@ -490,21 +491,21 @@ test('那四组各自的结果层真的演出来了', async ({ page }) => {
     await expect(stage.locator('[data-ponder-surface-state="command-list"]')).toHaveCSS('opacity', '1', { timeout: 8000 });
     await expect(stage.locator('[data-ponder-shortcut-command-row]')).toHaveCount(4);
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(stage).toHaveCount(0);
 
     await page.locator('[data-probe-open="pinned-commands-palette"]').click();
     stage = page.locator('[data-testid="ponder-stage"]');
     await expect(stage.locator('[data-ponder-surface-state="palette-preview"]')).toHaveCSS('opacity', '1', { timeout: 8000 });
     await expect(stage.locator('[data-ponder-pinned-chip]')).toHaveCount(3);
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(stage).toHaveCount(0);
 
     await page.locator('[data-probe-open="replay-gain-mirror"]').click();
     stage = page.locator('[data-testid="ponder-stage"]');
     await expect(stage.locator('[data-ponder-surface-state="panel-mirror"]')).toHaveCSS('opacity', '1', { timeout: 8000 });
     await expect(stage.locator('[data-ponder-replay-gain-summary]')).toBeVisible();
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(stage).toHaveCount(0);
 
     await page.locator('[data-probe-open="import-export-confirm"]').click();
     stage = page.locator('[data-testid="ponder-stage"]');
@@ -523,7 +524,7 @@ test('对话框与两块整屏编辑器：锚点落在合成界面的真实元�
     await expectAligned(stage, 'bandFader', '[data-ponder-eq-band-target]');
     await expectAligned(stage, 'noiseBadge', '[data-ponder-eq-noise-badge]');
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(stage).toHaveCount(0);
 
     await page.locator('[data-probe-open="vis-playground-layout"]').click();
     stage = page.locator('[data-testid="ponder-stage"]');
@@ -535,7 +536,7 @@ test('对话框与两块整屏编辑器：锚点落在合成界面的真实元�
     await expectAligned(stage, 'rows', '[data-ponder-playground-rows]');
     await expectAligned(stage, 'sectionReset', '[data-ponder-playground-section-reset]');
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(stage).toHaveCount(0);
 
     await page.locator('[data-probe-open="theme-park-target"]').click();
     stage = page.locator('[data-testid="ponder-stage"]');
@@ -557,14 +558,14 @@ test('那三处的结果层真的换上来了', async ({ page }) => {
     await expect(stage.locator('[data-ponder-eq-custom-slots-after] [data-ponder-eq-chip-selected]')).toHaveCount(1);
     await expect(stage.locator('[data-ponder-eq-presets-after] [data-ponder-eq-chip-selected]')).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(stage).toHaveCount(0);
 
     await page.locator('[data-probe-open="vis-playground-hotspots"]').click();
     stage = page.locator('[data-testid="ponder-stage"]');
     await expect(stage.locator('[data-ponder-surface-state="hotspots-visible"]')).toHaveCSS('opacity', '1', { timeout: 12000 });
     await expect(stage.locator('[data-ponder-playground-hotspot-shown]')).toHaveCount(3);
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(stage).toHaveCount(0);
 
     // 换页换的是整块右栏：标签高亮不跟着挪的话，画面会停在「还选着上一页」。
     await page.locator('[data-probe-open="vis-playground-subtitle"]').click();
@@ -574,7 +575,7 @@ test('那三处的结果层真的换上来了', async ({ page }) => {
         .evaluateAll(nodes => nodes.findIndex(node => node.hasAttribute('data-ponder-editor-tab-active')));
     expect(subtitleTab).toBe(3);
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(stage).toHaveCount(0);
 
     await page.locator('[data-probe-open="theme-park-saving"]').click();
     stage = page.locator('[data-testid="ponder-stage"]');
@@ -592,7 +593,7 @@ test('控制面板那两章：模式列表压下来，FM 下这一格换成电�
     await expect(stage.locator('[data-ponder-surface-state="controls-mode-list"]')).toHaveCSS('opacity', '1', { timeout: 12000 });
     await expect(stage.locator('[data-ponder-panel-mode-list-footer]')).toBeVisible();
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(500);
+    await expect(stage).toHaveCount(0);
 
     await page.locator('[data-probe-open="panel-queue-radio"]').click();
     stage = page.locator('[data-testid="ponder-stage"]');

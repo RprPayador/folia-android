@@ -10,7 +10,29 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class PluginLocalCoverHandler(
     private val runtime: PluginBridgeRuntime,
     var localCoverStoreOverride: AndroidLocalCoverStore? = null,
+    private val base64Decoder: (String) -> ByteArray = Base64Compat::decode,
 ) {
+    companion object {
+        internal fun estimateBase64DecodedBytes(rawBase64: String): Long {
+            val trimmed = rawBase64.trim()
+            val len = trimmed.length
+            if (len == 0) return 0L
+            val padCount = when {
+                trimmed[len - 1] != '=' -> 0
+                len >= 2 && trimmed[len - 2] == '=' -> 2
+                else -> 1
+            }
+            val dataLen = (len - padCount).toLong().coerceAtLeast(0L)
+            val fullGroupsBytes = (dataLen / 4L) * 3L
+            val remBytes = when ((dataLen % 4L).toInt()) {
+                2 -> 1L
+                3 -> 2L
+                else -> 0L
+            }
+            return fullGroupsBytes + remBytes
+        }
+    }
+
     private val localCoverStoreInitialized = AtomicBoolean(false)
     private val localCoverStore: AndroidLocalCoverStore by lazy {
         localCoverStoreInitialized.set(true)
@@ -76,9 +98,17 @@ internal class PluginLocalCoverHandler(
             runtime.safeReject(call = call, message = "Local cover payload is empty", operation = "saveLocalCoverAsset")
             return
         }
+        if (estimateBase64DecodedBytes(dataBase64) > AndroidLocalCoverStore.MAX_COVER_BYTES.toLong()) {
+            runtime.safeReject(
+                call = call,
+                message = "Local cover asset exceeds maximum allowed size",
+                operation = "saveLocalCoverAsset",
+            )
+            return
+        }
         runtime.submitIoTask(call = call, rejectedMessage = "Plugin is destroyed") {
             try {
-                val bytes = Base64Compat.decode(dataBase64)
+                val bytes = base64Decoder(dataBase64)
                 val stored = resolveStore().write(assetId, bytes, mimeType)
                 runtime.safeResolve(
                     call,
@@ -94,6 +124,13 @@ internal class PluginLocalCoverHandler(
                     call = call,
                     message = err.message ?: "Invalid local cover payload",
                     err = err,
+                    operation = "saveLocalCoverAsset",
+                )
+            } catch (err: OutOfMemoryError) {
+                runtime.logError("saveLocalCoverAsset", "Out of memory while saving local cover asset", err)
+                runtime.safeReject(
+                    call = call,
+                    message = "Failed to save local cover asset: OutOfMemoryError",
                     operation = "saveLocalCoverAsset",
                 )
             } catch (err: Exception) {
