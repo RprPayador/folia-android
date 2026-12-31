@@ -145,7 +145,7 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-function controller({ skipsSoFar = 0, mainPlaybackSnapshotRef = { current: null }, onPlayNavidromeSong }: {
+function Controller({ skipsSoFar = 0, mainPlaybackSnapshotRef = { current: null }, onPlayNavidromeSong }: {
     skipsSoFar?: number;
     mainPlaybackSnapshotRef?: { current: unknown };
     onPlayNavidromeSong?: (...args: unknown[]) => Promise<void>;
@@ -175,6 +175,7 @@ function controller({ skipsSoFar = 0, mainPlaybackSnapshotRef = { current: null 
         persistLastPlaybackCache, setLyrics, setPendingUnavailableReplacement,
     };
 }
+const controller = Controller;
 
 describe('online playback stop conditions', () => {
     it.each([

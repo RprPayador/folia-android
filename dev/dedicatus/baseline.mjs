@@ -10,9 +10,9 @@ export const BASELINE_FILE = 'dev/dedicatus/baseline.json';
 export const ESLINT_SUPPRESSIONS_FILE = 'eslint-suppressions.json';
 
 /** 实行高风险 ESLint 规则零抑制的生产目录前缀。 */
-export const PROD_PATH_PREFIXES = ['src/', 'shared/', 'sources/'];
+export const PROD_PATH_PREFIXES = ['src/', 'shared/', 'sources/', 'api-ts/', 'worker/'];
 
-/** 生产目录（src/、shared/、sources/）禁止写入 eslint-suppressions.json 的 7 类高风险规则。 */
+/** 生产目录（src/、shared/、sources/、api-ts/、worker/）禁止写入 eslint-suppressions.json 的 8 类高风险规则。 */
 export const PROD_ZERO_SUPPRESSION_RULES = new Set([
     'react-hooks/rules-of-hooks',
     'dedicatus/stale-after-await',
@@ -21,18 +21,96 @@ export const PROD_ZERO_SUPPRESSION_RULES = new Set([
     'dedicatus/hot-callback-state',
     '@typescript-eslint/no-floating-promises',
     '@typescript-eslint/no-misused-promises',
+    '@typescript-eslint/await-thenable',
 ]);
 
-/** 判断仓库相对路径是否属于生产目录（src/、shared/、sources/）。 */
+/** 实行高风险异步与 Hooks 规则零抑制的测试目录前缀。 */
+export const TEST_PATH_PREFIXES = ['test/'];
+
+/** 测试目录（test/）禁止写入 eslint-suppressions.json 的 4 类高风险规则（与 eslint.config.mjs 的 TEST_KEEP 对齐）。 */
+export const TEST_ZERO_SUPPRESSION_RULES = new Set([
+    '@typescript-eslint/no-floating-promises',
+    '@typescript-eslint/no-misused-promises',
+    '@typescript-eslint/await-thenable',
+    'react-hooks/rules-of-hooks',
+]);
+
+/** 生产目录纳入只降不升配额上限与禁止拆文件搬家豁免的 6 条不安全类型规则。 */
+export const PROD_UNSAFE_TYPE_RULES = new Set([
+    '@typescript-eslint/no-explicit-any',
+    '@typescript-eslint/no-unsafe-assignment',
+    '@typescript-eslint/no-unsafe-member-access',
+    '@typescript-eslint/no-unsafe-call',
+    '@typescript-eslint/no-unsafe-return',
+    '@typescript-eslint/no-unsafe-argument',
+]);
+
+/** 生产目录纳入只降不升配额上限与禁止拆文件搬家豁免的 Hooks 依赖规则。 */
+export const PROD_HOOK_DEPS_RULE = 'react-hooks/exhaustive-deps';
+
+/** 生产目录禁止通过拆分文件搬家（--adopt-moved）转移抑制计数的规则集合。 */
+export const PROD_NO_TRANSFER_RULES = new Set([
+    ...PROD_UNSAFE_TYPE_RULES,
+    PROD_HOOK_DEPS_RULE,
+]);
+
+/**
+ * 生产目录不安全类型与 Hooks 依赖抑制的只降不升配额上限（按总计、规则、目录维度）。
+ * 计数超限时阻断（D001）；计数低于上限时提示下调配额（D002 notice）。
+ */
+export const PROD_SUPPRESSION_QUOTAS = {
+    unsafeTypes: {
+        total: 460,
+        byRule: {
+            '@typescript-eslint/no-explicit-any': 91,
+            '@typescript-eslint/no-unsafe-argument': 47,
+            '@typescript-eslint/no-unsafe-assignment': 102,
+            '@typescript-eslint/no-unsafe-call': 34,
+            '@typescript-eslint/no-unsafe-member-access': 168,
+            '@typescript-eslint/no-unsafe-return': 18,
+        },
+        byDir: {
+            'src/': 397,
+            'shared/': 0,
+            'sources/': 6,
+            'api-ts/': 44,
+            'worker/': 13,
+        },
+    },
+    exhaustiveDeps: {
+        total: 120,
+        byDir: {
+            'src/': 120,
+            'shared/': 0,
+            'sources/': 0,
+            'api-ts/': 0,
+            'worker/': 0,
+        },
+    },
+};
+
+/** 返回仓库相对路径所属的生产目录前缀；不属于生产目录时返回 null。 */
+export function productionDirOf(file) {
+    if (typeof file !== 'string') return null;
+    const normalized = file.replaceAll('\\', '/');
+    return PROD_PATH_PREFIXES.find(prefix => normalized.startsWith(prefix)) ?? null;
+}
+
+/** 判断仓库相对路径是否属于生产目录（src/、shared/、sources/、api-ts/、worker/）。 */
 export function isProductionPath(file) {
+    return productionDirOf(file) !== null;
+}
+
+/** 判断仓库相对路径是否属于测试目录（test/）。 */
+export function isTestPath(file) {
     if (typeof file !== 'string') return false;
     const normalized = file.replaceAll('\\', '/');
-    return PROD_PATH_PREFIXES.some(prefix => normalized.startsWith(prefix));
+    return TEST_PATH_PREFIXES.some(prefix => normalized.startsWith(prefix));
 }
 
 /**
  * 扫描当前 eslint-suppressions.json 中违反“生产目录高风险规则零抑制”门禁的条目（D001）。
- * 不论是否有比较基点、也不论是否经过文件拆分搬家，只要生产路径中存在这 7 类规则的任意抑制即上报。
+ * 不论是否有比较基点、也不论是否经过文件拆分搬家，只要生产路径中存在这 8 类规则的任意抑制即上报。
  * @param {object} suppressions
  * @returns {{ file: string, rule: string, count: number }[]}
  */
@@ -47,6 +125,92 @@ export function forbiddenProductionSuppressions(suppressions) {
         }
     }
     return violations.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.rule < b.rule ? -1 : 1));
+}
+
+/**
+ * 扫描当前 eslint-suppressions.json 中违反“测试目录高风险规则零抑制”门禁的条目（D001）。
+ * @param {object} suppressions
+ * @returns {{ file: string, rule: string, count: number }[]}
+ */
+export function forbiddenTestSuppressions(suppressions) {
+    const violations = [];
+    for (const [file, rules] of Object.entries(suppressions ?? {})) {
+        if (!isTestPath(file)) continue;
+        for (const [rule, entry] of Object.entries(rules ?? {})) {
+            if (!TEST_ZERO_SUPPRESSION_RULES.has(rule)) continue;
+            const count = Number(entry?.count ?? 0);
+            if (count > 0) violations.push({ file, rule, count });
+        }
+    }
+    return violations.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.rule < b.rule ? -1 : 1));
+}
+
+/**
+ * 检查生产目录不安全类型（6 条规则）与 react-hooks/exhaustive-deps 的抑制总数、分规则数与分目录数是否超过配额上限，
+ * 以及是否存在可下调配额的余量。
+ * @param {object} suppressions
+ * @param {typeof PROD_SUPPRESSION_QUOTAS} [quotas]
+ * @returns {{
+ *   exceeded: { category: 'unsafeTypes' | 'exhaustiveDeps', scope: 'total' | 'rule' | 'dir', name: string, actual: number, limit: number }[],
+ *   underQuota: { category: 'unsafeTypes' | 'exhaustiveDeps', scope: 'total' | 'rule' | 'dir', name: string, actual: number, limit: number }[],
+ *   counts: {
+ *     unsafeTypes: { total: number, byRule: Record<string, number>, byDir: Record<string, number> },
+ *     exhaustiveDeps: { total: number, byDir: Record<string, number> },
+ *   },
+ * }}
+ */
+export function checkProductionSuppressionQuotas(suppressions, quotas = PROD_SUPPRESSION_QUOTAS) {
+    const unsafeByRule = Object.fromEntries([...PROD_UNSAFE_TYPE_RULES].map(rule => [rule, 0]));
+    const unsafeByDir = Object.fromEntries(PROD_PATH_PREFIXES.map(dir => [dir, 0]));
+    const depsByDir = Object.fromEntries(PROD_PATH_PREFIXES.map(dir => [dir, 0]));
+    let unsafeTotal = 0;
+    let depsTotal = 0;
+
+    for (const [file, rules] of Object.entries(suppressions ?? {})) {
+        const dir = productionDirOf(file);
+        if (!dir) continue;
+        for (const [rule, entry] of Object.entries(rules ?? {})) {
+            const count = Number(entry?.count ?? 0);
+            if (count <= 0) continue;
+            if (PROD_UNSAFE_TYPE_RULES.has(rule)) {
+                unsafeTotal += count;
+                unsafeByRule[rule] = (unsafeByRule[rule] ?? 0) + count;
+                unsafeByDir[dir] = (unsafeByDir[dir] ?? 0) + count;
+            } else if (rule === PROD_HOOK_DEPS_RULE) {
+                depsTotal += count;
+                depsByDir[dir] = (depsByDir[dir] ?? 0) + count;
+            }
+        }
+    }
+
+    const exceeded = [];
+    const underQuota = [];
+    const record = (category, scope, name, actual, limit) => {
+        if (actual > limit) exceeded.push({ category, scope, name, actual, limit });
+        else if (actual < limit) underQuota.push({ category, scope, name, actual, limit });
+    };
+
+    record('unsafeTypes', 'total', 'total', unsafeTotal, quotas.unsafeTypes.total);
+    for (const rule of [...PROD_UNSAFE_TYPE_RULES].sort()) {
+        record('unsafeTypes', 'rule', rule, unsafeByRule[rule] ?? 0, quotas.unsafeTypes.byRule[rule] ?? 0);
+    }
+    for (const dir of PROD_PATH_PREFIXES) {
+        record('unsafeTypes', 'dir', dir, unsafeByDir[dir] ?? 0, quotas.unsafeTypes.byDir[dir] ?? 0);
+    }
+
+    record('exhaustiveDeps', 'total', 'total', depsTotal, quotas.exhaustiveDeps.total);
+    for (const dir of PROD_PATH_PREFIXES) {
+        record('exhaustiveDeps', 'dir', dir, depsByDir[dir] ?? 0, quotas.exhaustiveDeps.byDir[dir] ?? 0);
+    }
+
+    return {
+        exceeded,
+        underQuota,
+        counts: {
+            unsafeTypes: { total: unsafeTotal, byRule: unsafeByRule, byDir: unsafeByDir },
+            exhaustiveDeps: { total: depsTotal, byDir: depsByDir },
+        },
+    };
 }
 
 const NOTE = '已知的旧违规，只减不增：修好一条就跑 `npm run dedicatus -- --prune` 删掉；不要手动往里加（CI 会报 D001）。';
@@ -227,7 +391,8 @@ export function suppressionGrowthWithTransfers(current, base, renameMap, newFile
     const transferred = [];
     for (const entry of growth) {
         const extra = entry.after - entry.before;
-        const movable = newFiles.has(entry.file) ? Math.min(extra, movedCounts.get(`${entry.file}\u0000${entry.rule}`) ?? 0, decreaseByRule.get(entry.rule) ?? 0) : 0;
+        const canTransfer = newFiles.has(entry.file) && !(isProductionPath(entry.file) && PROD_NO_TRANSFER_RULES.has(entry.rule));
+        const movable = canTransfer ? Math.min(extra, movedCounts.get(`${entry.file}\u0000${entry.rule}`) ?? 0, decreaseByRule.get(entry.rule) ?? 0) : 0;
         if (movable > 0) {
             decreaseByRule.set(entry.rule, (decreaseByRule.get(entry.rule) ?? 0) - movable);
             transferred.push({ file: entry.file, rule: entry.rule, count: movable });

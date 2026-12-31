@@ -75,11 +75,12 @@ const player = () => {
 };
 // As in the app: one ref for the whole session, naming whichever element plays.
 const audioRef: { current: HTMLAudioElement | null } = { current: null };
-const render = (audio: HTMLAudioElement | null, currentSong: SongResult | null, activeDeck = 'a') => {
+const Render = (audio: HTMLAudioElement | null, currentSong: SongResult | null, activeDeck = 'a') => {
     runtime.cursor = 0;
     audioRef.current = audio;
     useRecentPlaysRecorder({ audioRef, currentSong, activeDeck });
 };
+const render = Render;
 
 describe('recent plays recorder', () => {
     beforeEach(() => {

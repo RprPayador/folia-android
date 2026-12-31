@@ -122,10 +122,10 @@ export const loadLucideIcons = async (names: readonly unknown[] | undefined): Pr
     } catch {
         return;
     }
-    await Promise.all(requested.map(name => {
+    await Promise.all(requested.flatMap(name => {
         const canonical = icons.keysByName.has(name) ? name : icons.namesByLowercase.get(name.toLowerCase());
         const key = canonical ? icons.keysByName.get(canonical) : undefined;
-        return key ? loadIconModule(icons, key) : undefined;
+        return key ? [loadIconModule(icons, key)] : [];
     }));
 };
 

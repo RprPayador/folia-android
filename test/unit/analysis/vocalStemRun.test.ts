@@ -196,11 +196,12 @@ describe('the vocal envelope on the stem run', () => {
         claimStemTrack('beatFx', 'switched');
         await loadTrackDrumHits('switched', bytes);
         expect(joined).not.toBeNull();
-        expect(await joined).not.toBeNull();
+        const joinedPromise = joined as Promise<unknown> | null;
+        expect(await joinedPromise).not.toBeNull();
         // The drums once through; the voice from segment 5 (the playhead in segment 6) to segment 30 again.
         expect(runHtdemucsGpu.mock.calls.length).toBeLessThanOrEqual(whole + 31 - 5);
         expect(runHtdemucsGpu.mock.calls.length).toBeLessThan(2 * whole - 5);
-        expect(await joined).not.toBeNull();
+        expect(await joinedPromise).not.toBeNull();
         const switched = store.get(`${DRUM_HITS_PREFIX}switched`) as { drumEnergy: Float32Array };
         expect(Array.from(switched.drumEnergy)).toEqual(Array.from(through.drumEnergy));
         const envelope = getVocalEnvelope('switched')!;

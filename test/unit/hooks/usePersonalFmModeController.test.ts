@@ -69,7 +69,7 @@ const CURRENT_SONG = { id: 99, name: 'On air' } as never;
 const createController = (overrides: { isFmMode?: boolean; currentSong?: unknown } = {}) => {
     const playSong = vi.fn();
     /** One render of the hook, with the refs of the renders before it. */
-    const render = () => {
+    const Render = () => {
         refs.at = 0;
         return usePersonalFmModeController({
             isFmMode: overrides.isFmMode ?? true,
@@ -78,6 +78,7 @@ const createController = (overrides: { isFmMode?: boolean; currentSong?: unknown
             t: (_key: string, fallback?: string) => fallback ?? '',
         });
     };
+    const render = Render;
     return { controller: render(), render, playSong };
 };
 

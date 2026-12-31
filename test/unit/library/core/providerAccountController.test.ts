@@ -161,7 +161,7 @@ const createLocalService = (initial: Partial<LoginLocalServiceStatus> = {}) => {
     return { service, set, restart, listenerCount: () => listeners.size };
 };
 
-let auth: { [K in keyof LibraryAccountAuthPort]: ReturnType<typeof vi.fn> };
+let auth: { [K in keyof LibraryAccountAuthPort]: ReturnType<typeof vi.fn<(...args: any[]) => any>> };
 let accounts: ReturnType<typeof createAccounts>;
 let refresh: ReturnType<typeof vi.fn<LibraryProviderAccountPort['refresh']>>;
 let submitLoginForm: ReturnType<typeof vi.fn<LibraryProviderAccountPort['submitLoginForm']>>;

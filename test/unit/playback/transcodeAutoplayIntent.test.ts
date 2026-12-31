@@ -103,7 +103,7 @@ const createDeck = (error: { code: number } | null) => ({
     load: vi.fn(),
 });
 
-const renderBridge = (deck: ReturnType<typeof createDeck>, shouldAutoPlayRef: { current: boolean }) => {
+const RenderBridge = (deck: ReturnType<typeof createDeck>, shouldAutoPlayRef: { current: boolean }) => {
     playbackState.audioSrc = FAILED_SRC;
     reactHooks.startRender();
     usePlaybackAudioBridge({
@@ -124,6 +124,7 @@ const renderBridge = (deck: ReturnType<typeof createDeck>, shouldAutoPlayRef: { 
     } as never);
     reactHooks.flush();
 };
+const renderBridge = RenderBridge;
 
 describe('autoplay intent while a failed source is being transcoded', () => {
     beforeEach(() => {

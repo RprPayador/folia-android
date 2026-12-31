@@ -87,20 +87,20 @@ describe('personal FM matches', () => {
             .toEqual(['fm-scene-pick-SLEEP_HELP']);
     });
 
-    it('applies scene mode when a scene is picked', () => {
+    it('applies scene mode when a scene is picked', async () => {
         setPersonalFmSelection.mockClear();
         const context = createContext();
         const match = buildPersonalFmMatches(context, 'sleep')[0];
-        match.command.execute('', context);
+        await match.command.execute('', context);
         expect(setPersonalFmSelection).toHaveBeenCalledWith({ mode: 'SCENE_RCMD', scene: 'SLEEP_HELP' });
     });
 
-    it('keeps the current scene when the Scene mode pill itself is picked', () => {
+    it('keeps the current scene when the Scene mode pill itself is picked', async () => {
         setPersonalFmSelection.mockClear();
         const context = createContext({ mode: 'SCENE_RCMD', scene: 'FOCUS' });
         const match = buildPersonalFmMatches(context, '')
             .find(entry => entry.command.id === 'fm-mode-pick-SCENE_RCMD');
-        match?.command.execute('', context);
+        await match?.command.execute('', context);
         expect(setPersonalFmSelection).toHaveBeenCalledWith({ mode: 'SCENE_RCMD', scene: 'FOCUS' });
     });
 });

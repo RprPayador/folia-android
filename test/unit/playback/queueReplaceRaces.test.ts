@@ -226,7 +226,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-function mount() {
+function Mount() {
     const refs = usePlaybackRuntimeRefs();
     const persistLastPlaybackCache = vi.fn(async (_song: SongResult | null, _queue: SongResult[]) => undefined);
     const params = {
@@ -247,7 +247,7 @@ function mount() {
         lastAudioRecoverySourceRef: refs.lastAudioRecoverySourceRef,
     };
     /** One render of the hook: its closures read the stores as they are now. */
-    const render = () => {
+    const Render = () => {
         env.self.rendering = true;
         env.self.slotAt = 0;
         env.self.effects.length = 0;
@@ -257,9 +257,11 @@ function mount() {
             env.self.rendering = false;
         }
     };
+    const render = Render;
     const queue = render();
     return { queue, render, persistLastPlaybackCache };
 }
+const mount = Mount;
 
 describe('a play that lands after the queue was replaced whole', () => {
     it('swaps itself into the new queue when that queue holds it, and saves and fetches around the new queue', async () => {

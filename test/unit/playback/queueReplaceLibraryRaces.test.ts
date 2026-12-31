@@ -179,7 +179,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-function mount() {
+function Mount() {
     const refs = usePlaybackRuntimeRefs();
     const persistLastPlaybackCache = vi.fn(async (_song: SongResult | null, _queue: SongResult[]) => undefined);
     const library = useLibraryPlaybackController({
@@ -217,6 +217,7 @@ function mount() {
     } as never);
     return { library, queue, persistLastPlaybackCache };
 }
+const mount = Mount;
 
 describe('a local song played from the queue, landing after the queue was replaced whole', () => {
     /** Starts L2 from the store's queue [L1, L2] (the next track), held while its file is read. */

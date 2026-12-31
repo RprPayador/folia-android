@@ -205,7 +205,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-function mount() {
+function Mount() {
     const refs = usePlaybackRuntimeRefs();
     const persistLastPlaybackCache = vi.fn(async (_song: SongResult | null, _queue: SongResult[]) => undefined);
     const library = useLibraryPlaybackController({
@@ -243,6 +243,7 @@ function mount() {
     } as never);
     return { library, queue };
 }
+const mount = Mount;
 
 /** L1 plays on HiFi, started by playSong as a click on it would; returns the answer its track keeps. */
 const playL1OnHifi = async (queue: ReturnType<typeof mount>['queue']) => {

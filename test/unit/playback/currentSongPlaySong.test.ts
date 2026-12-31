@@ -170,7 +170,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-function mount({ address = false, localSongs = [] as LocalSong[], onPlayLocalSong = vi.fn(async () => {}) } = {}) {
+function Mount({ address = false, localSongs = [] as LocalSong[], onPlayLocalSong = vi.fn(async () => {}) } = {}) {
     const refs = usePlaybackRuntimeRefs();
     const watch = watchCurrentSong(refs.currentSongRef, address ? refs : undefined);
     env.note = watch.note;
@@ -197,6 +197,7 @@ function mount({ address = false, localSongs = [] as LocalSong[], onPlayLocalSon
     } as never);
     return { refs, watch, queue, interruptStage, setLyrics, setIsLyricsLoading };
 }
+const mount = Mount;
 
 const deferred = <T,>() => {
     let resolve!: (value: T) => void;

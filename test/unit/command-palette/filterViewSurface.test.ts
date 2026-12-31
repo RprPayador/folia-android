@@ -36,18 +36,18 @@ const createArgs = (query: string, { withGrid }: { withGrid: boolean }) => {
 };
 
 describe('filter view surface', () => {
-    it('keeps the flag out of the grid it is filtering', () => {
+    it('keeps the flag out of the grid it is filtering', async () => {
         const { args, setFilterQuery } = createArgs('midnight --play', { withGrid: true });
 
-        filterViewSurface.onQueryChange?.(args);
+        await filterViewSurface.onQueryChange?.(args);
 
         expect(setFilterQuery).toHaveBeenCalledWith('midnight');
     });
 
-    it('runs the matching action on Enter and then drops the flag', () => {
+    it('runs the matching action on Enter and then drops the flag', async () => {
         const { args, run, setQuery } = createArgs('midnight --add', { withGrid: true });
 
-        filterViewSurface.onSubmit?.(args);
+        await filterViewSurface.onSubmit?.(args);
 
         expect(run).toHaveBeenCalledWith('enqueue-filtered');
         expect(setQuery).toHaveBeenCalledWith('midnight');
@@ -61,11 +61,11 @@ describe('filter view surface', () => {
         expect(setQuery).not.toHaveBeenCalled();
     });
 
-    it('treats the flag as plain text where no grid can act on it', () => {
+    it('treats the flag as plain text where no grid can act on it', async () => {
         const { args, setFilterQuery, setQuery } = createArgs('midnight --play', { withGrid: false });
 
-        filterViewSurface.onQueryChange?.(args);
-        filterViewSurface.onSubmit?.(args);
+        await filterViewSurface.onQueryChange?.(args);
+        await filterViewSurface.onSubmit?.(args);
 
         // 不剥、不动作：那些界面上根本没有这条方言，悄悄吃掉几个字符只会让筛选结果对不上框里写的。
         expect(setFilterQuery).toHaveBeenCalledWith('midnight --play');

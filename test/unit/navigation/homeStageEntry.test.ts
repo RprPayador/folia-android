@@ -98,14 +98,14 @@ const createBaseParams = () => {
 };
 
 describe('home stage entry wiring', () => {
-    it('exposes stage entry props through the Home view model', async () => {
+    it('exposes stage entry props through the Home view model', () => {
         const params = createBaseParams();
         const model = buildHomeModel(params);
 
         expect(model.surfaceProps.stageEnabled).toBe(true);
         expect(model.surfaceProps.stageIsActive).toBe(true);
 
-        await model.surfaceProps.onOpenStagePlayer?.();
+        model.surfaceProps.onOpenStagePlayer?.();
         expect(params.openStagePlayer).toHaveBeenCalledTimes(1);
     });
 

@@ -305,7 +305,7 @@ describe('the secret row of a settings form', () => {
         expect(button('options.modSecretClear')).toBeUndefined();
         expect(button('options.modSecretSave')!.disabled).toBe(true);
 
-        await type('  sk-typed  ');
+        type('  sk-typed  ');
         act(() => button('options.modSecretSave')!.click());
         await flush();
         expect(bridge.state.calls).toContainEqual(['secret-form', 'set', 'apiKey', 'sk-typed']);
