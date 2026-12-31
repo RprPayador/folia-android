@@ -326,18 +326,36 @@ describe('PlayerControlPrimitives and AndroidScrubber behavioral tests', () => {
             expect(container.innerHTML).toBe('');
         });
 
-        it('switches PlayerDualLikeRow between grid-cols-2, grid-cols-1, and tablet pill layout', async () => {
+        it('renders centered compact pill layout for phone-portrait (dual and single button) and tablet with active like states', async () => {
             await act(async () => {
                 root.render(
                     React.createElement(PlayerDualLikeRow, {
                         mode: 'phone-portrait',
                         isActiveSurface: true,
-                        likeState: makeLikeState(),
+                        likeState: makeLikeState({ cloudLiked: true, localLiked: true }),
                     }),
                 );
             });
-            const rowTwoCol = container.querySelector('[data-testid="android-dual-like-row"]');
-            expect(rowTwoCol?.className).toContain('grid-cols-2');
+            const rowDual = container.querySelector('[data-testid="android-dual-like-row"]');
+            expect(rowDual?.className).toContain('flex');
+            expect(rowDual?.className).toContain('flex-wrap');
+            expect(rowDual?.className).toContain('justify-center');
+            expect(rowDual?.className).not.toContain('grid-cols-2');
+            expect(rowDual?.className).not.toContain('grid-cols-1');
+            const dualButtons = Array.from(container.querySelectorAll('button'));
+            expect(dualButtons.length).toBe(2);
+            for (const btn of dualButtons) {
+                expect(btn.className).toContain('rounded-full');
+                expect(btn.className).toContain('min-h-[44px]');
+                expect(btn.className).toContain('android-like-pill');
+                expect(btn.classList.contains('w-full')).toBe(false);
+            }
+            const cloudBtn = container.querySelector('[data-testid="android-cloud-like-btn"]');
+            const localBtn = container.querySelector('[data-testid="android-local-like-btn"]');
+            expect(cloudBtn?.className).toContain('is-liked-cloud');
+            expect(cloudBtn?.getAttribute('aria-pressed')).toBe('true');
+            expect(localBtn?.className).toContain('is-liked-local');
+            expect(localBtn?.getAttribute('aria-pressed')).toBe('true');
 
             await act(async () => {
                 root.render(
@@ -351,9 +369,14 @@ describe('PlayerControlPrimitives and AndroidScrubber behavioral tests', () => {
                     }),
                 );
             });
-            const rowOneCol = container.querySelector('[data-testid="android-dual-like-row"]');
-            expect(rowOneCol?.className).toContain('grid-cols-1');
-            expect(container.querySelectorAll('button').length).toBe(1);
+            const rowSingle = container.querySelector('[data-testid="android-dual-like-row"]');
+            expect(rowSingle?.className).toContain('flex');
+            expect(rowSingle?.className).toContain('justify-center');
+            expect(rowSingle?.className).not.toContain('grid-cols-1');
+            const singleButtons = Array.from(container.querySelectorAll('button'));
+            expect(singleButtons.length).toBe(1);
+            expect(singleButtons[0].className).toContain('rounded-full');
+            expect(singleButtons[0].classList.contains('w-full')).toBe(false);
 
             await act(async () => {
                 root.render(
@@ -366,6 +389,7 @@ describe('PlayerControlPrimitives and AndroidScrubber behavioral tests', () => {
             });
             expect(container.querySelector('[data-testid="android-dual-like-row"]')).toBeNull();
             expect(container.firstElementChild?.className).toContain('flex-wrap');
+            expect(container.firstElementChild?.className).toContain('justify-center');
         });
     });
 
@@ -476,7 +500,7 @@ describe('PlayerControlPrimitives and AndroidScrubber behavioral tests', () => {
             expect(actions.onToggleKeepScreenOn).toHaveBeenCalledTimes(1);
         });
 
-        it('stacks portrait CloudLikeButton into two lines without middle dot when cloudShortStatus is set and keeps single line otherwise', async () => {
+        it('renders portrait CloudLikeButton as a compact truncating pill with inline cloudShortStatus and clean single line otherwise', async () => {
             await act(async () => {
                 root.render(
                     React.createElement(PlayerDualLikeRow, {
@@ -493,18 +517,21 @@ describe('PlayerControlPrimitives and AndroidScrubber behavioral tests', () => {
                 );
             });
 
-            const stackedBtn = container.querySelector('[data-testid="android-cloud-like-btn"]') as HTMLButtonElement | null;
-            expect(stackedBtn).not.toBeNull();
-            expect(stackedBtn?.className).toContain('min-h-[44px]');
-            expect(stackedBtn?.getAttribute('data-disabled-reason')).toBe('signed-out');
-            expect(stackedBtn?.getAttribute('aria-label')).toBe('NetEase Heart · Sign in required');
-            expect(stackedBtn?.getAttribute('title')).toBe('Sign in required');
-            expect(stackedBtn?.querySelector('.flex-col')).not.toBeNull();
-            expect(stackedBtn?.textContent).toContain('NetEase Heart');
-            expect(stackedBtn?.textContent).toContain('Signed out');
-            expect(stackedBtn?.textContent).not.toContain('·');
+            const statusPillBtn = container.querySelector('[data-testid="android-cloud-like-btn"]') as HTMLButtonElement | null;
+            expect(statusPillBtn).not.toBeNull();
+            expect(statusPillBtn?.className).toContain('min-h-[44px]');
+            expect(statusPillBtn?.className).toContain('rounded-full');
+            expect(statusPillBtn?.className).toContain('max-w-full');
+            expect(statusPillBtn?.className).toContain('is-disabled');
+            expect(statusPillBtn?.classList.contains('w-full')).toBe(false);
+            expect(statusPillBtn?.getAttribute('data-disabled-reason')).toBe('signed-out');
+            expect(statusPillBtn?.getAttribute('aria-label')).toBe('NetEase Heart · Sign in required');
+            expect(statusPillBtn?.getAttribute('title')).toBe('Sign in required');
+            expect(statusPillBtn?.querySelector('.flex-col')).toBeNull();
+            expect(statusPillBtn?.textContent).toContain('NetEase Heart');
+            expect(statusPillBtn?.textContent).toContain('· Signed out');
 
-            // Without cloudShortStatus, full-width button stays single-line centered.
+            // Without cloudShortStatus, pill button stays clean single-line centered without middle dot.
             await act(async () => {
                 root.render(
                     React.createElement(PlayerDualLikeRow, {
@@ -519,8 +546,11 @@ describe('PlayerControlPrimitives and AndroidScrubber behavioral tests', () => {
             });
 
             const singleLineBtn = container.querySelector('[data-testid="android-cloud-like-btn"]') as HTMLButtonElement | null;
+            expect(singleLineBtn?.className).toContain('rounded-full');
+            expect(singleLineBtn?.classList.contains('w-full')).toBe(false);
             expect(singleLineBtn?.querySelector('.flex-col')).toBeNull();
             expect(singleLineBtn?.textContent).toContain('NetEase Heart');
+            expect(singleLineBtn?.textContent).not.toContain('·');
         });
 
         it('toggles has-overflow-left and has-overflow-right on phone-landscape action strip across scroll and ResizeObserver updates', async () => {

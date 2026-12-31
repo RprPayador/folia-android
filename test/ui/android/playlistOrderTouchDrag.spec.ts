@@ -34,10 +34,17 @@ const PLAYLIST_ORDER_AUDIT_OPTIONS = {
             minHeight: 44,
         },
         {
+            selector: 'footer [data-sheet-button="fill"]',
+            label: 'cancel-btn',
+            minWidth: 44,
+            minHeight: 44,
+        },
+        {
             selector: 'footer [data-sheet-button="primary"]',
             label: 'save-btn',
             minWidth: 44,
             minHeight: 44,
+            multiPointHitTest: true,
         },
     ],
 } as const;

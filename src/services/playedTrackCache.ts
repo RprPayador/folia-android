@@ -1,6 +1,6 @@
 import type { SongResult } from '../types';
 import { notifyAudioCached, saveAudioBlob } from './audioCache';
-import { saveToCache } from './db';
+import { fetchCoverBlob, saveCoverBlob } from './coverCache';
 import { omni } from './onlineMusic/omni';
 import { hasProviderKeptSongAudio, keepProviderSongAudio, keepsOwnSongAudio } from './onlineMusic/providerRegistry';
 import { hasCachedSongAudio, hasCachedSongCover, saveSongAudioLevel } from './onlineMusic/resourceCache';
@@ -186,9 +186,8 @@ export const cachePlayedTrackAssets = async (
     if (networkPolicy.allowPlayedTrackCoverCache && cover?.startsWith('https:') && !await hasCachedSongCover(song)) {
         try {
             const coverFetchUrl = isAndroidRuntime() ? (getSizedCoverUrl(cover, 600) || cover) : cover;
-            const response = await fetch(coverFetchUrl, { mode: 'cors' });
-            const blob = await response.blob();
-            await saveToCache(getSongResourceCacheKey('cover', song), blob);
+            const blob = await fetchCoverBlob(coverFetchUrl, { priority: 'low' });
+            await saveCoverBlob(getSongResourceCacheKey('cover', song), blob);
             result.cover = true;
             console.log('[Cache] Cover saved');
         } catch (error) {

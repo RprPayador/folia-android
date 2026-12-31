@@ -105,6 +105,23 @@ describe('QQ charts and radio stations as collections', () => {
         await expect(def.capabilities['catalog@1']!.getPlaylistDetail!(chart.id, chart)).resolves.toBe(chart);
         expect(requestMock).toHaveBeenCalledTimes(1);
     });
+
+    it('normalizes chart intro markup and cleans dirty cached chart descriptions without requesting detail', async () => {
+        const chart = qqToplistCollection({
+            id: 26,
+            title: '示例榜',
+            intro: '每日更新<br/>&quot;热歌&quot;&nbsp;&amp;&nbsp;流行',
+        });
+        expect(chart?.description).toBe('每日更新\n"热歌" & 流行');
+
+        const pureTagChart = qqToplistCollection({ id: 27, title: '空简介榜', intro: '<br>&nbsp;<br/>' });
+        expect(pureTagChart?.description).toBeUndefined();
+
+        const dirtyCached = { ...chart!, description: '旧缓存<br/>第二行' };
+        await expect(def.capabilities['catalog@1']!.getPlaylistDetail!(dirtyCached.id, dirtyCached))
+            .resolves.toMatchObject({ description: '旧缓存\n第二行' });
+        expect(requestMock).not.toHaveBeenCalled();
+    });
 });
 
 describe('QQ cloud drive', () => {

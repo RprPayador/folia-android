@@ -4,6 +4,7 @@ import type { ThemeCacheSongKey } from '../../../../services/themeCache';
 import type { LyricData, SongResult } from '../../../../types';
 import type { PlaybackSnapshot } from '../../../../types/appPlayback';
 import type { MediaId } from '../../../../types/onlineMusic';
+import type { AutoPlaySource } from '../usePlaybackRuntimeRefs';
 import { useLibraryFavoritesAndPlaylists } from './useLibraryFavoritesAndPlaylists';
 import { useLibraryLyricsController } from './useLibraryLyricsController';
 import { useLocalLibraryCatalog } from './useLocalLibraryCatalog';
@@ -29,6 +30,8 @@ export type UseLibraryPlaybackControllerParams = {
     interruptStagePlaybackForMainTransition: () => PlaybackSnapshot | null;
     blobUrlRef: RefObject<string | null>;
     shouldAutoPlayRef: RefObject<boolean>;
+    autoPlaySourceRef?: RefObject<AutoPlaySource>;
+    clearSuppressedAutoplay?: () => void;
     /** @deprecated Unused by library playback; kept optional for legacy test call sites. */
     currentOnlineAudioUrlFetchedAtRef?: RefObject<number | null>;
     pendingResumeTimeRef: RefObject<number | null>;
@@ -47,6 +50,8 @@ export function useLibraryPlaybackController({
     interruptStagePlaybackForMainTransition,
     blobUrlRef,
     shouldAutoPlayRef,
+    autoPlaySourceRef,
+    clearSuppressedAutoplay,
     pendingResumeTimeRef,
     lastAudioRecoverySourceRef,
 }: UseLibraryPlaybackControllerParams) {
@@ -96,6 +101,8 @@ export function useLibraryPlaybackController({
         interruptStagePlaybackForMainTransition,
         blobUrlRef,
         shouldAutoPlayRef,
+        autoPlaySourceRef,
+        clearSuppressedAutoplay,
         pendingResumeTimeRef,
         lastAudioRecoverySourceRef,
         patchLocalSongsInState,
@@ -115,6 +122,8 @@ export function useLibraryPlaybackController({
         interruptStagePlaybackForMainTransition,
         blobUrlRef,
         shouldAutoPlayRef,
+        autoPlaySourceRef,
+        clearSuppressedAutoplay,
         pendingResumeTimeRef,
         lastAudioRecoverySourceRef,
         setManagedCachedCoverUrl,

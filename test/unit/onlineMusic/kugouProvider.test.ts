@@ -2278,6 +2278,198 @@ describe('kugouProvider', () => {
         });
         expect(requestMock).not.toHaveBeenCalledWith('playlist_tracks_add', expect.anything());
     });
+
+    it('paginates user_playlist beyond 100 entries for getSubscriptionStatus and subscribeAlbum unsubscribe', async () => {
+        const page1 = Array.from({ length: 100 }, (_, index) => ({
+            type: 1,
+            source: 1,
+            listid: index + 1,
+            global_collection_id: `collection_3_user_${index + 1}_0`,
+            name: `Playlist ${index + 1}`,
+        }));
+        const page2 = [
+            {
+                type: 1,
+                source: 1,
+                listid: 101,
+                global_collection_id: 'collection_3_user_101_0',
+                name: 'Playlist 101',
+            },
+            {
+                type: 1,
+                source: 2,
+                listid: 202,
+                musiclib_id: '998877',
+                name: 'Album 102',
+            },
+        ];
+
+        requestMock
+            .mockResolvedValueOnce({ data: { info: page1, list_count: 102 } })
+            .mockResolvedValueOnce({ data: { info: page2, list_count: 102 } });
+        await expect(kugouProvider.catalog?.getSubscriptionStatus?.('playlist', 'collection_3_user_101_0'))
+            .resolves.toBe(true);
+        expect(requestMock).toHaveBeenNthCalledWith(1, 'user_playlist', { userid: 'web-session-user', page: 1, pagesize: 100 });
+        expect(requestMock).toHaveBeenNthCalledWith(2, 'user_playlist', { userid: 'web-session-user', page: 2, pagesize: 100 });
+
+        requestMock.mockReset();
+        requestMock
+            .mockResolvedValueOnce({ data: { info: page1, list_count: 102 } })
+            .mockResolvedValueOnce({ data: { info: page2, list_count: 102 } });
+        await expect(kugouProvider.catalog?.getSubscriptionStatus?.('album', '998877'))
+            .resolves.toBe(true);
+
+        requestMock.mockReset();
+        requestMock
+            .mockResolvedValueOnce({ data: { info: page1, list_count: 102 } })
+            .mockResolvedValueOnce({ data: { info: page2, list_count: 102 } })
+            .mockResolvedValueOnce({});
+        await kugouProvider.mutations?.subscribeAlbum?.('998877', false);
+        expect(requestMock).toHaveBeenNthCalledWith(1, 'user_playlist', { userid: 'web-session-user', page: 1, pagesize: 100 });
+        expect(requestMock).toHaveBeenNthCalledWith(2, 'user_playlist', { userid: 'web-session-user', page: 2, pagesize: 100 });
+        expect(requestMock).toHaveBeenNthCalledWith(3, 'playlist_del', { listid: '202' });
+    });
+
+    it('stops paginating user_playlist safely when upstream repeats the same page', async () => {
+        const repeatedPage = Array.from({ length: 100 }, (_, index) => ({
+            type: 1,
+            source: 1,
+            listid: index + 1,
+            global_collection_id: `collection_3_dup_${index + 1}_0`,
+            name: `Repeated ${index + 1}`,
+        }));
+        requestMock.mockResolvedValue({ data: { info: repeatedPage, list_count: 500 } });
+
+        await expect(kugouProvider.catalog?.getSubscriptionStatus?.('album', 'missing-album'))
+            .resolves.toBe(false);
+        expect(requestMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('blocks subscribing virtual recommendation playlists via canSubscribe and explicit error', async () => {
+        const virtualCollection = {
+            providerId: 'kugou' as const,
+            id: 'kugou-card-3006',
+            name: 'VIP 专属推荐',
+            type: 'playlist' as const,
+            providerData: { virtualRecommendation: true, cardId: 3006 },
+        };
+        const normalPlaylist = {
+            providerId: 'kugou' as const,
+            id: 'collection_3_normal_1_0',
+            name: '普通歌单',
+            type: 'playlist' as const,
+        };
+
+        expect(kugouProvider.mutations?.canSubscribe?.(virtualCollection)).toBe(false);
+        expect(kugouProvider.mutations?.canSubscribe?.(normalPlaylist)).toBe(true);
+
+        await expect(kugouProvider.mutations?.subscribePlaylist?.(virtualCollection, true)).rejects.toMatchObject({
+            code: 'unsupported',
+        });
+        expect(requestMock).not.toHaveBeenCalled();
+    });
+
+    it('throws explicit errors instead of returning silently across subscribeAlbum failure branches', async () => {
+        // 1. Missing session userId -> auth-required
+        signInKugouHint('');
+        await expect(kugouProvider.mutations?.subscribeAlbum?.('164446399', true)).rejects.toMatchObject({
+            code: 'auth-required',
+        });
+        expect(requestMock).not.toHaveBeenCalled();
+
+        // Restore session for remaining branches
+        signInKugouHint('web-session-user');
+
+        // 2. Unsubscribe target not found in user library -> invalid-response
+        requestMock.mockResolvedValueOnce({
+            data: { info: [{ type: 1, source: 1, listid: 5, global_collection_id: 'collection_3_other_0' }] },
+        });
+        await expect(kugouProvider.mutations?.subscribeAlbum?.('164446399', false)).rejects.toMatchObject({
+            code: 'invalid-response',
+        });
+        expect(requestMock).not.toHaveBeenCalledWith('playlist_del', expect.anything());
+
+        // 3. Empty album detail -> invalid-response
+        requestMock.mockReset();
+        requestMock.mockResolvedValueOnce({ data: [] });
+        await expect(kugouProvider.mutations?.subscribeAlbum?.('164446399', true)).rejects.toMatchObject({
+            code: 'invalid-response',
+        });
+        expect(requestMock).not.toHaveBeenCalledWith('playlist_add', expect.anything());
+
+        // 4. Album detail missing creatorUserId -> invalid-response
+        requestMock.mockReset();
+        requestMock.mockResolvedValueOnce({
+            data: [{ album_id: '164446399', album_name: 'No Creator Album' }],
+        });
+        await expect(kugouProvider.mutations?.subscribeAlbum?.('164446399', true)).rejects.toMatchObject({
+            code: 'invalid-response',
+        });
+        expect(requestMock).not.toHaveBeenCalledWith('playlist_add', expect.anything());
+    });
+
+    it('skips playlist-only mixed pages in getUserAlbums and omits mixed total', async () => {
+        const makePlaylists = (start: number, count: number) => Array.from({ length: count }, (_, idx) => ({
+            type: 0,
+            source: 1,
+            listid: start + idx,
+            global_collection_id: `collection_3_pl_${start + idx}_0`,
+            name: `Playlist ${start + idx}`,
+        }));
+
+        // Page 1 & 2 are all playlists; page 3 contains an album.
+        requestMock
+            .mockResolvedValueOnce({ data: { info: makePlaylists(1, 50), list_count: 105 } })
+            .mockResolvedValueOnce({ data: { info: makePlaylists(51, 50), list_count: 105 } })
+            .mockResolvedValueOnce({
+                data: {
+                    info: [
+                        ...makePlaylists(101, 4),
+                        { type: 1, source: 2, listid: 500, musiclib_id: '778899', name: 'Hidden Album', count: 10 },
+                    ],
+                    list_count: 105,
+                },
+            });
+
+        const page = await kugouProvider.library?.getUserAlbums?.('user', 50, 0);
+
+        expect(requestMock).toHaveBeenCalledTimes(3);
+        expect(requestMock).toHaveBeenNthCalledWith(1, 'user_playlist', { userid: 'user', page: 1, pagesize: 50 });
+        expect(requestMock).toHaveBeenNthCalledWith(2, 'user_playlist', { userid: 'user', page: 2, pagesize: 50 });
+        expect(requestMock).toHaveBeenNthCalledWith(3, 'user_playlist', { userid: 'user', page: 3, pagesize: 50 });
+        expect(page?.items).toEqual([
+            expect.objectContaining({ id: '778899', name: 'Hidden Album', type: 'album', trackCount: 10 }),
+        ]);
+        expect(page?.total).toBeUndefined();
+        expect(page?.hasMore).toBe(false);
+        expect(page?.nextOffset).toBe(105);
+    });
+
+    it('stops getUserAlbums at the skip-page ceiling with hasMore true and advanced nextOffset', async () => {
+        requestMock.mockImplementation(async (_endpoint: string, params?: { page?: number }) => {
+            const pageNumber = params?.page ?? 1;
+            return {
+                data: {
+                    info: Array.from({ length: 50 }, (_, idx) => ({
+                        type: 0,
+                        source: 1,
+                        listid: (pageNumber - 1) * 50 + idx + 1,
+                        global_collection_id: `collection_3_pl_${pageNumber}_${idx}`,
+                        name: `Playlist ${pageNumber}-${idx}`,
+                    })),
+                    list_count: 2000,
+                },
+            };
+        });
+
+        const page = await kugouProvider.library?.getUserAlbums?.('user', 50, 0);
+
+        expect(requestMock).toHaveBeenCalledTimes(10);
+        expect(page?.items).toEqual([]);
+        expect(page?.total).toBeUndefined();
+        expect(page?.hasMore).toBe(true);
+        expect(page?.nextOffset).toBe(500);
+    });
 });
 
 describe('kugouPlaybackUrl', () => {

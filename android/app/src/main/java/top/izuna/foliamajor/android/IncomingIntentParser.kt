@@ -319,9 +319,8 @@ internal object IncomingIntentParser {
                 val sourceId = (queryParams["source"] ?: queryParams["provider"])
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
-                val trackId = (queryParams["id"] ?: queryParams["trackId"])
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
+                val trackId = queryParams["id"]?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: queryParams["trackid"]?.trim()?.takeIf { it.isNotEmpty() }
                 val pathTarget = parsedUri?.path
                     ?.trim('/')
                     ?.takeIf { it.isNotEmpty() }

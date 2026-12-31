@@ -38,6 +38,7 @@ const buildCookieLoginAuditOptions = (providerId: 'bandcamp' | 'soundcloud') => 
             label: 'footer-close-btn',
             minWidth: 44,
             minHeight: 44,
+            multiPointHitTest: true,
         },
     ],
 });

@@ -1,10 +1,16 @@
 import type { SongResult } from '../../types';
+import type { OmniRequestRunner } from '../../types/onlineMusic';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
 import { getCacheEntriesByKey } from '../db';
 import { omni } from '../onlineMusic/omni';
-import { saveLyricCacheSongMetadataBySongKey, songToExportMetadata, type LyricCacheSongMetadata } from './lyricCacheMetadata';
+import {
+    saveLyricCacheSongMetadataBatch,
+    songToExportMetadata,
+    type LyricCacheSongMetadata,
+    type LyricCacheSongMetadataBatchEntry,
+} from './lyricCacheMetadata';
 import type { FoliaLyricDocumentSong } from '../../utils/lyrics/foliaLyricDocument';
-import { mapWithConcurrency, type ExportableLyric, type LyricExportRunContext } from './types';
+import { throwIfAborted, type ExportableLyric, type LyricExportRunContext } from './types';
 
 // src/services/lyricExport/resolveExportMetadata.ts
 // Fills in title / artist for export entries so files get readable names.
@@ -24,7 +30,6 @@ const SONG_LIST_KEY = (key: string) => (
 );
 
 const MAX_WALK_DEPTH = 3;
-const ONLINE_LOOKUP_CONCURRENCY = 2;
 
 const looksLikeSong = (value: unknown): value is SongResult => {
     if (!value || typeof value !== 'object') return false;
@@ -102,6 +107,10 @@ export const resolveExportMetadata = async (
     { resolveOnline }: { resolveOnline: boolean },
     { signal, onProgress }: LyricExportRunContext = {},
 ): Promise<ExportableLyric[]> => {
+    if (entries.every(entry => isComplete(entry.song))) {
+        return entries.slice();
+    }
+
     const index = await buildCachedSongMetadataIndex();
     const withCached = entries.map(entry => {
         if (isComplete(entry.song)) return entry;
@@ -121,6 +130,10 @@ export const resolveExportMetadata = async (
 
 type MissingEntry = { entry: ExportableLyric; position: number };
 
+const toAbortError = (signal: AbortSignal): Error => (
+    signal.reason instanceof Error ? signal.reason : new DOMException('Lyric export aborted', 'AbortError')
+);
+
 const lookUpOnline = async (
     entries: ExportableLyric[],
     missing: MissingEntry[],
@@ -128,20 +141,98 @@ const lookUpOnline = async (
 ): Promise<void> => {
     let done = 0;
     onProgress?.({ phase: 'metadata', done, total: missing.length });
-    await mapWithConcurrency(missing, ONLINE_LOOKUP_CONCURRENCY, async ({ entry, position }) => {
+
+    const byProvider = new Map<string, MissingEntry[]>();
+    for (const item of missing) {
+        const providerId = item.entry.providerRef?.providerId;
+        if (!providerId) continue;
+        const group = byProvider.get(providerId);
+        if (group) group.push(item);
+        else byProvider.set(providerId, [item]);
+    }
+
+    const metadataToSave: LyricCacheSongMetadataBatchEntry[] = [];
+
+    for (const [providerId, group] of byProvider) {
+        throwIfAborted(signal);
+        const groupEndDone = done + group.length;
+        const advanceProgress = (count: number) => {
+            const nextDone = Math.min(groupEndDone, done + count);
+            if (nextDone !== done) {
+                done = nextDone;
+                onProgress?.({ phase: 'metadata', done, total: missing.length });
+            }
+        };
+
+        const run: OmniRequestRunner = async (work) => {
+            throwIfAborted(signal);
+            if (!signal) {
+                const result = await work();
+                advanceProgress(Array.isArray(result) ? result.length : 1);
+                return result;
+            }
+            let onAbort: (() => void) | undefined;
+            const abortPromise = new Promise<never>((_resolve, reject) => {
+                onAbort = () => {
+                    reject(toAbortError(signal));
+                };
+                signal.addEventListener('abort', onAbort, { once: true });
+            });
+            try {
+                const result = await Promise.race([work(), abortPromise]);
+                advanceProgress(Array.isArray(result) ? result.length : 1);
+                return result;
+            } finally {
+                if (onAbort) {
+                    signal.removeEventListener('abort', onAbort);
+                }
+            }
+        };
+
+        const mediaIds = group.map(item => item.entry.providerRef?.mediaId ?? '');
         try {
-            const detail = await omni.getSongDetail(entry.providerRef!.providerId, entry.providerRef!.mediaId);
-            if (detail) {
-                const metadata = songToExportMetadata(detail);
-                entries[position] = { ...entry, song: mergeSong(entry.song, metadata), ...offsetKeyFrom(entry, detail.id) };
+            const details = await omni.getSongDetails(providerId, mediaIds, { run });
+            throwIfAborted(signal);
+
+            for (let index = 0; index < group.length; index += 1) {
+                const { entry, position } = group[index];
+                const detail = details.at(index);
+                if (!detail || detail.status === 'missing') {
+                    continue;
+                }
+                if (detail.status === 'skipped') {
+                    throwIfAborted(signal);
+                    if (detail.error instanceof Error) {
+                        throw detail.error;
+                    }
+                    throw new DOMException('Lyric export aborted', 'AbortError');
+                }
+                if (detail.status === 'failed') {
+                    console.warn('[lyricExport] Song detail lookup failed', entry.songKey, detail.error);
+                    continue;
+                }
+                const metadata = songToExportMetadata(detail.song);
+                entries[position] = { ...entry, song: mergeSong(entry.song, metadata), ...offsetKeyFrom(entry, detail.song.id) };
                 // Remember the answer (and the song's own id, which keys its offset) so the next
                 // export of this song stays offline.
-                await saveLyricCacheSongMetadataBySongKey(entry.songKey, { ...metadata, songId: detail.id });
+                metadataToSave.push({ songKey: entry.songKey, metadata: { ...metadata, songId: detail.song.id } });
             }
         } catch (error) {
-            console.warn('[lyricExport] Song detail lookup failed', entry.songKey, error);
+            throwIfAborted(signal);
+            if (error instanceof DOMException && error.name === 'AbortError') {
+                throw error;
+            }
+            console.warn('[lyricExport] Song detail lookup failed', providerId, error);
         }
-        done += 1;
-        onProgress?.({ phase: 'metadata', done, total: missing.length });
-    }, signal);
+
+        if (done < groupEndDone) {
+            done = groupEndDone;
+            onProgress?.({ phase: 'metadata', done, total: missing.length });
+        }
+    }
+
+    throwIfAborted(signal);
+    if (metadataToSave.length > 0) {
+        await saveLyricCacheSongMetadataBatch(metadataToSave);
+    }
 };

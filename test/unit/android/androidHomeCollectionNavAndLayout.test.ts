@@ -1,20 +1,27 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { motionValue } from 'framer-motion';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AndroidHomeSurface } from '../../../src/components/android/AndroidHomeSurface';
 import { useAndroidUiStore } from '../../../src/components/android/androidUiStore';
+import { getOpenDialogCount } from '../../../src/components/shared/useDialogA11y';
+import { useAndroidNativeBridge } from '../../../src/hooks/useAndroidNativeBridge';
 import { useCollectionNavigationStore } from '../../../src/stores/useCollectionNavigationStore';
 import { useAppViewStore } from '../../../src/stores/useAppViewStore';
 import { useThemeSettingsStore } from '../../../src/stores/useThemeSettingsStore';
 import { useLoginWindowStore } from '../../../src/components/login/loginWindowStore';
 import { useSettingsModalStore } from '../../../src/stores/useSettingsModalStore';
-import { runAndroidBackHandlers } from '../../../src/utils/androidRuntime';
+import { ANDROID_BACK_EVENT, runAndroidBackHandlers } from '../../../src/utils/androidRuntime';
 import { omni } from '../../../src/services/onlineMusic/omni';
 import type { LibraryAccountController } from '../../../src/library/core/account/account.contract';
 import type { LibraryHomeResources } from '../../../src/library/core/home/homeModel.contract';
 import type { ProviderCollection } from '../../../src/types/onlineMusic';
-import type { Theme, UnifiedSong } from '../../../src/types';
+import { PlayerState, type Theme, type UnifiedSong } from '../../../src/types';
+import {
+    createFakeFoliaAndroidPlugin,
+    resetAndroidDocumentRootStyles,
+} from './fakeFoliaAndroidPlugin';
 
 // Verifies Android Touch Home mounts GridViewOverlayHost with inert/back-key coordination,
 // and keeps a single AndroidCollectionDetail instance + loaded pages + scrollTop across breakpoint switches.
@@ -126,10 +133,14 @@ vi.mock('../../../src/components/android/useAndroidStreamingFeeds', () => ({
     }),
 }));
 
-vi.mock('../../../src/services/navidromeService', () => ({
-    getNavidromeConfig: () => null,
-    navidromeApi: { getPlaylists: vi.fn().mockResolvedValue([]) },
-}));
+vi.mock('../../../src/services/navidromeService', async (importOriginal) => {
+    const actual = await importOriginal() as Record<string, unknown>;
+    return {
+        ...actual,
+        getNavidromeConfig: () => null,
+        navidromeApi: { getPlaylists: vi.fn().mockResolvedValue([]) },
+    };
+});
 
 vi.mock('../../../src/utils/colorExtractor', () => ({
     loadImagePixels: vi.fn().mockResolvedValue(null),
@@ -285,7 +296,6 @@ describe('Android Touch Home global collection overlay & single-slot detail layo
             useClassicGrid: false,
             activeSection: 'streaming',
             selectedCollection: null,
-            isMobileStreamingMenuOpen: false,
             isCookieDialogOpen: false,
         });
     });
@@ -706,5 +716,275 @@ describe('Android Touch Home global collection overlay & single-slot detail layo
         expect(drawerList?.className).toContain('flex-1');
         expect(drawerList?.className).toContain('overflow-y-auto');
         expect(drawerList?.className).toContain('overscroll-contain');
+    });
+
+    it('clears local mobile streaming drawer state and releases native dialog, back interception, and immersion on layout, section, interactivity, and unmount transitions', async () => {
+        const fakeNative = createFakeFoliaAndroidPlugin();
+        fakeNative.install();
+
+        const currentTime = motionValue(0);
+        const onNavigateHome = vi.fn();
+
+        const Harness: React.FC<{
+            currentView: 'home' | 'player' | 'lattice';
+            isInteractive?: boolean;
+            mountHome?: boolean;
+        }> = ({ currentView, isInteractive = true, mountHome = true }) => {
+            useAndroidNativeBridge({
+                currentSong: null,
+                cachedCoverUrl: null,
+                playerState: PlayerState.PAUSED,
+                duration: 0,
+                currentTime,
+                unknownArtistLabel: 'Unknown',
+                currentView,
+                isDaylight: false,
+                onNavigateHome,
+                onCloseOverlay: () => useAndroidUiStore.getState().closeTopOverlay(currentView),
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            if (!mountHome) return null;
+            return React.createElement(AndroidHomeSurface, {
+                account: makeAccount(),
+                homeResources: makeHomeResources(),
+                user: null,
+                playlists: [],
+                localSongs: [],
+                localPlaylists: [],
+                onRefreshLocalPlaylists: vi.fn(),
+                onRefreshLocalSongs: vi.fn(),
+                currentTrack: null,
+                onPlaySong: vi.fn(),
+                onTogglePlayback: vi.fn(),
+                onBackToPlayer: vi.fn(),
+                onOpenLattice: vi.fn(),
+                onRefreshUser: vi.fn(),
+                onOpenSettings: vi.fn(),
+                isInteractive,
+            });
+        };
+
+        try {
+            setViewportSize(412, 915);
+            await act(async () => {
+                root.render(React.createElement(Harness, { currentView: 'home' }));
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+
+            expect(getOpenDialogCount()).toBe(0);
+            expect(fakeNative.plugin.setBackInterceptionEnabled).toHaveBeenLastCalledWith({ enabled: false });
+
+            // 1) Portrait open -> increments openDialogCount, enables back interception, keeps bars visible,
+            //    and Back closes drawer + restores focus to trigger.
+            const trigger = container.querySelector<HTMLButtonElement>('[data-testid="android-mobile-streaming-menu-trigger"]');
+            expect(trigger).not.toBeNull();
+            trigger!.focus();
+            await act(async () => {
+                trigger!.click();
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+
+            expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+            expect(container.querySelector('[data-testid="android-mobile-streaming-panel"]')).not.toBeNull();
+            expect(getOpenDialogCount()).toBe(1);
+            expect(fakeNative.plugin.setBackInterceptionEnabled).toHaveBeenLastCalledWith({ enabled: true });
+
+            await act(async () => {
+                expect(runAndroidBackHandlers()).toBe(true);
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(container.querySelector('[data-testid="android-mobile-streaming-panel"]')).toBeNull();
+            expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+            expect(getOpenDialogCount()).toBe(0);
+            expect(document.activeElement).toBe(trigger);
+            expect(fakeNative.plugin.setBackInterceptionEnabled).toHaveBeenLastCalledWith({ enabled: false });
+
+            // 2) Re-open in portrait, then rotate to landscape / unfold (useLeftRail === true):
+            //    drawer unmounts, openDialogCount returns to 0, predictive back is restored,
+            //    no ghost closeTopOverlay consumption, and entering player/classic grid immerses immediately.
+            await act(async () => {
+                trigger!.click();
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(getOpenDialogCount()).toBe(1);
+            expect(fakeNative.plugin.setBackInterceptionEnabled).toHaveBeenLastCalledWith({ enabled: true });
+
+            await act(async () => {
+                setViewportSize(1280, 800);
+                window.dispatchEvent(new Event('resize'));
+                while (rafCallbacks.length > 0) rafCallbacks.shift()!(16);
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(container.querySelector('[data-testid="android-mobile-streaming-panel"]')).toBeNull();
+            expect(getOpenDialogCount()).toBe(0);
+            expect(fakeNative.plugin.setBackInterceptionEnabled).toHaveBeenLastCalledWith({ enabled: false });
+            expect(useAndroidUiStore.getState().closeTopOverlay('home')).toBe(false);
+
+            // Entering player immerses immediately and first hardware back navigates home (not swallowed).
+            await act(async () => {
+                root.render(React.createElement(Harness, { currentView: 'player', isInteractive: false }));
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: true });
+            await act(async () => {
+                fakeNative.emitBrowserEvent(ANDROID_BACK_EVENT);
+                await Promise.resolve();
+            });
+            expect(onNavigateHome).toHaveBeenCalledTimes(1);
+
+            // Enabling Classic Grid on Home also immerses immediately.
+            await act(async () => {
+                useAndroidUiStore.getState().setUseClassicGrid(true);
+                root.render(React.createElement(Harness, { currentView: 'home', isInteractive: true }));
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenLastCalledWith({ enabled: true });
+            await act(async () => {
+                useAndroidUiStore.getState().setUseClassicGrid(false);
+                await Promise.resolve();
+            });
+
+            // 3) Rotating back to portrait must NOT resurrect the drawer.
+            await act(async () => {
+                setViewportSize(412, 915);
+                window.dispatchEvent(new Event('resize'));
+                while (rafCallbacks.length > 0) rafCallbacks.shift()!(32);
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            const portraitTrigger = container.querySelector<HTMLButtonElement>('[data-testid="android-mobile-streaming-menu-trigger"]');
+            expect(portraitTrigger?.getAttribute('aria-expanded')).toBe('false');
+            expect(container.querySelector('[data-testid="android-mobile-streaming-panel"]')).toBeNull();
+            expect(getOpenDialogCount()).toBe(0);
+
+            // 4) Leaving streaming section closes and resets local drawer state.
+            await act(async () => {
+                portraitTrigger?.click();
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(getOpenDialogCount()).toBe(1);
+            await act(async () => {
+                useAndroidUiStore.getState().setActiveSection('local');
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(getOpenDialogCount()).toBe(0);
+            await act(async () => {
+                useAndroidUiStore.getState().setActiveSection('streaming');
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(container.querySelector('[data-testid="android-mobile-streaming-panel"]')).toBeNull();
+            expect(getOpenDialogCount()).toBe(0);
+
+            // 5) Becoming non-interactive closes and resets local drawer state, and unmounting cleans up cleanly.
+            const reopenedTrigger = container.querySelector<HTMLButtonElement>('[data-testid="android-mobile-streaming-menu-trigger"]');
+            await act(async () => {
+                reopenedTrigger?.click();
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(getOpenDialogCount()).toBe(1);
+            await act(async () => {
+                root.render(React.createElement(Harness, { currentView: 'home', isInteractive: false }));
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(getOpenDialogCount()).toBe(0);
+            await act(async () => {
+                root.render(React.createElement(Harness, { currentView: 'home', isInteractive: true }));
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(container.querySelector('[data-testid="android-mobile-streaming-panel"]')).toBeNull();
+
+            const unmountTrigger = container.querySelector<HTMLButtonElement>('[data-testid="android-mobile-streaming-menu-trigger"]');
+            await act(async () => {
+                unmountTrigger?.click();
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(getOpenDialogCount()).toBe(1);
+            await act(async () => {
+                root.render(React.createElement(Harness, { currentView: 'home', mountHome: false }));
+                await Promise.resolve();
+                await Promise.resolve();
+            });
+            expect(getOpenDialogCount()).toBe(0);
+            expect(fakeNative.plugin.setBackInterceptionEnabled).toHaveBeenLastCalledWith({ enabled: false });
+        } finally {
+            fakeNative.restore();
+            resetAndroidDocumentRootStyles();
+        }
+    });
+
+    it('yields GridViewOverlayHost Android back handling when a blocking keyboard window, settings modal, or login window is open', async () => {
+        const onBackCollection = vi.fn(() => {
+            useCollectionNavigationStore.getState().clear();
+        });
+        const model = makeHomeModel({ onBackCollection });
+
+        await act(async () => {
+            root.render(React.createElement(Home, { model, isInteractive: true }));
+            await Promise.resolve();
+        });
+
+        await act(async () => {
+            useCollectionNavigationStore.getState().openRoot({
+                source: 'local',
+                id: 'local-album-guard',
+                name: 'Guarded Album',
+                type: 'album',
+                songIds: [],
+            }, 'search');
+            await Promise.resolve();
+        });
+        expect(container.querySelector('[data-testid="mock-global-collection-surface"]')).not.toBeNull();
+
+        // Blocking [data-folia-keyboard-window="true"] modal (e.g. Search workspace / Command Palette) must prevent popping collection.
+        const blockingWindow = document.createElement('div');
+        blockingWindow.setAttribute('data-folia-keyboard-window', 'true');
+        document.body.appendChild(blockingWindow);
+        try {
+            expect(runAndroidBackHandlers()).toBe(false);
+            expect(onBackCollection).not.toHaveBeenCalled();
+        } finally {
+            blockingWindow.remove();
+        }
+
+        // Settings modal open must also prevent popping collection.
+        useSettingsModalStore.setState(prev => ({
+            settingsModalState: { ...prev.settingsModalState, isOpen: true },
+        }));
+        expect(runAndroidBackHandlers()).toBe(false);
+        expect(onBackCollection).not.toHaveBeenCalled();
+        useSettingsModalStore.setState(prev => ({
+            settingsModalState: { ...prev.settingsModalState, isOpen: false },
+        }));
+
+        // Login window open must also prevent popping collection.
+        useLoginWindowStore.setState({ isOpen: true });
+        expect(runAndroidBackHandlers()).toBe(false);
+        expect(onBackCollection).not.toHaveBeenCalled();
+        useLoginWindowStore.setState({ isOpen: false });
+
+        // Once all blocking overlays are closed, Android Back pops the collection normally.
+        await act(async () => {
+            expect(runAndroidBackHandlers()).toBe(true);
+            await Promise.resolve();
+        });
+        expect(onBackCollection).toHaveBeenCalledTimes(1);
     });
 });
