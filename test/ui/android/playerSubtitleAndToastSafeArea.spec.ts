@@ -21,19 +21,26 @@ const BILINGUAL_LYRIC = [
     '[00:13.500]Every unsent letter folds into a paper plane',
 ].join('\n');
 
+const BILINGUAL_TRANSLATION_LINES = [
+    '月光轻轻落在琴键之上',
+    '晚风静静拂过窗沿',
+    '把灯调暗让夜晚慢慢说话',
+    '把没寄出的信折成纸飞机',
+] as const;
+
 const BILINGUAL_TRANSLATION = [
-    '[00:00.000]月光轻轻落在琴键之上',
-    '[00:04.500]晚风静静拂过窗沿',
-    '[00:09.000]把灯调暗让夜晚慢慢说话',
-    '[00:13.500]把没寄出的信折成纸飞机',
+    `[00:00.000]${BILINGUAL_TRANSLATION_LINES[0]}`,
+    `[00:04.500]${BILINGUAL_TRANSLATION_LINES[1]}`,
+    `[00:09.000]${BILINGUAL_TRANSLATION_LINES[2]}`,
+    `[00:13.500]${BILINGUAL_TRANSLATION_LINES[3]}`,
 ].join('\n');
 
 const shouldCaptureShots = process.env.CAPTURE_ANDROID_PLAYER_SHOTS === '1';
 
 async function installBilingualLyricOverride(page: Page): Promise<void> {
-    await page.route('**/__folia_source_proxy/netease**', async route => {
+    await page.route('**/__folia_source_api/netease/**', async route => {
         const url = new URL(route.request().url());
-        const ep = url.searchParams.get('ep') || '';
+        const ep = url.pathname.replace(/^\/__folia_source_api\/netease/, '');
         if (ep === '/lyric' || ep === '/lyric/new') {
             return route.fulfill({
                 status: 200,
@@ -61,11 +68,13 @@ async function waitForBilingualSubtitle(page: Page): Promise<void> {
     const subtitle = page.locator('[data-testid="player-visual-surface"] [data-visualizer-subtitle-overlay="true"]').first();
     await subtitle.waitFor({ state: 'attached', timeout: 15_000 });
     await expect.poll(async () => {
-        return page.evaluate(() => {
-            const el = document.querySelector<HTMLElement>('[data-testid="player-visual-surface"] [data-visualizer-subtitle-overlay="true"]');
-            if (!el) return '';
-            return el.textContent?.trim() ?? '';
-        });
+        return page.evaluate((expectedLines) => {
+            const el = document.querySelector<HTMLElement>(
+                '[data-testid="player-visual-surface"] [data-visualizer-subtitle-overlay="true"] [data-subtitle-track="translation"]',
+            );
+            const text = el?.textContent?.trim() ?? '';
+            return expectedLines.some(line => text.includes(line)) ? text : '';
+        }, [...BILINGUAL_TRANSLATION_LINES]);
     }, { timeout: 15_000 }).not.toBe('');
 }
 
