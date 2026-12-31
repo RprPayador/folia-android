@@ -84,6 +84,62 @@ const fitGraphemeSpan = (
     return { last: best, text: bestText, width: bestWidth };
 };
 
+const UNTIMED_TOKEN_RE = /\r?\n|[^\S\r\n]+|[^\s]+/g;
+const HORIZONTAL_WHITESPACE_RE = /^[^\S\n]+$/;
+const CJK_CHAR_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+const CJK_RUN_RE = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\uff00-\uffef]+|[^\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\uff00-\uffef]+/g;
+const LEADING_CLOSING_PUNCT_RE = /^([，。！？；：、）】》」』,.!?;:)\]]+)(.+)$/;
+
+/**
+ * Splits untimed subtitle text into word, whitespace, and explicit newline tokens so translations
+ * wrap at word boundaries before falling back to grapheme splitting on oversized tokens.
+ */
+export function buildUntimedDisplayTokens(text: string): MonetDisplayToken[] {
+    if (!text) return [];
+    const segments: string[] = [];
+    for (const match of text.matchAll(UNTIMED_TOKEN_RE)) {
+        const raw = match[0];
+        if (raw === '\r\n' || raw === '\n') {
+            segments.push('\n');
+            continue;
+        }
+        if (HORIZONTAL_WHITESPACE_RE.test(raw) || !CJK_CHAR_RE.test(raw)) {
+            segments.push(raw);
+            continue;
+        }
+        for (const runMatch of raw.matchAll(CJK_RUN_RE)) {
+            const run = runMatch[0];
+            const prevSegment = segments.at(-1);
+            const leadingPunct = prevSegment && !HORIZONTAL_WHITESPACE_RE.test(prevSegment) && prevSegment !== '\n'
+                ? LEADING_CLOSING_PUNCT_RE.exec(run)
+                : null;
+            if (leadingPunct) {
+                segments[segments.length - 1] += leadingPunct[1];
+                segments.push(leadingPunct[2]);
+            } else {
+                segments.push(run);
+            }
+        }
+    }
+    const tokens: MonetDisplayToken[] = [];
+    let offset = 0;
+    for (let i = 0; i < segments.length; i++) {
+        const segment = segments[i];
+        tokens.push({
+            text: segment,
+            timed: false,
+            startTime: null,
+            endTime: null,
+            key: `translation-${i}`,
+            startOffset: offset,
+            endOffset: offset + segment.length,
+            graphemeTimings: [],
+        });
+        offset += segment.length;
+    }
+    return tokens;
+}
+
 /**
  * Wraps at token boundaries; oversized tokens split only at grapheme boundaries, preserving their clock offsets.
  * RTL text fills each row from the right edge, so its first token sits rightmost.
@@ -92,30 +148,75 @@ export function wrapLatticeTokens(tokens: MonetDisplayToken[], width: number, fo
     lineHeight: number, measure: MeasureText, translation = false, rtl = false): LyricPiece[] {
     const pieces: LyricPiece[] = [];
     let x = 0, row = 0;
+    let pendingSpaces: { token: MonetDisplayToken; width: number }[] = [];
+    let pendingSpaceWidth = 0;
+    const clearPendingSpaces = () => {
+        pendingSpaces = [];
+        pendingSpaceWidth = 0;
+    };
+    const pushUntimedPiece = (token: MonetDisplayToken, text: string, pieceWidth: number, tokenOffset: number) => {
+        pieces.push({
+            text,
+            x: rtl ? width - x - pieceWidth : x,
+            y: row * lineHeight,
+            width: pieceWidth,
+            row,
+            token,
+            offsets: [0, pieceWidth],
+            tokenOffset,
+            translation,
+            rtl,
+        });
+        x += pieceWidth;
+    };
     for (const token of tokens) {
         const hasNewline = token.text.includes('\n');
         // Untimed tokens (e.g. translation subtitles) never sweep grapheme-by-grapheme, so avoid
         // O(N) prefix measuring upfront and bisect only when a line actually wraps.
         if (!token.timed) {
-            const fullWidth = hasNewline ? 0 : measure(token.text, font).width;
-            if (!hasNewline && x > 0 && x + fullWidth > width) { row++; x = 0; }
-            if (!hasNewline && x + fullWidth <= width) {
-                if (token.text.length > 0) {
-                    pieces.push({
-                        text: token.text,
-                        x: rtl ? width - x - fullWidth : x,
-                        y: row * lineHeight,
-                        width: fullWidth,
-                        row,
-                        token,
-                        offsets: [0, fullWidth],
-                        tokenOffset: 0,
-                        translation,
-                        rtl,
-                    });
-                    x += fullWidth;
+            if (translation) {
+                if (token.text === '\n') {
+                    clearPendingSpaces();
+                    row++;
+                    x = 0;
+                    continue;
                 }
-                continue;
+                if (!hasNewline && HORIZONTAL_WHITESPACE_RE.test(token.text)) {
+                    if (x > 0) {
+                        const spaceWidth = measure(token.text, font).width;
+                        pendingSpaces.push({ token, width: spaceWidth });
+                        pendingSpaceWidth += spaceWidth;
+                    }
+                    continue;
+                }
+                if (!hasNewline) {
+                    const fullWidth = measure(token.text, font).width;
+                    if (x > 0 && x + pendingSpaceWidth + fullWidth > width) {
+                        clearPendingSpaces();
+                        row++;
+                        x = 0;
+                    }
+                    if (x + pendingSpaceWidth + fullWidth <= width) {
+                        for (const pending of pendingSpaces) {
+                            pushUntimedPiece(pending.token, pending.token.text, pending.width, 0);
+                        }
+                        clearPendingSpaces();
+                        if (token.text.length > 0) {
+                            pushUntimedPiece(token, token.text, fullWidth, 0);
+                        }
+                        continue;
+                    }
+                }
+                clearPendingSpaces();
+            } else {
+                const fullWidth = hasNewline ? 0 : measure(token.text, font).width;
+                if (!hasNewline && x > 0 && x + fullWidth > width) { row++; x = 0; }
+                if (!hasNewline && x + fullWidth <= width) {
+                    if (token.text.length > 0) {
+                        pushUntimedPiece(token, token.text, fullWidth, 0);
+                    }
+                    continue;
+                }
             }
             const glyphs = splitMonetGraphemes(token.text);
             let first = 0;
@@ -125,20 +226,8 @@ export function wrapLatticeTokens(tokens: MonetDisplayToken[], width: number, fo
                 let segmentEnd = first + 1;
                 while (segmentEnd < glyphs.length && glyphs[segmentEnd] !== '\n') segmentEnd++;
                 const fitted = fitGraphemeSpan(glyphs, first, segmentEnd, Math.max(0, width - x), font, measure);
-                pieces.push({
-                    text: fitted.text,
-                    x: rtl ? width - x - fitted.width : x,
-                    y: row * lineHeight,
-                    width: fitted.width,
-                    row,
-                    token,
-                    offsets: [0, fitted.width],
-                    tokenOffset: consumedWidth,
-                    translation,
-                    rtl,
-                });
+                pushUntimedPiece(token, fitted.text, fitted.width, consumedWidth);
                 consumedWidth += fitted.width;
-                x += fitted.width;
                 first = fitted.last;
                 if (first < glyphs.length && glyphs[first] !== '\n') { row++; x = 0; }
             }
@@ -203,11 +292,12 @@ export function layoutLatticeLine(line: Line, type: LatticeTypography, width: nu
     const pieces = wrapLatticeTokens(tokens, width, type.font, type.lineHeight, measure, false, rtl);
     const rows = (pieces.at(-1)?.row ?? 0) + 1;
     const translation = type.showTranslation ? (romanization ? line.romanization : line.translation) : '';
-    const subToken: MonetDisplayToken = { text: translation ?? '', timed: false, startTime: null, endTime: null,
-        key: 'translation', startOffset: 0, endOffset: translation?.length ?? 0, graphemeTimings: [] };
-    const sub = translation ? wrapLatticeTokens([subToken], width, type.translationFont, type.translationLineHeight, measure, true,
-        resolveLyricTextDirection(translation) === 'rtl')
-        .filter(piece => piece.row < 2) : [];
+    const subTokens = translation ? buildUntimedDisplayTokens(translation) : [];
+    const sub = subTokens.length > 0
+        ? wrapLatticeTokens(subTokens, width, type.translationFont, type.translationLineHeight, measure, true,
+            resolveLyricTextDirection(translation ?? '') === 'rtl')
+            .filter(piece => piece.row < 2)
+        : [];
     const textHeight = rows * type.lineHeight;
     for (const piece of sub) piece.y += textHeight + type.fontPx * 0.3;
     // A translation of the other direction keeps its own reading order but sits flush on the lyric's side.

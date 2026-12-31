@@ -6066,9 +6066,6 @@
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 1
     },
-    "dedicatus/restricted-apis": {
-      "count": 5
-    },
     "react-hooks/exhaustive-deps": {
       "count": 1
     }
@@ -6268,11 +6265,6 @@
       "count": 1
     }
   },
-  "src/hooks/usePlayerChromeAutoHide.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 2
-    }
-  },
   "src/hooks/usePlayerOverlayLayout.ts": {
     "react-hooks/exhaustive-deps": {
       "count": 1
@@ -6312,9 +6304,6 @@
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 5
     }
   },
   "src/hooks/useUpdateIndicator.ts": {
@@ -8392,11 +8381,6 @@
       "count": 1
     }
   },
-  "src/services/lyricExport/resolveExportMetadata.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
   "src/services/lyricSegmentationAi.ts": {
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
@@ -8417,14 +8401,8 @@
     "@typescript-eslint/no-unnecessary-type-conversion": {
       "count": 1
     },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 2
-    },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 16
     }
   },
   "src/services/nowPlayingProvider.ts": {
@@ -8669,9 +8647,6 @@
   "src/services/repositories/cacheRepository.ts": {
     "@stylistic/indent": {
       "count": 120
-    },
-    "@typescript-eslint/no-unnecessary-type-parameters": {
-      "count": 2
     }
   },
   "src/services/repositories/cacheUsage.ts": {
@@ -8778,9 +8753,6 @@
   "src/services/themePreferences.ts": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 10
     }
   },
   "src/services/videoExportFramePipeline.ts": {

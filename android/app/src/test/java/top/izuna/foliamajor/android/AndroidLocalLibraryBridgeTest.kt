@@ -768,4 +768,111 @@ class AndroidLocalLibraryBridgeTest {
             tempCacheDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun externalAudioSourceUriAcceptsUnencodedSpacesBracketsCjkPlusAndRejectsMaliciousInputs() {
+        val validUris = listOf(
+            "content://com.example.filemanager/external/[FLAC] 周杰伦 - 晴天 (Live).flac",
+            "content://com.tencent.mm.external.fileprovider/attachment/01 + Bonus [24bit] Song.mp3",
+            "content://com.android.providers.downloads.documents/document/raw:%2Fstorage%2FMy Music%2F[Hi-Res] 曲目.flac",
+            "content://com.example.files/music/A+B C [Live].m4a?version=1 2",
+        )
+        for (uri in validUris) {
+            assertTrue("Expected valid external audio URI: $uri", AndroidLocalLibraryHelper.isValidExternalAudioSourceUri(uri))
+            assertTrue("Expected valid external audio URI wrapper: $uri", AndroidLocalLibraryHelper.isValidExternalAudioUri(uri))
+        }
+
+        val rejectedUris = listOf(
+            null,
+            "",
+            "   ",
+            "file:///sdcard/Music/[FLAC] Song.flac",
+            "content:///missing-authority/song.mp3",
+            "content://com.example.files",
+            "content://com.example.files/   \t",
+            "content://bad authority/song.mp3",
+            "content://com.example.files/music/song\u0000.mp3",
+            "content://com.example.files/music/song%00.mp3",
+            "content://com.example.files/music/song\r\n.mp3",
+            "content://com.example.files/music/song%0d%0a.mp3",
+            "content://com.example.files/music/../secret.mp3",
+            "content://com.example.files/music/%2e%2e/secret.mp3",
+            "content://com.example.files/music/%2E%2E%5Csecret.mp3",
+        )
+        for (uri in rejectedUris) {
+            assertFalse("Expected rejected external audio URI: $uri", AndroidLocalLibraryHelper.isValidExternalAudioSourceUri(uri))
+        }
+    }
+
+    @Test
+    fun safContainmentAndMediaProxyServeThirdPartyUrisWithUnencodedSpacesBracketsAndPlus() {
+        val treeId = "share:My Music [FLAC] + Hi-Res"
+        val treeUri = "content://com.example.smb.documents/tree/$treeId"
+        val docPrefix = "$treeUri/document/$treeId%2F"
+        val audioDocUri = "$docPrefix[FLAC] 周杰伦 - 晴天 + Live.flac"
+        val lyricDocUri = "$docPrefix[FLAC] 周杰伦 - 晴天 + Live.lrc"
+        val authorized = setOf(treeUri)
+
+        assertTrue(AndroidLocalLibraryHelper.isDocumentUriWithinTree(treeUri, audioDocUri, authorized))
+        assertTrue(AndroidLocalLibraryHelper.isDocumentUriWithinTree(treeUri, lyricDocUri, authorized))
+
+        // Encoded and raw traversal or NUL in third-party SAF URIs must still be rejected.
+        val traversalDoc = "$docPrefix%2e%2e%2Fsecret.flac"
+        val nulDoc = "${docPrefix}song%00.flac"
+        assertFalse(AndroidLocalLibraryHelper.isDocumentUriWithinTree(treeUri, traversalDoc, authorized))
+        assertFalse(AndroidLocalLibraryHelper.isDocumentUriWithinTree(treeUri, nulDoc, authorized))
+
+        val audioBytes = "FLAC-AUDIO-PAYLOAD-BYTES".toByteArray(StandardCharsets.UTF_8)
+        val lyricBytes = "[00:01.00]晴天".toByteArray(StandardCharsets.UTF_8)
+        val coverBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01)
+        val dataSource = FakeLocalMediaDataSource(
+            authorizedTrees = authorized,
+            files = mapOf(
+                audioDocUri to (LocalMediaFileMeta(audioBytes.size.toLong(), "audio/flac", "[FLAC] 周杰伦 - 晴天 + Live.flac") to audioBytes),
+                lyricDocUri to (LocalMediaFileMeta(lyricBytes.size.toLong(), "text/plain", "[FLAC] 周杰伦 - 晴天 + Live.lrc") to lyricBytes),
+            ),
+            embeddedCovers = mapOf(audioDocUri to coverBytes),
+        )
+        val proxy = AndroidLocalMediaProxy(dataSource)
+
+        val audioUrl = AndroidLocalLibraryHelper.buildLocalMediaUrl(treeUri, audioDocUri, "audio")
+        val lyricUrl = AndroidLocalLibraryHelper.buildLocalMediaUrl(treeUri, lyricDocUri, "lyric")
+        val coverUrl = AndroidLocalLibraryHelper.buildLocalMediaUrl(treeUri, audioDocUri, "embeddedCover")
+
+        // Verify RFC 3986 %20 encoding (no '+' for spaces) and exact round-trip with FoliaBridgeWebViewClient.
+        val audioQuery = audioUrl.substringAfter('?')
+        assertFalse("Expected spaces to be encoded as %20 instead of +", audioQuery.contains('+'))
+        assertEquals(
+            treeUri,
+            FoliaBridgeWebViewClient.extractEncodedQueryParam(audioQuery, AndroidLocalLibraryHelper.QUERY_PARAM_TREE_URI),
+        )
+        assertEquals(
+            audioDocUri,
+            FoliaBridgeWebViewClient.extractEncodedQueryParam(audioQuery, AndroidLocalLibraryHelper.QUERY_PARAM_DOCUMENT_URI),
+        )
+        assertEquals(
+            "audio",
+            FoliaBridgeWebViewClient.extractEncodedQueryParam(audioQuery, AndroidLocalLibraryHelper.QUERY_PARAM_KIND),
+        )
+
+        val audioRes = proxy.handleRequest("GET", audioQuery, emptyMap())
+        assertEquals(200, audioRes.statusCode)
+        assertArrayEquals(audioBytes, audioRes.stream?.readBytes() ?: audioRes.body)
+
+        val rangeRes = proxy.handleRequest("GET", audioQuery, mapOf("Range" to "bytes=0-3"))
+        assertEquals(206, rangeRes.statusCode)
+        assertArrayEquals("FLAC".toByteArray(StandardCharsets.UTF_8), rangeRes.stream?.readBytes() ?: rangeRes.body)
+
+        val lyricRes = proxy.handleRequest("GET", lyricUrl.substringAfter('?'), emptyMap())
+        assertEquals(200, lyricRes.statusCode)
+        assertArrayEquals(lyricBytes, lyricRes.stream?.readBytes() ?: lyricRes.body)
+
+        val coverRes = proxy.handleRequest("GET", coverUrl.substringAfter('?'), emptyMap())
+        assertEquals(200, coverRes.statusCode)
+        assertArrayEquals(coverBytes, coverRes.stream?.readBytes() ?: coverRes.body)
+
+        // Malicious traversal query still returns 403.
+        val traversalQuery = AndroidLocalLibraryHelper.buildLocalMediaUrl(treeUri, traversalDoc, "audio").substringAfter('?')
+        assertEquals(403, proxy.handleRequest("GET", traversalQuery, emptyMap()).statusCode)
+    }
 }

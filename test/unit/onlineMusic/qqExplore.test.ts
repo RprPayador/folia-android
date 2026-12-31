@@ -307,4 +307,28 @@ describe('QQ explore page', () => {
 
         await expect(createQqExplore().getFeed()).rejects.toMatchObject({ httpStatus: 503 });
     });
+
+    it('normalizes <br> and HTML entities in recommended playlist and chart descriptions', async () => {
+        answerAs({
+            recommend_playlists: () => ({
+                code: 200,
+                playlists: [{ tid: 9001, title: '推荐 1', desc: '推荐简介<br/>&quot;精选&quot;&nbsp;&amp;&nbsp;热歌', picurl: 'https://img.example.test/r.jpg' }],
+            }),
+            recommend_toplists: () => ({
+                code: 200,
+                groups: [{
+                    id: 1,
+                    name: '巅峰榜',
+                    toplists: [{ id: 26, title: '热歌榜', period: '2026_41', intro: '榜单简介<br>每日更新&nbsp;&#x1F525;' }],
+                }],
+            }),
+        });
+
+        const first = await createQqExplore().getFeed(undefined, listened);
+        const playlists = first.sections.find(section => section.id === 'qq-recommended-playlists')!;
+        const charts = first.sections.find(section => section.id === 'qq-charts')!;
+
+        expect(playlists.items[0].kind === 'collection' && playlists.items[0].collection.description).toBe('推荐简介\n"精选" & 热歌');
+        expect(charts.items[0].kind === 'collection' && charts.items[0].collection.description).toBe('榜单简介\n每日更新 🔥');
+    });
 });

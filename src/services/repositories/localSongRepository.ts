@@ -89,7 +89,8 @@ export const readLocalSong = async (id: string): Promise<LocalSong | undefined> 
   return storedSong ? migrateStoredLocalSongs([storedSong])[0] : undefined;
 };
 
-// 按主键分批批量读取记录，去重并过滤缺失项，对命中记录执行与 readLocalSongs 一致的读时迁移。
+// 按主键分批批量读取记录，去重并过滤缺失项，对命中记录执行与 readLocalSongs 一致的读时迁移；
+// 用于扫描收尾、批量删除等只关心目标歌曲的热路径，避免整表扫描。
 export const readLocalSongsByIds = async (ids: readonly string[]): Promise<LocalSong[]> => {
   const uniqueIds = Array.from(new Set(ids));
   if (uniqueIds.length === 0) return [];

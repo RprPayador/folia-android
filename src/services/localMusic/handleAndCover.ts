@@ -1,7 +1,9 @@
 import type { LocalSong } from '../../types';
 import {
     deleteDirHandle,
+    deleteDirHandles,
     deleteLocalLibrarySnapshot,
+    deleteLocalLibrarySnapshots,
     getDirHandles,
     getLocalLibrarySnapshot,
     getLocalSongs,
@@ -15,7 +17,7 @@ import { hasLocalCoverBinary } from '../localCoverBinaryStore';
 import { getLocalLibraryAvailability } from '../localLibraryAvailability';
 import { hasAndroidLocalLibraryBridge } from '../../platform/runtime';
 import {
-    cleanupAndroidLocalRootIfUnused,
+    cleanupAndroidLocalRootsIfUnused,
     ensureAndroidLocalSongCoverAsset,
     fetchAndroidLocalSongBlob,
     resolveAndroidLocalAudioUrl,
@@ -269,30 +271,52 @@ async function getAccessibleFileHandle(song: LocalSong): Promise<FileSystemFileH
     return await recoverFileHandleFromPersistedDirectory(song);
 }
 
-export async function cleanupDirHandleIfUnused(rootFolderName: string): Promise<void> {
+export async function cleanupDirHandlesIfUnused(rootFolderNames: Iterable<string>): Promise<void> {
+    const uniqueRoots = Array.from(new Set(rootFolderNames)).filter(Boolean);
+    if (uniqueRoots.length === 0) return;
+
     if (hasAndroidLocalLibraryBridge()) {
-        await cleanupAndroidLocalRootIfUnused(rootFolderName);
+        await cleanupAndroidLocalRootsIfUnused(uniqueRoots);
         return;
     }
-    if ((await getLocalLibrarySnapshot(rootFolderName))?.ignoredFolderPaths?.length) return;
+
+    const snapshots = await Promise.all(uniqueRoots.map(root => getLocalLibrarySnapshot(root)));
+    const candidateRoots = uniqueRoots.filter((_, index) => !snapshots[index]?.ignoredFolderPaths?.length);
+    if (candidateRoots.length === 0) return;
+
     let allSongs: LocalSong[];
     try {
         allSongs = await getLocalSongs();
     } catch (error) {
-        console.warn(`[LocalMusic] Skipping directory handle cleanup for "${rootFolderName}" because local songs could not be read:`, error);
+        console.warn(`[LocalMusic] Skipping directory handle cleanup for "${candidateRoots.join(', ')}" because local songs could not be read:`, error);
         return;
     }
-    const stillUsed = allSongs.some(song => {
-        const songRoot = resolveLocalSongRootFolderName(song);
-        return songRoot === rootFolderName;
-    });
 
-    if (!stillUsed) {
-        const removed = await deleteDirHandle(rootFolderName);
-        await deleteLocalLibrarySnapshot(rootFolderName);
-        if (removed) console.log(`[LocalMusic] Removed persisted directory handle for ${rootFolderName}`);
-        else console.warn(`[LocalMusic] Persisted directory handle for ${rootFolderName} could not be removed`);
+    const usedRoots = new Set<string>();
+    for (const song of allSongs) {
+        const songRoot = resolveLocalSongRootFolderName(song);
+        if (songRoot) usedRoots.add(songRoot);
     }
+
+    const unusedRoots = candidateRoots.filter(root => !usedRoots.has(root));
+    if (unusedRoots.length === 0) return;
+
+    const removed = unusedRoots.length === 1
+        ? await deleteDirHandle(unusedRoots[0])
+        : await deleteDirHandles(unusedRoots);
+    if (unusedRoots.length === 1) {
+        await deleteLocalLibrarySnapshot(unusedRoots[0]);
+    } else {
+        await deleteLocalLibrarySnapshots(unusedRoots);
+    }
+
+    const label = unusedRoots.join(', ');
+    if (removed) console.log(`[LocalMusic] Removed persisted directory handle for ${label}`);
+    else console.warn(`[LocalMusic] Persisted directory handle for ${label} could not be removed`);
+}
+
+export async function cleanupDirHandleIfUnused(rootFolderName: string): Promise<void> {
+    await cleanupDirHandlesIfUnused([rootFolderName]);
 }
 
 // Get audio blob from local song using fileHandle or Android SAF streaming proxy

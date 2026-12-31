@@ -69,7 +69,6 @@ const resetAllStores = () => {
         isQualityPickerOpen: false,
         isCommandPaletteOpen: false,
         isCookieDialogOpen: false,
-        isMobileStreamingMenuOpen: false,
         keepScreenOn: false,
         manualImmersiveOverride: null,
     });

@@ -20,7 +20,9 @@ import type { TransitionDisplay } from '@/services/automix/useAutomixDecks';
 const mocks = vi.hoisted(() => ({
     registerLocalTrackFileReader: vi.fn<(reader: ((song: SongResult) => Promise<ArrayBuffer | null>) | null) => void>(),
     getLocalSongArrayBuffer: vi.fn<(song: LocalSong) => Promise<ArrayBuffer | null>>(),
+    handleNavidromeMediaFailure: vi.fn<(...args: unknown[]) => Promise<void>>(),
     handleOnlineMediaFailure: vi.fn<(...args: unknown[]) => Promise<void>>(),
+    lastOnActiveDeckFatalError: null as ((element: HTMLAudioElement, failedSrc: string, hlsError?: unknown) => void) | null,
     handleTranscodeFallback: vi.fn<(el: HTMLAudioElement) => boolean>(),
     skipAfterPlaybackFailure: vi.fn(),
     handleNextTrack: vi.fn<(...args: unknown[]) => Promise<void>>(),
@@ -63,6 +65,9 @@ vi.mock('@/services/analysis/trackAudio', () => ({
 }));
 vi.mock('@/services/localMusicService', () => ({
     getLocalSongArrayBuffer: mocks.getLocalSongArrayBuffer,
+}));
+vi.mock('@/components/app/playback/handleNavidromeMediaFailure', () => ({
+    handleNavidromeMediaFailure: mocks.handleNavidromeMediaFailure,
 }));
 vi.mock('@/components/app/playback/handleOnlineMediaFailure', () => ({
     handleOnlineMediaFailure: mocks.handleOnlineMediaFailure,
@@ -225,7 +230,12 @@ vi.mock('@/components/app/playback/bridges/usePlaybackUiEffects', () => ({
     usePlaybackUiEffects: vi.fn(),
 }));
 vi.mock('@/components/app/playback/bridges/useHlsPlaybackDecks', () => ({
-    useHlsPlaybackDecks: () => ({ hlsReadyRevision: 0 }),
+    useHlsPlaybackDecks: (options: {
+        onActiveDeckFatalError?: (element: HTMLAudioElement, failedSrc: string, hlsError?: unknown) => void;
+    }) => {
+        mocks.lastOnActiveDeckFatalError = options.onActiveDeckFatalError ?? null;
+        return { hlsReadyRevision: 0 };
+    },
 }));
 vi.mock('@/components/app/playback/bridges/usePlaybackAudioBridge', () => ({
     usePlaybackAudioBridge: () => ({
@@ -349,7 +359,9 @@ describe('useAppPlaybackOrchestrator', () => {
         mocks.localSongs = [];
         mocks.registerLocalTrackFileReader.mockReset();
         mocks.getLocalSongArrayBuffer.mockReset().mockResolvedValue(new ArrayBuffer(8));
+        mocks.handleNavidromeMediaFailure.mockReset().mockResolvedValue(undefined);
         mocks.handleOnlineMediaFailure.mockReset().mockResolvedValue(undefined);
+        mocks.lastOnActiveDeckFatalError = null;
         mocks.handleTranscodeFallback.mockReset().mockReturnValue(false);
         mocks.skipAfterPlaybackFailure.mockReset();
         mocks.handleNextTrack.mockReset().mockResolvedValue(undefined);
@@ -493,7 +505,7 @@ describe('useAppPlaybackOrchestrator', () => {
         expect(mocks.handleOnlineMediaFailure).toHaveBeenCalledTimes(1);
         expect(mocks.skipAfterPlaybackFailure).not.toHaveBeenCalled();
 
-        // Non-online (Navidrome) song error -> skipAfterPlaybackFailure
+        // Navidrome song error -> handleNavidromeMediaFailure (both <audio> error and HLS fatal error)
         mocks.handleOnlineMediaFailure.mockClear();
         const naviSong = {
             id: 'navidrome:42',
@@ -507,6 +519,36 @@ describe('useAppPlaybackOrchestrator', () => {
             deckA?.dispatchEvent(new Event('error'));
         });
         expect(mocks.handleOnlineMediaFailure).not.toHaveBeenCalled();
+        expect(mocks.handleNavidromeMediaFailure).toHaveBeenCalledTimes(1);
+        expect(mocks.skipAfterPlaybackFailure).not.toHaveBeenCalled();
+
+        mocks.handleNavidromeMediaFailure.mockClear();
+        act(() => {
+            mocks.lastOnActiveDeckFatalError?.(
+                deckA!,
+                'https://navidrome.example/rest/stream?id=42',
+                { type: 'networkError', details: 'fragLoadError', fatal: true, resumeTimeSec: 48 },
+            );
+        });
+        expect(mocks.handleNavidromeMediaFailure).toHaveBeenCalledTimes(1);
+        expect(mocks.skipAfterPlaybackFailure).not.toHaveBeenCalled();
+
+        // Local song error -> keeps existing skipAfterPlaybackFailure fallback
+        mocks.handleNavidromeMediaFailure.mockClear();
+        const localSong = {
+            id: 'local:9',
+            name: 'Local Track',
+            isLocal: true,
+            localRef: { songId: '9' },
+        } as unknown as SongResult;
+        act(() => {
+            usePlaybackStore.setState({ currentSong: localSong });
+        });
+        act(() => {
+            deckA?.dispatchEvent(new Event('error'));
+        });
+        expect(mocks.handleOnlineMediaFailure).not.toHaveBeenCalled();
+        expect(mocks.handleNavidromeMediaFailure).not.toHaveBeenCalled();
         expect(mocks.skipAfterPlaybackFailure).toHaveBeenCalledTimes(1);
 
         // Tail (inactive) deck error -> automix.handleTailEnded
@@ -1012,6 +1054,7 @@ describe('useAppPlaybackOrchestrator', () => {
         it('seeks audioRef directly and publishes stage playback update when not in transition', () => {
             const mainAudio = document.createElement('audio');
             let mainTime = 5;
+            Object.defineProperty(mainAudio, 'readyState', { value: HTMLMediaElement.HAVE_METADATA, configurable: true });
             Object.defineProperty(mainAudio, 'currentTime', {
                 get: () => mainTime,
                 set: (v: number) => { mainTime = v; },
@@ -1023,6 +1066,7 @@ describe('useAppPlaybackOrchestrator', () => {
             });
             if (latest) {
                 latest.runtimeRefs.audioRef.current = mainAudio;
+                latest.runtimeRefs.pendingResumeTimeRef.current = 18;
             }
 
             act(() => {
@@ -1031,7 +1075,58 @@ describe('useAppPlaybackOrchestrator', () => {
 
             expect(mainAudio.currentTime).toBe(33.25);
             expect(currentTime.get()).toBe(33.25);
+            expect(latest?.runtimeRefs.pendingResumeTimeRef.current).toBeNull();
             expect(publishStagePlayerPlaybackUpdate).toHaveBeenCalledTimes(1);
+        });
+
+        it('stages pre-metadata seek into pendingResumeTimeRef and clamps it cleanly on loadedmetadata', () => {
+            act(() => {
+                root.render(createElement(Probe));
+            });
+
+            const deckA = container.querySelector('audio[data-playback-deck="A"]') as HTMLAudioElement | null;
+            expect(deckA).not.toBeNull();
+            let deckTime = 0;
+            let deckReadyState = 0;
+            let deckDuration = Number.NaN;
+            Object.defineProperty(deckA!, 'readyState', {
+                get: () => deckReadyState,
+                configurable: true,
+            });
+            Object.defineProperty(deckA!, 'duration', {
+                get: () => deckDuration,
+                configurable: true,
+            });
+            Object.defineProperty(deckA!, 'currentTime', {
+                get: () => deckTime,
+                set: (v: number) => { deckTime = v; },
+                configurable: true,
+            });
+            if (latest) {
+                latest.runtimeRefs.audioRef.current = deckA;
+                latest.runtimeRefs.pendingResumeTimeRef.current = 15;
+            }
+
+            act(() => {
+                latest?.seekMainAudio(180);
+            });
+
+            expect(deckTime).toBe(0);
+            expect(currentTime.get()).toBe(180);
+            expect(latest?.runtimeRefs.pendingResumeTimeRef.current).toBe(180);
+            expect(publishStagePlayerPlaybackUpdate).toHaveBeenCalledTimes(1);
+
+            deckReadyState = HTMLMediaElement.HAVE_METADATA;
+            deckDuration = 120;
+            act(() => {
+                deckA!.dispatchEvent(new Event('loadedmetadata'));
+            });
+
+            expect(deckTime).toBe(119.75);
+            expect(currentTime.get()).toBe(119.75);
+            expect(latest?.runtimeRefs.pendingResumeTimeRef.current).toBeNull();
+            expect(usePlaybackStore.getState().duration).toBe(120);
+            expect(publishStagePlayerPlaybackUpdate).toHaveBeenCalledTimes(2);
         });
     });
 });
