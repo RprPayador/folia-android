@@ -155,7 +155,7 @@ const LOCAL_LIKED_CLASS = 'android-hud-tile is-liked-local active:scale-95';
 const resolveLikeShapeClass = (layout: LikeButtonLayout): string => {
     if (layout === 'full-width') return 'w-full min-w-0 rounded-xl px-2.5 py-1 text-xs';
     if (layout === 'landscape-pill') return 'shrink-0 whitespace-nowrap rounded-xl px-2 text-[11px]';
-    return 'shrink-0 rounded-full px-3.5 text-xs';
+    return 'android-like-pill max-w-full min-w-0 shrink-0 rounded-full px-3.5 text-xs';
 };
 
 const resolveLikeGapClass = (layout: LikeButtonLayout): string => (
@@ -197,7 +197,7 @@ export const CloudLikeButton: FC<LikeButtonProps> = ({ isActiveSurface, layout, 
                 </span>
             ) : (
                 <>
-                    <span className={layout === 'landscape-pill' ? 'whitespace-nowrap' : 'truncate'}>{likeState.cloudLikeLabel}</span>
+                    <span className={layout === 'landscape-pill' ? 'whitespace-nowrap' : 'min-w-0 truncate'}>{likeState.cloudLikeLabel}</span>
                     {likeState.cloudShortStatus && layout !== 'landscape-pill' && (
                         <span className="min-w-0 truncate text-[10px] opacity-75">· {likeState.cloudShortStatus}</span>
                     )}
@@ -226,7 +226,7 @@ export const LocalLikeButton: FC<LikeButtonProps> = ({ isActiveSurface, layout, 
         }`}
     >
         <FolderHeart size={15} className="shrink-0" />
-        <span className={layout === 'landscape-pill' ? 'whitespace-nowrap' : 'truncate'}>{likeState.localLikeLabel}</span>
+        <span className={layout === 'landscape-pill' ? 'whitespace-nowrap' : 'min-w-0 truncate'}>{likeState.localLikeLabel}</span>
     </button>
 );
 
@@ -245,7 +245,7 @@ export const AddToPlaylistButton: FC<LikeButtonProps> = ({ isActiveSurface, layo
         }`}
     >
         <ListPlus size={15} className="shrink-0" />
-        <span className={layout === 'landscape-pill' ? 'whitespace-nowrap' : 'truncate'}>{likeState.addToPlaylistLabel}</span>
+        <span className={layout === 'landscape-pill' ? 'whitespace-nowrap' : 'min-w-0 truncate'}>{likeState.addToPlaylistLabel}</span>
     </button>
 );
 
@@ -264,23 +264,16 @@ export interface PlayerDualLikeRowProps {
     likeState: PlayerLikeControlState;
 }
 
-export const PlayerDualLikeRow: FC<PlayerDualLikeRowProps> = ({ mode, isActiveSurface, likeState }) => {
-    const buttonLayout: LikeButtonLayout = mode === 'phone-portrait' ? 'full-width' : 'pill';
-    const hasPrimaryButton = !likeState.replaceCloudWithPlaylistAction || likeState.canAddCurrentToPlaylist;
-    return (
-        <div
-            data-testid={isActiveSurface ? 'android-dual-like-row' : undefined}
-            className={
-                mode === 'phone-portrait'
-                    ? (hasPrimaryButton ? 'grid w-full grid-cols-2 gap-2' : 'grid w-full grid-cols-1 gap-2')
-                    : 'flex w-full flex-wrap items-center justify-center gap-2'
-            }
-        >
-            <PrimarySaveButton isActiveSurface={isActiveSurface} layout={buttonLayout} likeState={likeState} />
-            <LocalLikeButton isActiveSurface={isActiveSurface} layout={buttonLayout} likeState={likeState} />
-        </div>
-    );
-};
+export const PlayerDualLikeRow: FC<PlayerDualLikeRowProps> = ({ mode, isActiveSurface, likeState }) => (
+    <div
+        data-testid={isActiveSurface ? 'android-dual-like-row' : undefined}
+        data-like-row-mode={mode}
+        className="flex w-full flex-wrap items-center justify-center gap-2"
+    >
+        <PrimarySaveButton isActiveSurface={isActiveSurface} layout="pill" likeState={likeState} />
+        <LocalLikeButton isActiveSurface={isActiveSurface} layout="pill" likeState={likeState} />
+    </div>
+);
 
 export interface PlayerTransportRowProps {
     mode: PlayerControlMode;
