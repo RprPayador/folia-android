@@ -347,6 +347,7 @@ describe('Bandcamp HTML & JSON parsers', () => {
         expect(parseFanProfileAvatar(fanProfileHtml)).toBe('https://f4.bcbits.com/img/0024936616_41.jpg');
 
         let profileFetches = 0;
+        const stableUpdatedAt = 1_760_000_000_000;
         const transport: BandcampTransport = {
             request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
                 if (req.url.includes('/api/fan/2/collection_summary')) {
@@ -365,10 +366,10 @@ describe('Bandcamp HTML & JSON parsers', () => {
                 }
                 return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
             }),
-            getAuthStatus: async () => ({ hasCookie: true, updatedAt: Date.now() }),
-            saveCookie: async () => ({ hasCookie: true, updatedAt: Date.now() }),
+            getAuthStatus: async () => ({ hasCookie: true, updatedAt: stableUpdatedAt }),
+            saveCookie: async () => ({ hasCookie: true, updatedAt: stableUpdatedAt }),
             clearAuth: async () => ({ hasCookie: false, updatedAt: null }),
-            openWebLogin: async () => ({ status: 'authenticated', hasCookie: true, updatedAt: Date.now() }),
+            openWebLogin: async () => ({ status: 'authenticated', hasCookie: true, updatedAt: stableUpdatedAt }),
         };
 
         const def = createSource(createTestEnv(transport));
@@ -2528,6 +2529,283 @@ describe('Bandcamp pagination stop conditions, feed/playback error grading, and 
             expect(albumsP3.items).toEqual([]);
             expect(albumsP3.hasMore).toBe(false);
             expect(albumsP3.nextOffset).toBe(60);
+        } finally {
+            disposeSource();
+            resetBandcampRuntimeCache();
+        }
+    });
+
+    it('invalidates account caches in getLoginStatus on credential change or fanId switch, preserves caches on stable polling, and clears cachedSummary/cachedFeedCrumb in openLoginPage', async () => {
+        let hasCookie = true;
+        let updatedAt: number | null = 1_760_000_001_000;
+        let currentFanId = 4242;
+        let currentUsername = 'fan_a';
+        let currentName = 'Fan A';
+        let summaryCalls = 0;
+        let avatarPageCalls = 0;
+        let collectionCalls = 0;
+        let wishlistCalls = 0;
+        let tralbumCalls = 0;
+        const feedUpdateBodies: string[] = [];
+
+        const makeFanProfileHtml = (fanId: number, username: string, imageId: number) => (
+            `<html><body><div id="pagedata" data-blob="${encodeAttr({
+                fan_data: {
+                    fan_id: fanId,
+                    username,
+                    name: currentName,
+                    photo: { image_id: imageId, width: 640, height: 640 },
+                },
+            })}"></div></body></html>`
+        );
+
+        const makeFeedHtml = (fanId: number, username: string, crumb: string) => (
+            `<html><body>
+<div id="js-crumbs-data" data-crumbs="${encodeAttr({ fan_dash_feed_updates: crumb })}"></div>
+<div id="pagedata" data-blob="${encodeAttr({
+                fan_data: { fan_id: fanId, username, name: currentName },
+                feed_data: {
+                    stories: {
+                        oldest_story_date: 1730000100,
+                        entries: [
+                            {
+                                story_type: 'nr',
+                                story_date: 1730000900,
+                                item_type: 'a',
+                                tralbum_id: 55001,
+                                band_id: 9001,
+                                band_name: 'Clara Vance',
+                                item_title: `Feed Release for ${username}`,
+                                item_url: 'https://midnightlabel.bandcamp.com/album/glass-harbor',
+                                item_art_id: 101010,
+                                num_streamable_tracks: 2,
+                            },
+                        ],
+                    },
+                },
+            })}"></div>
+</body></html>`
+        );
+
+        const transport: BandcampTransport = {
+            request: vi.fn(async (req: BandcampProxyRequest): Promise<BandcampProxyResponse> => {
+                if (req.url.includes('/api/fan/2/collection_summary')) {
+                    summaryCalls += 1;
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            fan_id: currentFanId,
+                            collection_summary: {
+                                fan_id: currentFanId,
+                                username: currentUsername,
+                                name: currentName,
+                            },
+                        }),
+                    };
+                }
+                if (req.url === `https://bandcamp.com/${currentUsername}`) {
+                    avatarPageCalls += 1;
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: makeFanProfileHtml(currentFanId, currentUsername, currentFanId === 4242 ? 11111111 : 22222222),
+                    };
+                }
+                if (req.url === `https://bandcamp.com/${currentUsername}/feed`) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: makeFeedHtml(currentFanId, currentUsername, `|crumb-${currentUsername}`),
+                    };
+                }
+                if (req.url.includes('/fan_dash_feed_updates')) {
+                    feedUpdateBodies.push(req.body ?? '');
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            ok: true,
+                            stories: {
+                                oldest_story_date: 1730000000,
+                                entries: [],
+                            },
+                        }),
+                    };
+                }
+                if (req.url.includes('/api/fancollection/1/collection_items')) {
+                    collectionCalls += 1;
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            more_available: false,
+                            collection_count: 1,
+                            items: [
+                                {
+                                    tralbum_id: currentFanId === 4242 ? 55001 : 55002,
+                                    tralbum_type: 'a',
+                                    band_name: 'Clara Vance',
+                                    item_title: currentFanId === 4242 ? 'Fan A Album' : 'Fan B Album',
+                                    item_url: 'https://midnightlabel.bandcamp.com/album/glass-harbor',
+                                    item_art_id: 101010,
+                                    num_streamable_tracks: 2,
+                                },
+                            ],
+                        }),
+                    };
+                }
+                if (req.url.includes('/api/fancollection/1/wishlist_items')) {
+                    wishlistCalls += 1;
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        bodyText: JSON.stringify({
+                            more_available: false,
+                            wishlist_count: 0,
+                            items: [],
+                        }),
+                    };
+                }
+                if (req.url === 'https://midnightlabel.bandcamp.com/album/glass-harbor') {
+                    tralbumCalls += 1;
+                    return {
+                        ok: true,
+                        status: 200,
+                        statusText: 'OK',
+                        finalUrl: req.url,
+                        bodyText: SAMPLE_TRALBUM_HTML,
+                    };
+                }
+                if (req.url.includes('/api/discover/1/discover_web')) {
+                    return { ok: true, status: 200, statusText: 'OK', bodyText: JSON.stringify({ results: [] }) };
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt })),
+            clearAuth: vi.fn(async () => {
+                hasCookie = false;
+                updatedAt = null;
+                return { hasCookie: false, updatedAt: null };
+            }),
+            openWebLogin: vi.fn(async () => {
+                hasCookie = true;
+                updatedAt = 1_760_000_005_000;
+                return { status: 'authenticated' as const, hasCookie: true, updatedAt };
+            }),
+        };
+
+        try {
+            resetBandcampRuntimeCache();
+            const def = createSource(createTestEnv(transport));
+            const auth = def.capabilities['auth@1']!;
+            const library = def.capabilities['library@1']!;
+            const catalog = def.capabilities['catalog@1']!;
+            const explore = def.capabilities['explore@1']!;
+            const albumCollection = {
+                id: 'bc:a:55001',
+                type: 'album' as const,
+                name: 'Glass Harbor',
+                data: { itemUrl: 'https://midnightlabel.bandcamp.com/album/glass-harbor' },
+            };
+
+            // 1. Account A populates cachedSummary, cachedFeedCrumb, cachedAlbumSession, fanAvatarCache, and tralbumPageCache.
+            const userA = await auth.getLoginStatus();
+            expect(userA).toMatchObject({ id: '4242', nickname: 'Fan A' });
+            expect(summaryCalls).toBe(1);
+            expect(avatarPageCalls).toBe(1);
+
+            const albumsA = await library.getUserAlbums!('4242', 20, 0);
+            expect(albumsA.items.map(item => item.name)).toEqual(['Fan A Album']);
+            await catalog.getAlbumTracks!('bc:a:55001', 20, 0, albumCollection);
+            await explore.getFeed();
+            expect(collectionCalls).toBe(1);
+            expect(wishlistCalls).toBe(1);
+            expect(tralbumCalls).toBe(1);
+
+            // 2. Repeated getLoginStatus with unchanged credentials keeps all caches warm.
+            expect(await auth.getLoginStatus()).toMatchObject({ id: '4242', nickname: 'Fan A' });
+            expect(avatarPageCalls).toBe(1);
+            await library.getUserAlbums!('4242', 20, 0);
+            await catalog.getAlbumTracks!('bc:a:55001', 20, 0, albumCollection);
+            await explore.getSectionItems!('mf:1730000100');
+            expect(collectionCalls).toBe(1);
+            expect(tralbumCalls).toBe(1);
+            expect(feedUpdateBodies[0]).toContain('crumb=%7Ccrumb-fan_a');
+
+            // 3. Bypass openLoginPage: switch credentials to Account B (same or new fanId, new updatedAt) and call getLoginStatus.
+            currentFanId = 9009;
+            currentUsername = 'fan_b';
+            currentName = 'Fan B';
+            updatedAt = 1_760_000_002_000;
+            const userB = await auth.getLoginStatus();
+            expect(userB).toMatchObject({ id: '9009', nickname: 'Fan B' });
+            expect(avatarPageCalls).toBe(2);
+
+            // All stale caches must be cleared: tralbum page, album session, and feed crumb.
+            await catalog.getAlbumTracks!('bc:a:55001', 20, 0, albumCollection);
+            expect(tralbumCalls).toBe(2);
+            const albumsB = await library.getUserAlbums!('9009', 20, 0);
+            expect(albumsB.items.map(item => item.name)).toEqual(['Fan B Album']);
+            expect(collectionCalls).toBe(2);
+            await explore.getSectionItems!('mf:1730000100');
+            expect(feedUpdateBodies[1]).not.toContain('crumb=');
+
+            // 4. Account switch when updatedAt is null (fingerprint unchanged, fanId changed) clears stale caches while keeping fresh cachedSummary.
+            updatedAt = null;
+            expect(await auth.getLoginStatus()).toMatchObject({ id: '9009', nickname: 'Fan B' });
+            await catalog.getAlbumTracks!('bc:a:55001', 20, 0, albumCollection);
+            const tralbumCallsBeforeFanSwitch = tralbumCalls;
+            currentFanId = 4242;
+            currentUsername = 'fan_a';
+            currentName = 'Fan A';
+            const summaryCallsBeforeFanSwitch = summaryCalls;
+            expect(await auth.getLoginStatus()).toMatchObject({ id: '4242', nickname: 'Fan A' });
+            expect(summaryCalls).toBe(summaryCallsBeforeFanSwitch + 1);
+            // cachedSummary is preserved so getUserAlbums('') resolves fanId '4242' without refetching summary.
+            const albumsAfterFanSwitch = await library.getUserAlbums!('', 20, 0);
+            expect(albumsAfterFanSwitch.items.map(item => item.name)).toEqual(['Fan A Album']);
+            expect(summaryCalls).toBe(summaryCallsBeforeFanSwitch + 1);
+            // tralbumPageCache must have been cleared on fanId switch.
+            await catalog.getAlbumTracks!('bc:a:55001', 20, 0, albumCollection);
+            expect(tralbumCalls).toBe(tralbumCallsBeforeFanSwitch + 1);
+
+            // 5. Native logout (hasCookie: true -> false) detected via getLoginStatus clears caches.
+            const tralbumCallsBeforeLogout = tralbumCalls;
+            hasCookie = false;
+            updatedAt = null;
+            expect(await auth.getLoginStatus()).toBeNull();
+            await catalog.getAlbumTracks!('bc:a:55001', 20, 0, albumCollection);
+            expect(tralbumCalls).toBe(tralbumCallsBeforeLogout + 1);
+
+            // 6. openLoginPage success path clears cachedSummary, cachedFeedCrumb, cachedAlbumSession, fanAvatarCache, and tralbumPageCache.
+            hasCookie = true;
+            updatedAt = 1_760_000_004_000;
+            expect(await auth.getLoginStatus()).toMatchObject({ id: '4242', nickname: 'Fan A' });
+            await explore.getFeed();
+            const summaryCallsBeforeOpenLogin = summaryCalls;
+            const tralbumCallsBeforeOpenLogin = tralbumCalls;
+            const loginKey = await auth.startLogin!();
+            await auth.openLoginPage!(loginKey);
+            expect(await auth.checkLogin!(loginKey)).toEqual({ state: 'confirmed' });
+
+            // cachedSummary cleared -> getUserAlbums('') cannot fall back to stale cachedSummary.fanId.
+            const emptyWithoutSummary = await library.getUserAlbums!('', 20, 0);
+            expect(emptyWithoutSummary.items).toEqual([]);
+            // cachedFeedCrumb & cachedSummary cleared -> getSectionItems refetches summary and sends no stale crumb.
+            await explore.getSectionItems!('mf:1730000100');
+            expect(summaryCalls).toBe(summaryCallsBeforeOpenLogin + 1);
+            expect(feedUpdateBodies[feedUpdateBodies.length - 1]).not.toContain('crumb=');
+            // tralbumPageCache cleared -> album tracks refetched.
+            await catalog.getAlbumTracks!('bc:a:55001', 20, 0, albumCollection);
+            expect(tralbumCalls).toBe(tralbumCallsBeforeOpenLogin + 1);
         } finally {
             disposeSource();
             resetBandcampRuntimeCache();

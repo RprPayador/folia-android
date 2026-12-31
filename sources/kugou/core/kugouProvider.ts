@@ -365,6 +365,8 @@ export const normalizeKugouSong = (raw: unknown): FoliumSourceSong => {
 
 const KUGOU_RECOMMENDATION_PAGE_SIZE = 30;
 const KUGOU_MAX_PAGE_SIZE = 100;
+const KUGOU_USER_PLAYLIST_MAX_PAGES = 20;
+const KUGOU_USER_ALBUM_MAX_SKIP_PAGES = 10;
 const KUGOU_RECOMMENDATION_CARDS = [
     { id: 3006, name: 'VIP 专属推荐' },
     { id: 3001, name: '私人专属好歌' },
@@ -527,6 +529,16 @@ const canAddToKugouPlaylist = (playlist: FoliumSourceCollection): boolean => {
     return listId !== '2' && name !== '我喜欢' && name !== '我喜欢的音乐';
 };
 
+// Builds a stable identity key for deduplicating mixed user_playlist entries across pages.
+const kugouUserPlaylistItemKey = (raw: unknown): string | undefined => {
+    const type = getKugouUserCollectionType(raw);
+    const listId = idText(valueOf(raw, 'listid', 'list_id'));
+    const gid = idText(valueOf(raw, 'global_collection_id', 'globalCollectionId'));
+    const albumId = idText(valueOf(raw, 'musiclib_id', 'musicLibId', 'album_id', 'albumId', 'list_create_listid'));
+    if (!listId && !gid && !albumId) return undefined;
+    return `${type}:${listId}:${gid}:${albumId}`;
+};
+
 // Advances mixed user-library pagination with the raw response count, not the filtered item count.
 const pageOfWithRawItemCount = <T>(
     items: T[],
@@ -534,6 +546,7 @@ const pageOfWithRawItemCount = <T>(
     limit: number,
     offset: number,
     rawItemCount: number,
+    options: { includeTotal?: boolean } = {},
 ): FoliumSourcePage<T> => {
     const data = asRecord(dataOf(response));
     const totalCandidate = [data?.total, data?.list_count, data?.total_count, data?.count]
@@ -542,8 +555,8 @@ const pageOfWithRawItemCount = <T>(
     const nextOffset = offset + rawItemCount;
     return {
         items,
-        ...(totalCandidate !== undefined ? { total: totalCandidate } : {}),
-        hasMore: totalCandidate !== undefined ? nextOffset < totalCandidate : rawItemCount === limit,
+        ...(options.includeTotal !== false && totalCandidate !== undefined ? { total: totalCandidate } : {}),
+        hasMore: rawItemCount > 0 && (totalCandidate !== undefined ? nextOffset < totalCandidate : rawItemCount === limit),
         nextOffset,
     };
 };
@@ -1039,13 +1052,33 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
         });
     };
 
+    // Paginates KuGou's mixed user_playlist endpoint with deduplication and a page ceiling.
     const getKugouUserPlaylistItems = async (userId: string): Promise<unknown[]> => {
-        const response = await requestKugou('user_playlist', {
-            userid: userId,
-            page: 1,
-            pagesize: 100,
-        });
-        return listOf(response);
+        const items: unknown[] = [];
+        const seenKeys = new Set<string>();
+        for (let page = 1; page <= KUGOU_USER_PLAYLIST_MAX_PAGES; page += 1) {
+            const response = await requestKugou('user_playlist', {
+                userid: userId,
+                page,
+                pagesize: KUGOU_MAX_PAGE_SIZE,
+            });
+            const rawItems = listOf(response);
+            if (rawItems.length === 0) break;
+
+            let addedOnPage = 0;
+            for (const item of rawItems) {
+                const key = kugouUserPlaylistItemKey(item);
+                if (key !== undefined) {
+                    if (seenKeys.has(key)) continue;
+                    seenKeys.add(key);
+                }
+                items.push(item);
+                addedOnPage += 1;
+            }
+
+            if (addedOnPage === 0 || rawItems.length < KUGOU_MAX_PAGE_SIZE) break;
+        }
+        return items;
     };
 
     // Loads the raw album metadata needed by KuGou's playlist-based album subscription endpoint.
@@ -1662,13 +1695,35 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
                 },
                 async getUserAlbums(userId, limit, offset) {
                     const requestLimit = Math.min(Math.max(1, limit), KUGOU_MAX_PAGE_SIZE);
-                    const response = await requestKugou('user_playlist', { userid: userId, page: Math.floor(offset / requestLimit) + 1, pagesize: requestLimit });
-                    const rawItems = listOf(response);
-                    const items = rawItems
-                        .filter(item => getKugouUserCollectionType(item) === 'album')
-                        .map(item => normalizeCollection(item, 'album'))
-                        .filter(collection => collection.id !== '');
-                    return pageOfWithRawItemCount(items, response, requestLimit, offset, rawItems.length);
+                    let currentOffset = offset;
+                    let pageResult: FoliumSourcePage<FoliumSourceCollection> = {
+                        items: [],
+                        hasMore: false,
+                        nextOffset: offset,
+                    };
+
+                    for (let attempt = 0; attempt < KUGOU_USER_ALBUM_MAX_SKIP_PAGES; attempt += 1) {
+                        const response = await requestKugou('user_playlist', {
+                            userid: userId,
+                            page: Math.floor(currentOffset / requestLimit) + 1,
+                            pagesize: requestLimit,
+                        });
+                        const rawItems = listOf(response);
+                        const items = rawItems
+                            .filter(item => getKugouUserCollectionType(item) === 'album')
+                            .map(item => normalizeCollection(item, 'album'))
+                            .filter(collection => collection.id !== '');
+                        pageResult = pageOfWithRawItemCount(items, response, requestLimit, currentOffset, rawItems.length, {
+                            includeTotal: false,
+                        });
+                        const nextOffset = pageResult.nextOffset ?? currentOffset;
+                        if (pageResult.items.length > 0 || !pageResult.hasMore || nextOffset <= currentOffset) {
+                            break;
+                        }
+                        currentOffset = nextOffset;
+                    }
+
+                    return pageResult;
                 },
                 async getLikedSongIds(userId) {
                     const order = ++kugouLikedRowReads;
@@ -1825,8 +1880,8 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
 
                     const userId = getKugouUserId();
                     if (!userId) return false;
-                    const response = await requestKugou('user_playlist', { userid: userId, page: 1, pagesize: 100 });
-                    return listOf(response).some(item => {
+                    const items = await getKugouUserPlaylistItems(userId);
+                    return items.some(item => {
                         if (getKugouUserCollectionType(item) !== type) return false;
                         if (type === 'playlist') {
                             return idText(valueOf(item, 'global_collection_id', 'globalCollectionId')) === id
@@ -1897,6 +1952,7 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
             },
             'mutations@1': {
                 canAddToPlaylist: canAddToKugouPlaylist,
+                canSubscribe: collection => !isKugouVirtualRecommendation(collection),
                 async likeSong(song, liked) {
                     syncKugouSessionUser();
                     const userId = getKugouUserId();
@@ -1994,8 +2050,11 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
                     await requestKugou('playlist_tracks_del', { listid: listId, fileids });
                 },
                 async subscribePlaylist(playlist, subscribed) {
+                    syncKugouSessionUser();
                     const collection = typeof playlist === 'object' ? playlist : null;
-                    if (isKugouVirtualRecommendation(collection)) return;
+                    if (isKugouVirtualRecommendation(collection)) {
+                        throw env.error('unsupported', 'KuGou virtual recommendation playlists cannot be subscribed');
+                    }
 
                     const providerData = collection?.data;
                     const listId = dataText(providerData, 'listId') || getId(playlist);
@@ -2013,8 +2072,11 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
                     });
                 },
                 async subscribeAlbum(id, subscribed) {
+                    syncKugouSessionUser();
                     const userId = getKugouUserId();
-                    if (!userId) return;
+                    if (!userId) {
+                        throw env.error('auth-required', 'KuGou session has no user id');
+                    }
 
                     if (!subscribed) {
                         const album = (await getKugouUserPlaylistItems(userId)).find(item => (
@@ -2022,19 +2084,25 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
                             && idText(valueOf(item, 'musiclib_id', 'musicLibId', 'album_id', 'albumId', 'list_create_listid')) === id
                         ));
                         const listId = idText(valueOf(album, 'listid', 'list_id'));
-                        if (!listId) return;
+                        if (!listId) {
+                            throw env.error('invalid-response', `KuGou subscribed album ${id} was not found in user library`);
+                        }
                         await requestKugou('playlist_del', { listid: listId });
                         return;
                     }
 
                     const rawAlbum = await getKugouAlbumDetailRaw(id);
-                    if (!rawAlbum) return;
+                    if (!rawAlbum) {
+                        throw env.error('invalid-response', `KuGou album detail ${id} is empty`);
+                    }
                     const albumId = idText(valueOf(rawAlbum, 'album_id', 'AlbumID', 'albumId')) || id;
                     const authors: unknown = valueOf(rawAlbum, 'authors');
                     const firstAuthor: unknown = Array.isArray(authors) ? valueOf(authors[0], 'base') ?? authors[0] : undefined;
                     const creatorUserId = idText(valueOf(rawAlbum, 'list_create_userid', 'create_userid', 'author_id', 'authorId', 'userid')
                         ?? valueOf(firstAuthor, 'author_id', 'authorId', 'id'));
-                    if (!creatorUserId) return;
+                    if (!creatorUserId) {
+                        throw env.error('invalid-response', `KuGou album detail ${id} is missing creator user id`);
+                    }
 
                     await requestKugou('playlist_add', {
                         source: 2,

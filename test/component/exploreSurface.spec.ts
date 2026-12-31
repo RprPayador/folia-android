@@ -1,5 +1,63 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+
+const waitAnimationFrames = (page: Page, frames: number) => page.evaluate(
+    count => new Promise<void>(resolve => {
+        let remaining = count;
+        const tick = () => {
+            remaining -= 1;
+            if (remaining <= 0) {
+                resolve();
+                return;
+            }
+            requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    }),
+    frames,
+);
+
+const waitScrollSettled = async (target: Locator, stableFrames = 4) => {
+    await target.evaluate((element, required) => new Promise<void>(resolve => {
+        let lastTop = element.scrollTop;
+        let lastLeft = element.scrollLeft;
+        let lastHeight = element.scrollHeight;
+        let stable = 0;
+        const tick = () => {
+            const same = element.scrollTop === lastTop
+                && element.scrollLeft === lastLeft
+                && element.scrollHeight === lastHeight;
+            lastTop = element.scrollTop;
+            lastLeft = element.scrollLeft;
+            lastHeight = element.scrollHeight;
+            stable = same ? stable + 1 : 0;
+            if (stable >= required) {
+                resolve();
+                return;
+            }
+            requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    }), stableFrames);
+};
+
+const waitAnimationsFinished = (page: Page) => page.waitForFunction(() => !document.getAnimations().some(animation => (
+    animation.playState === 'running'
+    && (!(animation.effect instanceof KeyframeEffect) || animation.effect.getTiming().iterations !== Infinity)
+)), undefined, { polling: 'raf', timeout: 5_000 });
+
+const waitLightSettled = (page: Page) => page.waitForFunction(() => {
+    const layer = document.querySelector('[data-explore-light] > div');
+    if (!layer) return false;
+    const rect = layer.getBoundingClientRect();
+    const state = window as unknown as { __exploreLightSettle?: { x: number; y: number; stable: number } };
+    const prev = state.__exploreLightSettle;
+    const next = prev && Math.abs(prev.x - rect.left) < 0.5 && Math.abs(prev.y - rect.top) < 0.5
+        ? { x: prev.x, y: prev.y, stable: prev.stable + 1 }
+        : { x: rect.left, y: rect.top, stable: 1 };
+    state.__exploreLightSettle = next;
+    return next.stable >= 6;
+}, undefined, { polling: 'raf', timeout: 5_000 });
 
 // test/component/exploreSurface.spec.ts
 // 首页“探索”分页。整应用测试登录不了带推荐页的平台，所以走组件探针：假平台第一页给六栏
@@ -192,7 +250,7 @@ test('explore tab shows a section in the form its entries call for, and a wide p
     await page.setViewportSize({ width: 1280, height: 720 });
     await lead.locator('[data-explore-scroll="right"]').click();
     await expect.poll(() => leadRow.evaluate(row => row.scrollLeft)).toBe(404);
-    await page.waitForTimeout(200);
+    await waitScrollSettled(leadRow);
     await page.locator('[data-probe-hear]').click();
     await expect(shelves).toHaveCount(9);
     const becameRow = shelves.nth(1);
@@ -234,7 +292,7 @@ test('explore tab reads further items of a section, and further sections once th
 
     await component.locator('[data-probe-toggle="daylight"]').click();
     // The cards fade between the two colour sets; the picture is of the settled one.
-    await page.waitForTimeout(400);
+    await waitAnimationsFinished(page);
     await component.screenshot({ path: 'test-results/explore-surface-daylight.png' });
 });
 
@@ -253,7 +311,8 @@ test('explore tab comes back where it was left after the home screen was taken d
     // A row comes to rest on the edge of a card: two cards in.
     await row.evaluate(element => { element.scrollLeft = 364; });
     // The place is recorded as the scroll events arrive.
-    await page.waitForTimeout(200);
+    await waitScrollSettled(list);
+    await waitScrollSettled(row);
 
     const toggle = component.locator('[data-probe-toggle="surface"]');
     await watchSections(component);
@@ -282,7 +341,7 @@ test('explore tab comes back where it was left after the home screen was taken d
     // (The press on "more" above brought that button, and with it the list's top, into the window.)
     await list.evaluate(element => { element.scrollTop = 240; });
     await expect.poll(place).toEqual([240, 364]);
-    await page.waitForTimeout(200);
+    await waitScrollSettled(list);
     await component.locator('[data-explore-refresh]').click();
     await expect.poll(place).toEqual([240, 0]);
     // Also where the platform names the sections of a page as it named those of the page before:
@@ -296,7 +355,7 @@ test('explore tab comes back where it was left after the home screen was taken d
     await component.locator('[data-probe-keep-ids]').click();
     await readAgain();
     await row.evaluate(element => { element.scrollLeft = 364; });
-    await page.waitForTimeout(200);
+    await waitScrollSettled(row);
     expect(await place()).toEqual([240, 364]);
     await readAgain();
     expect(await place()).toEqual([240, 0]);
@@ -506,7 +565,7 @@ test('explore tab opens with the songs last played in the app, newest first', as
     const list = component.locator('[data-explore-surface]');
     await hear.click();
     await expect(own.locator('[data-explore-card]').first()).toHaveAttribute('title', 'Song number 109');
-    await page.waitForTimeout(500);
+    await waitScrollSettled(list, 8);
     expect(await list.evaluate(element => element.scrollTop)).toBe(0);
     await page.setViewportSize({ width: 1280, height: 720 });
 
@@ -525,7 +584,7 @@ test('explore tab opens with the songs last played in the app, newest first', as
     await expect(own.locator('[data-explore-scroll="right"]')).toBeEnabled();
     await expect(own.locator('[data-explore-scroll="left"]')).toBeDisabled();
     // The lines that were pushed along did not take the list with them.
-    await page.waitForTimeout(500);
+    await waitScrollSettled(row, 8);
     expect(await scrolled()).toBe(0);
     // An arrow moves the list by whole columns, and it stays there when a song joins at the front.
     await own.locator('[data-explore-scroll="right"]').click();
@@ -536,7 +595,7 @@ test('explore tab opens with the songs last played in the app, newest first', as
     await hear.click();
     await expect(own.locator('[data-explore-card]').first()).toHaveAttribute('title', 'Song number 130');
     await expect.poll(headed).toBe('Song number 119');
-    await page.waitForTimeout(500);
+    await waitScrollSettled(row, 8);
     expect(await scrolled()).toBe(808);
     expect(await list.evaluate(element => element.scrollTop)).toBe(0);
     // At its end too, where a song that joins adds a column: 31 entries are six columns of lines, then 32 are seven.
@@ -547,7 +606,7 @@ test('explore tab opens with the songs last played in the app, newest first', as
     await expect(own.locator('[data-explore-card]')).toHaveCount(31);
     await hear.click();
     await expect(own.locator('[data-explore-card]')).toHaveCount(32);
-    await page.waitForTimeout(500);
+    await waitScrollSettled(row, 8);
     expect(await scrolled()).toBe(1616);
     expect(await row.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(2020);
     for (let count = 0; count < 2; count += 1) await own.locator('[data-explore-scroll="left"]').click();
@@ -621,7 +680,8 @@ test('the opening section shows one column at a time where two have no room, and
     await expect(lead.locator('h2')).toHaveText('Recently played');
     await expect(lines).toHaveCount(11);
     await expect(lines.last()).toHaveCSS('opacity', '1');
-    await page.waitForTimeout(500);
+    await waitAnimationsFinished(page);
+    await waitScrollSettled(row, 8);
     expect(await heightOf()).toBe(474);
     expect(await scrolled()).toBe(0);
 
@@ -691,7 +751,7 @@ test('the songs listened to more than once in the app stand in a section of thei
     expect(await titlesOf(again)).toEqual(['Song number 101', 'Song number 102']);
 });
 
-test('the page\'s own control is an icon that stays within reach while the list scrolls under it', async ({ mount, page }) => {
+test('the page\'s own control is an icon that stays within reach while the list scrolls under it', async ({ mount }) => {
     const component = await mount('exploreSurface');
     const list = component.locator('[data-explore-surface]');
     const refresh = component.locator('[data-explore-refresh]');
@@ -731,7 +791,7 @@ test('the page\'s own control is an icon that stays within reach while the list 
     await expect(refresh).toBeDisabled();
     await component.locator('[data-probe-release]').click();
     await expect(refresh).toBeEnabled();
-    await page.waitForTimeout(300);
+    await waitScrollSettled(list, 6);
     expect(await list.evaluate(element => element.scrollTop)).toBe(400);
     await expect(component.locator('[data-floating]')).toHaveCount(1);
 
@@ -850,7 +910,7 @@ test('the page has one light, under its first entry until another one is pointed
     // It goes up with the list: by as much as the list is scrolled, at once. (Read within two frames of the scroll.
     // The scroll brings the list's end into reach, and what is read there has the light sent to its entry anew,
     // now that the entry stands where it rests: it then drifts those few pixels, slowly.)
-    await page.waitForTimeout(1500);
+    await waitLightSettled(page);
     const [lightWent, listWent] = await list.evaluate(async element => {
         const layer = element.parentElement!.querySelector('[data-explore-light] > div')!;
         const [lightBefore, listBefore] = [layer.getBoundingClientRect().top, element.scrollTop];
@@ -938,7 +998,7 @@ test('a picture leans to the pointer over its entry, and the song on the player 
     const beatNow = () => card.evaluate(element => Number(element.style.getPropertyValue('--ex-beat') || 'NaN'));
     // It is told of the sound, and a bass that only goes on is no beat.
     await expect.poll(() => card.evaluate(element => Number(element.style.getPropertyValue('--ex-low')))).toBeGreaterThan(0.2);
-    await page.waitForTimeout(500);
+    await waitAnimationFrames(page, 18);
     expect((await told()).beat).toBeLessThan(0.1);
     // A kick is one: the entry is told so, its picture is larger for it, and then it is over.
     await component.locator('[data-probe-kick]').click();
@@ -979,14 +1039,14 @@ test('with reduced motion the page fades in place: nothing is uncovered, turned 
     expect(new Set(await arrivalsSeen(page))).toEqual(new Set(['none flat']));
     await expect(card).toHaveCSS('opacity', '1');
     await card.hover();
-    await page.waitForTimeout(200);
+    await waitAnimationFrames(page, 8);
     await expect(page.locator('[data-explore-tilting]')).toHaveCount(0);
     // The song played is marked all the same, and is told nothing of the sound.
     await page.locator('[data-probe-hum]').click();
     await card.click();
     await expect(card).toHaveAttribute('data-explore-playing', 'sounding');
     await page.locator('[data-probe-kick]').click();
-    await page.waitForTimeout(300);
+    await waitAnimationFrames(page, 12);
     expect(await card.evaluate(element => element.style.getPropertyValue('--ex-low') + element.style.getPropertyValue('--ex-beat'))).toBe('');
 });
 
@@ -995,17 +1055,24 @@ interface ListFrame { high: number; tops: Record<string, number> }
 const watchList = (page: Page, ms: number) => page.evaluate(duration => {
     const surface = document.querySelector('[data-explore-surface]')!;
     const frames: ListFrame[] = [];
-    (window as unknown as { exploreListFrames: ListFrame[] }).exploreListFrames = frames;
+    const host = window as unknown as { exploreListFrames: ListFrame[]; exploreListFramesDone: boolean };
+    host.exploreListFrames = frames;
+    host.exploreListFramesDone = false;
     const start = performance.now();
     const note = () => {
         const tops: Record<string, number> = {};
         for (const heading of surface.querySelectorAll('[data-explore-shelf] h2')) tops[heading.textContent ?? ''] = Math.round(heading.getBoundingClientRect().top);
         frames.push({ high: surface.scrollHeight, tops });
-        if (performance.now() - start < duration) requestAnimationFrame(note);
+        if (performance.now() - start < duration) {
+            requestAnimationFrame(note);
+        } else {
+            host.exploreListFramesDone = true;
+        }
     };
     requestAnimationFrame(note);
 }, ms);
 const listFrames = (page: Page) => page.evaluate(() => (window as unknown as { exploreListFrames: ListFrame[] }).exploreListFrames);
+const listFramesDone = (page: Page) => page.evaluate(() => (window as unknown as { exploreListFramesDone: boolean }).exploreListFramesDone);
 const travelOf = (frames: ListFrame[], heading: string) => {
     const tops = frames.map(frame => frame.tops[heading]);
     return Math.max(...tops) - Math.min(...tops);
@@ -1022,7 +1089,8 @@ test('a refresh takes no section off the page: the list stays as high as it was,
     await component.locator('[data-explore-retry]').click();
     await expect(shelves).toHaveCount(7);
     await toEnd();
-    await page.waitForTimeout(1500);
+    await expect(shelves.last()).toHaveCSS('opacity', '1');
+    await waitScrollSettled(list, 6);
     await component.evaluate(root => { for (const body of root.querySelectorAll('[data-explore-body]')) body.setAttribute('data-test-kept', ''); });
     const before = await list.evaluate(element => ({ top: element.scrollTop, high: element.scrollHeight }));
     expect(before.top).toBeGreaterThan(400);
@@ -1031,7 +1099,7 @@ test('a refresh takes no section off the page: the list stays as high as it was,
     await component.locator('[data-probe-no-further]').click();
     await watchList(page, 3000);
     await refresh.click();
-    await page.waitForTimeout(3200);
+    await expect.poll(() => listFramesDone(page), { timeout: 10_000 }).toBe(true);
     await expect(refresh).toBeEnabled();
     const frames = await listFrames(page);
     expect(frames.length).toBeGreaterThan(60);
@@ -1060,7 +1128,7 @@ test('further sections join at the list\'s end without the list losing height fi
     const retry = component.locator('[data-explore-retry]');
     await expect(retry).toBeVisible();
     await toEnd();
-    await page.waitForTimeout(600);
+    await waitScrollSettled(list, 6);
     const before = await list.evaluate(element => ({ top: element.scrollTop, high: element.scrollHeight }));
 
     // What stands at the list's end (the offer to try again, then the mark that more is being read) goes
@@ -1068,7 +1136,7 @@ test('further sections join at the list\'s end without the list losing height fi
     await watchList(page, 2000);
     await retry.click();
     await expect(shelves).toHaveCount(7);
-    await page.waitForTimeout(2100);
+    await expect.poll(() => listFramesDone(page), { timeout: 10_000 }).toBe(true);
     const frames = await listFrames(page);
     expect(frames.length).toBeGreaterThan(60);
     expect(Math.min(...frames.map(frame => frame.high))).toBe(before.high);

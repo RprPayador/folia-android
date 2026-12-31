@@ -21,6 +21,17 @@ import {
 export type CacheCategory = 'playlist' | 'lyrics' | 'cover' | 'media' | 'analysis' | 'volumeBalance';
 export type CacheTableName = 'api_cache' | 'user_cache' | 'media_cache' | 'metadata_cache';
 
+export interface CacheEntryRecord<T> {
+  key: string;
+  data: T;
+  timestamp: number;
+}
+
+export interface CacheWriteEntry {
+  key: string;
+  data: unknown;
+}
+
 const CACHE_TABLE_NAMES: CacheTableName[] = [
   'api_cache',
   'user_cache',
@@ -97,12 +108,6 @@ const resolveAudioLastAccessedAt = (entry: StoredCacheEntry): number => {
   return Number.isFinite(entry.timestamp) ? entry.timestamp : 0;
 };
 
-export interface CacheEntryValue<T = unknown> {
-  key: string;
-  data: T;
-  timestamp: number;
-}
-
 const getTable = (name: CacheTableName): Table<StoredCacheEntry, string> => appDatabase[name];
 
 const buildStoredCacheEntry = (key: string, data: unknown, now: number): StoredCacheEntry => {
@@ -115,14 +120,11 @@ const buildStoredCacheEntry = (key: string, data: unknown, now: number): StoredC
 };
 
 export const putCacheEntry = async (key: string, data: unknown): Promise<void> => {
-  const now = Date.now();
-  await getTable(getCacheTableName(key)).put(buildStoredCacheEntry(key, data, now));
+  await getTable(getCacheTableName(key)).put(buildStoredCacheEntry(key, data, Date.now()));
 };
 
-/** Writes multiple cache entries grouped by target table using bulkPut, preserving audio metadata semantics. */
-export const putCacheEntries = async (
-  entries: ReadonlyArray<{ key: string; data: unknown }>,
-): Promise<void> => {
+/** Writes multiple cache entries grouped by target table using one `bulkPut` per table. */
+export const putCacheEntries = async (entries: ReadonlyArray<CacheWriteEntry>): Promise<void> => {
   if (entries.length === 0) return;
 
   const now = Date.now();
@@ -343,10 +345,113 @@ export const readCacheEntriesByPrefix = <T>(prefix: string) =>
  */
 const ROWS_PER_READ = 50;
 
+/** Reads only primary keys matching `prefix` from the target tables without deserializing values. */
+export const readCacheKeysByPrefix = async (
+  prefix: string,
+  tableNames: CacheTableName[] = CACHE_TABLE_NAMES,
+): Promise<string[]> => {
+  if (tableNames.length === 0) return [];
+  const perTable = await Promise.all(
+    tableNames.map(name => getTable(name).where('key').startsWith(prefix).primaryKeys()),
+  );
+  return Array.from(new Set(perTable.flat().map(String)));
+};
+
+/**
+ * Reads a known set of cache keys grouped by target table using chunked `bulkGet`, yielding
+ * between chunks and preserving lazy migration for keys that moved out of `api_cache`.
+ */
+export const readCacheEntriesByKeys = async <T>(
+  keys: readonly string[],
+): Promise<Map<string, CacheEntryRecord<T>>> => {
+  const result = new Map<string, CacheEntryRecord<T>>();
+  if (keys.length === 0) return result;
+
+  const uniqueKeys = Array.from(new Set(keys));
+  const byTable = new Map<CacheTableName, string[]>();
+  for (const key of uniqueKeys) {
+    const tableName = getCacheTableName(key);
+    const list = byTable.get(tableName);
+    if (list) list.push(key);
+    else byTable.set(tableName, [key]);
+  }
+
+  const legacyFallbackTargets = new Map<string, CacheTableName>();
+
+  for (const [tableName, tableKeys] of byTable) {
+    const table = getTable(tableName);
+    for (let start = 0; start < tableKeys.length; start += ROWS_PER_READ) {
+      if (start > 0) await new Promise(resolve => setTimeout(resolve, 0));
+      const slice = tableKeys.slice(start, start + ROWS_PER_READ);
+      const rows = await table.bulkGet(slice);
+      rows.forEach((row, index) => {
+        if (row) {
+          result.set(row.key, {
+            key: row.key,
+            data: row.data as T,
+            timestamp: typeof row.timestamp === 'number' ? row.timestamp : 0,
+          });
+        } else {
+          const missingKey = slice[index];
+          if (tableName !== 'api_cache' && movedOutOfApiCache(missingKey)) {
+            legacyFallbackTargets.set(missingKey, tableName);
+          }
+        }
+      });
+    }
+  }
+
+  if (legacyFallbackTargets.size > 0) {
+    const fallbackKeys = Array.from(legacyFallbackTargets.keys());
+    const foundLegacy: Array<{ targetTable: CacheTableName; entry: StoredCacheEntry }> = [];
+    for (let start = 0; start < fallbackKeys.length; start += ROWS_PER_READ) {
+      if (start > 0) await new Promise(resolve => setTimeout(resolve, 0));
+      const slice = fallbackKeys.slice(start, start + ROWS_PER_READ);
+      const rows = await appDatabase.api_cache.bulkGet(slice);
+      rows.forEach((row) => {
+        if (!row) return;
+        const targetTable = legacyFallbackTargets.get(row.key);
+        if (!targetTable) return;
+        foundLegacy.push({ targetTable, entry: row });
+        result.set(row.key, {
+          key: row.key,
+          data: row.data as T,
+          timestamp: typeof row.timestamp === 'number' ? row.timestamp : 0,
+        });
+      });
+    }
+
+    if (foundLegacy.length > 0) {
+      const now = Date.now();
+      const migrationsByTable = new Map<CacheTableName, StoredCacheEntry[]>();
+      const keysToDelete: string[] = [];
+      for (const { targetTable, entry } of foundLegacy) {
+        keysToDelete.push(entry.key);
+        const migrated = { ...entry, timestamp: now };
+        const list = migrationsByTable.get(targetTable);
+        if (list) list.push(migrated);
+        else migrationsByTable.set(targetTable, [migrated]);
+      }
+      const involvedTables: Table<StoredCacheEntry, string>[] = [
+        appDatabase.api_cache,
+        ...Array.from(migrationsByTable.keys(), name => getTable(name)),
+      ];
+      await appDatabase.transaction('rw', involvedTables, async () => {
+        await Promise.all(
+          Array.from(migrationsByTable.entries(), ([targetTable, rows]) => getTable(targetTable).bulkPut(rows)),
+        );
+        await appDatabase.api_cache.bulkDelete(keysToDelete);
+      });
+    }
+  }
+
+  return result;
+};
+
 export const readCacheEntriesByKey = async <T>(
   predicate: (key: string) => boolean,
   tableNames: CacheTableName[] = CACHE_TABLE_NAMES,
-): Promise<Array<{ key: string; data: T; timestamp: number }>> => {
+): Promise<Array<CacheEntryRecord<T>>> => {
   const perTable = await Promise.all(tableNames.map(async name => {
     const table = getTable(name);
     const keys = (await table.toCollection().primaryKeys()).map(String).filter(predicate);
@@ -367,113 +472,6 @@ export const readCacheEntriesByKey = async <T>(
     });
   });
   return Array.from(byKey.values());
-};
-
-/**
- * Lists primary keys matching `prefix` on the specified cache tables without deserializing row payloads.
- */
-export const readCacheKeysByPrefix = async (
-  prefix: string,
-  tableNames: CacheTableName[] = CACHE_TABLE_NAMES,
-): Promise<string[]> => {
-  if (tableNames.length === 0) return [];
-  const perTable = await Promise.all(
-    tableNames.map(name => getTable(name).where('key').startsWith(prefix).primaryKeys()),
-  );
-  return Array.from(new Set(perTable.flat().map(String)));
-};
-
-/**
- * Reads multiple cache entries by exact key, grouped by target table and chunked with event-loop yields.
- * Preserves legacy `movedOutOfApiCache` lookup and migration semantics.
- */
-export const readCacheEntriesByKeys = async <T>(
-  keys: readonly string[],
-): Promise<Map<string, CacheEntryValue<T>>> => {
-  const result = new Map<string, CacheEntryValue<T>>();
-  if (keys.length === 0) return result;
-
-  const uniqueKeys = Array.from(new Set(keys));
-  const grouped = new Map<CacheTableName, string[]>();
-  uniqueKeys.forEach((key) => {
-    const tableName = getCacheTableName(key);
-    const bucket = grouped.get(tableName);
-    if (bucket) {
-      bucket.push(key);
-    } else {
-      grouped.set(tableName, [key]);
-    }
-  });
-
-  const legacyCandidates: Array<{ key: string; targetTableName: CacheTableName }> = [];
-  await Promise.all(Array.from(grouped.entries()).map(async ([tableName, tableKeys]) => {
-    const table = getTable(tableName);
-    for (let start = 0; start < tableKeys.length; start += ROWS_PER_READ) {
-      if (start > 0) await new Promise(resolve => setTimeout(resolve, 0));
-      const batchKeys = tableKeys.slice(start, start + ROWS_PER_READ);
-      const rows = await table.bulkGet(batchKeys);
-      batchKeys.forEach((key, index) => {
-        const row = rows[index];
-        if (row) {
-          result.set(row.key, {
-            key: row.key,
-            data: row.data as T,
-            timestamp: typeof row.timestamp === 'number' ? row.timestamp : 0,
-          });
-        } else if (tableName !== 'api_cache' && movedOutOfApiCache(key)) {
-          legacyCandidates.push({ key, targetTableName: tableName });
-        }
-      });
-    }
-  }));
-
-  if (legacyCandidates.length > 0) {
-    const legacyTargetByKey = new Map(legacyCandidates.map(item => [item.key, item.targetTableName]));
-    const legacyKeys = legacyCandidates.map(item => item.key);
-    const toMigrateByTable = new Map<CacheTableName, StoredCacheEntry[]>();
-    const migratedKeys: string[] = [];
-    const now = Date.now();
-
-    for (let start = 0; start < legacyKeys.length; start += ROWS_PER_READ) {
-      if (start > 0) await new Promise(resolve => setTimeout(resolve, 0));
-      const batchKeys = legacyKeys.slice(start, start + ROWS_PER_READ);
-      const rows = await appDatabase.api_cache.bulkGet(batchKeys);
-      rows.forEach((legacy) => {
-        if (!legacy) return;
-        const targetTableName = legacyTargetByKey.get(legacy.key);
-        if (!targetTableName) return;
-        result.set(legacy.key, {
-          key: legacy.key,
-          data: legacy.data as T,
-          timestamp: typeof legacy.timestamp === 'number' ? legacy.timestamp : 0,
-        });
-        migratedKeys.push(legacy.key);
-        const migratedEntry: StoredCacheEntry = { ...legacy, timestamp: now };
-        const bucket = toMigrateByTable.get(targetTableName);
-        if (bucket) {
-          bucket.push(migratedEntry);
-        } else {
-          toMigrateByTable.set(targetTableName, [migratedEntry]);
-        }
-      });
-    }
-
-    if (migratedKeys.length > 0) {
-      const targetTableEntries = Array.from(toMigrateByTable.entries());
-      await appDatabase.transaction(
-        'rw',
-        [appDatabase.api_cache, ...targetTableEntries.map(([tableName]) => getTable(tableName))],
-        async () => {
-          await Promise.all(
-            targetTableEntries.map(([tableName, rows]) => getTable(tableName).bulkPut(rows)),
-          );
-          await appDatabase.api_cache.bulkDelete(migratedKeys);
-        },
-      );
-    }
-  }
-
-  return result;
 };
 
 export const getCacheKeysByPrefix = async (prefixes: string[]): Promise<string[]> => {

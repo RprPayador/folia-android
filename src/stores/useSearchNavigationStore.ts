@@ -14,6 +14,7 @@ import type {
     NavidromeGridViewCollectionDescriptor,
 } from '../library/core/collection/collection.contract';
 import { isLocalPlaybackSong, isNavidromePlaybackSong } from '../utils/appPlaybackGuards';
+import { buildLocalLibraryIndex, type LocalLibraryIndex } from '../utils/localLibraryIndex';
 import { sanitizeSearchHistory, withSearchHistoryQuery, withoutSearchHistoryQuery } from '../utils/searchHistory';
 import { getStoredString, readStoredString, setStoredString } from './storagePrimitives';
 
@@ -299,12 +300,13 @@ export const resolveCommandPaletteSearchSource = (
 const mapLocalSongToUnifiedSong = (
     song: LocalSong,
     catalog?: LocalLibraryDisplayCatalog,
+    preparedIndex?: LocalLibraryIndex,
 ): UnifiedSong => applyLocalLibraryEntityDisplay(buildUnifiedLocalSong({
         localSong: song,
         matchedSong: null,
         coverUrl: song.useOnlineCover ? song.onlineMetadata?.coverUrl || null : null,
         preferOnlineMetadata: false,
-    }), catalog);
+    }), catalog, preparedIndex);
 
 // 本地曲库一次全筛完（总数就有了），但和在线一样一页一页交出去：只给这一页做展示映射，翻页从 offset 接着切。
 const searchLocalSongs = (
@@ -325,9 +327,11 @@ const searchLocalSongs = (
         return title.includes(lowerQuery) || artist.includes(lowerQuery) || album.includes(lowerQuery);
     });
     const nextOffset = Math.min(offset + limit, matches.length);
-    const results = matches
-        .slice(offset, nextOffset)
-        .map(song => mapLocalSongToUnifiedSong(song, deps.localLibraryCatalog));
+    const pageSongs = matches.slice(offset, nextOffset);
+    const preparedIndex = pageSongs.length > 0 && deps.localLibraryCatalog
+        ? buildLocalLibraryIndex(deps.localLibraryCatalog.entities, deps.localLibraryCatalog.assignments)
+        : undefined;
+    const results = pageSongs.map(song => mapLocalSongToUnifiedSong(song, deps.localLibraryCatalog, preparedIndex));
 
     return {
         results,

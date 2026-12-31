@@ -21,7 +21,6 @@ import {
     putRemoteThemes,
 } from './syncClient';
 import {
-    createNeteaseSongIdFingerprint,
     createSongSyncFingerprint,
     createSongSyncFingerprintCandidates,
 } from './syncFingerprint';
@@ -357,24 +356,16 @@ const hydrateLegacyNeteaseThemeSyncRecords = async () => {
         readThemeSyncRegistry(),
     ]);
     const missingKeys = cacheKeys.filter((key) => {
-        const match = /^dual_theme_(\d+)$/.exec(key);
-        if (!match) {
-            return false;
-        }
-        const fingerprint = createNeteaseSongIdFingerprint(match[1]);
-        return Boolean(fingerprint && !registry[fingerprint]);
+        const candidate = createLegacyNeteaseThemeSyncRecord(key, 1);
+        return Boolean(candidate && !registry[candidate.fingerprint]);
     });
     if (missingKeys.length === 0) {
         return;
     }
 
-    const entriesByKey = await getManyFromCache<DualTheme>(missingKeys);
+    const missingEntries = await getManyFromCache<DualTheme>(missingKeys);
     const recordsToUpsert: NonNullable<ReturnType<typeof createLegacyNeteaseThemeSyncRecord>>[] = [];
-    missingKeys.forEach((key) => {
-        const entry = entriesByKey.get(key);
-        if (!entry) {
-            return;
-        }
+    missingEntries.forEach((entry) => {
         const record = createLegacyNeteaseThemeSyncRecord(entry.key, entry.timestamp);
         if (record && !registry[record.fingerprint]) {
             recordsToUpsert.push(record);
@@ -544,11 +535,13 @@ export const pushMissingLocalThemesToRemote = async (
     const downloadedCount = downloadedRegistryRecords.length;
 
     const uploadEntries = await collectLocalThemeUploadEntries(remoteRecordMap, affectedLocalRecords);
-    const uploadBatches = chunkItems(uploadEntries, THEME_BATCH_SIZE);
-    await runWithBoundedConcurrency(
-        uploadBatches,
-        batch => putRemoteThemes(config, batch),
-    );
+    if (uploadEntries.length > 0) {
+        const uploadBatches = chunkItems(uploadEntries, THEME_BATCH_SIZE);
+        await runWithBoundedConcurrency(
+            uploadBatches,
+            batch => putRemoteThemes(config, batch),
+        );
+    }
 
     if (uploadEntries.length === 0) {
         const nextLocalRecords = await getThemeSyncRegistryRecords();
@@ -664,11 +657,13 @@ export const pushSyncLibraryBundleToRemote = async (bundle: SyncLibraryExportBun
     if (bundle.settings) {
         await putRemoteSettings(config, bundle.settings);
     }
-    const uploadBatches = chunkItems(bundle.themes, THEME_BATCH_SIZE);
-    await runWithBoundedConcurrency(
-        uploadBatches,
-        batch => putRemoteThemes(config, batch),
-    );
+    if (bundle.themes.length > 0) {
+        const uploadBatches = chunkItems(bundle.themes, THEME_BATCH_SIZE);
+        await runWithBoundedConcurrency(
+            uploadBatches,
+            batch => putRemoteThemes(config, batch),
+        );
+    }
     setSyncStatus({ state: 'success', lastSyncAt: new Date().toISOString(), lastError: null });
     return true;
 };

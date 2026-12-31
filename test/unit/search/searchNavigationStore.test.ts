@@ -14,6 +14,7 @@ import { neteaseApi } from '../../../sources/netease/core/netease';
 import { getNavidromeConfig, navidromeApi } from '@/services/navidromeService';
 import { omni } from '@/services/onlineMusic/omni';
 import type { LocalLibraryAssignment, LocalLibraryEntity } from '@/types/localLibrary';
+import * as localLibraryIndex from '@/utils/localLibraryIndex';
 
 // The module's own pure helpers stay real (the source reads songs through them); the search is mocked.
 vi.mock('../../../sources/netease/core/netease', async (importOriginal) => {
@@ -939,5 +940,82 @@ describe('useSearchNavigationStore', () => {
             expect(useSearchNavigationStore.getState().searchResults).toHaveLength(1);
             expect(Object.keys(useSearchNavigationStore.getState().searchCache)).toHaveLength(1);
         });
+    });
+
+    it('builds LocalLibraryIndex once per local search page and zero times on empty pages', async () => {
+        const localSongs = Array.from({ length: 40 }, (_, index) => ({
+            id: `local-idx-${index}`,
+            fileName: `track-${index}.flac`,
+            filePath: `/music/track-${index}.flac`,
+            title: `Melody ${index}`,
+            titleOrigin: 'import' as const,
+            importedMetadata: { title: `Melody ${index}`, titleSource: 'embedded' as const, artistNames: ['Raw Artist'], albumName: 'Raw Album' },
+            duration: 180_000,
+            fileSize: 1024,
+            mimeType: 'audio/flac',
+            addedAt: index,
+        }));
+        const entities: LocalLibraryEntity[] = [
+            {
+                id: 'artist-ent-1',
+                kind: 'artist',
+                displayName: 'Canonical Artist',
+                aliases: ['Raw Artist'],
+                normalizedAliases: ['raw artist'],
+                createdAt: 1,
+                updatedAt: 1,
+            },
+            {
+                id: 'album-ent-1',
+                kind: 'album',
+                displayName: 'Canonical Album',
+                aliases: ['Raw Album'],
+                normalizedAliases: ['raw album'],
+                createdAt: 1,
+                updatedAt: 1,
+            },
+        ];
+        const assignments: LocalLibraryAssignment[] = localSongs.map(song => ({
+            songId: song.id,
+            artistEntityIds: ['artist-ent-1'],
+            artistOrigin: 'import',
+            albumEntityId: 'album-ent-1',
+            albumOrigin: 'import',
+            updatedAt: 1,
+        }));
+        const localDeps = {
+            ...deps,
+            localSongs,
+            localLibraryCatalog: { entities, assignments },
+        };
+
+        const buildSpy = vi.spyOn(localLibraryIndex, 'buildLocalLibraryIndex');
+        try {
+            await useSearchNavigationStore.getState().submitSearch({
+                query: 'melody',
+                sourceTab: 'local',
+                kind: 'song',
+                deps: localDeps,
+            });
+
+            expect(buildSpy).toHaveBeenCalledTimes(1);
+            const results = useSearchNavigationStore.getState().searchResults;
+            expect(results).toHaveLength(30);
+            expect(results?.[0]?.artists).toEqual([{ id: 0, entityId: 'artist-ent-1', name: 'Canonical Artist' }]);
+            expect(results?.[0]?.album).toMatchObject({ entityId: 'album-ent-1', name: 'Canonical Album' });
+
+            buildSpy.mockClear();
+            await useSearchNavigationStore.getState().submitSearch({
+                query: 'no-such-track-xyz',
+                sourceTab: 'local',
+                kind: 'song',
+                deps: localDeps,
+            });
+
+            expect(buildSpy).not.toHaveBeenCalled();
+            expect(useSearchNavigationStore.getState().searchResults).toEqual([]);
+        } finally {
+            buildSpy.mockRestore();
+        }
     });
 });

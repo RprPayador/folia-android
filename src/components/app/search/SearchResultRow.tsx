@@ -98,7 +98,7 @@ const SearchResultRow: React.FC<SearchResultRowProps> = ({
                             type="button"
                             disabled={isUnavailable}
                             onClick={() => onPlayTrack(track)}
-                            className="truncate text-left text-[15px] font-bold disabled:cursor-not-allowed"
+                            className="min-h-6 min-w-6 truncate text-left text-[15px] font-bold leading-6 disabled:cursor-not-allowed"
                             style={{ color: 'var(--text-primary)' }}
                         >
                             {formatSongName(track)}
@@ -109,7 +109,7 @@ const SearchResultRow: React.FC<SearchResultRowProps> = ({
                             </span>
                         )}
                     </div>
-                    <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
                         <span className="min-w-0 truncate">
                             {artists.map((artist, artistIndex) => {
                                 const canOpenArtist = Boolean(
@@ -124,7 +124,7 @@ const SearchResultRow: React.FC<SearchResultRowProps> = ({
                                             type="button"
                                             disabled={!canOpenArtist}
                                             onClick={() => onOpenArtist(track, artist.name, artist.id, artist.entityId)}
-                                            className="inline p-0 text-left enabled:hover:underline disabled:cursor-default"
+                                            className="inline-block min-h-6 min-w-6 p-0 text-left align-middle leading-6 enabled:hover:underline disabled:cursor-default"
                                         >
                                             {artist.name}
                                         </button>
@@ -139,7 +139,7 @@ const SearchResultRow: React.FC<SearchResultRowProps> = ({
                                     type="button"
                                     disabled={!canOpenAlbum}
                                     onClick={() => onOpenAlbum(track, album.name, album.id, album.entityId)}
-                                    className="max-w-[45%] truncate text-left enabled:hover:underline disabled:cursor-default"
+                                    className="min-h-6 min-w-6 max-w-[45%] truncate text-left leading-6 enabled:hover:underline disabled:cursor-default"
                                 >
                                     {album.name}
                                 </button>

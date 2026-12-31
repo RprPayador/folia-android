@@ -146,10 +146,10 @@ internal class PluginSourceAuthCoordinator(
             timeoutMs = timeoutMs,
         )
 
-        runtime.submitNetworkTask(call, "Source request cancelled") {
+        runtime.submitSourceNetworkTask(call, "Source request cancelled") {
             val res = resolveSourceHttpProxy().execute(request)
             if (runtime.isDestroyed.get() || res.errorCode == "cancelled") {
-                return@submitNetworkTask
+                return@submitSourceNetworkTask
             }
             val payload = JSObject().apply {
                 put("ok", res.ok)
@@ -541,10 +541,10 @@ internal class PluginSourceAuthCoordinator(
             resolveSoundCloudOAuthCall(prev, status = "cancelled")
         }
         val oauthManager = resolveSoundCloudOAuthManager()
-        runtime.submitNetworkTask(call, "OAuth authorization cancelled") {
+        runtime.submitSourceNetworkTask(call, "OAuth authorization cancelled") {
             val stillActiveBeforeBegin = synchronized(oauthLock) { pendingSoundCloudOAuthCall === call }
             if (!stillActiveBeforeBegin) {
-                return@submitNetworkTask
+                return@submitSourceNetworkTask
             }
             val authorizeUrl = try {
                 oauthManager.beginAuthorization()
@@ -563,7 +563,7 @@ internal class PluginSourceAuthCoordinator(
                     oauthManager.clearPendingSession()
                     resolveSoundCloudOAuthCall(it, status = "failed", errorCode = failureCode)
                 }
-                return@submitNetworkTask
+                return@submitSourceNetworkTask
             }
             act.runOnUiThread {
                 if (runtime.isDestroyed.get()) return@runOnUiThread
@@ -723,7 +723,7 @@ internal class PluginSourceAuthCoordinator(
             soundCloudOAuthSessionToken
         }
         val oauthManager = resolveSoundCloudOAuthManager()
-        val submitted = runtime.submitNetworkTask(null, "OAuth authorization cancelled") {
+        val submitted = runtime.submitSourceNetworkTask(null, "OAuth authorization cancelled") {
             val result = oauthManager.completeAuthorizationFromUrl(rawCallbackUrl)
             if (runtime.isDestroyed.get()) {
                 synchronized(oauthLock) {
@@ -732,7 +732,7 @@ internal class PluginSourceAuthCoordinator(
                         soundCloudOAuthPhase = FoliaAndroidPlugin.SoundCloudOAuthPhase.IDLE
                     }
                 }
-                return@submitNetworkTask
+                return@submitSourceNetworkTask
             }
             if (shouldIgnoreSoundCloudOAuthCallbackResult(result)) {
                 synchronized(oauthLock) {
@@ -746,7 +746,7 @@ internal class PluginSourceAuthCoordinator(
                         }
                     }
                 }
-                return@submitNetworkTask
+                return@submitSourceNetworkTask
             }
             runtime.postToMainHandler(Runnable {
                 if (runtime.isDestroyed.get()) return@Runnable

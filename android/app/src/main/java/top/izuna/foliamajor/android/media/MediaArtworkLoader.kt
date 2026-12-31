@@ -7,6 +7,7 @@ import okhttp3.CacheControl
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl
 import okhttp3.Request
 import okhttp3.Response
 import top.izuna.foliamajor.android.Base64Compat
@@ -23,6 +24,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -62,6 +64,9 @@ internal class MediaArtworkLoader(
         internal const val QUEUE_ARTWORK_PREFETCH_WINDOW_RADIUS = 3
         internal const val MAX_QUEUE_ARTWORK_PREFETCH_ITEMS = 6
         internal const val MAX_CONCURRENT_QUEUE_PREFETCH_CALLS = 2
+        internal const val MAX_ARTWORK_REDIRECT_HOPS = 3
+
+        private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
 
         internal fun isInlineArtworkDataUrl(url: String?): Boolean =
             !url.isNullOrBlank() && url.startsWith("data:image/", ignoreCase = true)
@@ -120,6 +125,14 @@ internal class MediaArtworkLoader(
             }
         }
 
+        internal fun resolveAllowedRedirectUrl(currentUrl: HttpUrl, locationHeader: String?): String? {
+            val location = locationHeader?.trim()
+            if (location.isNullOrEmpty()) return null
+            val resolved = currentUrl.resolve(location) ?: return null
+            val resolvedUrl = resolved.toString()
+            return resolvedUrl.takeIf { isAllowedArtworkUrl(it) }
+        }
+
         internal fun resolveArtworkReferer(url: String): String? = try {
             val host = URI(url).host?.lowercase().orEmpty()
             when {
@@ -151,11 +164,47 @@ internal class MediaArtworkLoader(
         }
     }
 
+    private class QueuePrefetchHandle(
+        val originalUrl: String,
+        private val inFlightCalls: ConcurrentHashMap<String, QueuePrefetchHandle>,
+        private val activeCount: AtomicInteger,
+    ) {
+        private val currentCall = AtomicReference<Call?>(null)
+        private val canceled = AtomicBoolean(false)
+        private val released = AtomicBoolean(false)
+
+        fun isCanceled(): Boolean = canceled.get()
+
+        fun attachCall(call: Call): Boolean {
+            currentCall.set(call)
+            if (canceled.get()) {
+                call.cancel()
+                return false
+            }
+            return true
+        }
+
+        fun cancelAndRelease() {
+            canceled.set(true)
+            currentCall.getAndSet(null)?.cancel()
+            releaseSlot()
+        }
+
+        fun releaseSlot() {
+            if (released.compareAndSet(false, true)) {
+                inFlightCalls.remove(originalUrl, this)
+                activeCount.decrementAndGet()
+            }
+        }
+    }
+
     internal val artworkScopeTag = Any()
     private val activeArtworkCall = AtomicReference<Call?>(null)
     private val activeInlineArtworkTask = AtomicReference<Future<*>?>(null)
-    private val inFlightQueuePrefetchCalls = ConcurrentHashMap<String, Call>()
+    private val inFlightQueuePrefetchCalls = ConcurrentHashMap<String, QueuePrefetchHandle>()
     private val activeQueuePrefetchCount = AtomicInteger(0)
+
+    internal fun activeQueuePrefetchCountForTest(): Int = activeQueuePrefetchCount.get()
 
     fun cancelActiveCall() {
         activeArtworkCall.getAndSet(null)?.cancel()
@@ -220,60 +269,162 @@ internal class MediaArtworkLoader(
         }
     }
 
-    private fun enqueueQueueArtworkPrefetch(url: String) {
-        if (!isAlive() || !isAllowedArtworkUrl(url)) return
-        val request = buildArtworkRequest(url = url, cacheControl = null) ?: return
-        val call = callFactory().newCall(request)
-        if (inFlightQueuePrefetchCalls.putIfAbsent(url, call) != null) return
+    private fun enqueueQueueArtworkPrefetch(originalUrl: String) {
+        if (!isAlive() || !isAllowedArtworkUrl(originalUrl)) return
         val slots = activeQueuePrefetchCount.incrementAndGet()
         if (slots > MAX_CONCURRENT_QUEUE_PREFETCH_CALLS) {
             activeQueuePrefetchCount.decrementAndGet()
-            inFlightQueuePrefetchCalls.remove(url, call)
             return
         }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                inFlightQueuePrefetchCalls.remove(url, call)
-                activeQueuePrefetchCount.decrementAndGet()
-            }
+        val handle = QueuePrefetchHandle(
+            originalUrl = originalUrl,
+            inFlightCalls = inFlightQueuePrefetchCalls,
+            activeCount = activeQueuePrefetchCount,
+        )
+        if (inFlightQueuePrefetchCalls.putIfAbsent(originalUrl, handle) != null) {
+            activeQueuePrefetchCount.decrementAndGet()
+            return
+        }
+        enqueueQueueArtworkPrefetchHop(
+            handle = handle,
+            requestUrl = originalUrl,
+            redirectCount = 0,
+        )
+    }
 
-            override fun onResponse(call: Call, response: Response) {
-                var stored = false
-                try {
-                    response.use { res ->
-                        if (call.isCanceled() || !isAlive() || !res.isSuccessful) return
-                        val body = res.body ?: return
-                        if (body.contentLength() > MAX_ARTWORK_BYTES.toLong()) return
-                        val bytes = readBoundedBytes(
-                            input = body.byteStream(),
-                            maxBytes = MAX_ARTWORK_BYTES,
-                            shouldAbort = { call.isCanceled() || !isAlive() },
-                        ) ?: return
-                        if (bytes.isEmpty()) return
-                        stored = artworkCache()?.storeRemoteArtwork(url, bytes, res.header("Content-Type")) != null
-                    }
-                } catch (_: Exception) {
-                    // Best-effort prefetch: ignore errors without affecting active playback.
-                } finally {
-                    inFlightQueuePrefetchCalls.remove(url, call)
-                    activeQueuePrefetchCount.decrementAndGet()
+    private fun enqueueQueueArtworkPrefetchHop(
+        handle: QueuePrefetchHandle,
+        requestUrl: String,
+        redirectCount: Int,
+    ) {
+        if (handle.isCanceled() || !isAlive()) {
+            handle.releaseSlot()
+            return
+        }
+        val request = buildArtworkRequest(url = requestUrl, cacheControl = null)
+        if (request == null) {
+            handle.releaseSlot()
+            return
+        }
+        val call = try {
+            callFactory().newCall(request)
+        } catch (err: Exception) {
+            Log.w(MediaPlaybackService.TAG, "[Artwork] Failed to create prefetch call (${err.javaClass.simpleName})")
+            handle.releaseSlot()
+            return
+        }
+        if (!handle.attachCall(call)) {
+            handle.releaseSlot()
+            return
+        }
+        try {
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    handle.releaseSlot()
                 }
-                if (stored && isAlive()) {
-                    postToMain(Runnable {
-                        onQueueArtworkCached(url)
-                    })
+
+                override fun onResponse(call: Call, response: Response) {
+                    handleQueuePrefetchResponse(handle, call, response, redirectCount)
+                }
+            })
+        } catch (err: Exception) {
+            Log.w(MediaPlaybackService.TAG, "[Artwork] Failed to enqueue prefetch call (${err.javaClass.simpleName})")
+            handle.releaseSlot()
+        }
+    }
+
+    private fun isPrefetchCallActive(handle: QueuePrefetchHandle, call: Call): Boolean =
+        !call.isCanceled() && !handle.isCanceled() && isAlive()
+
+    private fun isArtworkCallActive(call: Call, originalUrl: String): Boolean =
+        !call.isCanceled() && isAlive() && originalUrl == currentCoverUrl()
+
+    private fun handleQueuePrefetchResponse(
+        handle: QueuePrefetchHandle,
+        call: Call,
+        response: Response,
+        redirectCount: Int,
+    ) {
+        var stored = false
+        var nextRedirectUrl: String? = null
+        var shouldContinueRedirect = false
+        try {
+            response.use { res ->
+                if (!isPrefetchCallActive(handle, call)) return@use
+                if (res.code in REDIRECT_STATUS_CODES) {
+                    nextRedirectUrl = resolveNextRedirectUrl(res, redirectCount, "prefetch")
+                } else if (res.isSuccessful) {
+                    stored = storePrefetchArtwork(handle, call, res)
                 }
             }
-        })
+        } catch (_: Exception) {
+            // Best-effort prefetch: ignore errors without affecting active playback.
+        } finally {
+            shouldContinueRedirect = nextRedirectUrl != null && isPrefetchCallActive(handle, call)
+            if (!shouldContinueRedirect) {
+                handle.releaseSlot()
+            }
+        }
+        val redirectTarget = nextRedirectUrl
+        if (shouldContinueRedirect && redirectTarget != null) {
+            enqueueQueueArtworkPrefetchHop(
+                handle = handle,
+                requestUrl = redirectTarget,
+                redirectCount = redirectCount + 1,
+            )
+            return
+        }
+        if (stored && !handle.isCanceled() && isAlive()) {
+            postToMain(Runnable {
+                onQueueArtworkCached(handle.originalUrl)
+            })
+        }
+    }
+
+    private fun storePrefetchArtwork(
+        handle: QueuePrefetchHandle,
+        call: Call,
+        response: Response,
+    ): Boolean {
+        val bytes = readArtworkResponseBytes(response) { !isPrefetchCallActive(handle, call) }
+            ?: return false
+        return artworkCache()?.storeRemoteArtwork(
+            handle.originalUrl,
+            bytes,
+            response.header("Content-Type"),
+        ) != null
+    }
+
+    private fun resolveNextRedirectUrl(response: Response, redirectCount: Int, kind: String): String? {
+        val candidate = if (redirectCount < MAX_ARTWORK_REDIRECT_HOPS) {
+            resolveAllowedRedirectUrl(response.request.url, response.header("Location"))
+        } else {
+            null
+        }
+        if (candidate == null) {
+            Log.w(
+                MediaPlaybackService.TAG,
+                "[Artwork] Rejected $kind redirect (code=${response.code}, hops=$redirectCount)",
+            )
+        }
+        return candidate
+    }
+
+    private fun readArtworkResponseBytes(response: Response, shouldAbort: () -> Boolean): ByteArray? {
+        val body = response.body ?: return null
+        if (body.contentLength() > MAX_ARTWORK_BYTES.toLong()) return null
+        val bytes = readBoundedBytes(
+            input = body.byteStream(),
+            maxBytes = MAX_ARTWORK_BYTES,
+            shouldAbort = shouldAbort,
+        ) ?: return null
+        return bytes.takeIf { it.isNotEmpty() }
     }
 
     fun cancelQueueArtworkPrefetches() {
-        for ((url, call) in inFlightQueuePrefetchCalls.entries) {
-            if (inFlightQueuePrefetchCalls.remove(url, call)) {
-                call.cancel()
-            }
+        for (handle in inFlightQueuePrefetchCalls.values.toList()) {
+            handle.cancelAndRelease()
         }
-        activeQueuePrefetchCount.set(0)
     }
 
     fun decodeInlineArtworkAsync(url: String) {
@@ -336,90 +487,130 @@ internal class MediaArtworkLoader(
         val policy = networkPolicy()
         val preferCacheOnly = policy.shouldPreferCacheOnly(forceRefresh = forceRefresh)
         enqueueArtworkRequest(
-            url = url,
+            originalUrl = url,
             cacheOnly = preferCacheOnly,
             allowCacheFallback = !preferCacheOnly,
         )
     }
 
     private fun enqueueArtworkRequest(
-        url: String,
+        originalUrl: String,
+        requestUrl: String = originalUrl,
         cacheOnly: Boolean,
         allowCacheFallback: Boolean,
+        redirectCount: Int = 0,
     ) {
-        if (!isAlive() || url != currentCoverUrl()) return
+        if (!isAlive() || originalUrl != currentCoverUrl()) return
         val request = buildArtworkRequest(
-            url = url,
+            url = requestUrl,
             cacheControl = if (cacheOnly) CacheControl.FORCE_CACHE else null,
         ) ?: return
 
         val call = callFactory().newCall(request)
         activeArtworkCall.getAndSet(call)?.cancel()
-        if (!isAlive() || url != currentCoverUrl()) {
+        if (!isAlive() || originalUrl != currentCoverUrl()) {
             activeArtworkCall.compareAndSet(call, null)
             call.cancel()
             return
         }
 
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                activeArtworkCall.compareAndSet(call, null)
-                if (call.isCanceled()) return
-                if (allowCacheFallback && isAlive() && url == currentCoverUrl()) {
-                    Log.w(MediaPlaybackService.TAG, "[Artwork] Network artwork fetch failed (${e.javaClass.simpleName}); falling back to disk cache")
-                    enqueueArtworkRequest(
-                        url = url,
-                        cacheOnly = true,
-                        allowCacheFallback = false,
-                    )
-                    return
-                }
-                // Keep empty artwork on cache miss, network errors, or cancellation.
-                Log.w(MediaPlaybackService.TAG, "[Artwork] Failed to fetch artwork (${e.javaClass.simpleName})")
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                var shouldTriggerCacheFallback = false
-                try {
-                    response.use { res ->
-                        if (call.isCanceled() || !isAlive() || url != currentCoverUrl()) return
-                        if (!res.isSuccessful) {
-                            if (allowCacheFallback) {
-                                shouldTriggerCacheFallback = true
-                            }
-                            return@use
-                        }
-                        val body = res.body ?: return
-                        val contentLength = body.contentLength()
-                        if (contentLength > MAX_ARTWORK_BYTES.toLong()) return
-                        val bytes = readBoundedBytes(
-                            input = body.byteStream(),
-                            maxBytes = MAX_ARTWORK_BYTES,
-                            shouldAbort = { call.isCanceled() || !isAlive() || url != currentCoverUrl() },
-                        ) ?: return
-                        if (bytes.isEmpty()) return
-                        artworkCache()?.storeRemoteArtwork(url, bytes, res.header("Content-Type"))
-                        if (call.isCanceled() || !isAlive() || url != currentCoverUrl()) return
-                        val bitmap = decodeBitmap(bytes) ?: return
-                        if (call.isCanceled() || !isAlive() || url != currentCoverUrl()) return
-                        postToMain(Runnable {
-                            onArtworkLoaded(url, bitmap)
-                        })
-                    }
-                } catch (err: Exception) {
-                    // Keep empty artwork on decode or stream errors
-                    Log.w(MediaPlaybackService.TAG, "[Artwork] Failed to process artwork response (${err.javaClass.simpleName})")
-                } finally {
+        try {
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
                     activeArtworkCall.compareAndSet(call, null)
+                    if (call.isCanceled()) return
+                    if (allowCacheFallback && isAlive() && originalUrl == currentCoverUrl()) {
+                        Log.w(MediaPlaybackService.TAG, "[Artwork] Network artwork fetch failed (${e.javaClass.simpleName}); falling back to disk cache")
+                        enqueueArtworkRequest(
+                            originalUrl = originalUrl,
+                            cacheOnly = true,
+                            allowCacheFallback = false,
+                        )
+                        return
+                    }
+                    // Keep empty artwork on cache miss, network errors, or cancellation.
+                    Log.w(MediaPlaybackService.TAG, "[Artwork] Failed to fetch artwork (${e.javaClass.simpleName})")
                 }
-                if (shouldTriggerCacheFallback && !call.isCanceled() && isAlive() && url == currentCoverUrl()) {
-                    enqueueArtworkRequest(
-                        url = url,
-                        cacheOnly = true,
-                        allowCacheFallback = false,
+
+                override fun onResponse(call: Call, response: Response) {
+                    handleArtworkResponse(
+                        originalUrl = originalUrl,
+                        call = call,
+                        response = response,
+                        cacheOnly = cacheOnly,
+                        allowCacheFallback = allowCacheFallback,
+                        redirectCount = redirectCount,
                     )
                 }
+            })
+        } catch (err: Exception) {
+            activeArtworkCall.compareAndSet(call, null)
+            Log.w(MediaPlaybackService.TAG, "[Artwork] Failed to enqueue artwork call (${err.javaClass.simpleName})")
+        }
+    }
+
+    private fun handleArtworkResponse(
+        originalUrl: String,
+        call: Call,
+        response: Response,
+        cacheOnly: Boolean,
+        allowCacheFallback: Boolean,
+        redirectCount: Int,
+    ) {
+        var nextRedirectUrl: String? = null
+        var shouldTriggerCacheFallback = false
+        try {
+            response.use { res ->
+                if (!isArtworkCallActive(call, originalUrl)) return@use
+                if (res.code in REDIRECT_STATUS_CODES) {
+                    nextRedirectUrl = resolveNextRedirectUrl(res, redirectCount, "artwork")
+                    shouldTriggerCacheFallback = nextRedirectUrl == null && allowCacheFallback
+                } else if (!res.isSuccessful) {
+                    shouldTriggerCacheFallback = allowCacheFallback
+                } else {
+                    decodeAndDeliverArtwork(originalUrl, call, res)
+                }
             }
+        } catch (err: Exception) {
+            // Keep empty artwork on decode or stream errors
+            Log.w(MediaPlaybackService.TAG, "[Artwork] Failed to process artwork response (${err.javaClass.simpleName})")
+        } finally {
+            activeArtworkCall.compareAndSet(call, null)
+        }
+        if (!isArtworkCallActive(call, originalUrl)) return
+        val redirectTarget = nextRedirectUrl
+        if (redirectTarget != null) {
+            enqueueArtworkRequest(
+                originalUrl = originalUrl,
+                requestUrl = redirectTarget,
+                cacheOnly = cacheOnly,
+                allowCacheFallback = allowCacheFallback,
+                redirectCount = redirectCount + 1,
+            )
+            return
+        }
+        if (shouldTriggerCacheFallback) {
+            enqueueArtworkRequest(
+                originalUrl = originalUrl,
+                cacheOnly = true,
+                allowCacheFallback = false,
+            )
+        }
+    }
+
+    private fun decodeAndDeliverArtwork(
+        originalUrl: String,
+        call: Call,
+        response: Response,
+    ) {
+        val bytes = readArtworkResponseBytes(response) { !isArtworkCallActive(call, originalUrl) }
+            ?: return
+        artworkCache()?.storeRemoteArtwork(originalUrl, bytes, response.header("Content-Type"))
+        if (!isArtworkCallActive(call, originalUrl)) return
+        val bitmap = decodeBitmap(bytes) ?: return
+        if (!isArtworkCallActive(call, originalUrl)) return
+        postToMain(Runnable {
+            onArtworkLoaded(originalUrl, bitmap)
         })
     }
 }

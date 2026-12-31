@@ -170,21 +170,20 @@
     white-space: nowrap;
 }
 
-.lattice-sections-list button:focus-visible {
-    outline: none;
-    background: color-mix(in srgb, var(--lattice-poster-ink) 10%, transparent);
-}
-
 .lattice-sections-list button:active {
-    outline: none;
     background: color-mix(in srgb, var(--lattice-poster-ink) 10%, transparent);
 }
 
 @media (hover: hover) {
     .lattice-sections-list button:hover {
-        outline: none;
         background: color-mix(in srgb, var(--lattice-poster-ink) 10%, transparent);
     }
+}
+
+.lattice-sections-list button:focus-visible {
+    outline: 2px solid var(--lattice-poster-ink);
+    outline-offset: -2px;
+    background: color-mix(in srgb, var(--lattice-poster-ink) 14%, transparent);
 }
 
 .lattice-sections-list button.is-current { color: var(--text-accent, var(--lattice-poster-ink)); }
