@@ -23,7 +23,19 @@ const EXCLUSION_TARGET_RULES: readonly ExclusionTargetRule[] = [
         expandToClosestSelector: '.android-scrubber-root',
     },
     {
+        selector: '[data-android-gesture-exclusion="slider"]',
+        priority: 80,
+    },
+    {
+        selector: '[data-android-gesture-exclusion="surface"]',
+        priority: 60,
+    },
+    {
         selector: '.android-carousel-row',
+        priority: 50,
+    },
+    {
+        selector: '.android-landscape-actions-strip',
         priority: 50,
     },
     {
@@ -48,6 +60,19 @@ const isElementInert = (element: Element): boolean => {
         return true;
     }
     return typeof HTMLElement !== 'undefined' && element instanceof HTMLElement && element.inert;
+};
+
+const isElementDisabled = (element: Element): boolean => {
+    if (element.hasAttribute('disabled') || element.getAttribute('aria-disabled') === 'true') {
+        return true;
+    }
+    return (
+        (typeof HTMLInputElement !== 'undefined' && element instanceof HTMLInputElement && element.disabled)
+        || (typeof HTMLButtonElement !== 'undefined' && element instanceof HTMLButtonElement && element.disabled)
+        || (typeof HTMLSelectElement !== 'undefined' && element instanceof HTMLSelectElement && element.disabled)
+        || (typeof HTMLTextAreaElement !== 'undefined' && element instanceof HTMLTextAreaElement && element.disabled)
+        || (typeof HTMLFieldSetElement !== 'undefined' && element instanceof HTMLFieldSetElement && element.disabled)
+    );
 };
 
 /** Checks that the element and its ancestors are visible and interactive. */
@@ -100,7 +125,7 @@ const resolveExclusionQueryRoot = (rootDocument: Document): ParentNode => {
 
 /**
  * Collects visible CSS-pixel bounding rectangles for edge-interactive Android widgets
- * in descending priority order (scrubber > horizontal carousel rows > poster/radio walls).
+ * in descending priority order (scrubber > modal sliders > 2D color surfaces > horizontal strips/carousels > poster/radio walls).
  */
 export const collectAndroidGestureExclusionRects = (
     rootDocument: Document | null | undefined = typeof document !== 'undefined' ? document : null,
@@ -112,11 +137,14 @@ export const collectAndroidGestureExclusionRects = (
     }
 
     const queryRoot = resolveExclusionQueryRoot(rootDocument);
+    const seenNodes = new Set<Element>();
     const rects: AndroidGestureExclusionRect[] = [];
     for (const rule of EXCLUSION_TARGET_RULES) {
         const nodes = queryRoot.querySelectorAll(rule.selector);
         for (const node of Array.from(nodes)) {
-            if (!isElementVisible(node)) continue;
+            if (seenNodes.has(node)) continue;
+            seenNodes.add(node);
+            if (isElementDisabled(node) || !isElementVisible(node)) continue;
             const box = node.getBoundingClientRect();
             if (box.width <= 0 || box.height <= 0) continue;
 
@@ -163,9 +191,10 @@ export const serializeGestureExclusionRects = (
     .join('|');
 
 /**
- * Observes visible edge-interactive Android controls (`.android-scrubber`, `.android-carousel-row`,
- * `.lattice-field`, `.lattice-radio`) and syncs their CSS bounding rects to native Android with
- * throttling and deduplication. Clears rects automatically on unmount.
+ * Observes visible edge-interactive Android controls (`.android-scrubber`, modal sliders/surfaces,
+ * `.android-carousel-row`, `.android-landscape-actions-strip`, `.lattice-field`, `.lattice-radio`)
+ * and syncs their CSS bounding rects to native Android with throttling and deduplication.
+ * Clears rects automatically on unmount.
  */
 export const useAndroidGestureExclusion = (
     syncTriggerKey: string,
@@ -261,7 +290,17 @@ export const useAndroidGestureExclusion = (
                 childList: true,
                 subtree: true,
                 attributes: true,
-                attributeFilter: ['class', 'style', 'hidden', 'inert', 'aria-hidden', 'aria-modal'],
+                attributeFilter: [
+                    'class',
+                    'style',
+                    'hidden',
+                    'inert',
+                    'aria-hidden',
+                    'aria-modal',
+                    'data-android-gesture-exclusion',
+                    'disabled',
+                    'aria-disabled',
+                ],
             });
         }
 

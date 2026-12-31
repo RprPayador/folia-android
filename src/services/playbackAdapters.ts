@@ -40,6 +40,15 @@ export const resolveLocalSongMetadata = (
     };
 };
 
+const toDisplayArtists = (resolvedArtists: ResolvedLocalSongMetadata['artists']) => {
+    const seenEntityIds = new Set<string>();
+    return resolvedArtists.flatMap(entity => {
+        if (seenEntityIds.has(entity.entityId)) return [];
+        seenEntityIds.add(entity.entityId);
+        return [{ id: 0, entityId: entity.entityId, name: entity.name }];
+    });
+};
+
 const resolveLocalLibraryDisplayArtists = (
     songId: string,
     catalog?: LocalLibraryDisplayCatalog,
@@ -47,13 +56,7 @@ const resolveLocalLibraryDisplayArtists = (
 ) => {
     if (!catalog) return [];
 
-    const resolved = resolveLocalSongMetadata(songId, catalog, preparedIndex);
-    const seenEntityIds = new Set<string>();
-    return resolved.artists.flatMap(entity => {
-        if (seenEntityIds.has(entity.entityId)) return [];
-        seenEntityIds.add(entity.entityId);
-        return [{ id: 0, entityId: entity.entityId, name: entity.name }];
-    });
+    return toDisplayArtists(resolveLocalSongMetadata(songId, catalog, preparedIndex).artists);
 };
 
 // Replaces legacy joined artist text with the song's stable local-library artist entities.
@@ -74,8 +77,8 @@ export const applyLocalLibraryArtistDisplay = <T extends SongResult>(
     };
 };
 
-// Maps a local song's album assignment onto both album fields used by GridView and player surfaces.
-const applyLocalLibraryAlbumDisplay = <T extends SongResult>(
+// Applies the complete local entity display model used by cards, queues, and CoverTab.
+export const applyLocalLibraryEntityDisplay = <T extends SongResult>(
     song: T,
     catalog?: LocalLibraryDisplayCatalog,
     preparedIndex?: LocalLibraryIndex,
@@ -83,29 +86,25 @@ const applyLocalLibraryAlbumDisplay = <T extends SongResult>(
     const songId = (song as UnifiedSong).localRef?.songId;
     if (!songId || !catalog) return song;
 
-    const entity = resolveLocalSongMetadata(songId, catalog, preparedIndex).album;
-    if (!entity) return song;
+    const resolved = resolveLocalSongMetadata(songId, catalog, preparedIndex);
+    const artists = toDisplayArtists(resolved.artists);
+    const albumEntity = resolved.album;
+    if (artists.length === 0 && !albumEntity) return song;
 
     return {
         ...song,
-        album: {
-            ...song.album,
-            entityId: entity.entityId,
-            name: entity.name,
-        },
+        ...(artists.length > 0 ? { artists } : {}),
+        ...(albumEntity
+            ? {
+                album: {
+                    ...song.album,
+                    entityId: albumEntity.entityId,
+                    name: albumEntity.name,
+                },
+            }
+            : {}),
     };
 };
-
-// Applies the complete local entity display model used by cards, queues, and CoverTab.
-export const applyLocalLibraryEntityDisplay = <T extends SongResult>(
-    song: T,
-    catalog?: LocalLibraryDisplayCatalog,
-    preparedIndex?: LocalLibraryIndex,
-): T => applyLocalLibraryAlbumDisplay(
-    applyLocalLibraryArtistDisplay(song, catalog, preparedIndex),
-    catalog,
-    preparedIndex,
-);
 
 // Applies a resolved local cover URL to the canonical album field used by song cards.
 export const applyLocalSongCoverDisplay = <T extends SongResult>(song: T, coverUrl: string): T => ({

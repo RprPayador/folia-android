@@ -4,8 +4,61 @@ import { expect, test } from './fixtures';
 // test/component/lattice.spec.ts
 // Browser regressions for wall gestures and nested native playback controls.
 const cameraX = (wall: Locator) => wall.locator('.lattice-world').evaluate(node => new DOMMatrix(getComputedStyle(node).transform).m41);
+const waitAnimationFrames = (page: Page, frames: number) => page.evaluate(
+    count => new Promise<void>(resolve => {
+        let remaining = count;
+        const tick = () => {
+            remaining -= 1;
+            if (remaining <= 0) {
+                resolve();
+                return;
+            }
+            requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    }),
+    frames,
+);
 // Past the end of the opening tile-landing wave, so no test measures a moving wall.
-const settle = (page: Page) => page.waitForTimeout(1200);
+const settle = async (page: Page) => {
+    await page.locator('.lattice-world').waitFor({ state: 'attached' });
+    await page.waitForFunction(() => {
+        const world = document.querySelector('.lattice-world');
+        if (!world) {
+            return false;
+        }
+        const finiteAnimationRunning = document.getAnimations().some(animation => {
+            if (animation.playState !== 'running' || !(animation.effect instanceof KeyframeEffect)) {
+                return false;
+            }
+            const target = animation.effect.target;
+            if (!(target instanceof Element) || target.closest('.lattice-field') === null) {
+                return false;
+            }
+            return animation.effect.getTiming().iterations !== Infinity;
+        });
+        if (finiteAnimationRunning) {
+            return false;
+        }
+        const matrix = getComputedStyle(world).transform;
+        const state = window as unknown as { __latticeSettle?: { matrix: string; stable: number } };
+        if (state.__latticeSettle?.matrix === matrix) {
+            state.__latticeSettle.stable += 1;
+        } else {
+            state.__latticeSettle = { matrix, stable: 1 };
+        }
+        return state.__latticeSettle.stable >= 4;
+    }, undefined, { polling: 'raf', timeout: 10_000 });
+};
+
+/**
+ * Paces synthetic pointer/touch move steps at ~60Hz so velocity trackers see realistic
+ * non-zero inter-sample deltas without paying a browser round-trip per frame.
+ */
+const POINTER_STEP_MS = 16;
+const pacePointerStep = () => new Promise<void>(resolve => {
+    setTimeout(resolve, POINTER_STEP_MS);
+});
 
 async function dragCover(page: Page, wall: Locator) {
     const cover = wall.locator('.lattice-poster.is-expanded');
@@ -16,7 +69,7 @@ async function dragCover(page: Page, wall: Locator) {
     await page.mouse.down();
     for (let step = 1; step <= 6; step++) {
         await page.mouse.move(x + step * 15, y);
-        await page.waitForTimeout(16);
+        await pacePointerStep();
     }
 }
 
@@ -39,7 +92,7 @@ async function flingCover(page: Page, wall: Locator) {
     await mouse('mousePressed', x);
     for (let step = 1; step <= 5; step++) {
         await mouse('mouseMoved', x + step * 15);
-        await page.waitForTimeout(16);
+        await pacePointerStep();
     }
     const releaseX = x + 6 * 15;
     await Promise.all([mouse('mouseMoved', releaseX), mouse('mouseReleased', releaseX)]);
@@ -58,12 +111,11 @@ test('expanded cover drags and coasts; pressing again stops inertia', async ({ m
     const release = await flingCover(page, wall);
     const released = await cameraX(wall);
     expect(released - before).toBeGreaterThan(70);
-    await page.waitForTimeout(100);
-    expect(await cameraX(wall)).toBeGreaterThan(released + COAST_MIN_PX);
+    await expect.poll(() => cameraX(wall)).toBeGreaterThan(released + COAST_MIN_PX);
     await page.mouse.move(release.x, release.y);
     await page.mouse.down();
     const stopped = await cameraX(wall);
-    await page.waitForTimeout(120);
+    await waitAnimationFrames(page, 8);
     expect(await cameraX(wall)).toBeCloseTo(stopped, 1);
     await page.mouse.up();
     await expect(wall.locator('.lattice-poster.is-expanded')).toHaveCount(1);
@@ -87,7 +139,7 @@ test('trackpad-sized wheel deltas apply immediately without a tail and Ctrl+whee
     });
     expect(result.cancelled).toBe(true);
     expect(result.x).toBeCloseTo(before - 60, 4);
-    await page.waitForTimeout(300);
+    await waitAnimationFrames(page, 18);
     expect(await cameraX(wall)).toBeCloseTo(before - 60, 0);
     const zoomResult = await wall.locator('.lattice-field').evaluate(node => {
         const world = node.querySelector('.lattice-world')!;
@@ -133,7 +185,7 @@ test('reduced queue collage motion disables fling', async ({ mount, page }) => {
     await dragCover(page, wall);
     await page.mouse.up();
     const released = await cameraX(wall);
-    await page.waitForTimeout(150);
+    await waitAnimationFrames(page, 10);
     expect(await cameraX(wall)).toBeCloseTo(released, 1);
 });
 
@@ -144,19 +196,19 @@ test('cancellation never starts a fling', async ({ mount, page }) => {
     await wall.locator('.lattice-field').dispatchEvent('pointercancel', { pointerId: 1 });
     const cancelled = await cameraX(wall);
     await page.mouse.up();
-    await page.waitForTimeout(150);
+    await waitAnimationFrames(page, 10);
     expect(await cameraX(wall)).toBeCloseTo(cancelled, 1);
 });
 
 test('the system preference alone no longer reduces motion', async ({ mount, page }) => {
-    // #370 的回归点：系统关掉动画效果时，应用默认仍然播放完整动效。
+    // #370 的回归点：关闭「跟随系统减弱动效」后，系统偏好本身不会硬编码关闭墙面惯性滑行。
+    await page.addInitScript(() => localStorage.setItem('reduce_motion_follow_system', 'false'));
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const wall = await mount('lattice');
     await settle(page);
     await flingCover(page, wall);
     const released = await cameraX(wall);
-    await page.waitForTimeout(100);
-    expect(await cameraX(wall)).toBeGreaterThan(released + COAST_MIN_PX);
+    await expect.poll(() => cameraX(wall)).toBeGreaterThan(released + COAST_MIN_PX);
 });
 
 test('touch swipe coasts and a non-primary mouse pointer cannot replace the gesture', async ({ mount, page }) => {
@@ -169,7 +221,7 @@ test('touch swipe coasts and a non-primary mouse pointer cannot replace the gest
     await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 500, y: 250, id: 0 }] });
     for (let step = 1; step <= 5; step++) {
         await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 500 + step * 20, y: 250, id: 0 }] });
-        await page.waitForTimeout(16);
+        await pacePointerStep();
     }
     // A second touch finger intentionally upgrades Lattice into two-finger pinch zoom (which
     // suppresses post-pinch coasting); a non-primary mouse button is ignored and must not disrupt the swipe.
@@ -179,15 +231,14 @@ test('touch swipe coasts and a non-primary mouse pointer cannot replace the gest
     // round trip can exceed that. So the last move and the release are pipelined, not awaited in
     // turn, and the camera is measured only after the release.
     await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 620, y: 250, id: 0 }] });
-    await page.waitForTimeout(16);
+    await pacePointerStep();
     await Promise.all([
         session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 640, y: 250, id: 0 }] }),
         session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
     ]);
     const released = await cameraX(wall);
     expect(released - before).toBeGreaterThan(75);
-    await page.waitForTimeout(100);
-    expect(await cameraX(wall)).toBeGreaterThan(released + COAST_MIN_PX);
+    await expect.poll(() => cameraX(wall)).toBeGreaterThan(released + COAST_MIN_PX);
     await session.detach();
 });
 
@@ -215,7 +266,7 @@ test('Tab adopts the actual poster for arrow navigation without stealing nested 
     const button = wall.locator('.lattice-transport-button');
     await button.focus();
     await wall.locator('.lattice-field').dispatchEvent('wheel', { deltaX: 500 });
-    await page.waitForTimeout(100);
+    await waitAnimationFrames(page, 6);
     await expect(button).toBeFocused();
 });
 
@@ -507,7 +558,13 @@ test('chrome has three quiet controls at rest and reveals details on hover witho
     await expect(chrome.locator('[data-action=next]')).toBeVisible();
     await expect(chrome.locator('[data-action=loop]')).toBeVisible();
     await expect(chrome.locator('strong')).toHaveCount(0);
-    await page.waitForTimeout(250);
+    await page.waitForFunction(() => !document.getAnimations().some(animation => (
+        animation.playState === 'running'
+        && animation.effect instanceof KeyframeEffect
+        && animation.effect.target instanceof Element
+        && animation.effect.target.closest('.lattice-chrome') !== null
+        && animation.effect.getTiming().iterations !== Infinity
+    )), undefined, { polling: 'raf', timeout: 3000 });
     const after = (await input.boundingBox())!;
     expect(after.x).toBeCloseTo(before.x, 0);
     expect(after.y).toBeCloseTo(before.y, 0);
@@ -605,7 +662,7 @@ test('pause, resume and duration updates re-render no poster', async ({ mount, p
     // 300ms window rather than trusting the fixed wait. Renders that never stop still fail here.
     await expect.poll(async () => {
         await resetCounts();
-        await page.waitForTimeout(300);
+        await waitAnimationFrames(page, 18);
         return (await counts()).LatticePoster ?? 0;
     }, { intervals: [0], timeout: 10_000 }).toBe(0);
     await resetCounts();

@@ -15,6 +15,7 @@ import { getProviderCollectionArtistLabel } from '../../../src/library/core/home
 import type { LocalLibraryGroup, LocalSong } from '../../../src/types';
 import type { LocalLibraryAssignment, LocalLibraryEntity } from '../../../src/types/localLibrary';
 import { applyLocalLibraryEntityDisplay, applyLocalSongCoverDisplay } from '../../../src/services/playbackAdapters';
+import * as localLibraryIndex from '../../../src/utils/localLibraryIndex';
 
 // test/unit/gridView/gridViewCollectionAdapters.test.ts
 // Verifies that GridView descriptors stay serializable and resolve local queues by id.
@@ -441,15 +442,78 @@ describe('gridViewCollectionAdapters', () => {
         const catalog = { entities, assignments };
 
         expect(resolveLocalAlbumArtistDisplay(songs.map(song => song.id), catalog)).toBe('Artist A, Artist B');
-        expect(refreshLocalGridViewCollection(descriptor, songs, catalog)).toMatchObject({
-            albumArtist: 'Artist A, Artist B',
-            description: 'Artist A, Artist B',
-            // 带实体 id，专辑页头的歌手名可以点开歌手页（#1058）。
-            artists: [
-                { id: 'artist-a', entityId: 'artist-a', name: 'Artist A' },
-                { id: 'artist-b', entityId: 'artist-b', name: 'Artist B' },
-            ],
+        const buildSpy = vi.spyOn(localLibraryIndex, 'buildLocalLibraryIndex');
+        try {
+            const refreshed = refreshLocalGridViewCollection(descriptor, songs, catalog);
+            expect(buildSpy).toHaveBeenCalledTimes(1);
+            expect(refreshed).toMatchObject({
+                albumArtist: 'Artist A, Artist B',
+                description: 'Artist A, Artist B',
+                // 带实体 id，专辑页头的歌手名可以点开歌手页（#1058）。
+                artists: [
+                    { id: 'artist-a', entityId: 'artist-a', name: 'Artist A' },
+                    { id: 'artist-b', entityId: 'artist-b', name: 'Artist B' },
+                ],
+            });
+        } finally {
+            buildSpy.mockRestore();
+        }
+    });
+
+    it('builds LocalLibraryIndex only once in applyLocalLibraryEntityDisplay when preparedIndex is omitted', () => {
+        const song = buildLocalSong('song-single', 'Single');
+        const descriptor = createLocalGridViewCollection({
+            id: 'folder-single',
+            name: 'Single',
+            type: 'folder',
+            songs: [song],
         });
+        const entities: LocalLibraryEntity[] = [
+            {
+                id: 'artist-1',
+                kind: 'artist',
+                displayName: 'Canonical Artist',
+                aliases: ['Artist'],
+                normalizedAliases: ['artist'],
+                createdAt: 1,
+                updatedAt: 1,
+            },
+            {
+                id: 'album-1',
+                kind: 'album',
+                displayName: 'Canonical Album',
+                aliases: ['Album'],
+                normalizedAliases: ['album'],
+                createdAt: 1,
+                updatedAt: 1,
+            },
+        ];
+        const assignments: LocalLibraryAssignment[] = [{
+            songId: song.id,
+            artistEntityIds: ['artist-1', 'artist-1'],
+            artistOrigin: 'import',
+            albumEntityId: 'album-1',
+            albumOrigin: 'import',
+            updatedAt: 1,
+        }];
+        const catalog = { entities, assignments };
+        const [rawTrack] = resolveLocalGridViewTracks(descriptor, [song]);
+        const preparedIndex = localLibraryIndex.buildLocalLibraryIndex(entities, assignments);
+
+        const buildSpy = vi.spyOn(localLibraryIndex, 'buildLocalLibraryIndex');
+        try {
+            const withoutIndex = applyLocalLibraryEntityDisplay(rawTrack, catalog);
+            expect(buildSpy).toHaveBeenCalledTimes(1);
+
+            buildSpy.mockClear();
+            const withIndex = applyLocalLibraryEntityDisplay(rawTrack, catalog, preparedIndex);
+            expect(buildSpy).not.toHaveBeenCalled();
+            expect(withoutIndex).toEqual(withIndex);
+            expect(withoutIndex.artists).toEqual([{ id: 0, entityId: 'artist-1', name: 'Canonical Artist' }]);
+            expect(withoutIndex.album).toMatchObject({ entityId: 'album-1', name: 'Canonical Album' });
+        } finally {
+            buildSpy.mockRestore();
+        }
     });
 
     it('ignores non-Blob embedded covers when resolving local collection covers', () => {
