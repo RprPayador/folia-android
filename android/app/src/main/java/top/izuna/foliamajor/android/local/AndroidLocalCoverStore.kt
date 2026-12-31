@@ -15,12 +15,14 @@ import top.izuna.foliamajor.android.isAtLeastSdk
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
+import java.util.concurrent.locks.ReentrantReadWriteLock
 
 private const val TAG = "FoliaLocalCoverStore"
 
@@ -74,6 +76,7 @@ class AndroidLocalCoverStore(
         )
 
         private val ASSET_ID_REGEX = Regex("^sha256:([0-9a-f]{64})$")
+        private val directoryLocks = ConcurrentHashMap<String, ReentrantReadWriteLock>()
         private val thumbnailLocks = ConcurrentHashMap<String, Any>()
         private val thumbnailSemaphore = Semaphore(MAX_CONCURRENT_THUMBNAIL_JOBS)
 
@@ -150,6 +153,66 @@ class AndroidLocalCoverStore(
         }
     }
 
+    private data class OpenedCoverTarget(
+        val mimeType: String,
+        val length: Long,
+        val stream: FileInputStream?,
+    )
+
+    private fun resolveCanonicalRootPath(): String = try {
+        rootDir.canonicalPath
+    } catch (_: Exception) {
+        rootDir.absolutePath
+    }
+
+    private fun resolveDirectoryLock(): ReentrantReadWriteLock =
+        directoryLocks.computeIfAbsent(resolveCanonicalRootPath()) { ReentrantReadWriteLock() }
+
+    private inline fun <T> withReadLock(block: () -> T): T {
+        val lock = resolveDirectoryLock().readLock()
+        lock.lock()
+        return try {
+            block()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private inline fun <T> withWriteLock(block: () -> T): T {
+        val lock = resolveDirectoryLock().writeLock()
+        lock.lock()
+        return try {
+            block()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun thumbnailLockKey(digest: String, size: Int): String =
+        "${resolveCanonicalRootPath()}:$digest:$size"
+
+    private fun clearThumbnailLocksForDigest(digest: String) {
+        val rootPath = resolveCanonicalRootPath()
+        for (thumbSize in ALLOWED_THUMBNAIL_SIZES) {
+            thumbnailLocks.remove("$rootPath:$digest:$thumbSize")
+        }
+    }
+
+    private fun clearThumbnailLocksForRoot() {
+        val dirPrefix = "${resolveCanonicalRootPath()}:"
+        val iterator = thumbnailLocks.entries.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().key.startsWith(dirPrefix)) {
+                iterator.remove()
+            }
+        }
+    }
+
+    internal fun activeThumbnailLockCountForTesting(): Int {
+        val dirPrefix = "${resolveCanonicalRootPath()}:"
+        return thumbnailLocks.keys.count { it.startsWith(dirPrefix) }
+    }
+
     private fun resolveConfinedFile(fileName: String): File? {
         if (fileName.isEmpty() || fileName.contains('/') || fileName.contains('\\') || fileName.contains("..")) {
             return null
@@ -174,6 +237,12 @@ class AndroidLocalCoverStore(
 
     fun readDescriptor(assetId: String): StoredLocalCoverDescriptor? {
         val parsed = parseAssetId(assetId) ?: return null
+        return withReadLock {
+            readDescriptorLocked(parsed)
+        }
+    }
+
+    private fun readDescriptorLocked(parsed: ParsedLocalCoverAssetId): StoredLocalCoverDescriptor? {
         val dataFile = dataFileFor(parsed.digest) ?: return null
         val metaFile = metaFileFor(parsed.digest) ?: return null
         if (!dataFile.isFile || !metaFile.isFile) return null
@@ -214,81 +283,96 @@ class AndroidLocalCoverStore(
         if (bytes.size > MAX_COVER_BYTES) {
             throw IllegalArgumentException("Local cover asset exceeds maximum allowed size")
         }
-        if (!rootDir.exists() && !rootDir.mkdirs() && !rootDir.exists()) {
-            throw IllegalStateException("Failed to create local cover store directory")
-        }
-        val dataFile = dataFileFor(parsed.digest)
-            ?: throw IllegalStateException("Failed to resolve confined cover data path")
-        val metaFile = metaFileFor(parsed.digest)
-            ?: throw IllegalStateException("Failed to resolve confined cover metadata path")
-
-        val nonce = UUID.randomUUID().toString()
-        val tempData = resolveConfinedFile("${parsed.digest}.bin.$nonce.tmp")
-            ?: throw IllegalStateException("Failed to resolve temporary cover data path")
-        val tempMeta = resolveConfinedFile("${parsed.digest}.json.$nonce.tmp")
-            ?: throw IllegalStateException("Failed to resolve temporary cover metadata path")
-        val now = clockMs()
-        val descriptorJson = JSONObject().apply {
-            put("id", parsed.assetId)
-            put("mimeType", normalizedMimeType)
-            put("size", bytes.size.toLong())
-            put("updatedAt", now)
-        }.toString()
-
-        try {
-            writeBytesAtomic(tempData, bytes)
-            writeBytesAtomic(tempMeta, descriptorJson.toByteArray(StandardCharsets.UTF_8))
-            for (thumbSize in ALLOWED_THUMBNAIL_SIZES) {
-                thumbnailFileFor(parsed.digest, thumbSize)?.delete()
+        return withWriteLock {
+            if (!rootDir.exists() && !rootDir.mkdirs() && !rootDir.exists()) {
+                throw IllegalStateException("Failed to create local cover store directory")
             }
-            replaceFile(tempData, dataFile)
-            replaceFile(tempMeta, metaFile)
-        } finally {
-            if (tempData.exists()) tempData.delete()
-            if (tempMeta.exists()) tempMeta.delete()
-        }
+            val dataFile = dataFileFor(parsed.digest)
+                ?: throw IllegalStateException("Failed to resolve confined cover data path")
+            val metaFile = metaFileFor(parsed.digest)
+                ?: throw IllegalStateException("Failed to resolve confined cover metadata path")
 
-        return StoredLocalCoverDescriptor(
-            id = parsed.assetId,
-            digest = parsed.digest,
-            mimeType = normalizedMimeType,
-            size = bytes.size.toLong(),
-            updatedAt = now,
-            dataFile = dataFile,
-            metaFile = metaFile,
-        )
+            val nonce = UUID.randomUUID().toString()
+            val tempData = resolveConfinedFile("${parsed.digest}.bin.$nonce.tmp")
+                ?: throw IllegalStateException("Failed to resolve temporary cover data path")
+            val tempMeta = resolveConfinedFile("${parsed.digest}.json.$nonce.tmp")
+                ?: throw IllegalStateException("Failed to resolve temporary cover metadata path")
+            val now = clockMs()
+            val descriptorJson = JSONObject().apply {
+                put("id", parsed.assetId)
+                put("mimeType", normalizedMimeType)
+                put("size", bytes.size.toLong())
+                put("updatedAt", now)
+            }.toString()
+
+            try {
+                writeBytesAtomic(tempData, bytes)
+                writeBytesAtomic(tempMeta, descriptorJson.toByteArray(StandardCharsets.UTF_8))
+                for (thumbSize in ALLOWED_THUMBNAIL_SIZES) {
+                    thumbnailFileFor(parsed.digest, thumbSize)?.delete()
+                }
+                clearThumbnailLocksForDigest(parsed.digest)
+                replaceFile(tempData, dataFile)
+                replaceFile(tempMeta, metaFile)
+            } finally {
+                if (tempData.exists()) tempData.delete()
+                if (tempMeta.exists()) tempMeta.delete()
+            }
+
+            StoredLocalCoverDescriptor(
+                id = parsed.assetId,
+                digest = parsed.digest,
+                mimeType = normalizedMimeType,
+                size = bytes.size.toLong(),
+                updatedAt = now,
+                dataFile = dataFile,
+                metaFile = metaFile,
+            )
+        }
     }
 
     fun remove(assetId: String): Boolean {
         val parsed = parseAssetId(assetId) ?: return false
+        return withWriteLock {
+            removeLocked(parsed)
+        }
+    }
+
+    private fun removeLocked(parsed: ParsedLocalCoverAssetId): Boolean {
         dataFileFor(parsed.digest)?.delete()
         metaFileFor(parsed.digest)?.delete()
         for (thumbSize in ALLOWED_THUMBNAIL_SIZES) {
             thumbnailFileFor(parsed.digest, thumbSize)?.delete()
         }
+        clearThumbnailLocksForDigest(parsed.digest)
         return true
     }
 
     fun removeMany(assetIds: Collection<String>): Int {
-        val uniqueValidIds = LinkedHashSet<String>()
+        val uniqueValidParsed = LinkedHashMap<String, ParsedLocalCoverAssetId>()
         for (rawId in assetIds) {
-            if (parseAssetId(rawId) != null) {
-                uniqueValidIds.add(rawId)
+            val parsed = parseAssetId(rawId)
+            if (parsed != null && !uniqueValidParsed.containsKey(parsed.assetId)) {
+                uniqueValidParsed[parsed.assetId] = parsed
             }
         }
-        var removedCount = 0
-        for (assetId in uniqueValidIds) {
-            if (remove(assetId)) {
-                removedCount += 1
+        if (uniqueValidParsed.isEmpty()) return 0
+        return withWriteLock {
+            var removedCount = 0
+            for (parsed in uniqueValidParsed.values) {
+                if (removeLocked(parsed)) {
+                    removedCount += 1
+                }
             }
+            removedCount
         }
-        return removedCount
     }
 
-    fun clear(): Boolean {
-        if (!rootDir.exists()) return true
+    fun clear(): Boolean = withWriteLock {
+        clearThumbnailLocksForRoot()
+        if (!rootDir.exists()) return@withWriteLock true
         val deleted = rootDir.deleteRecursively()
-        return deleted || !rootDir.exists()
+        deleted || !rootDir.exists()
     }
 
     internal fun handleRequest(
@@ -350,19 +434,7 @@ class AndroidLocalCoverStore(
             body = "Bad request".toByteArray(StandardCharsets.UTF_8),
         )
 
-        val descriptor = readDescriptor(parsedId.assetId) ?: return LocalInterceptResponse(
-            mimeType = "text/plain",
-            encoding = "utf-8",
-            statusCode = 404,
-            reasonPhrase = "Not Found",
-            headers = mapOf(
-                "Cache-Control" to "no-store",
-                "X-Content-Type-Options" to "nosniff",
-                "Access-Control-Allow-Origin" to corsOrigin,
-                "Access-Control-Allow-Credentials" to "true",
-            ),
-            body = "Not found".toByteArray(StandardCharsets.UTF_8),
-        )
+        val descriptor = readDescriptor(parsedId.assetId) ?: return buildNotFoundResponse(corsOrigin)
 
         val requestedSize = parseThumbnailSize(FoliaBridgeWebViewClient.extractEncodedQueryParam(encodedQuery, "size"))
         val thumbnailFile = if (requestedSize != null) {
@@ -371,29 +443,14 @@ class AndroidLocalCoverStore(
             null
         }
 
-        val targetFile = thumbnailFile ?: descriptor.dataFile
-        val targetMimeType = if (thumbnailFile != null) "image/webp" else descriptor.mimeType
-        val targetLength = targetFile.length()
-        if (!targetFile.isFile || targetLength <= 0L) {
-            return LocalInterceptResponse(
-                mimeType = "text/plain",
-                encoding = "utf-8",
-                statusCode = 404,
-                reasonPhrase = "Not Found",
-                headers = mapOf(
-                    "Cache-Control" to "no-store",
-                    "X-Content-Type-Options" to "nosniff",
-                    "Access-Control-Allow-Origin" to corsOrigin,
-                    "Access-Control-Allow-Credentials" to "true",
-                ),
-                body = "Not found".toByteArray(StandardCharsets.UTF_8),
-            )
-        }
+        val opened = withReadLock {
+            openResponseTargetLocked(descriptor, thumbnailFile, isHead)
+        } ?: return buildNotFoundResponse(corsOrigin)
 
         val headers = LinkedHashMap<String, String>().apply {
             put("Cache-Control", "public, max-age=31536000, immutable")
-            put("Content-Type", targetMimeType)
-            put("Content-Length", targetLength.toString())
+            put("Content-Type", opened.mimeType)
+            put("Content-Length", opened.length.toString())
             put("X-Content-Type-Options", "nosniff")
             put("Access-Control-Allow-Origin", corsOrigin)
             put("Access-Control-Allow-Credentials", "true")
@@ -402,61 +459,137 @@ class AndroidLocalCoverStore(
         }
 
         return LocalInterceptResponse(
-            mimeType = targetMimeType,
+            mimeType = opened.mimeType,
             encoding = null,
             statusCode = 200,
             reasonPhrase = "OK",
             headers = headers,
             body = ByteArray(0),
-            stream = if (isHead) null else FileInputStream(targetFile),
+            stream = opened.stream,
         )
+    }
+
+    private fun buildNotFoundResponse(corsOrigin: String): LocalInterceptResponse = LocalInterceptResponse(
+        mimeType = "text/plain",
+        encoding = "utf-8",
+        statusCode = 404,
+        reasonPhrase = "Not Found",
+        headers = mapOf(
+            "Cache-Control" to "no-store",
+            "X-Content-Type-Options" to "nosniff",
+            "Access-Control-Allow-Origin" to corsOrigin,
+            "Access-Control-Allow-Credentials" to "true",
+        ),
+        body = "Not found".toByteArray(StandardCharsets.UTF_8),
+    )
+
+    private fun openResponseTargetLocked(
+        descriptor: StoredLocalCoverDescriptor,
+        thumbnailFile: File?,
+        isHead: Boolean,
+    ): OpenedCoverTarget? {
+        if (thumbnailFile != null) {
+            openSingleFileLocked(thumbnailFile, "image/webp", isHead)?.let { return it }
+        }
+        return openSingleFileLocked(descriptor.dataFile, descriptor.mimeType, isHead)
+    }
+
+    private fun openSingleFileLocked(
+        targetFile: File,
+        mimeType: String,
+        isHead: Boolean,
+    ): OpenedCoverTarget? {
+        val targetLength = targetFile.length()
+        if (!targetFile.isFile || targetLength <= 0L) {
+            return null
+        }
+        if (isHead) {
+            return OpenedCoverTarget(mimeType = mimeType, length = targetLength, stream = null)
+        }
+        return try {
+            OpenedCoverTarget(
+                mimeType = mimeType,
+                length = targetLength,
+                stream = FileInputStream(targetFile),
+            )
+        } catch (_: FileNotFoundException) {
+            null
+        }
+    }
+
+    private fun isExistingNonEmptyFile(file: File): Boolean = withReadLock {
+        file.isFile && file.length() > 0L
     }
 
     private fun getOrCreateThumbnail(descriptor: StoredLocalCoverDescriptor, requestedSize: Int): File? {
         val thumbFile = thumbnailFileFor(descriptor.digest, requestedSize) ?: return null
-        if (thumbFile.isFile && thumbFile.length() > 0L) {
+        if (isExistingNonEmptyFile(thumbFile)) {
             return thumbFile
         }
-        val lockKey = "${rootDir.path}:${descriptor.digest}:$requestedSize"
+        val lockKey = thumbnailLockKey(descriptor.digest, requestedSize)
         val lock = thumbnailLocks.computeIfAbsent(lockKey) { Any() }
-        return synchronized(lock) {
-            if (thumbFile.isFile && thumbFile.length() > 0L) {
-                return@synchronized thumbFile
-            }
-            var acquired = false
-            try {
-                thumbnailSemaphore.acquire()
-                acquired = true
-                if (thumbFile.isFile && thumbFile.length() > 0L) {
+        return try {
+            synchronized(lock) {
+                if (isExistingNonEmptyFile(thumbFile)) {
                     return@synchronized thumbFile
                 }
-                val generated = if (thumbnailGenerator != null) {
-                    thumbnailGenerator.invoke(descriptor.dataFile, requestedSize)
-                } else {
-                    generateDefaultWebpThumbnail(descriptor.dataFile, requestedSize)
-                } ?: return@synchronized null
-                if (generated.bytes.isEmpty()) return@synchronized null
+                generateAndPersistThumbnail(descriptor, requestedSize, thumbFile)
+            }
+        } finally {
+            thumbnailLocks.remove(lockKey, lock)
+        }
+    }
 
-                val nonce = UUID.randomUUID().toString()
-                val tempThumb = resolveConfinedFile("${descriptor.digest}.bin.$requestedSize.webp.$nonce.tmp")
-                    ?: return@synchronized null
-                try {
-                    writeBytesAtomic(tempThumb, generated.bytes)
-                    replaceFile(tempThumb, thumbFile)
-                } finally {
-                    if (tempThumb.exists()) tempThumb.delete()
-                }
-                if (thumbFile.isFile && thumbFile.length() > 0L) thumbFile else null
-            } catch (err: Exception) {
-                Log.w(TAG, "[AndroidLocalCoverStore] Thumbnail generation failed (${err.javaClass.simpleName})")
-                null
-            } finally {
-                if (acquired) {
-                    thumbnailSemaphore.release()
-                }
-                thumbnailLocks.remove(lockKey, lock)
+    private fun generateAndPersistThumbnail(
+        descriptor: StoredLocalCoverDescriptor,
+        requestedSize: Int,
+        thumbFile: File,
+    ): File? {
+        var acquired = false
+        return try {
+            thumbnailSemaphore.acquire()
+            acquired = true
+            if (isExistingNonEmptyFile(thumbFile)) {
+                return thumbFile
+            }
+            val generated = if (thumbnailGenerator != null) {
+                thumbnailGenerator.invoke(descriptor.dataFile, requestedSize)
+            } else {
+                generateDefaultWebpThumbnail(descriptor.dataFile, requestedSize)
+            } ?: return null
+            if (generated.bytes.isEmpty()) return null
+
+            persistThumbnailWithReadLock(descriptor, requestedSize, thumbFile, generated.bytes)
+        } catch (err: Exception) {
+            Log.w(TAG, "[AndroidLocalCoverStore] Thumbnail generation failed (${err.javaClass.simpleName})")
+            null
+        } finally {
+            if (acquired) {
+                thumbnailSemaphore.release()
             }
         }
+    }
+
+    private fun persistThumbnailWithReadLock(
+        descriptor: StoredLocalCoverDescriptor,
+        requestedSize: Int,
+        thumbFile: File,
+        bytes: ByteArray,
+    ): File? = withReadLock {
+        val current = readDescriptorLocked(ParsedLocalCoverAssetId(descriptor.id, descriptor.digest))
+        if (current == null || current.updatedAt != descriptor.updatedAt || current.size != descriptor.size) {
+            return@withReadLock null
+        }
+        val nonce = UUID.randomUUID().toString()
+        val tempThumb = resolveConfinedFile("${descriptor.digest}.bin.$requestedSize.webp.$nonce.tmp")
+            ?: return@withReadLock null
+        try {
+            writeBytesAtomic(tempThumb, bytes)
+            replaceFile(tempThumb, thumbFile)
+        } finally {
+            if (tempThumb.exists()) tempThumb.delete()
+        }
+        if (thumbFile.isFile && thumbFile.length() > 0L) thumbFile else null
     }
 
     private fun generateDefaultWebpThumbnail(sourceFile: File, requestedSize: Int): LocalCoverThumbnailResult? {
