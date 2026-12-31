@@ -390,18 +390,17 @@ const collectLocalThemeUploadEntries = async (
         return uploadEntries;
     }
 
-    const cachedEntries = await getManyFromCache<DualTheme>(candidates.map(record => record.cacheKey));
-    const recordsToAlign: ThemeSyncRegistryRecord[] = [];
+    const cachedThemes = await getManyFromCache<DualTheme>(candidates.map(record => record.cacheKey));
+    const alignedRegistryRecords: ThemeSyncRegistryRecord[] = [];
 
     for (const record of candidates) {
-        const theme = cachedEntries.get(record.cacheKey)?.data;
+        const remoteRecord = remoteRecords.get(record.fingerprint);
+        const theme = cachedThemes.get(record.cacheKey)?.data;
         if (!theme) {
             continue;
         }
-
-        const remoteRecord = remoteRecords.get(record.fingerprint);
         if (remoteRecord && areDualThemesEqual(theme, remoteRecord.theme)) {
-            recordsToAlign.push({
+            alignedRegistryRecords.push({
                 ...record,
                 updatedAt: remoteRecord.updatedAt,
                 source: remoteRecord.source,
@@ -417,8 +416,8 @@ const collectLocalThemeUploadEntries = async (
         });
     }
 
-    if (recordsToAlign.length > 0) {
-        await upsertThemeSyncRecords(recordsToAlign);
+    if (alignedRegistryRecords.length > 0) {
+        await upsertThemeSyncRecords(alignedRegistryRecords);
     }
 
     return uploadEntries;
@@ -528,7 +527,7 @@ export const pushMissingLocalThemesToRemote = async (
     const remoteRecords = await getRemoteThemesForBuckets(diffBucketIds);
     const remoteRecordMap = new Map(remoteRecords.map(record => [record.fingerprint, record]));
     const localRecordMap = new Map(localRecords.map(record => [record.fingerprint, record]));
-    const downloadedCacheEntries: Array<{ key: string; data: DualTheme }> = [];
+    const cacheEntriesToSave: Array<{ key: string; data: DualTheme }> = [];
     const downloadedRegistryRecords: ThemeSyncRegistryRecord[] = [];
 
     for (const remoteRecord of remoteRecords) {
@@ -539,12 +538,12 @@ export const pushMissingLocalThemesToRemote = async (
 
         const prepared = prepareRemoteThemeLocalWrite(remoteRecord, localRecord?.cacheKey);
         if (prepared) {
-            downloadedCacheEntries.push(prepared.cacheEntry);
+            cacheEntriesToSave.push(prepared.cacheEntry);
             downloadedRegistryRecords.push(prepared.registryRecord);
         }
     }
-    if (downloadedCacheEntries.length > 0) {
-        await saveManyToCache(downloadedCacheEntries);
+    if (cacheEntriesToSave.length > 0) {
+        await saveManyToCache(cacheEntriesToSave);
     }
     if (downloadedRegistryRecords.length > 0) {
         await upsertThemeSyncRecords(downloadedRegistryRecords);
@@ -623,10 +622,7 @@ export const snapshotLocalThemeCache = async (): Promise<LocalThemeCacheSnapshot
 export const restoreLocalThemeCache = async (snapshot: LocalThemeCacheSnapshot): Promise<void> => {
     await removeCacheEntriesByPrefix([DUAL_THEME_CACHE_PREFIX]);
     if (snapshot.entries.length > 0) {
-        await saveManyToCache(snapshot.entries.map(entry => ({
-            key: entry.key,
-            data: entry.data,
-        })));
+        await saveManyToCache(snapshot.entries.map(entry => ({ key: entry.key, data: entry.data })));
     }
     await replaceThemeSyncRecords(snapshot.registryRecords);
     if (snapshot.watermark) {
@@ -641,17 +637,17 @@ export const saveSyncLibraryBundleToLocalCache = async (bundle: SyncLibraryExpor
     try {
         await removeCacheEntriesByPrefix([DUAL_THEME_CACHE_PREFIX]);
         clearThemeSyncWatermark();
-        const cacheEntries: Array<{ key: string; data: DualTheme }> = [];
+        const cacheEntriesToSave: Array<{ key: string; data: DualTheme }> = [];
         const registryRecords: ThemeSyncRegistryRecord[] = [];
         for (const record of bundle.themes) {
             const prepared = prepareRemoteThemeLocalWrite(record);
             if (prepared) {
-                cacheEntries.push(prepared.cacheEntry);
+                cacheEntriesToSave.push(prepared.cacheEntry);
                 registryRecords.push(prepared.registryRecord);
             }
         }
-        if (cacheEntries.length > 0) {
-            await saveManyToCache(cacheEntries);
+        if (cacheEntriesToSave.length > 0) {
+            await saveManyToCache(cacheEntriesToSave);
         }
         await replaceThemeSyncRecords(registryRecords);
     } catch (error) {

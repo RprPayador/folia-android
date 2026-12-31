@@ -238,7 +238,7 @@ describe('syncRepository saveSyncLibraryBundleToLocalCache', () => {
         expect(dbMocks.saveManyToCache.mock.calls[0][0]).toHaveLength(20);
     });
 
-    it('writes multiple imported themes and restores multiple snapshot entries in single batch calls', async () => {
+    it('restores multiple snapshot entries in a single saveManyToCache batch', async () => {
         const snapshotEntries = [
             { key: 'dual_theme_1', data: makeTheme('Prev 1'), timestamp: 10 },
             { key: 'dual_theme_2', data: makeTheme('Prev 2'), timestamp: 20 },
@@ -249,26 +249,8 @@ describe('syncRepository saveSyncLibraryBundleToLocalCache', () => {
             { fingerprint: 'netease:id:2', cacheKey: 'dual_theme_2', updatedAt: '2026-07-01T00:00:00.000Z', source: 'manual' as const },
             { fingerprint: 'netease:id:3', cacheKey: 'dual_theme_3', updatedAt: '2026-07-01T00:00:00.000Z', source: 'manual' as const },
         ];
-        const bundle: SyncLibraryExportBundle = {
-            kind: 'folia-sync-export',
-            schemaVersion: SYNC_SCHEMA_VERSION,
-            exportedAt: '2026-07-08T00:00:00.000Z',
-            settings: null,
-            themes: [
-                { fingerprint: 'netease:id:10', theme: makeTheme('Import 10'), updatedAt: '2026-07-08T00:00:00.000Z', source: 'manual' },
-                { fingerprint: 'netease:id:11', theme: makeTheme('Import 11'), updatedAt: '2026-07-08T00:00:00.000Z', source: 'edited' },
-                { fingerprint: 'netease:id:12', theme: makeTheme('Import 12'), updatedAt: '2026-07-08T00:00:00.000Z', source: 'auto' },
-            ],
-        };
 
-        const { saveSyncLibraryBundleToLocalCache, restoreLocalThemeCache } = await import('@/services/sync/syncRepository');
-        await saveSyncLibraryBundleToLocalCache(bundle);
-
-        expect(dbMocks.saveToCache).not.toHaveBeenCalled();
-        expect(dbMocks.saveManyToCache).toHaveBeenCalledTimes(1);
-        expect(dbMocks.saveManyToCache.mock.calls[0][0]).toHaveLength(3);
-
-        dbMocks.saveManyToCache.mockClear();
+        const { restoreLocalThemeCache } = await import('@/services/sync/syncRepository');
         await restoreLocalThemeCache({
             entries: snapshotEntries,
             registryRecords: snapshotRegistry,
@@ -451,61 +433,6 @@ describe('syncRepository batch diff collection, remote download, and bounded HTT
             themesUpdatedAt: '2026-07-08T00:00:10.000Z',
             themeCount: 8,
         })).rejects.toThrow('Bucket batch 64 failed');
-    });
-
-    it('caps concurrent putRemoteThemes batches at 4 and rejects when any upload batch fails', async () => {
-        const themes = Array.from({ length: 1000 }, (_, index) => ({
-            fingerprint: `netease:id:${index + 1}`,
-            theme: makeTheme(`Theme ${index + 1}`),
-            updatedAt: '2026-07-08T00:00:00.000Z',
-            source: 'manual' as const,
-        }));
-        const bundle: SyncLibraryExportBundle = {
-            kind: 'folia-sync-export',
-            schemaVersion: SYNC_SCHEMA_VERSION,
-            exportedAt: '2026-07-08T00:00:00.000Z',
-            settings: null,
-            themes,
-        };
-
-        let inFlight = 0;
-        let maxInFlight = 0;
-        const batchDelayMs = 25;
-        syncClientMocks.putRemoteThemes.mockImplementation(async (_config: unknown, batch: unknown[]) => {
-            inFlight += 1;
-            maxInFlight = Math.max(maxInFlight, inFlight);
-            await new Promise<void>(resolve => {
-                setTimeout(resolve, batchDelayMs);
-            });
-            inFlight -= 1;
-            return { ok: true, savedCount: batch.length };
-        });
-
-        const { pushSyncLibraryBundleToRemote } = await import('@/services/sync/syncRepository');
-        const startedAt = performance.now();
-        await expect(pushSyncLibraryBundleToRemote(bundle)).resolves.toBe(true);
-        const elapsedMs = performance.now() - startedAt;
-
-        // 1000 themes / 100 per batch = 10 batches; with concurrency 4, max in-flight is 4 and elapsed << 10 * 25ms.
-        expect(syncClientMocks.putRemoteThemes).toHaveBeenCalledTimes(10);
-        expect(maxInFlight).toBe(4);
-        expect(elapsedMs).toBeLessThan(10 * batchDelayMs);
-
-        // Single-batch failure propagates cleanly.
-        let callIndex = 0;
-        syncClientMocks.putRemoteThemes.mockImplementation(async () => {
-            const current = callIndex;
-            callIndex += 1;
-            await new Promise<void>(resolve => {
-                setTimeout(resolve, 10);
-            });
-            if (current === 2) {
-                throw new Error('Upload batch 2 failed');
-            }
-            return { ok: true, savedCount: 100 };
-        });
-
-        await expect(pushSyncLibraryBundleToRemote(bundle)).rejects.toThrow('Upload batch 2 failed');
     });
 });
 

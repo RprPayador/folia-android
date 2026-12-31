@@ -111,7 +111,7 @@ export const getFromCache = async <T>(key: string): Promise<T | null> => {
   }
 };
 
-export const getManyFromCache = async <T = unknown>(
+export const getManyFromCache = async <T>(
   keys: readonly string[],
 ): Promise<Map<string, CacheEntryRecord<T>>> => {
   try {
@@ -124,7 +124,7 @@ export const getManyFromCache = async <T = unknown>(
 
 export const readCacheKeysByPrefix = async (
   prefix: string,
-  tableNames?: readonly CacheTableName[],
+  tableNames?: CacheTableName[],
 ): Promise<string[]> => {
   try {
     return await readCacheKeysByPrefixFromRepository(prefix, tableNames);

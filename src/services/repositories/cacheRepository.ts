@@ -21,7 +21,7 @@ import {
 export type CacheCategory = 'playlist' | 'lyrics' | 'cover' | 'media' | 'analysis' | 'volumeBalance';
 export type CacheTableName = 'api_cache' | 'user_cache' | 'media_cache' | 'metadata_cache';
 
-export interface CacheEntryRecord<T = unknown> {
+export interface CacheEntryRecord<T> {
   key: string;
   data: T;
   timestamp: number;
@@ -124,7 +124,7 @@ export const putCacheEntry = async (key: string, data: unknown): Promise<void> =
 };
 
 /** Writes multiple cache entries grouped by target table using one `bulkPut` per table. */
-export const putCacheEntries = async (entries: readonly CacheWriteEntry[]): Promise<void> => {
+export const putCacheEntries = async (entries: ReadonlyArray<CacheWriteEntry>): Promise<void> => {
   if (entries.length === 0) return;
   const now = Date.now();
   const byTable = new Map<CacheTableName, StoredCacheEntry[]>();
@@ -332,7 +332,7 @@ const ROWS_PER_READ = 50;
 /** Reads only primary keys matching `prefix` from the target tables without deserializing values. */
 export const readCacheKeysByPrefix = async (
   prefix: string,
-  tableNames: readonly CacheTableName[] = CACHE_TABLE_NAMES,
+  tableNames: CacheTableName[] = CACHE_TABLE_NAMES,
 ): Promise<string[]> => {
   if (tableNames.length === 0) return [];
   const perTable = await Promise.all(
@@ -345,7 +345,7 @@ export const readCacheKeysByPrefix = async (
  * Reads a known set of cache keys grouped by target table using chunked `bulkGet`, yielding
  * between chunks and preserving lazy migration for keys that moved out of `api_cache`.
  */
-export const readCacheEntriesByKeys = async <T = unknown>(
+export const readCacheEntriesByKeys = async <T>(
   keys: readonly string[],
 ): Promise<Map<string, CacheEntryRecord<T>>> => {
   const result = new Map<string, CacheEntryRecord<T>>();
