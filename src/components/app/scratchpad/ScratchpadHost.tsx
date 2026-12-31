@@ -314,7 +314,7 @@ const ScratchpadHost: React.FC<ScratchpadHostProps> = ({ isDaylight, playback, q
     // 抽屉开着、焦点不在任何地方（刚用把手或 Ctrl / ⌘ + J 打开，把手一卸掉焦点就落在 body）时，Tab 也归抽屉换页；
     // 焦点在别处（资料库、输入框）时 Tab 照常走焦点。
     useEffect(() => {
-        if (!isOpen || isCovered) return;
+        if (!isOpen || isExpanded || isCovered) return;
         const onKeyDown = (event: KeyboardEvent) => {
             if (event.defaultPrevented || !isTabCycleKey(event)) return;
             const active = document.activeElement;
@@ -324,22 +324,16 @@ const ScratchpadHost: React.FC<ScratchpadHostProps> = ({ isDaylight, playback, q
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [cycleTab, isCovered, isOpen]);
-    // 展开整页盖住了墙：点的那颗按钮跟着浮动板、跟着删空的那一页一起卸掉，焦点落到 body 时，按键也归速记簿——
-    // Esc 收回侧栏，其余抽屉键把焦点交还给这一页（画布、总览或整页本身），不让它们落到墙上（墙的键盘在 window 上听，
-    // 所以这里在捕获阶段先接住）。Tab 交给上面那个换页。
+    }, [cycleTab, isCovered, isExpanded, isOpen]);
+    // 展开整页盖住了墙：点的那颗按钮跟着浮动板、跟着删空的那一页一起卸掉，焦点落到 body 时，抽屉键把焦点交还给这一页
+    // （画布、总览或整页本身），不让它们落到墙上（墙的键盘在 window 上听，所以这里在捕获阶段先接住）。
+    // Tab 焦点陷阱与顶层 Escape 由 ScratchpadSheet 内的 useDialogA11y 接管。
     const drawerRef = useRef<HTMLElement>(null);
     useEffect(() => {
         if (!isOpen || !isExpanded || isCovered) return;
         const onKeyDown = (event: KeyboardEvent) => {
             const active = document.activeElement;
             if ((active && active !== document.body) || isTabCycleKey(event)) return;
-            if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                collapseCanvas();
-                return;
-            }
             if (!DRAWER_KEYS.has(event.key)) return;
             event.preventDefault();
             event.stopPropagation();
@@ -347,7 +341,7 @@ const ScratchpadHost: React.FC<ScratchpadHostProps> = ({ isDaylight, playback, q
         };
         window.addEventListener('keydown', onKeyDown, true);
         return () => window.removeEventListener('keydown', onKeyDown, true);
-    }, [collapseCanvas, isCovered, isExpanded, isOpen]);
+    }, [isCovered, isExpanded, isOpen]);
     // 左缘面板浮在墙上（用户要的，2026-11-06）：Esc 先收起它，点墙上的空白处也收起它。
     // Esc：焦点在面板里由 handleKeyDown 管（收起后焦点交还把手）；这里管焦点在面板外的时候——刚用把手或 Ctrl / ⌘ + J 打开
     // （焦点落在 body）、点过墙上别处。焦点在输入框、弹窗、菜单里，或有模态弹窗开着时，Esc 是它们的。捕获阶段先接住，墙不再收到这一下。
@@ -638,7 +632,9 @@ const ScratchpadHost: React.FC<ScratchpadHostProps> = ({ isDaylight, playback, q
                         // 整页自己不淡入：纱、纸、信息条各管各的（ScratchpadSheet）。收回时等信息条落回面板顶上那条、纸转回来，
                         // 最后一下才淡掉（那时条与面板那条叠在一处，看不出来）；也给里面各层的退场兜个底。
                         exit={{ opacity: 0, transition: { duration: calm ? 0.12 : 0.08, delay: calm ? 0 : 0.42 } }}
-                        onKeyDown={handleKeyDown}
+                        onKeyDown={event => {
+                            if (DRAWER_KEYS.has(event.key)) event.stopPropagation();
+                        }}
                     >
                         <ScratchpadSheet
                             tab={tab}

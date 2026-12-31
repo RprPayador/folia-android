@@ -123,6 +123,48 @@ describe('Android player bottom sheets and QueueDrawerRow behavioral tests', () 
             });
             expect(onClose).toHaveBeenCalledTimes(2);
         });
+
+        it('closes on Escape and restores focus to the opener via built-in useDialogA11y', async () => {
+            const trigger = document.createElement('button');
+            trigger.type = 'button';
+            trigger.textContent = 'Open sheet';
+            document.body.appendChild(trigger);
+            trigger.focus();
+
+            const onClose = vi.fn();
+            const renderSheet = (isOpen: boolean) => React.createElement(AndroidPlayerBottomSheet, {
+                isOpen,
+                sheetKey: 'a11y-sheet',
+                testId: 'a11y-sheet-panel',
+                titleId: 'a11y-sheet-title',
+                title: 'A11y Sheet',
+                closeLabel: 'Close a11y sheet',
+                onClose,
+                isDaylight: false,
+                isCompactLandscape: false,
+                reduceMicroMotion: true,
+                children: React.createElement('button', { type: 'button' }, 'Inner action'),
+            });
+
+            await act(async () => {
+                root.render(renderSheet(true));
+            });
+
+            const dialog = container.querySelector('[data-testid="a11y-sheet-panel"]') as HTMLDivElement;
+            expect(dialog).not.toBeNull();
+            expect(dialog.contains(document.activeElement)).toBe(true);
+
+            await act(async () => {
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            });
+            expect(onClose).toHaveBeenCalledTimes(1);
+
+            await act(async () => {
+                root.render(renderSheet(false));
+            });
+            expect(document.activeElement).toBe(trigger);
+            trigger.remove();
+        });
     });
 
     describe('LyricStyleSheet', () => {

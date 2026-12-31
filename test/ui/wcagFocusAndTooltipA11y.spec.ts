@@ -42,7 +42,10 @@ const assertFocusStaysInside = async (page: Page, containerSelector: string, for
                 return { inside: false, desc: `${active?.tagName ?? 'null'} (container missing: ${!container})` };
             }
             const inside = container.contains(active);
-            const desc = `${active.tagName.toLowerCase()}${active.id ? `#${active.id}` : ''}[aria-label="${active.getAttribute('aria-label') ?? ''}"]`;
+            const classDesc = typeof active.className === 'string' && active.className.trim()
+                ? `.${active.className.trim().split(/\s+/).slice(0, 3).join('.')}`
+                : '';
+            const desc = `${active.tagName.toLowerCase()}${active.id ? `#${active.id}` : ''}${classDesc}[aria-label="${active.getAttribute('aria-label') ?? ''}"]`;
             return { inside, desc };
         }, containerSelector);
         if (!result.inside) {
@@ -219,5 +222,27 @@ test.describe('WCAG 2.2 Focus Trap, Inert Isolation & Tooltip A11y', () => {
         await page.keyboard.press('Escape');
         await expect(tooltip).toBeHidden({ timeout: 5000 });
         await expect(dialog).toBeVisible();
+    });
+
+    test('ScratchpadSheet expanded view exposes modal dialog semantics, traps Tab/Shift+Tab, and collapses on Escape', async ({ page }) => {
+        await openGridHome(page, { width: 1280, height: 800 });
+
+        await page.evaluate(async () => {
+            const storePath = '/src/stores/useScratchpadStore.ts';
+            const { useScratchpadStore } = await import(storePath);
+            useScratchpadStore.setState({
+                isOpen: true,
+                isExpanded: true,
+                tab: 'history',
+            });
+        });
+
+        const sheetDialog = page.locator('.scratchpad-f[role="dialog"][aria-modal="true"]');
+        await expect(sheetDialog).toBeVisible({ timeout: 10_000 });
+
+        await assertFocusStaysInside(page, '.scratchpad-f[role="dialog"][aria-modal="true"]', 14, 5);
+
+        await page.keyboard.press('Escape');
+        await expect(sheetDialog).toBeHidden({ timeout: 10_000 });
     });
 });

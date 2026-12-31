@@ -21,6 +21,7 @@ import {
     type PaperMotion,
 } from './scratchpadPaper';
 import { PRIMARY_MODIFIER_LABEL } from '../../../utils/platform';
+import { useDialogA11y } from '../../shared/useDialogA11y';
 
 // src/components/app/scratchpad/ScratchpadSheet.tsx
 // 展开整页（设计稿 F 定稿）：整张纸向右下转 4°（设计稿 6°，用户嫌斜，2026-11-06 改小；降低动态效果时不转，同歌手页），这一页的米白信息条横贯整张纸，
@@ -189,6 +190,12 @@ const ScratchpadSheet: React.FC<ScratchpadSheetProps> = ({
     // Esc 冒到抽屉上收回侧栏，按键不落到被盖住的墙上。等换页的动画（先退后进）走完再看。
     const rootRef = useRef<HTMLDivElement>(null);
     const showsOverview = Boolean(overview);
+
+    useDialogA11y({
+        isOpen: isPresent,
+        panelRef: rootRef,
+        onClose: onCollapse,
+    });
     // 总览右上角「?」点开的一行操作说明（离开总览就收起）。
     const [helpOpen, setHelpOpen] = useState(false);
     useEffect(() => {
@@ -210,7 +217,9 @@ const ScratchpadSheet: React.FC<ScratchpadSheetProps> = ({
     const handleBlankClick = (event: React.MouseEvent) => {
         const start = pressRef.current;
         pressRef.current = null;
-        if (!start || event.defaultPrevented || !(event.target instanceof Element) || event.target.closest(SHEET_NOT_BLANK_SELECTOR)) return;
+        if (!start || event.defaultPrevented || !(event.target instanceof Element)) return;
+        const matched = event.target.closest(SHEET_NOT_BLANK_SELECTOR);
+        if (matched && matched !== rootRef.current) return;
         if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_SLOP_PX) return;
         onCollapse();
     };
@@ -284,6 +293,10 @@ const ScratchpadSheet: React.FC<ScratchpadSheetProps> = ({
     return (
         <div
             ref={rootRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={overview ? t('scratchpad.overview') : title}
+            data-folia-keyboard-window={isPresent ? 'true' : undefined}
             className={`scratchpad-f${handoff ? ' is-handoff' : ''}`}
             tabIndex={-1}
             onPointerDown={handleBlankPointerDown}
