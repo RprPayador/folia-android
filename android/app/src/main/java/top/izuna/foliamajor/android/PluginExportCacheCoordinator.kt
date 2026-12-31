@@ -14,6 +14,7 @@ import com.getcapacitor.PluginCall
 import top.izuna.foliamajor.android.local.ExternalAudioStagingStore
 import top.izuna.foliamajor.android.media.MediaArtworkCache
 import java.io.File
+import java.io.OutputStream
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
@@ -31,6 +32,7 @@ internal class PluginExportCacheCoordinator(
     var evictCoverCacheOverride: (() -> Unit)? = null,
     var webViewMemoryTrimOverride: (() -> Unit)? = null,
     var shareUriProviderOverride: ((File) -> Uri?)? = null,
+    var openOutputStreamOverride: ((Uri, String?) -> OutputStream?)? = null,
 ) {
     internal enum class ExportPhase {
         STAGING,
@@ -142,7 +144,8 @@ internal class PluginExportCacheCoordinator(
                 clipData = ClipData.newRawUri(spec.clipDataLabel, contentUri)
                 addFlags(spec.sendIntentFlags)
             }
-            return Intent.createChooser(sendIntent, spec.fileName).apply {
+            val chooserIntent = Intent.createChooser(sendIntent, spec.fileName) ?: sendIntent
+            return chooserIntent.apply {
                 clipData = ClipData.newRawUri(spec.clipDataLabel, contentUri)
                 addFlags(spec.chooserFlags)
             }
@@ -719,6 +722,35 @@ internal class PluginExportCacheCoordinator(
         }
     }
 
+    private fun openExportOutputStream(targetUri: Uri): OutputStream? {
+        val openStream: (String?) -> OutputStream? = openOutputStreamOverride?.let { override ->
+            { mode -> override.invoke(targetUri, mode) }
+        } ?: run {
+            val resolver = runtime.requireContext().contentResolver
+            { mode ->
+                if (mode != null) {
+                    resolver.openOutputStream(targetUri, mode)
+                } else {
+                    resolver.openOutputStream(targetUri)
+                }
+            }
+        }
+        return try {
+            openStream("wt")
+        } catch (err: Exception) {
+            runtime.logWarn("handleExportFileResult", "openOutputStream(wt) failed; retrying default mode", err)
+            null
+        } ?: openStream(null)
+    }
+
+    private fun deleteStagedShareFile(staged: File) {
+        runCatching { staged.delete() }
+        val sessionDir = staged.parentFile
+        if (sessionDir != null && sessionDir.isDirectory && sessionDir.list().isNullOrEmpty()) {
+            runCatching { sessionDir.delete() }
+        }
+    }
+
     fun handleExportFileResult(call: PluginCall?, result: ActivityResult) {
         if (call == null) return
         val stagedExportId = call.getString("stagedExportId")
@@ -772,13 +804,7 @@ internal class PluginExportCacheCoordinator(
                     )
                     return@submitBackgroundTask
                 }
-                val resolver = runtime.requireContext().contentResolver
-                val outputStream = try {
-                    resolver.openOutputStream(targetUri, "wt")
-                } catch (err: Exception) {
-                    runtime.logWarn("handleExportFileResult", "openOutputStream(wt) failed; retrying default mode", err)
-                    null
-                } ?: resolver.openOutputStream(targetUri)
+                val outputStream = openExportOutputStream(targetUri)
                 if (outputStream == null) {
                     runtime.resolveFailedPayload(
                         call = call,
@@ -871,6 +897,7 @@ internal class PluginExportCacheCoordinator(
                 }
             },
         ) {
+            var stagedFile: File? = null
             try {
                 val pendingFile = AndroidFileExportHelper.pendingExportFile(cacheDir, exportId)
                 val staged = AndroidFileExportHelper.movePendingToShareExportFile(
@@ -879,6 +906,7 @@ internal class PluginExportCacheCoordinator(
                     fileName = fileName,
                     exportId = exportId,
                 )
+                stagedFile = staged
                 val bytesWritten = staged.length()
                 val uriOverride = shareUriProviderOverride
                 val contentUri: Uri? = if (uriOverride != null) {
@@ -894,7 +922,7 @@ internal class PluginExportCacheCoordinator(
                 val cleanupDropped: () -> Unit = {
                     if (settled.compareAndSet(false, true)) {
                         AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
-                        runCatching { staged.delete() }
+                        deleteStagedShareFile(staged)
                         releaseExportSlot(exportId)
                         runtime.resolveFailedPayload(
                             call = call,
@@ -945,6 +973,7 @@ internal class PluginExportCacheCoordinator(
                             )
                         }
                     } catch (err: Exception) {
+                        deleteStagedShareFile(staged)
                         if (settled.compareAndSet(false, true)) {
                             runtime.resolveFailedPayload(
                                 call = call,
@@ -960,6 +989,7 @@ internal class PluginExportCacheCoordinator(
                     }
                 }
             } catch (err: AndroidFileExportHelper.PayloadTooLargeException) {
+                stagedFile?.let { deleteStagedShareFile(it) }
                 AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
                 releaseExportSlot(exportId)
                 if (settled.compareAndSet(false, true)) {
@@ -974,6 +1004,7 @@ internal class PluginExportCacheCoordinator(
                     )
                 }
             } catch (err: Exception) {
+                stagedFile?.let { deleteStagedShareFile(it) }
                 AndroidFileExportHelper.deletePendingExportFile(cacheDir, exportId)
                 releaseExportSlot(exportId)
                 if (settled.compareAndSet(false, true)) {
