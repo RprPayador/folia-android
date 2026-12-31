@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 // FoliaAndroidPlugin 与 PluginLocalCoverHandler 的纯 JVM 单元测试：覆盖单删入口、参数拒绝、销毁态拒绝与存储异常分支。
@@ -307,6 +308,128 @@ class PluginLocalCoverHandlerTest {
             }
             assertNull(clearDestroyed.resolved)
             assertEquals("Plugin is destroyed", clearDestroyed.rejectedMessage)
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun saveLocalCoverAssetRejectsOversizedBase64BeforeDecoding() {
+        val decoderCalls = AtomicInteger(0)
+        val runtime = PluginBridgeRuntime()
+        val store = AndroidLocalCoverStore(rootDir = tempDir)
+        val handler = PluginLocalCoverHandler(
+            runtime = runtime,
+            localCoverStoreOverride = store,
+            base64Decoder = { raw ->
+                decoderCalls.incrementAndGet()
+                Base64Compat.decode(raw)
+            },
+        )
+        try {
+            // MAX_COVER_BYTES = 26_214_400 = 8_738_133 * 3 + 1
+            // MAX_COVER_BYTES + 1 对应的标准带填充 Base64 长度为 34_952_536（末尾单个 '='）
+            val oversizedBase64 = "A".repeat(34_952_535) + "="
+            assertEquals(
+                AndroidLocalCoverStore.MAX_COVER_BYTES.toLong() + 1L,
+                PluginLocalCoverHandler.estimateBase64DecodedBytes(oversizedBase64),
+            )
+
+            val outcome = invokePluginCall(
+                JSObject().apply {
+                    put("assetId", validAssetIdA)
+                    put("mimeType", "image/png")
+                    put("dataBase64", oversizedBase64)
+                },
+            ) { call -> handler.saveLocalCoverAsset(call) }
+
+            assertNull(outcome.resolved)
+            assertEquals("Local cover asset exceeds maximum allowed size", outcome.rejectedMessage)
+            assertEquals(0, decoderCalls.get())
+            assertFalse(store.has(validAssetIdA))
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun saveLocalCoverAssetAllowsExactMaxCoverBytesBoundary() {
+        // 验证带首尾空白、带填充及无填充的精确 25 MiB 边界估算
+        val exactPaddedBase64 = "A".repeat(34_952_534) + "=="
+        val exactUnpaddedBase64 = "A".repeat(34_952_534)
+        val overByOneUnpaddedBase64 = "A".repeat(34_952_535)
+        val overByTwoBase64 = "A".repeat(34_952_536)
+
+        assertEquals(
+            AndroidLocalCoverStore.MAX_COVER_BYTES.toLong(),
+            PluginLocalCoverHandler.estimateBase64DecodedBytes("  $exactPaddedBase64  "),
+        )
+        assertEquals(
+            AndroidLocalCoverStore.MAX_COVER_BYTES.toLong(),
+            PluginLocalCoverHandler.estimateBase64DecodedBytes(exactUnpaddedBase64),
+        )
+        assertEquals(
+            AndroidLocalCoverStore.MAX_COVER_BYTES.toLong() + 1L,
+            PluginLocalCoverHandler.estimateBase64DecodedBytes(overByOneUnpaddedBase64),
+        )
+        assertEquals(
+            AndroidLocalCoverStore.MAX_COVER_BYTES.toLong() + 2L,
+            PluginLocalCoverHandler.estimateBase64DecodedBytes(overByTwoBase64),
+        )
+
+        val decoderCalls = AtomicInteger(0)
+        val runtime = PluginBridgeRuntime()
+        val store = AndroidLocalCoverStore(rootDir = tempDir)
+        val handler = PluginLocalCoverHandler(
+            runtime = runtime,
+            localCoverStoreOverride = store,
+            base64Decoder = {
+                decoderCalls.incrementAndGet()
+                ByteArray(AndroidLocalCoverStore.MAX_COVER_BYTES) { 1 }
+            },
+        )
+        try {
+            val outcome = invokePluginCall(
+                JSObject().apply {
+                    put("assetId", validAssetIdA)
+                    put("mimeType", "image/png")
+                    put("dataBase64", "  $exactPaddedBase64\n")
+                },
+            ) { call -> handler.saveLocalCoverAsset(call) }
+
+            assertNull(outcome.rejectedMessage)
+            assertNotNull(outcome.resolved)
+            assertEquals(true, outcome.resolved!!.getBoolean("saved"))
+            assertEquals("image/png", outcome.resolved.getString("mimeType"))
+            assertEquals(AndroidLocalCoverStore.MAX_COVER_BYTES.toLong(), outcome.resolved.getLong("size"))
+            assertEquals(1, decoderCalls.get())
+            assertTrue(store.has(validAssetIdA))
+        } finally {
+            runtime.shutdownExecutors()
+        }
+    }
+
+    @Test
+    fun saveLocalCoverAssetRejectsGracefullyOnOutOfMemoryError() {
+        val runtime = PluginBridgeRuntime()
+        val store = AndroidLocalCoverStore(rootDir = tempDir)
+        val handler = PluginLocalCoverHandler(
+            runtime = runtime,
+            localCoverStoreOverride = store,
+            base64Decoder = { throw OutOfMemoryError("simulated cover decode OOM") },
+        )
+        try {
+            val outcome = invokePluginCall(
+                JSObject().apply {
+                    put("assetId", validAssetIdA)
+                    put("mimeType", "image/png")
+                    put("dataBase64", Base64Compat.encodeToString(sampleBytes))
+                },
+            ) { call -> handler.saveLocalCoverAsset(call) }
+
+            assertNull(outcome.resolved)
+            assertEquals("Failed to save local cover asset: OutOfMemoryError", outcome.rejectedMessage)
+            assertFalse(store.has(validAssetIdA))
         } finally {
             runtime.shutdownExecutors()
         }

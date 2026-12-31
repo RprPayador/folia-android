@@ -11,8 +11,11 @@ export const getCommandTitle = (command: CommandPaletteCommand, t: CommandTextTr
         : t(`commandPalette.commands.${command.id}.title`, { defaultValue: command.title })
 );
 
-export const getCommandDescription = (command: CommandPaletteCommand, t: CommandTextTranslator): string => (
-    command.textSource === 'runtime'
+export const getCommandDescription = (command: CommandPaletteCommand, t: CommandTextTranslator): string => {
+    if (command.getDescription) {
+        return command.getDescription(t);
+    }
+    return command.textSource === 'runtime'
         ? command.description
-        : t(`commandPalette.commands.${command.id}.description`, { defaultValue: command.description })
-);
+        : t(`commandPalette.commands.${command.id}.description`, { defaultValue: command.description });
+};

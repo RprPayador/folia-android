@@ -65,7 +65,6 @@ const resetAllStores = () => {
         isQualityPickerOpen: false,
         isCommandPaletteOpen: false,
         isCookieDialogOpen: false,
-        isMobileStreamingMenuOpen: false,
         selectedCollection: null,
         expandedCarouselSectionId: null,
         keepScreenOn: false,
@@ -701,6 +700,189 @@ describe('Android gesture exclusion rect collection and hook', () => {
             expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(7);
             expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
                 rects: [{ left: 0, top: 680, right: 360, bottom: 724, priority: 100 }],
+            });
+        } finally {
+            domHost.remove();
+        }
+    });
+
+    it('collects modal sliders ahead of 2D color surfaces inside topmost aria-modal and suppresses background controls', () => {
+        const backgroundScrubber = document.createElement('div');
+        backgroundScrubber.className = 'android-scrubber';
+        backgroundScrubber.getBoundingClientRect = () => makeDomRect(0, 680, 360, 724);
+
+        const backgroundStrip = document.createElement('div');
+        backgroundStrip.className = 'android-landscape-actions-strip';
+        backgroundStrip.getBoundingClientRect = () => makeDomRect(0, 730, 360, 774);
+
+        const modal = document.createElement('div');
+        modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+
+        // Place the 2D color surface before the hue bar and range slider in DOM order to verify priority ordering.
+        const colorSurface = document.createElement('div');
+        colorSurface.setAttribute('role', 'slider');
+        colorSurface.setAttribute('data-android-gesture-exclusion', 'surface');
+        colorSurface.getBoundingClientRect = () => makeDomRect(16, 120, 344, 308);
+
+        const hueSlider = document.createElement('div');
+        hueSlider.setAttribute('role', 'slider');
+        hueSlider.setAttribute('data-android-gesture-exclusion', 'slider');
+        hueSlider.getBoundingClientRect = () => makeDomRect(16, 320, 344, 332);
+
+        const volumeInput = document.createElement('input');
+        volumeInput.type = 'range';
+        volumeInput.setAttribute('data-android-gesture-exclusion', 'slider');
+        volumeInput.getBoundingClientRect = () => makeDomRect(24, 400, 336, 408);
+
+        modal.append(colorSurface, hueSlider, volumeInput);
+        container.append(backgroundScrubber, backgroundStrip, modal);
+
+        expect(collectAndroidGestureExclusionRects(document, 360, 800)).toEqual([
+            { left: 16, top: 320, right: 344, bottom: 332, priority: 80 },
+            { left: 24, top: 400, right: 336, bottom: 408, priority: 80 },
+            { left: 16, top: 120, right: 344, bottom: 308, priority: 60 },
+        ]);
+    });
+
+    it('collects landscape scrubber ahead of android-landscape-actions-strip in non-modal player mode', () => {
+        Object.defineProperty(window, 'innerWidth', { value: 800, configurable: true });
+        Object.defineProperty(window, 'innerHeight', { value: 360, configurable: true });
+
+        const actionsStrip = document.createElement('div');
+        actionsStrip.className = 'android-landscape-actions-strip';
+        actionsStrip.getBoundingClientRect = () => makeDomRect(24, 300, 776, 344);
+
+        const scrubber = document.createElement('div');
+        scrubber.className = 'android-scrubber';
+        scrubber.getBoundingClientRect = () => makeDomRect(16, 240, 784, 284);
+
+        container.append(actionsStrip, scrubber);
+
+        expect(collectAndroidGestureExclusionRects(document, 800, 360)).toEqual([
+            { left: 16, top: 240, right: 784, bottom: 284, priority: 100 },
+            { left: 24, top: 300, right: 776, bottom: 344, priority: 50 },
+        ]);
+    });
+
+    it('skips disabled and aria-disabled sliders and deduplicates elements matching multiple rules', () => {
+        const disabledRange = document.createElement('input');
+        disabledRange.type = 'range';
+        disabledRange.disabled = true;
+        disabledRange.setAttribute('data-android-gesture-exclusion', 'slider');
+        disabledRange.getBoundingClientRect = () => makeDomRect(16, 120, 344, 140);
+
+        const ariaDisabledRuler = document.createElement('div');
+        ariaDisabledRuler.setAttribute('role', 'slider');
+        ariaDisabledRuler.setAttribute('aria-disabled', 'true');
+        ariaDisabledRuler.setAttribute('data-android-gesture-exclusion', 'slider');
+        ariaDisabledRuler.getBoundingClientRect = () => makeDomRect(16, 180, 344, 236);
+
+        const enabledRange = document.createElement('input');
+        enabledRange.type = 'range';
+        enabledRange.setAttribute('data-android-gesture-exclusion', 'slider');
+        enabledRange.getBoundingClientRect = () => makeDomRect(16, 260, 344, 280);
+
+        // Matches both .android-scrubber (100) and [data-android-gesture-exclusion="slider"] (80).
+        const dualRuleScrubber = document.createElement('div');
+        dualRuleScrubber.className = 'android-scrubber';
+        dualRuleScrubber.setAttribute('data-android-gesture-exclusion', 'slider');
+        dualRuleScrubber.getBoundingClientRect = () => makeDomRect(12, 680, 348, 724);
+
+        // Matches both [data-android-gesture-exclusion="slider"] (80) and .android-landscape-actions-strip (50).
+        const dualRuleStrip = document.createElement('div');
+        dualRuleStrip.className = 'android-landscape-actions-strip';
+        dualRuleStrip.setAttribute('data-android-gesture-exclusion', 'slider');
+        dualRuleStrip.getBoundingClientRect = () => makeDomRect(12, 730, 348, 774);
+
+        container.append(disabledRange, ariaDisabledRuler, enabledRange, dualRuleScrubber, dualRuleStrip);
+
+        expect(collectAndroidGestureExclusionRects(document, 360, 800)).toEqual([
+            { left: 12, top: 680, right: 348, bottom: 724, priority: 100 },
+            { left: 16, top: 260, right: 344, bottom: 280, priority: 80 },
+            { left: 12, top: 730, right: 348, bottom: 774, priority: 80 },
+        ]);
+    });
+
+    it('syncs exclusion rects when MutationObserver observes data-android-gesture-exclusion, disabled, and aria-disabled changes', async () => {
+        fakeNative = createFakeFoliaAndroidPlugin();
+        fakeNative.install();
+
+        const domHost = document.createElement('div');
+        const modal = document.createElement('div');
+        modal.setAttribute('role', 'dialog');
+        modal.setAttribute('aria-modal', 'true');
+
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.getBoundingClientRect = () => makeDomRect(20, 300, 340, 320);
+        modal.appendChild(slider);
+        domHost.appendChild(modal);
+        document.body.appendChild(domHost);
+
+        const Host: React.FC<{ triggerKey: string }> = ({ triggerKey }) => {
+            useAndroidGestureExclusion(triggerKey, 100);
+            return null;
+        };
+
+        try {
+            await act(async () => {
+                root.render(React.createElement(Host, { triggerKey: 'settings' }));
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(1);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({ rects: [] });
+
+            // Adding data-android-gesture-exclusion="slider" triggers collection and sync.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                slider.setAttribute('data-android-gesture-exclusion', 'slider');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(2);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [{ left: 20, top: 300, right: 340, bottom: 320, priority: 80 }],
+            });
+
+            // Disabling the range slider (e.g. fixed-volume HiFi) removes it from exclusion rects.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                slider.setAttribute('disabled', '');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(3);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({ rects: [] });
+
+            // Re-enabling restores the exclusion rect.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                slider.removeAttribute('disabled');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(4);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [{ left: 20, top: 300, right: 340, bottom: 320, priority: 80 }],
+            });
+
+            // Setting aria-disabled="true" removes it from exclusion rects.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                slider.setAttribute('aria-disabled', 'true');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(5);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({ rects: [] });
+
+            // Clearing aria-disabled restores it and switching to "surface" updates priority to 60.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                slider.removeAttribute('aria-disabled');
+                slider.setAttribute('data-android-gesture-exclusion', 'surface');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(6);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [{ left: 20, top: 300, right: 340, bottom: 320, priority: 60 }],
             });
         } finally {
             domHost.remove();

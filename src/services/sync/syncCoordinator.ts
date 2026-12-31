@@ -247,11 +247,11 @@ export const importSyncLibraryBundle = async (
         throw new Error('Sync operation already in progress');
     }
 
-    const shouldPushRemote = options.pushRemote ?? true;
+    const shouldPushRemote = (options.pushRemote ?? true) && isSyncConfigured();
     isSyncingInProgress = true;
     setSyncStatus({ state: 'syncing', lastError: null });
     try {
-        const remoteState = shouldPushRemote && isSyncConfigured()
+        const remoteState = shouldPushRemote
             ? await fetchRemoteSyncState()
             : null;
         const refreshedUpdatedAt = computeMonotonicImportTimestamp(
@@ -260,11 +260,6 @@ export const importSyncLibraryBundle = async (
             remoteState,
         );
         const bundleToImport = withRefreshedImportTimestamp(validatedBundle, refreshedUpdatedAt);
-
-        // Push to remote first so network/auth failures never leave partial local mutations.
-        if (shouldPushRemote) {
-            await pushSyncLibraryBundleToRemote(bundleToImport);
-        }
 
         const previousVisualSettings = bundleToImport.settings
             ? buildSyncedVisualSettings(readSyncableSettingsState())
@@ -276,6 +271,7 @@ export const importSyncLibraryBundle = async (
             ? await snapshotLocalThemeCache()
             : null;
 
+        // Commit locally first so local failures never pollute remote with higher-timestamp data.
         await saveSyncLibraryBundleToLocalCache(bundleToImport);
 
         if (bundleToImport.settings) {
@@ -305,6 +301,10 @@ export const importSyncLibraryBundle = async (
 
         if (isBrowser()) {
             window.dispatchEvent(new CustomEvent('folia-themes-synced'));
+        }
+
+        if (shouldPushRemote) {
+            await pushSyncLibraryBundleToRemote(bundleToImport);
         }
 
         setSyncStatus({ state: 'success', lastSyncAt: new Date().toISOString(), lastError: null });

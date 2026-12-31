@@ -18,6 +18,21 @@ import i18n from '../i18n/config';
 /** Enough for a long queue of undecodable tracks; the set is cleared wholesale once it is hit. */
 const MAX_REMEMBERED_FAILURES = 64;
 
+/** Resolves the resume timestamp for active transcode recovery without regressing past a pending user seek. */
+export const resolveTranscodeFallbackResumeTime = (
+    existingPending: number | null,
+    latestCurrentTime: number,
+    fallbackResumeAt: number,
+): number => {
+    if (existingPending !== null && Number.isFinite(existingPending)) {
+        return Math.max(0, existingPending);
+    }
+    if (Number.isFinite(latestCurrentTime)) {
+        return Math.max(0, latestCurrentTime);
+    }
+    return Number.isFinite(fallbackResumeAt) ? Math.max(0, fallbackResumeAt) : 0;
+};
+
 type UseTranscodeFallbackParams = {
     audioSrc: string | null;
     localSongs: LocalSong[];
@@ -136,7 +151,11 @@ export function useTranscodeFallback({
 
                 if (target.role === 'active') {
                     const latestTime = currentTime.get();
-                    pendingResumeTimeRef.current = Number.isFinite(latestTime) ? Math.max(0, latestTime) : resumeAt;
+                    pendingResumeTimeRef.current = resolveTranscodeFallbackResumeTime(
+                        pendingResumeTimeRef.current,
+                        latestTime,
+                        resumeAt,
+                    );
                     shouldAutoPlayRef.current = wantsPlayback
                         && usePlaybackStore.getState().playerState !== PlayerState.PAUSED;
                 }

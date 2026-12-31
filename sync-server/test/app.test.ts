@@ -343,6 +343,182 @@ describe('sync-server HTTP API', () => {
         });
     });
 
+    it('POST /themes/put 同批次重复新指纹（同时间戳与不同时间戳）去重后保持分桶计数与 Merkle 哈希一致', async () => {
+        const env = createEnv();
+
+        const sameTsFirst = {
+            fingerprint: 'fp-dup-same-ts',
+            theme: { primary: '#111111' },
+            source: 'auto',
+            updatedAt: '2026-01-01T10:00:00.000Z',
+        };
+        const sameTsSecond = {
+            fingerprint: 'fp-dup-same-ts',
+            theme: { primary: '#222222' },
+            source: 'edited',
+            updatedAt: '2026-01-01T10:00:00.000Z',
+        };
+        const newerFirst = {
+            fingerprint: 'fp-dup-new-first',
+            theme: { primary: '#333333' },
+            source: 'edited',
+            updatedAt: '2026-01-01T12:00:00.000Z',
+        };
+        const olderSecond = {
+            fingerprint: 'fp-dup-new-first',
+            theme: { primary: '#444444' },
+            source: 'auto',
+            updatedAt: '2026-01-01T08:00:00.000Z',
+        };
+        const olderFirst = {
+            fingerprint: 'fp-dup-old-first',
+            theme: { primary: '#555555' },
+            source: 'auto',
+            updatedAt: '2026-01-01T08:00:00.000Z',
+        };
+        const newerSecond = {
+            fingerprint: 'fp-dup-old-first',
+            theme: { primary: '#666666' },
+            source: 'manual',
+            updatedAt: '2026-01-01T13:00:00.000Z',
+        };
+
+        const putRes = await request(env, '/themes/put', {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({
+                themes: [sameTsFirst, sameTsSecond, newerFirst, olderSecond, olderFirst, newerSecond],
+            }),
+        });
+        expect(putRes.status).toBe(200);
+        expect(await putRes.json()).toEqual({ ok: true, savedCount: 3 });
+
+        const expectedWinners = [sameTsSecond, newerFirst, newerSecond];
+        const getRes = await request(env, '/themes/get', {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({ fingerprints: expectedWinners.map(item => item.fingerprint) }),
+        });
+        const getBody = await getRes.json() as { themes: Array<Record<string, unknown>> };
+        expect(getBody.themes).toHaveLength(3);
+        expect(getBody.themes).toEqual(expect.arrayContaining(expectedWinners));
+
+        const manifest = await (await request(env, '/themes/manifest', { headers: authHeaders() })).json() as {
+            buckets: Array<{ bucketId: number; count: number; hash: string; updatedAt: string | null }>;
+        };
+        const expectedBuckets = new Map<number, { count: number; hash: number; updatedAt: string }>();
+        for (const item of expectedWinners) {
+            const bucketId = getExpectedBucketId(item.fingerprint);
+            const current = expectedBuckets.get(bucketId) ?? { count: 0, hash: 0, updatedAt: item.updatedAt };
+            current.count += 1;
+            current.hash = (current.hash ^ hashSyncString(`${item.fingerprint}\u0000${item.updatedAt}`)) >>> 0;
+            if (item.updatedAt > current.updatedAt) {
+                current.updatedAt = item.updatedAt;
+            }
+            expectedBuckets.set(bucketId, current);
+        }
+
+        for (const [bucketId, expected] of expectedBuckets.entries()) {
+            expect(manifest.buckets[bucketId]).toEqual({
+                bucketId,
+                count: expected.count,
+                hash: String(expected.hash),
+                updatedAt: expected.updatedAt,
+            });
+        }
+
+        const totalBucketCount = manifest.buckets.reduce((sum, bucket) => sum + bucket.count, 0);
+        expect(totalBucketCount).toBe(3);
+
+        const state = await (await request(env, '/state', { headers: authHeaders() })).json() as {
+            themeCount: number;
+            themesUpdatedAt: string | null;
+        };
+        expect(state).toMatchObject({
+            themeCount: 3,
+            themesUpdatedAt: newerSecond.updatedAt,
+        });
+    });
+
+    it('POST /themes/put 同批次重复更新已有指纹及旧时间戳覆盖保护不破坏分桶摘要', async () => {
+        const env = createEnv();
+        const initial = {
+            fingerprint: 'fp-dup-existing',
+            theme: { primary: '#101010' },
+            source: 'auto',
+            updatedAt: '2026-01-02T10:00:00.000Z',
+        };
+        await request(env, '/themes/put', {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({ themes: [initial] }),
+        });
+
+        // 同批次包含更新时间戳、较旧时间戳及相同更新时间戳的重复项
+        const winner = {
+            fingerprint: 'fp-dup-existing',
+            theme: { primary: '#303030' },
+            source: 'edited',
+            updatedAt: '2026-01-03T12:00:00.000Z',
+        };
+        const updateRes = await request(env, '/themes/put', {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({
+                themes: [
+                    { ...winner, theme: { primary: '#202020' }, source: 'manual' },
+                    { fingerprint: 'fp-dup-existing', theme: { primary: '#151515' }, source: 'auto', updatedAt: '2026-01-03T09:00:00.000Z' },
+                    winner,
+                ],
+            }),
+        });
+        expect(updateRes.status).toBe(200);
+        expect(await updateRes.json()).toEqual({ ok: true, savedCount: 1 });
+
+        const bucketId = getExpectedBucketId(winner.fingerprint);
+        const expectedHash = String(hashSyncString(`${winner.fingerprint}\u0000${winner.updatedAt}`));
+
+        const manifestAfterUpdate = await (await request(env, '/themes/manifest', { headers: authHeaders() })).json() as {
+            buckets: Array<{ bucketId: number; count: number; hash: string; updatedAt: string | null }>;
+        };
+        expect(manifestAfterUpdate.buckets[bucketId]).toEqual({
+            bucketId,
+            count: 1,
+            hash: expectedHash,
+            updatedAt: winner.updatedAt,
+        });
+
+        // 再次用多条严格旧于数据库的重复指纹尝试覆盖，分桶计数、哈希与记录内容均不得变化
+        const staleRes = await request(env, '/themes/put', {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({
+                themes: [
+                    { fingerprint: 'fp-dup-existing', theme: { primary: '#010101' }, source: 'fallback', updatedAt: '2026-01-01T00:00:00.000Z' },
+                    { fingerprint: 'fp-dup-existing', theme: { primary: '#020202' }, source: 'fallback', updatedAt: '2026-01-02T00:00:00.000Z' },
+                ],
+            }),
+        });
+        expect(staleRes.status).toBe(200);
+
+        const getRes = await request(env, '/themes/get', {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({ fingerprints: [winner.fingerprint] }),
+        });
+        expect(await getRes.json()).toEqual({ themes: [winner] });
+
+        const manifestAfterStale = await (await request(env, '/themes/manifest', { headers: authHeaders() })).json() as {
+            buckets: Array<{ bucketId: number; count: number; hash: string; updatedAt: string | null }>;
+        };
+        expect(manifestAfterStale.buckets[bucketId]).toEqual({
+            bucketId,
+            count: 1,
+            hash: expectedHash,
+            updatedAt: winner.updatedAt,
+        });
+    });
+
     it('POST /themes/bucket 与 POST /themes/list 支持分桶查询、游标分页与上限裁剪', async () => {
         const env = createEnv();
 

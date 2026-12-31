@@ -66,7 +66,7 @@ const TrackTitleNavigator: React.FC<TrackTitleNavigatorProps> = ({
     const zoneClass = 'absolute inset-y-0 flex items-center';
     const arrowClass = [
         'pointer-events-auto flex h-6 w-6 items-center justify-center rounded-full',
-        'transition-opacity duration-200 hover:opacity-100!',
+        'transition-opacity duration-200 hover:opacity-100! focus-visible:opacity-100! focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/60',
         alwaysShowArrows ? 'opacity-70' : 'opacity-0 group-hover/title:opacity-70',
         isDaylight ? 'hover:bg-black/10' : 'hover:bg-white/15',
     ].join(' ');

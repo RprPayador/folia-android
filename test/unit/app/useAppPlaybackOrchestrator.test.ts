@@ -1012,6 +1012,7 @@ describe('useAppPlaybackOrchestrator', () => {
         it('seeks audioRef directly and publishes stage playback update when not in transition', () => {
             const mainAudio = document.createElement('audio');
             let mainTime = 5;
+            Object.defineProperty(mainAudio, 'readyState', { value: HTMLMediaElement.HAVE_METADATA, configurable: true });
             Object.defineProperty(mainAudio, 'currentTime', {
                 get: () => mainTime,
                 set: (v: number) => { mainTime = v; },
@@ -1023,6 +1024,7 @@ describe('useAppPlaybackOrchestrator', () => {
             });
             if (latest) {
                 latest.runtimeRefs.audioRef.current = mainAudio;
+                latest.runtimeRefs.pendingResumeTimeRef.current = 18;
             }
 
             act(() => {
@@ -1031,7 +1033,58 @@ describe('useAppPlaybackOrchestrator', () => {
 
             expect(mainAudio.currentTime).toBe(33.25);
             expect(currentTime.get()).toBe(33.25);
+            expect(latest?.runtimeRefs.pendingResumeTimeRef.current).toBeNull();
             expect(publishStagePlayerPlaybackUpdate).toHaveBeenCalledTimes(1);
+        });
+
+        it('stages pre-metadata seek into pendingResumeTimeRef and clamps it cleanly on loadedmetadata', () => {
+            act(() => {
+                root.render(createElement(Probe));
+            });
+
+            const deckA = container.querySelector('audio[data-playback-deck="A"]') as HTMLAudioElement | null;
+            expect(deckA).not.toBeNull();
+            let deckTime = 0;
+            let deckReadyState = 0;
+            let deckDuration = Number.NaN;
+            Object.defineProperty(deckA!, 'readyState', {
+                get: () => deckReadyState,
+                configurable: true,
+            });
+            Object.defineProperty(deckA!, 'duration', {
+                get: () => deckDuration,
+                configurable: true,
+            });
+            Object.defineProperty(deckA!, 'currentTime', {
+                get: () => deckTime,
+                set: (v: number) => { deckTime = v; },
+                configurable: true,
+            });
+            if (latest) {
+                latest.runtimeRefs.audioRef.current = deckA;
+                latest.runtimeRefs.pendingResumeTimeRef.current = 15;
+            }
+
+            act(() => {
+                latest?.seekMainAudio(180);
+            });
+
+            expect(deckTime).toBe(0);
+            expect(currentTime.get()).toBe(180);
+            expect(latest?.runtimeRefs.pendingResumeTimeRef.current).toBe(180);
+            expect(publishStagePlayerPlaybackUpdate).toHaveBeenCalledTimes(1);
+
+            deckReadyState = HTMLMediaElement.HAVE_METADATA;
+            deckDuration = 120;
+            act(() => {
+                deckA!.dispatchEvent(new Event('loadedmetadata'));
+            });
+
+            expect(deckTime).toBe(119.75);
+            expect(currentTime.get()).toBe(119.75);
+            expect(latest?.runtimeRefs.pendingResumeTimeRef.current).toBeNull();
+            expect(usePlaybackStore.getState().duration).toBe(120);
+            expect(publishStagePlayerPlaybackUpdate).toHaveBeenCalledTimes(2);
         });
     });
 });

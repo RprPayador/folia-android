@@ -11,7 +11,7 @@ import type {
     NavidromeGridViewCollectionType,
     OnlineGridViewCollectionDescriptor,
 } from '../../../library/core/collection/collection.contract';
-import { buildLocalLibraryIndex, followEntityRedirect } from '../../../utils/localLibraryIndex';
+import { buildLocalLibraryIndex, followEntityRedirect, type LocalLibraryIndex } from '../../../utils/localLibraryIndex';
 import { getLocalCoverAssetUrl } from '../../../services/localCoverAssetUrl';
 import type { FoliaPlaylist } from '../../../types/foliaPlaylist';
 import { getFoliaEntryLocalSongId } from '../../../utils/foliaPlaylistEntries';
@@ -156,8 +156,9 @@ export const createNavidromeGridViewCollection = (
 export const resolveLocalAlbumArtists = (
     songIds: string[],
     catalog: { entities: LocalLibraryEntity[]; assignments: LocalLibraryAssignment[]; },
+    preparedIndex?: LocalLibraryIndex,
 ): { id: string; entityId: string; name: string }[] => {
-    const index = buildLocalLibraryIndex(catalog.entities, catalog.assignments);
+    const index = preparedIndex ?? buildLocalLibraryIndex(catalog.entities, catalog.assignments);
     const songIdSet = new Set(songIds);
     const seenArtistIds = new Set<string>();
     const artists: { id: string; entityId: string; name: string }[] = [];
@@ -180,7 +181,8 @@ export const resolveLocalAlbumArtists = (
 export const resolveLocalAlbumArtistDisplay = (
     songIds: string[],
     catalog: { entities: LocalLibraryEntity[]; assignments: LocalLibraryAssignment[]; },
-): string => resolveLocalAlbumArtists(songIds, catalog).map(artist => artist.name).join(', ');
+    preparedIndex?: LocalLibraryIndex,
+): string => resolveLocalAlbumArtists(songIds, catalog, preparedIndex).map(artist => artist.name).join(', ');
 
 export const refreshLocalGridViewCollection = (
     descriptor: LocalGridViewCollectionDescriptor,
@@ -208,7 +210,7 @@ export const refreshLocalGridViewCollection = (
         // 专辑按碟号、曲号排，和首页专辑分组同一套规则；按文件名排会把各碟同号的曲目挤在一起。
         const refreshedSongs = entity.kind === 'album' ? sortLocalAlbumSongs(currentSongs) : currentSongs;
         // 专辑歌手带着实体 id（artists），专辑页头的歌手名可以点开歌手页；albumArtist 是拼好的一串名字。
-        const albumArtists = entity.kind === 'album' ? resolveLocalAlbumArtists(songIds, catalog) : [];
+        const albumArtists = entity.kind === 'album' ? resolveLocalAlbumArtists(songIds, catalog, index) : [];
         const albumArtist = albumArtists.map(artist => artist.name).join(', ');
         return {
             ...descriptor,

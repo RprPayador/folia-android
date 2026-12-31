@@ -247,6 +247,7 @@ export function usePlaybackQueueOperations({
         const nextQueue = firstSong ? [firstSong, ...songsToShuffle] : songsToShuffle;
 
         setPlayQueue(nextQueue);
+        void persistLastPlaybackCache(currentSong, nextQueue);
         setStatusMsg({ type: 'success', text: t('status.queueShuffled') || 'Queue Shuffled' });
 
         if (currentSong && nextQueue.length > 1) {
