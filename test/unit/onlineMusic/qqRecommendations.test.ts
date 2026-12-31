@@ -282,7 +282,7 @@ describe('QQ recommendations', () => {
         const PLAYLIST = {
             tid: 90001,
             title: '示例歌单',
-            desc: '示例简介',
+            desc: '示例简介<br>第二行&amp;更多',
             picurl: 'https://img.example.test/cover.jpg',
             songnum: 30,
             play_cnt: 4321,
@@ -302,7 +302,7 @@ describe('QQ recommendations', () => {
                 name: '示例歌单',
                 type: 'playlist',
                 coverUrl: 'https://img.example.test/cover.jpg',
-                description: '示例简介',
+                description: '示例简介\n第二行&更多',
                 trackCount: 30,
                 playCount: 4321,
                 creator: { id: 'demo-encrypted-id', nickname: '示例创建者' },

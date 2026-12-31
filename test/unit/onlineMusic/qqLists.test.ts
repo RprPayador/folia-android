@@ -43,15 +43,28 @@ describe('QQ charts and radio stations as collections', () => {
     });
 
     it('makes a chart card that keeps its id and period, under an id no playlist has', () => {
-        const chart = qqToplistCollection({ id: 26, title: '示例榜', period: '2026_41', total: 100, cover: 'https://img.example.test/chart.jpg' });
+        const chart = qqToplistCollection({
+            id: 26,
+            title: '示例榜',
+            period: '2026_41',
+            total: 100,
+            cover: 'https://img.example.test/chart.jpg',
+            intro: '每周更新<br>收录热门&amp;飙升曲目',
+        });
 
         expect(chart).toMatchObject({
-            id: 'toplist-26', name: '示例榜', type: 'playlist', trackCount: 100, coverUrl: 'https://img.example.test/chart.jpg',
+            id: 'toplist-26',
+            name: '示例榜',
+            type: 'playlist',
+            trackCount: 100,
+            coverUrl: 'https://img.example.test/chart.jpg',
+            description: '每周更新\n收录热门&飙升曲目',
             data: { list: 'toplist', listId: 26, period: '2026_41' },
         });
         expect(qqListKindOf(chart!)).toBe('toplist');
         // 缓存回填时照样认得出它是榜。
         expect(qqListKindOf(normalizeQqCollection(chart))).toBe('toplist');
+        expect(qqToplistCollection({ id: 27, title: '纯标签简介榜', intro: '<br>&nbsp;' })).not.toHaveProperty('description');
         expect(qqToplistCollection({ id: 0, title: '没有 id' })).toBeNull();
     });
 
