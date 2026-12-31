@@ -1240,6 +1240,50 @@ class ExternalAudioStagingStoreTest {
     }
 
     @Test
+    fun stagesContentUrisWithUnencodedSpacesBracketsCjkPlusAndRejectsEncodedControlOrTraversal() {
+        val cacheDir = tempFolder.newFolder("staging-lenient-uri")
+        val audioBytes = "FLAC-AUDIO-BYTES".toByteArray(StandardCharsets.UTF_8)
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = makeMetadataExtractor(title = "晴天", artist = "周杰伦", hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+
+        val lenientUri = "content://com.example.files/external/[FLAC] 周杰伦 - 晴天 + Live (2024).flac"
+        val resolverResult = store.stageContentUriWithResolvers(
+            uriString = lenientUri,
+            fallbackMimeType = "audio/flac",
+            getType = { "audio/flac" },
+            queryDisplayNameAndSize = { "[FLAC] 周杰伦 - 晴天 + Live (2024).flac" to audioBytes.size.toLong() },
+            openStream = { ByteArrayInputStream(audioBytes) },
+        )
+        assertTrue("Expected staging success for lenient content:// URI", resolverResult is ExternalAudioStageResult.Success)
+        val stagedEntry = (resolverResult as ExternalAudioStageResult.Success).entry
+        assertEquals("[FLAC] 周杰伦 - 晴天 + Live (2024).flac", stagedEntry.displayName)
+        assertEquals("audio/flac", stagedEntry.mimeType)
+
+        val maliciousUris = listOf(
+            "content://com.example.files/external/song%00.flac",
+            "content://com.example.files/external/song\r\n.flac",
+            "content://com.example.files/external/%2e%2e/secret.flac",
+            "file:///sdcard/Music/[FLAC] 周杰伦 - 晴天.flac",
+        )
+        for (badUri in maliciousUris) {
+            val result = store.stageStream(
+                sourceUri = badUri,
+                displayName = "song.flac",
+                mimeType = "audio/flac",
+                openInputStream = { ByteArrayInputStream(audioBytes) },
+            )
+            assertTrue("Expected rejection for $badUri", result is ExternalAudioStageResult.Failure)
+            assertEquals(
+                ExternalAudioStagingStore.REASON_INVALID_AUDIO_URI,
+                (result as ExternalAudioStageResult.Failure).reason,
+            )
+        }
+    }
+
+    @Test
     fun throttlesLruDiskWritesWithinWindowAndPersistsAfterThrottleExpires() {
         val cacheDir = tempFolder.newFolder("staging-lru-throttle")
         var clock = 100_000L
