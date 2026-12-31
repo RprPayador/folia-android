@@ -5,6 +5,11 @@ import {
     setupAndroidSession,
     waitForAndroidHome,
 } from './helpers/androidFixtures';
+import {
+    ANDROID_SAFE_INSET_PRESETS,
+    auditDialogSafeAreaAndHitbox,
+    injectSafeInsets,
+} from './helpers/dialogSafeAreaAudit';
 
 // test/ui/android/authAndSubmenu.spec.ts
 // Verifies collapsible Streaming source submenus, unified Bandcamp/SoundCloud login dialogs,
@@ -63,6 +68,29 @@ test.describe('android-touch: auth dialogs & streaming submenu', () => {
             await page.keyboard.press('Shift+Tab');
             const focusStillInside = await dialogPanel.evaluate(panel => panel.contains(document.activeElement));
             expect(focusStillInside).toBe(true);
+
+            // Inject non-zero safe-area insets and verify footer, close button, and primary login CTA stay clear & hittable.
+            for (const insets of [ANDROID_SAFE_INSET_PRESETS.gestureBar, ANDROID_SAFE_INSET_PRESETS.threeButtonNav]) {
+                await injectSafeInsets(page, insets);
+                await auditDialogSafeAreaAndHitbox(page, {
+                    label: `${label} Bandcamp AndroidCookieLoginDialog`,
+                    containerSelector: '[data-testid="android-cookie-login-dialog"] [role="dialog"]',
+                    insets,
+                    footerSelector: '[data-testid="android-cookie-login-footer"]',
+                    touchTargets: [
+                        {
+                            selector: '[data-testid="android-cookie-login-footer"] button[type="button"]',
+                            label: 'cookie-dialog-footer-close',
+                            multiPointHitTest: true,
+                        },
+                        {
+                            selector: '[data-testid="android-dialog-weblogin-btn-bandcamp"]',
+                            label: 'bandcamp-weblogin-primary-btn',
+                        },
+                    ],
+                });
+            }
+            await injectSafeInsets(page, ANDROID_SAFE_INSET_PRESETS.zero);
 
             // Dismiss Bandcamp dialog via Escape -> closes dialog and restores focus to opener.
             await page.keyboard.press('Escape');
@@ -127,6 +155,28 @@ test.describe('android-touch: auth dialogs & streaming submenu', () => {
         const dialog = page.getByTestId('android-cookie-login-dialog');
         await expect(dialog).toBeVisible();
         await expect(page.getByTestId('android-dialog-weblogin-btn-soundcloud')).toBeVisible();
+
+        for (const insets of [ANDROID_SAFE_INSET_PRESETS.gestureBar, ANDROID_SAFE_INSET_PRESETS.threeButtonNav]) {
+            await injectSafeInsets(page, insets);
+            await auditDialogSafeAreaAndHitbox(page, {
+                label: 'phone portrait 390x844 SoundCloud AndroidCookieLoginDialog',
+                containerSelector: '[data-testid="android-cookie-login-dialog"] [role="dialog"]',
+                insets,
+                footerSelector: '[data-testid="android-cookie-login-footer"]',
+                touchTargets: [
+                    {
+                        selector: '[data-testid="android-cookie-login-footer"] button[type="button"]',
+                        label: 'cookie-dialog-footer-close',
+                        multiPointHitTest: true,
+                    },
+                    {
+                        selector: '[data-testid="android-dialog-weblogin-btn-soundcloud"]',
+                        label: 'soundcloud-weblogin-primary-btn',
+                    },
+                ],
+            });
+        }
+        await injectSafeInsets(page, ANDROID_SAFE_INSET_PRESETS.zero);
 
         await page.keyboard.press('Escape');
         await expect(dialog).toHaveCount(0);
