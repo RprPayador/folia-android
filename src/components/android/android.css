@@ -3901,6 +3901,12 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     color: rgb(255 255 255 / 92%);
 }
 
+.android-hud-tile.android-like-pill:not(.is-liked-cloud):not(.is-liked-local):not(.is-disabled) {
+    border-color: rgb(255 255 255 / 14%);
+    background: rgb(255 255 255 / 6%);
+    backdrop-filter: blur(8px);
+}
+
 .android-hud-tile:active:not(:disabled) {
     background: rgb(255 255 255 / 20%);
 }
@@ -3966,6 +3972,12 @@ html[data-reduce-motion~='uiMicroMotion'][data-android-player-hud='active'] [dat
     border-color: var(--android-rule, rgb(28 25 23 / 14%));
     background: var(--android-fill-soft, rgb(28 25 23 / 8%));
     color: var(--android-ink, #1c1917);
+}
+
+.android-player-controls-surface.is-daylight .android-hud-tile.android-like-pill:not(.is-liked-cloud):not(.is-liked-local):not(.is-disabled) {
+    border-color: var(--android-rule, rgb(28 25 23 / 12%));
+    background: rgb(28 25 23 / 5%);
+    backdrop-filter: blur(8px);
 }
 
 .android-player-controls-surface.is-daylight .android-hud-tile:active:not(:disabled) {
