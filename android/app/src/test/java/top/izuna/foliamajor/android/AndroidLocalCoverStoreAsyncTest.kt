@@ -200,78 +200,97 @@ class AndroidLocalCoverStoreAsyncTest {
             val hex = idx.toString(16).padStart(64, '0')
             "sha256:$hex" to hex
         }
-        val warmupAssetId = "sha256:${"f".repeat(64)}"
+        val warmupDigest = "f".repeat(64)
         val generatedCount = AtomicInteger(0)
+        val burstWorkersEntered = CountDownLatch(2)
+        val releaseThumbnails = CountDownLatch(1)
 
         AndroidLocalCoverStore(
             rootDir = tempDir,
             thumbnailGenerator = { sourceFile, size ->
-                Thread.sleep(150L)
-                generatedCount.incrementAndGet()
-                LocalCoverThumbnailResult("webp-${sourceFile.name}-$size".toByteArray(StandardCharsets.UTF_8), "image/webp")
+                if (sourceFile.name.startsWith(warmupDigest)) {
+                    LocalCoverThumbnailResult("webp-warmup-$size".toByteArray(StandardCharsets.UTF_8), "image/webp")
+                } else {
+                    burstWorkersEntered.countDown()
+                    assertTrue(
+                        "Timed out waiting to release blocked thumbnail workers",
+                        releaseThumbnails.await(10, TimeUnit.SECONDS),
+                    )
+                    generatedCount.incrementAndGet()
+                    LocalCoverThumbnailResult("webp-${sourceFile.name}-$size".toByteArray(StandardCharsets.UTF_8), "image/webp")
+                }
             },
         ).use { store ->
-            store.write(warmupAssetId, sampleBytes, "image/jpeg")
+            store.write("sha256:$warmupDigest", sampleBytes, "image/jpeg")
             assetIds.forEach { (assetId, _) -> store.write(assetId, sampleBytes, "image/jpeg") }
-            store.handleRequest("/__folia_cover/$warmupAssetId", "GET", null, null).stream?.close()
+            // Warm up handleRequest and lazy background thumbnail executor with size=512 before the burst.
+            store.handleRequest("/__folia_cover/sha256%3A$warmupDigest", "GET", "size=512", null).stream?.close()
+            assertTrue("Warmup thumbnail did not finish in time", store.awaitPendingThumbnails(5_000L))
 
             val webViewIoPool = Executors.newFixedThreadPool(4)
             try {
                 (0 until 4).map { webViewIoPool.submit { } }.forEach { it.get(5, TimeUnit.SECONDS) }
 
-                val coverLatenciesMs = ArrayList<Long>(coverCount)
-                val probeLatenciesMs = ArrayList<Long>(probeCount)
+                val coverInterceptLatenciesMs = ArrayList<Long>(coverCount)
+                val probeCompleted = AtomicInteger(0)
                 val futures = ArrayList<java.util.concurrent.Future<*>>(coverCount + probeCount)
 
                 for (i in 0 until coverCount) {
                     val (_, digest) = assetIds[i]
-                    val submitNanos = System.nanoTime()
                     futures.add(
                         webViewIoPool.submit(
                             Callable {
-                                val resp = store.handleRequest("/__folia_cover/sha256%3A$digest", "GET", "size=512", null)
-                                val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - submitNanos)
-                                assertEquals(200, resp.statusCode)
-                                assertEquals("image/jpeg", resp.mimeType)
-                                assertEquals("no-store", resp.headers["Cache-Control"])
-                                assertArrayEquals(sampleBytes, resp.stream?.use { it.readBytes() })
-                                synchronized(coverLatenciesMs) { coverLatenciesMs.add(elapsedMs) }
+                                val interceptMs = measureColdCoverInterceptMs(store, digest)
+                                synchronized(coverInterceptLatenciesMs) { coverInterceptLatenciesMs.add(interceptMs) }
                             },
                         ),
                     )
                     if (i % 5 == 4) {
-                        val probeSubmitNanos = System.nanoTime()
-                        futures.add(
-                            webViewIoPool.submit(
-                                Callable {
-                                    val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - probeSubmitNanos)
-                                    synchronized(probeLatenciesMs) { probeLatenciesMs.add(elapsedMs) }
-                                },
-                            ),
-                        )
+                        futures.add(webViewIoPool.submit(Callable { probeCompleted.incrementAndGet() }))
                     }
                 }
 
+                // All 20 cover intercepts and 4 interleaved probes must finish on the 4-thread WebView IO pool
+                // while background thumbnail encoding is still completely blocked on releaseThumbnails.
                 futures.forEach { it.get(5, TimeUnit.SECONDS) }
-                val maxCoverMs = coverLatenciesMs.maxOrNull() ?: Long.MAX_VALUE
-                val maxProbeMs = probeLatenciesMs.maxOrNull() ?: Long.MAX_VALUE
-                assertTrue("Expected all cover intercepts < 20ms, got max=${maxCoverMs}ms", maxCoverMs < 20L)
-                assertTrue("Expected all probe intercepts < 20ms, got max=${maxProbeMs}ms", maxProbeMs < 20L)
+                assertEquals(coverCount, coverInterceptLatenciesMs.size)
+                assertEquals(probeCount, probeCompleted.get())
+                assertEquals("Cover intercepts and probes must finish before blocked thumbnails", 0, generatedCount.get())
+                assertTrue("Expected both background workers to start", burstWorkersEntered.await(5, TimeUnit.SECONDS))
+                val maxInterceptMs = coverInterceptLatenciesMs.maxOrNull() ?: Long.MAX_VALUE
+                assertTrue("Expected per-call handleRequest < 1000ms, got max=${maxInterceptMs}ms", maxInterceptMs < 1_000L)
 
+                releaseThumbnails.countDown()
                 assertTrue("Background thumbnails did not finish in time", store.awaitPendingThumbnails(10_000L))
                 assertEquals(coverCount, generatedCount.get())
-                for ((_, digest) in assetIds) {
-                    val thumbFile = File(tempDir, "$digest.bin.512.webp")
-                    assertTrue("Expected persisted thumbnail $thumbFile", thumbFile.isFile && thumbFile.length() > 0L)
-                    val warm = store.handleRequest("/__folia_cover/sha256%3A$digest", "GET", "size=512", null)
-                    assertEquals(200, warm.statusCode)
-                    assertEquals("image/webp", warm.mimeType)
-                    assertEquals("public, max-age=31536000, immutable", warm.headers["Cache-Control"])
-                    warm.stream?.close()
-                }
+                assertPersistedThumbnailsWarmHit(store, assetIds)
             } finally {
+                releaseThumbnails.countDown()
                 webViewIoPool.shutdownNow()
             }
+        }
+    }
+
+    private fun measureColdCoverInterceptMs(store: AndroidLocalCoverStore, digest: String): Long {
+        val startNanos = System.nanoTime()
+        val resp = store.handleRequest("/__folia_cover/sha256%3A$digest", "GET", "size=512", null)
+        val interceptMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+        assertEquals(200, resp.statusCode)
+        assertEquals("image/jpeg", resp.mimeType)
+        assertEquals("no-store", resp.headers["Cache-Control"])
+        assertArrayEquals(sampleBytes, resp.stream?.use { it.readBytes() })
+        return interceptMs
+    }
+
+    private fun assertPersistedThumbnailsWarmHit(store: AndroidLocalCoverStore, assetIds: List<Pair<String, String>>) {
+        for ((_, digest) in assetIds) {
+            val thumbFile = File(tempDir, "$digest.bin.512.webp")
+            assertTrue("Expected persisted thumbnail $thumbFile", thumbFile.isFile && thumbFile.length() > 0L)
+            val warm = store.handleRequest("/__folia_cover/sha256%3A$digest", "GET", "size=512", null)
+            assertEquals(200, warm.statusCode)
+            assertEquals("image/webp", warm.mimeType)
+            assertEquals("public, max-age=31536000, immutable", warm.headers["Cache-Control"])
+            warm.stream?.close()
         }
     }
 
