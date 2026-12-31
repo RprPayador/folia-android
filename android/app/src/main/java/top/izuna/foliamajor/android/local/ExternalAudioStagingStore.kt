@@ -24,6 +24,9 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.withLock
 
 data class ExtractedExternalAudioMetadata(
     val durationMs: Long = 0L,
@@ -124,6 +127,150 @@ sealed class ExternalAudioStageResult {
     ) : ExternalAudioStageResult()
 }
 
+private data class IndexFileFingerprint(
+    val exists: Boolean,
+    val length: Long,
+    val lastModified: Long,
+)
+
+private fun indexFileFingerprint(file: File): IndexFileFingerprint = if (file.isFile) {
+    IndexFileFingerprint(
+        exists = true,
+        length = file.length(),
+        lastModified = file.lastModified(),
+    )
+} else {
+    IndexFileFingerprint(
+        exists = false,
+        length = 0L,
+        lastModified = 0L,
+    )
+}
+
+private class DirectoryCoordinationState {
+    val lock = ReentrantReadWriteLock()
+    val inFlightTempFileNames = HashSet<String>()
+    var cachedIndex: LinkedHashMap<String, StagedExternalAudioEntry>? = null
+    var cachedIndexFingerprint: IndexFileFingerprint? = null
+
+    fun validCachedIndexReadLocked(indexFile: File): LinkedHashMap<String, StagedExternalAudioEntry>? {
+        val cached = cachedIndex ?: return null
+        val cachedFingerprint = cachedIndexFingerprint ?: return null
+        return if (indexFileFingerprint(indexFile) == cachedFingerprint) cached else null
+    }
+
+    fun ensureIndexLoadedWriteLocked(
+        indexFile: File,
+        loadFromDisk: () -> LinkedHashMap<String, StagedExternalAudioEntry>,
+    ): LinkedHashMap<String, StagedExternalAudioEntry> {
+        val currentFingerprint = indexFileFingerprint(indexFile)
+        val cached = cachedIndex
+        if (cached != null && cachedIndexFingerprint == currentFingerprint) {
+            return cached
+        }
+        val loaded = loadFromDisk()
+        cachedIndex = loaded
+        cachedIndexFingerprint = indexFileFingerprint(indexFile)
+        return loaded
+    }
+
+    fun updateCacheWriteLocked(
+        indexFile: File,
+        snapshot: LinkedHashMap<String, StagedExternalAudioEntry>,
+    ) {
+        cachedIndex = snapshot
+        cachedIndexFingerprint = indexFileFingerprint(indexFile)
+    }
+
+    fun invalidateCacheWriteLocked() {
+        cachedIndex = null
+        cachedIndexFingerprint = null
+    }
+}
+
+private fun errorTypeName(err: Throwable): String =
+    err.javaClass.simpleName.ifEmpty { err.javaClass.name }
+
+private fun isSymbolicLinkLegacy(
+    file: File,
+    warningLogger: (String) -> Unit,
+): Boolean = try {
+    val parent = file.parentFile ?: return false
+    val canonicalParent = parent.canonicalFile
+    val fileInCanonicalParent = File(canonicalParent, file.name)
+    fileInCanonicalParent.canonicalFile != fileInCanonicalParent.absoluteFile
+} catch (err: Exception) {
+    warningLogger("[ExternalAudioStagingStore] isSymbolicLinkLegacy failed: ${errorTypeName(err)}")
+    false
+}
+
+private fun readIndexFromDisk(
+    file: File,
+    onDiskRead: () -> Unit,
+    warningLogger: (String) -> Unit,
+): LinkedHashMap<String, StagedExternalAudioEntry> {
+    val map = LinkedHashMap<String, StagedExternalAudioEntry>()
+    if (!file.isFile || !file.canRead()) return map
+    onDiskRead()
+    try {
+        val raw = file.readText(StandardCharsets.UTF_8)
+        if (raw.isBlank()) return map
+        val root = JSONObject(raw)
+        val entries = root.optJSONArray("entries") ?: return map
+        for (i in 0 until entries.length()) {
+            val parsed = StagedExternalAudioEntry.fromJsonObject(entries.optJSONObject(i)) ?: continue
+            map[parsed.id] = parsed
+        }
+    } catch (err: Exception) {
+        // Corrupt index is treated as empty and overwritten on next write.
+        val typeName = err.javaClass.simpleName.ifEmpty { err.javaClass.name }
+        warningLogger("[ExternalAudioStagingStore] readIndexLocked failed: $typeName")
+    }
+    return map
+}
+
+private fun serializeIndexJson(entries: Map<String, StagedExternalAudioEntry>): String {
+    val array = JSONArray()
+    for (entry in entries.values) {
+        array.put(entry.toJsonObject())
+    }
+    return JSONObject().apply {
+        put("version", 1)
+        put("entries", array)
+    }.toString()
+}
+
+private val directoryStatesLock = Any()
+private val directoryStates = HashMap<String, WeakReference<DirectoryCoordinationState>>()
+
+private fun canonicalStagingDirKey(cacheDir: File): String {
+    val canonicalCacheDir = try {
+        cacheDir.canonicalFile
+    } catch (_: IOException) {
+        cacheDir.absoluteFile
+    }
+    return File(canonicalCacheDir, ExternalAudioStagingStore.STAGING_CACHE_SUBDIR).path
+}
+
+private fun coordinationStateFor(cacheDir: File): DirectoryCoordinationState {
+    val key = canonicalStagingDirKey(cacheDir)
+    synchronized(directoryStatesLock) {
+        val existing = directoryStates[key]?.get()
+        if (existing != null) {
+            return existing
+        }
+        val iterator = directoryStates.entries.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().value.get() == null) {
+                iterator.remove()
+            }
+        }
+        val created = DirectoryCoordinationState()
+        directoryStates[key] = WeakReference(created)
+        return created
+    }
+}
+
 /**
  * Managed staging store for external `content://` audio opened via `ACTION_VIEW`, `ACTION_SEND`,
  * or `ACTION_SEND_MULTIPLE`.
@@ -136,6 +283,7 @@ sealed class ExternalAudioStageResult {
  * - Persists an atomic JSON index so playback, Range seeks, HEAD requests, and embedded covers survive
  *   Activity recreation, process restart, and queue restoration.
  */
+@Suppress("LongParameterList")
 class ExternalAudioStagingStore(
     private val cacheDir: File,
     val maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES,
@@ -151,13 +299,11 @@ class ExternalAudioStagingStore(
     private val idGenerator: () -> String = ::generateStagedId,
     private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
     private val warningLogger: (String) -> Unit = DEFAULT_WARNING_LOGGER,
+    val lruTouchThrottleMs: Long = DEFAULT_LRU_TOUCH_THROTTLE_MS,
 ) {
     companion object {
         private const val TAG = "FoliaExternalAudioStore"
         private val DEFAULT_WARNING_LOGGER: (String) -> Unit = { msg -> Log.w(TAG, msg) }
-
-        private fun errorTypeName(err: Throwable): String =
-            err.javaClass.simpleName.ifEmpty { err.javaClass.name }
 
         const val STAGING_CACHE_SUBDIR = "external_audio"
         const val INDEX_FILE_NAME = "index.json"
@@ -165,6 +311,7 @@ class ExternalAudioStagingStore(
         const val DEFAULT_MAX_FILE_BYTES: Long = 256L * 1024L * 1024L
         const val DEFAULT_MAX_TOTAL_BYTES: Long = 512L * 1024L * 1024L
         const val DEFAULT_MAX_FILE_COUNT: Int = 32
+        const val DEFAULT_LRU_TOUCH_THROTTLE_MS: Long = 60_000L
         private const val COPY_BUFFER_BYTES = 64 * 1024
 
         const val REASON_INVALID_AUDIO_URI = "invalid_audio_uri"
@@ -313,42 +460,6 @@ class ExternalAudioStagingStore(
             }
         }
 
-        private class DirectoryCoordinationState {
-            val lock = Any()
-            val inFlightTempFileNames = HashSet<String>()
-        }
-
-        private val directoryStatesLock = Any()
-        private val directoryStates = HashMap<String, WeakReference<DirectoryCoordinationState>>()
-
-        private fun canonicalStagingDirKey(cacheDir: File): String {
-            val canonicalCacheDir = try {
-                cacheDir.canonicalFile
-            } catch (_: IOException) {
-                cacheDir.absoluteFile
-            }
-            return File(canonicalCacheDir, STAGING_CACHE_SUBDIR).path
-        }
-
-        private fun coordinationStateFor(cacheDir: File): DirectoryCoordinationState {
-            val key = canonicalStagingDirKey(cacheDir)
-            synchronized(directoryStatesLock) {
-                val existing = directoryStates[key]?.get()
-                if (existing != null) {
-                    return existing
-                }
-                val iterator = directoryStates.entries.iterator()
-                while (iterator.hasNext()) {
-                    if (iterator.next().value.get() == null) {
-                        iterator.remove()
-                    }
-                }
-                val created = DirectoryCoordinationState()
-                directoryStates[key] = WeakReference(created)
-                return created
-            }
-        }
-
         /**
          * Cleans `<cacheDir>/external_audio/` during native cache clear while preserving any staged
          * audio files referenced in [protectedIds] (e.g., currently playing external audio) and any
@@ -370,7 +481,7 @@ class ExternalAudioStagingStore(
     }
 
     private val coordinationState: DirectoryCoordinationState = coordinationStateFor(cacheDir)
-    private val lock: Any
+    private val lock: ReentrantReadWriteLock
         get() = coordinationState.lock
     private val inFlightTempFileNames: MutableSet<String>
         get() = coordinationState.inFlightTempFileNames
@@ -378,6 +489,15 @@ class ExternalAudioStagingStore(
         get() = stagingDirFor(cacheDir)
     private val indexFile: File
         get() = File(stagingDir, INDEX_FILE_NAME)
+
+    internal val indexDiskReadCount = AtomicInteger(0)
+    internal val indexDiskWriteCount = AtomicInteger(0)
+
+    internal fun invalidateIndexCacheForTesting() {
+        lock.writeLock().withLock {
+            coordinationState.invalidateCacheWriteLocked()
+        }
+    }
 
     private fun ensureStagingDir(): File? {
         val dir = stagingDir
@@ -399,26 +519,16 @@ class ExternalAudioStagingStore(
         }
     }
 
-    private fun isSymbolicLinkLegacy(file: File): Boolean = try {
-        val parent = file.parentFile ?: return false
-        val canonicalParent = parent.canonicalFile
-        val fileInCanonicalParent = File(canonicalParent, file.name)
-        fileInCanonicalParent.canonicalFile != fileInCanonicalParent.absoluteFile
-    } catch (err: Exception) {
-        warningLogger("[ExternalAudioStagingStore] isSymbolicLinkLegacy failed: ${errorTypeName(err)}")
-        false
-    }
-
     private fun isSymbolicLinkCompat(file: File): Boolean {
         if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider)) {
             return try {
                 Files.isSymbolicLink(file.toPath())
             } catch (err: Exception) {
                 warningLogger("[ExternalAudioStagingStore] isSymbolicLinkCompat failed: ${errorTypeName(err)}")
-                isSymbolicLinkLegacy(file)
+                isSymbolicLinkLegacy(file, warningLogger)
             }
         }
-        return isSymbolicLinkLegacy(file)
+        return isSymbolicLinkLegacy(file, warningLogger)
     }
 
     private fun moveFileLegacy(source: File, target: File): Boolean {
@@ -488,46 +598,42 @@ class ExternalAudioStagingStore(
         }
     }
 
-    private fun readIndexLocked(): LinkedHashMap<String, StagedExternalAudioEntry> {
-        val map = LinkedHashMap<String, StagedExternalAudioEntry>()
-        val file = indexFile
-        if (!file.isFile || !file.canRead()) return map
-        try {
-            val raw = file.readText(StandardCharsets.UTF_8)
-            if (raw.isBlank()) return map
-            val root = JSONObject(raw)
-            val entries = root.optJSONArray("entries") ?: return map
-            for (i in 0 until entries.length()) {
-                val parsed = StagedExternalAudioEntry.fromJsonObject(entries.optJSONObject(i)) ?: continue
-                map[parsed.id] = parsed
-            }
-        } catch (err: Exception) {
-            // Corrupt index is treated as empty and overwritten on next write.
-            warningLogger("[ExternalAudioStagingStore] readIndexLocked failed: ${errorTypeName(err)}")
-        }
-        return map
+    private fun ensureIndexLoadedWriteLocked(): LinkedHashMap<String, StagedExternalAudioEntry> =
+        coordinationState.ensureIndexLoadedWriteLocked(indexFile, ::readIndexLocked)
+
+    private fun shouldTouchLru(entry: StagedExternalAudioEntry, nowMs: Long): Boolean {
+        if (lruTouchThrottleMs <= 0L) return true
+        return nowMs < entry.lastAccessedAtMs || (nowMs - entry.lastAccessedAtMs) >= lruTouchThrottleMs
     }
 
+    private fun readIndexLocked(): LinkedHashMap<String, StagedExternalAudioEntry> =
+        readIndexFromDisk(
+            file = indexFile,
+            onDiskRead = { indexDiskReadCount.incrementAndGet() },
+            warningLogger = warningLogger,
+        )
+
     private fun writeIndexLocked(entries: Map<String, StagedExternalAudioEntry>) {
-        val dir = ensureStagingDir() ?: return
-        val array = JSONArray()
-        for (entry in entries.values) {
-            array.put(entry.toJsonObject())
-        }
-        val root = JSONObject().apply {
-            put("version", 1)
-            put("entries", array)
+        val dir = ensureStagingDir()
+        if (dir == null) {
+            coordinationState.invalidateCacheWriteLocked()
+            return
         }
         val tmpFile = File(dir, INDEX_TEMP_FILE_NAME)
         val targetFile = File(dir, INDEX_FILE_NAME)
         try {
-            tmpFile.writeText(root.toString(), StandardCharsets.UTF_8)
+            indexDiskWriteCount.incrementAndGet()
+            tmpFile.writeText(serializeIndexJson(entries), StandardCharsets.UTF_8)
             if (!moveFileCompat(tmpFile, targetFile, preferAtomic = true)) {
                 tmpFile.delete()
+                coordinationState.invalidateCacheWriteLocked()
+            } else {
+                coordinationState.updateCacheWriteLocked(indexFile, LinkedHashMap(entries))
             }
         } catch (err: Exception) {
             warningLogger("[ExternalAudioStagingStore] writeIndexLocked failed: ${errorTypeName(err)}")
             tmpFile.delete()
+            coordinationState.invalidateCacheWriteLocked()
         }
     }
 
@@ -678,10 +784,10 @@ class ExternalAudioStagingStore(
         var stagedId = ""
         var finalFileName = ""
         var tempFileName = ""
-        synchronized(lock) {
+        lock.writeLock().withLock {
             val ensuredDir = ensureStagingDir()
             if (ensuredDir != null) {
-                val index = readIndexLocked()
+                val index = LinkedHashMap(ensureIndexLoadedWriteLocked())
                 pruneMissingEntriesLocked(index)
                 if (exceedsProtectedQuotaLocked(
                         index = index,
@@ -783,8 +889,8 @@ class ExternalAudioStagingStore(
                 lastAccessedAtMs = now,
             )
 
-            return synchronized(lock) {
-                val index = readIndexLocked()
+            return lock.writeLock().withLock {
+                val index = LinkedHashMap(ensureIndexLoadedWriteLocked())
                 pruneMissingEntriesLocked(index)
                 if (exceedsProtectedQuotaLocked(index, protectedIds, entry.fileSize)) {
                     deleteQuietly(tempFile)
@@ -813,7 +919,7 @@ class ExternalAudioStagingStore(
                 }
             }
         } finally {
-            synchronized(lock) {
+            lock.writeLock().withLock {
                 inFlightTempFileNames.remove(tempFileName)
             }
         }
@@ -828,26 +934,43 @@ class ExternalAudioStagingStore(
         touchLru: Boolean = true,
     ): ResolvedStagedExternalAudio? {
         val id = AndroidLocalLibraryHelper.parseStagedExternalAudioId(stagedUriOrId) ?: return null
-        synchronized(lock) {
-            val index = readIndexLocked()
-            val entry = index[id] ?: return null
-            val candidate = File(stagingDir, entry.fileName)
-            val verified = verifyConfinedFile(candidate)
-            if (verified == null) {
-                index.remove(id)
-                writeIndexLocked(index)
-                return null
+        lock.readLock().withLock {
+            val snapshot = coordinationState.validCachedIndexReadLocked(indexFile)
+            if (snapshot != null) {
+                val entry = snapshot[id] ?: return null
+                val verified = verifyConfinedFile(File(stagingDir, entry.fileName))
+                if (verified != null && (!touchLru || !shouldTouchLru(entry, clockMs()))) {
+                    return ResolvedStagedExternalAudio(entry = entry, file = verified)
+                }
             }
-            val actualEntry = if (touchLru) {
-                val updated = entry.copy(lastAccessedAtMs = clockMs())
-                index[id] = updated
-                writeIndexLocked(index)
-                updated
-            } else {
-                entry
-            }
-            return ResolvedStagedExternalAudio(entry = actualEntry, file = verified)
         }
+        return resolveStagedEntryWriteLocked(id = id, touchLru = touchLru)
+    }
+
+    private fun resolveStagedEntryWriteLocked(
+        id: String,
+        touchLru: Boolean,
+    ): ResolvedStagedExternalAudio? = lock.writeLock().withLock {
+        val index = ensureIndexLoadedWriteLocked()
+        val entry = index[id] ?: return null
+        val verified = verifyConfinedFile(File(stagingDir, entry.fileName))
+        if (verified == null) {
+            val updatedIndex = LinkedHashMap(index)
+            updatedIndex.remove(id)
+            writeIndexLocked(updatedIndex)
+            return null
+        }
+        val now = clockMs()
+        val actualEntry = if (touchLru && shouldTouchLru(entry, now)) {
+            val updated = entry.copy(lastAccessedAtMs = now)
+            val updatedIndex = LinkedHashMap(index)
+            updatedIndex[id] = updated
+            writeIndexLocked(updatedIndex)
+            updated
+        } else {
+            entry
+        }
+        ResolvedStagedExternalAudio(entry = actualEntry, file = verified)
     }
 
     fun isStagedUriAvailable(stagedUriOrId: String?): Boolean =
@@ -864,18 +987,29 @@ class ExternalAudioStagingStore(
         }
     }
 
-    fun listEntries(): List<StagedExternalAudioEntry> = synchronized(lock) {
-        readIndexLocked().values.toList()
+    fun listEntries(): List<StagedExternalAudioEntry> {
+        lock.readLock().withLock {
+            val snapshot = coordinationState.validCachedIndexReadLocked(indexFile)
+            if (snapshot != null) {
+                return snapshot.values.toList()
+            }
+        }
+        return lock.writeLock().withLock {
+            ensureIndexLoadedWriteLocked().values.toList()
+        }
     }
 
     fun clearExceptProtected(
         protectedIds: Set<String> = emptySet(),
         removeEmptyStagingDir: Boolean = false,
     ) {
-        synchronized(lock) {
+        lock.writeLock().withLock {
             val dir = stagingDir
-            if (!dir.exists() || !dir.isDirectory) return
-            val index = readIndexLocked()
+            if (!dir.exists() || !dir.isDirectory) {
+                coordinationState.updateCacheWriteLocked(indexFile, LinkedHashMap())
+                return
+            }
+            val index = ensureIndexLoadedWriteLocked()
             val kept = LinkedHashMap<String, StagedExternalAudioEntry>()
             val keptFileNames = HashSet<String>()
             for ((id, entry) in index) {
@@ -903,6 +1037,7 @@ class ExternalAudioStagingStore(
                 if (removeEmptyStagingDir && inFlightTempFileNames.isEmpty()) {
                     dir.delete()
                 }
+                coordinationState.updateCacheWriteLocked(indexFile, LinkedHashMap())
             } else {
                 writeIndexLocked(kept)
             }

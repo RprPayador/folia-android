@@ -1238,4 +1238,323 @@ class ExternalAudioStagingStoreTest {
         assertEquals("FileNotFoundException", notFoundFailure.detail)
         assertTrue(warnings.any { it.contains("stageContentUri openInputStream failed: FileNotFoundException") })
     }
+
+    @Test
+    fun throttlesLruDiskWritesWithinWindowAndPersistsAfterThrottleExpires() {
+        val cacheDir = tempFolder.newFolder("staging-lru-throttle")
+        var clock = 100_000L
+        val setupStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            clockMs = { clock },
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+        val entry = (setupStore.stageStream(
+            sourceUri = "content://media/audio/throttle/1",
+            displayName = "throttle.flac",
+            mimeType = "audio/flac",
+            openInputStream = { ByteArrayInputStream("flac-bytes".toByteArray(StandardCharsets.UTF_8)) },
+        ) as ExternalAudioStageResult.Success).entry
+
+        // Simulate cold start on a fresh store instance.
+        setupStore.invalidateIndexCacheForTesting()
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            clockMs = { clock },
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+
+        // 50 consecutive Range-like touches within the 60s throttle window -> 1 cold read, 0 disk writes.
+        for (i in 1..50) {
+            clock = 100_000L + i * 1_000L
+            val resolved = store.resolveStagedEntry(entry.stagedUri, touchLru = true)
+            assertNotNull(resolved)
+            assertEquals(100_000L, resolved?.entry?.lastAccessedAtMs)
+        }
+        assertEquals(1, store.indexDiskReadCount.get())
+        assertEquals(0, store.indexDiskWriteCount.get())
+
+        // Advancing 60s triggers exactly 1 atomic write and persists updated lastAccessedAtMs.
+        clock = 160_000L
+        val refreshed = store.resolveStagedEntry(entry.stagedUri, touchLru = true)
+        assertNotNull(refreshed)
+        assertEquals(160_000L, refreshed?.entry?.lastAccessedAtMs)
+        assertEquals(1, store.indexDiskReadCount.get())
+        assertEquals(1, store.indexDiskWriteCount.get())
+
+        // Verify persistence after simulated process restart.
+        store.invalidateIndexCacheForTesting()
+        val restartedStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            clockMs = { clock },
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+        val persisted = restartedStore.resolveStagedEntry(entry.stagedUri, touchLru = false)
+        assertEquals(160_000L, persisted?.entry?.lastAccessedAtMs)
+        assertEquals(1, restartedStore.indexDiskReadCount.get())
+        assertEquals(0, restartedStore.indexDiskWriteCount.get())
+
+        // Clock rollback (now < lastAccessedAtMs) also triggers a write to realign LRU timestamp.
+        clock = 150_000L
+        val rolledBack = store.resolveStagedEntry(entry.stagedUri, touchLru = true)
+        assertEquals(150_000L, rolledBack?.entry?.lastAccessedAtMs)
+        assertEquals(2, store.indexDiskWriteCount.get())
+    }
+
+    @Test
+    fun purgesDeletedOrSymlinkedBackingFileEvenWhenMemoryCacheIsWarm() {
+        val cacheDir = tempFolder.newFolder("staging-warm-cache-purge")
+        val outsideSecret = tempFolder.newFile("outside-secret.txt").apply { writeText("secret") }
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+        val entryDeleted = (store.stageStream(
+            sourceUri = "content://media/audio/purge/1",
+            displayName = "deleted.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("deleted-bytes".toByteArray(StandardCharsets.UTF_8)) },
+        ) as ExternalAudioStageResult.Success).entry
+        val entrySymlink = (store.stageStream(
+            sourceUri = "content://media/audio/purge/2",
+            displayName = "symlink.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("symlink-bytes".toByteArray(StandardCharsets.UTF_8)) },
+        ) as ExternalAudioStageResult.Success).entry
+
+        // Warm memory cache.
+        assertNotNull(store.resolveStagedEntry(entryDeleted.stagedUri, touchLru = false))
+        assertNotNull(store.resolveStagedEntry(entrySymlink.stagedUri, touchLru = false))
+
+        // Delete backing file while memory cache is warm -> immediate null + purge from memory & disk.
+        val stagingDir = ExternalAudioStagingStore.stagingDirFor(cacheDir)
+        assertTrue(File(stagingDir, entryDeleted.fileName).delete())
+        assertNull(store.resolveStagedEntry(entryDeleted.stagedUri, touchLru = true))
+        assertFalse(store.listEntries().any { it.id == entryDeleted.id })
+
+        store.invalidateIndexCacheForTesting()
+        assertFalse(store.listEntries().any { it.id == entryDeleted.id })
+
+        // Re-warm cache and replace second entry with an external symlink -> immediate null + purge.
+        assertNotNull(store.resolveStagedEntry(entrySymlink.stagedUri, touchLru = false))
+        val symlinkFile = File(stagingDir, entrySymlink.fileName)
+        assertTrue(symlinkFile.delete())
+        createSymlinkOrSkip(symlinkFile, outsideSecret)
+
+        assertNull(store.resolveStagedEntry(entrySymlink.stagedUri, touchLru = true))
+        assertTrue(store.listEntries().isEmpty())
+        store.invalidateIndexCacheForTesting()
+        assertTrue(store.listEntries().isEmpty())
+    }
+
+    @Test
+    fun synchronizesIndexCacheAcrossInstancesNativeClearAndExternalDiskMutations() {
+        val cacheDir = tempFolder.newFolder("staging-cache-sync")
+        val storeA = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+        val storeB = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+        val e1 = (storeA.stageStream(
+            sourceUri = "content://media/audio/sync/1",
+            displayName = "one.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("one".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+        val e2 = (storeB.stageStream(
+            sourceUri = "content://media/audio/sync/2",
+            displayName = "two.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("two".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+
+        // storeA immediately sees storeB's staged entry via shared directory cache without disk reads.
+        val readsBefore = storeA.indexDiskReadCount.get()
+        assertNotNull(storeA.resolveStagedEntry(e2.stagedUri, touchLru = false))
+        assertEquals(readsBefore, storeA.indexDiskReadCount.get())
+
+        // Native clear via companion helper immediately invalidates removed entries in storeA.
+        ExternalAudioStagingStore.cleanStagingCacheForNativeClear(cacheDir, setOf(e1.id))
+        assertNotNull(storeA.resolveStagedEntry(e1.stagedUri, touchLru = false))
+        assertNull(storeA.resolveStagedEntry(e2.stagedUri, touchLru = false))
+        assertEquals(listOf(e1.id), storeA.listEntries().map { it.id })
+
+        // External overwrite of index.json is detected via fingerprint and safely reloaded.
+        val indexFile = File(ExternalAudioStagingStore.stagingDirFor(cacheDir), ExternalAudioStagingStore.INDEX_FILE_NAME)
+        val prevLastModified = indexFile.lastModified()
+        indexFile.writeText("""{"version":1,"entries":[]}""", StandardCharsets.UTF_8)
+        indexFile.setLastModified(prevLastModified + 2_000L)
+        assertTrue(storeA.listEntries().isEmpty())
+        assertTrue(storeA.indexDiskReadCount.get() > readsBefore)
+
+        // External deletion of index.json after re-staging is also detected via fingerprint.
+        val e3 = (storeA.stageStream(
+            sourceUri = "content://media/audio/sync/3",
+            displayName = "three.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("three".toByteArray()) },
+        ) as ExternalAudioStageResult.Success).entry
+        assertNotNull(storeA.resolveStagedEntry(e3.stagedUri, touchLru = false))
+        assertTrue(indexFile.delete())
+        assertNull(storeA.resolveStagedEntry(e3.stagedUri, touchLru = false))
+        assertTrue(storeA.listEntries().isEmpty())
+    }
+
+    @Test
+    fun supportsConcurrentReadsAndMixedReadWriteWithoutDeadlockOrCorruption() {
+        val cacheDir = tempFolder.newFolder("staging-concurrent-rw")
+        val coverBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = true),
+            coverExtractor = { coverBytes },
+        )
+        val initialEntries = (1..8).map { i ->
+            (store.stageStream(
+                sourceUri = "content://media/audio/rw/$i",
+                displayName = "rw-$i.flac",
+                mimeType = "audio/flac",
+                openInputStream = { ByteArrayInputStream("rw-payload-$i".toByteArray(StandardCharsets.UTF_8)) },
+            ) as ExternalAudioStageResult.Success).entry
+        }
+
+        val startLatch = CountDownLatch(1)
+        val errorRef = AtomicReference<Throwable?>()
+        val readers = (0 until 4).map { tid ->
+            Thread {
+                try {
+                    assertTrue(startLatch.await(5, TimeUnit.SECONDS))
+                    for (iter in 0 until 40) {
+                        val target = initialEntries[(tid + iter) % initialEntries.size]
+                        val resolved = store.resolveStagedEntry(target.stagedUri, touchLru = true)
+                        assertNotNull(resolved)
+                        assertArrayEquals(coverBytes, store.extractEmbeddedCover(target.stagedUri))
+                        assertTrue(store.listEntries().size >= initialEntries.size)
+                    }
+                } catch (t: Throwable) {
+                    errorRef.compareAndSet(null, t)
+                }
+            }
+        }
+        val writer = Thread {
+            try {
+                assertTrue(startLatch.await(5, TimeUnit.SECONDS))
+                for (i in 9..16) {
+                    val res = store.stageStream(
+                        sourceUri = "content://media/audio/rw/$i",
+                        displayName = "rw-$i.flac",
+                        mimeType = "audio/flac",
+                        openInputStream = { ByteArrayInputStream("rw-payload-$i".toByteArray(StandardCharsets.UTF_8)) },
+                        protectedIds = initialEntries.map { it.id }.toSet(),
+                    )
+                    assertTrue(res is ExternalAudioStageResult.Success)
+                }
+            } catch (t: Throwable) {
+                errorRef.compareAndSet(null, t)
+            }
+        }
+
+        readers.forEach { it.start() }
+        writer.start()
+        startLatch.countDown()
+        readers.forEach { it.join(15_000L) }
+        writer.join(15_000L)
+
+        assertNull("Unexpected concurrent error: ${errorRef.get()}", errorRef.get())
+        assertEquals(16, store.listEntries().size)
+    }
+
+    @Test
+    fun benchmarkSequentialAndConcurrentRangeResolutionWithFullQuotaIndex() {
+        val cacheDir = tempFolder.newFolder("staging-bench-optimized")
+        var clock = 100_000L
+        val setupStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            clockMs = { clock },
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = true),
+            coverExtractor = { byteArrayOf(1, 2, 3, 4) },
+        )
+        val stagedUris = (1..32).map { i ->
+            clock += 100L
+            (setupStore.stageStream(
+                sourceUri = "content://media/audio/bench/$i",
+                displayName = "track-$i.flac",
+                mimeType = "audio/flac",
+                openInputStream = { ByteArrayInputStream("audio-payload-$i".toByteArray(StandardCharsets.UTF_8)) },
+            ) as ExternalAudioStageResult.Success).entry.stagedUri
+        }
+        val targetUri = stagedUris.first()
+
+        // Cold start for sequential 200 Range resolves (500ms step -> 100s span -> <= 2 LRU writes, 1 cold read).
+        setupStore.invalidateIndexCacheForTesting()
+        val benchStore = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            clockMs = { clock },
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = true),
+            coverExtractor = { byteArrayOf(1, 2, 3, 4) },
+        )
+
+        val seqLatenciesNs = LongArray(200)
+        val seqStartNs = System.nanoTime()
+        for (i in 0 until 200) {
+            clock += 500L
+            val t0 = System.nanoTime()
+            assertNotNull(benchStore.resolveStagedEntry(targetUri, touchLru = true))
+            seqLatenciesNs[i] = System.nanoTime() - t0
+        }
+        val seqTotalMs = (System.nanoTime() - seqStartNs) / 1_000_000.0
+        val seqReads = benchStore.indexDiskReadCount.get()
+        val seqWrites = benchStore.indexDiskWriteCount.get()
+        seqLatenciesNs.sort()
+        val seqP95Ms = seqLatenciesNs[(seqLatenciesNs.size * 95) / 100] / 1_000_000.0
+
+        assertTrue("Expected <= 1 cold disk read for 200 sequential resolves, got $seqReads", seqReads <= 1)
+        assertTrue("Expected <= 2 throttled disk writes for 200 sequential resolves, got $seqWrites", seqWrites <= 2)
+
+        // 4 threads x 50 calls = 200 concurrent Range resolves on active track within the throttle window.
+        val readsBeforeConc = benchStore.indexDiskReadCount.get()
+        val writesBeforeConc = benchStore.indexDiskWriteCount.get()
+        val concLatenciesNs = LongArray(200)
+        val concError = AtomicReference<Throwable?>()
+        val concStartNs = System.nanoTime()
+        val threads = (0 until 4).map { tid ->
+            Thread {
+                try {
+                    for (j in 0 until 50) {
+                        val idx = tid * 50 + j
+                        val t0 = System.nanoTime()
+                        assertNotNull(benchStore.resolveStagedEntry(targetUri, touchLru = true))
+                        concLatenciesNs[idx] = System.nanoTime() - t0
+                    }
+                } catch (t: Throwable) {
+                    concError.compareAndSet(null, t)
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join(15_000L) }
+        val concTotalMs = (System.nanoTime() - concStartNs) / 1_000_000.0
+        assertNull("Unexpected concurrent benchmark error: ${concError.get()}", concError.get())
+        val concReads = benchStore.indexDiskReadCount.get() - readsBeforeConc
+        val concWrites = benchStore.indexDiskWriteCount.get() - writesBeforeConc
+        concLatenciesNs.sort()
+        val concP95Ms = concLatenciesNs[(concLatenciesNs.size * 95) / 100] / 1_000_000.0
+
+        assertEquals(0, concReads)
+        assertEquals(0, concWrites)
+        println(
+            "OPTIMIZED_BENCH seqTotalMs=%.2f seqP95Ms=%.3f seqReads=%d seqWrites=%d "
+                .format(java.util.Locale.US, seqTotalMs, seqP95Ms, seqReads, seqWrites) +
+                "concTotalMs=%.2f concP95Ms=%.3f concReads=%d concWrites=%d"
+                    .format(java.util.Locale.US, concTotalMs, concP95Ms, concReads, concWrites),
+        )
+    }
 }
