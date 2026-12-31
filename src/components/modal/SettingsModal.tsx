@@ -6,7 +6,7 @@ import { getCacheUsageByCategory, clearCacheByCategory } from '../../services/db
 import { forgetSettledDrumHits } from '../../services/analysis/drumHits';
 import { clearBalanceRuntime } from '../../services/volumeBalance/balanceRecords';
 import { DualTheme, StageStatus, StageSource, Theme, ThemeMode, type NowPlayingConnectionStatus, type ReplayGainMode } from '../../types';
-import { getNavidromeConfig, saveNavidromeConfig, clearNavidromeConfig, hashPassword, navidromeApi, setNavidromeEnabled, getCachedNavidromeServerProfile, refreshNavidromeServerProfile, getNavidromeConfigOrigin, dismissNavidromeServerPreset, toNavidromeErrorInfo } from '../../services/navidromeService';
+import { getNavidromeConfig, saveNavidromeConfig, clearNavidromeConfig, hashPassword, navidromeApi, setNavidromeEnabled, getCachedNavidromeServerProfile, refreshNavidromeServerProfile, getNavidromeConfigOrigin, dismissNavidromeServerPreset, toNavidromeErrorInfo, isSameNavidromeServerIdentity } from '../../services/navidromeService';
 import { fetchNavidromeServerPreset, markNavidromeConfigAsPresetIfMatching, restoreNavidromeServerPreset } from '../../services/navidromeServerPreset';
 import { NavidromeConfig, NavidromeErrorInfo, NavidromeServerProfile } from '../../types/navidrome';
 import { useSearchNavigationStore } from '../../stores/useSearchNavigationStore';
@@ -879,8 +879,12 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         const result = await navidromeApi.pingDetailed(config);
         if (epoch !== navidromeActionEpochRef.current) return;
         if (result.ok) {
+            const previousConfig = getNavidromeConfig();
             // 先按手动配置立刻存下，不让预置请求挡住保存；填的正好是预置的话，预置返回后再改标。
             saveNavidromeConfig(config);
+            if (!isSameNavidromeServerIdentity(previousConfig, config)) {
+                setNavidromeServerProfile(null);
+            }
             useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
             setNavidromeConfigured(true);
             setNavidromeUsesPreset(false);

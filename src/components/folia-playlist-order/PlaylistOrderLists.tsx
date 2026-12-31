@@ -158,17 +158,7 @@ const SongRow = ({
             {gap === index && <DropLine edge="top" />}
             {gap === draft.list.length && index === gap - 1 && <DropLine edge="bottom" />}
             <div
-                role="checkbox"
-                aria-checked={checked}
-                aria-label={title}
-                tabIndex={0}
-                onClick={toggle}
-                onKeyDown={event => {
-                    if (event.key !== ' ' && event.key !== 'Enter') return;
-                    event.preventDefault();
-                    toggle(event);
-                }}
-                className={`st-focus-inside st-t-fast group flex h-full cursor-pointer items-center gap-1.5 rounded-lg pl-0.5 pr-1.5 outline-none transition-[background-color,opacity] sm:gap-2.5 sm:pl-1 sm:pr-2 ${checked ? SELECTED_ROW : 'hover:bg-[var(--st-fill)]'} ${dragging?.has(song.id) ? 'opacity-35' : ''}`}
+                className={`st-t-fast group flex h-full items-center gap-1.5 rounded-lg pl-0.5 pr-1.5 transition-[background-color,opacity] sm:gap-2.5 sm:pl-1 sm:pr-2 ${checked ? SELECTED_ROW : 'hover:bg-[var(--st-fill)]'} ${dragging?.has(song.id) ? 'opacity-35' : ''}`}
             >
                 <Tooltip text={ot('dragSong')} className="inline-flex shrink-0">
                     <span
@@ -181,41 +171,52 @@ const SongRow = ({
                         onPointerCancel={onHandlePointerCancel}
                         onLostPointerCapture={onHandlePointerCancel}
                         onClick={event => event.stopPropagation()}
-                        className={`grid h-7 w-5 shrink-0 cursor-grab touch-none place-items-center rounded-md text-[color:var(--st-t3)] transition-opacity active:cursor-grabbing [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 [@media(pointer:coarse)]:opacity-100 ${checked ? '' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'}`}
+                        className={`grid h-7 w-5 shrink-0 cursor-grab touch-none place-items-center rounded-md text-[color:var(--st-t3)] transition-opacity active:cursor-grabbing [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11 [@media(pointer:coarse)]:opacity-100 ${checked ? '' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 group-focus-within:opacity-100'}`}
                     >
-                        <GripVertical size={15} />
+                        <GripVertical size={15} aria-hidden="true" />
                     </span>
                 </Tooltip>
-                <OrderCheck checked={checked} />
-                <span className="w-5 shrink-0 text-right text-xs tabular-nums text-[color:var(--st-t3)] sm:w-7">{index + 1}</span>
-                <Cover song={song} size={32} />
-                <span className="flex min-w-0 flex-1 flex-col justify-center sm:flex-row sm:items-baseline sm:gap-2.5">
-                    <span
-                        data-order-title="true"
-                        className={`min-w-0 truncate text-[13px] font-medium leading-5 ${meta ? 'sm:max-w-[60%] sm:shrink-0' : 'flex-1'}`}
-                        title={title}
-                    >
-                        {title}
+                <div
+                    role="checkbox"
+                    aria-checked={checked}
+                    aria-label={title}
+                    tabIndex={0}
+                    onClick={toggle}
+                    onKeyDown={event => {
+                        if (event.key !== ' ' && event.key !== 'Enter') return;
+                        event.preventDefault();
+                        toggle(event);
+                    }}
+                    className="st-focus-inside flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md outline-none sm:gap-2.5"
+                >
+                    <OrderCheck checked={checked} />
+                    <span className="w-5 shrink-0 text-right text-xs tabular-nums text-[color:var(--st-t3)] sm:w-7">{index + 1}</span>
+                    <Cover song={song} size={32} />
+                    <span className="flex min-w-0 flex-1 flex-col justify-center sm:flex-row sm:items-baseline sm:gap-2.5">
+                        <span
+                            data-order-title="true"
+                            className={`min-w-0 truncate text-[13px] font-medium leading-5 ${meta ? 'sm:max-w-[60%] sm:shrink-0' : 'flex-1'}`}
+                            title={title}
+                        >
+                            {title}
+                        </span>
+                        {meta && <span className="min-w-0 truncate text-[11px] leading-4 text-[color:var(--st-t2)] sm:flex-1 sm:text-xs sm:leading-5" title={meta}>{meta}</span>}
                     </span>
-                    {meta && <span className="min-w-0 truncate text-[11px] leading-4 text-[color:var(--st-t2)] sm:flex-1 sm:text-xs sm:leading-5" title={meta}>{meta}</span>}
-                </span>
-                {hasDuration && (
-                    <span data-order-duration="true" className="w-10 shrink-0 text-right text-xs tabular-nums text-[color:var(--st-t3)]">
-                        {formatDuration(song.durationMs)}
-                    </span>
-                )}
+                    {hasDuration && (
+                        <span data-order-duration="true" className="w-10 shrink-0 text-right text-xs tabular-nums text-[color:var(--st-t3)]">
+                            {formatDuration(song.durationMs)}
+                        </span>
+                    )}
+                </div>
                 {draft.staged.length > 0 && (
-                    <Tooltip text={ot('insertBefore', { title })} className="inline-flex">
+                    <Tooltip text={ot('insertBefore', { title })} className="inline-flex shrink-0">
                         <button
                             type="button"
-                            onClick={event => {
-                                event.stopPropagation();
-                                onInsert(index);
-                            }}
+                            onClick={() => onInsert(index)}
                             aria-label={ot('insertBefore', { title })}
                             className={`${ICON_BUTTON} text-[color:var(--st-t3)] hover:bg-[var(--st-fill2)] hover:text-[color:var(--st-accent)]`}
                         >
-                            <CornerDownRight size={15} />
+                            <CornerDownRight size={15} aria-hidden="true" />
                         </button>
                     </Tooltip>
                 )}

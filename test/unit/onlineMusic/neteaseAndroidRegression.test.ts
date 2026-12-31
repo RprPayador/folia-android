@@ -323,4 +323,101 @@ describe('NetEase Android scoped backend regression chains', () => {
             expect(source.capabilities['auth@1']!.submitLoginForm).toBeUndefined();
         });
     });
+
+    describe('5. Logout cookie isolation and anonymous cache invalidation', () => {
+        it('uses credentials: omit on Android local bridge for logged-out status/logout routes while keeping remote web API include', async () => {
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ({
+                ok: true,
+                status: 200,
+                text: async () => JSON.stringify({ code: 301 }),
+            }) as unknown as Response);
+
+            await neteaseApi.getLoginStatus();
+            await neteaseApi.getUserAccount();
+            await neteaseApi.logout();
+
+            expect(fetchSpy).toHaveBeenCalledTimes(3);
+            for (const call of fetchSpy.mock.calls) {
+                const url = String(call[0]);
+                const init = call[1] as RequestInit | undefined;
+                expect(url).not.toContain('cookie=');
+                expect(init?.credentials).toBe('omit');
+            }
+
+            // Remote web API keeps credentials: 'include' for compatibility.
+            fetchSpy.mockClear();
+            configureNeteaseEnv({ apiBase: 'https://example.invalid/netease' });
+            await neteaseApi.getLoginStatus();
+            expect((fetchSpy.mock.calls[0]?.[1] as RequestInit | undefined)?.credentials).toBe('include');
+        });
+
+        it('clears both cookie and anonymous_cookie on logout()', async () => {
+            memoryStore.set('cookie', 'MUSIC_U=user_token');
+            memoryStore.set('anonymous_cookie', 'MUSIC_A=anon_token');
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+                ok: true,
+                status: 200,
+                text: async () => JSON.stringify({ code: 200 }),
+            } as unknown as Response);
+
+            const source = createNeteaseSource();
+            await source.capabilities['auth@1']!.logout!();
+
+            expect(memoryStore.has('cookie')).toBe(false);
+            expect(memoryStore.has('anonymous_cookie')).toBe(false);
+            expect(fetchSpy).toHaveBeenCalledTimes(1);
+            expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/logout?cookie=MUSIC_U%3Duser_token');
+        });
+
+        it('clears anonymous_cookie and silently resets native bridge on signInRanOut() when cookie was not replaced', async () => {
+            memoryStore.set('cookie', 'MUSIC_U=expired_user');
+            memoryStore.set('anonymous_cookie', 'MUSIC_A=stale_anon');
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+                const url = String(input);
+                if (url.includes('/logout')) {
+                    throw new Error('bridge offline');
+                }
+                return {
+                    ok: true,
+                    status: 200,
+                    text: async () => JSON.stringify({ code: 301 }),
+                } as unknown as Response;
+            });
+            vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+            const source = createNeteaseSource();
+            await expect(source.capabilities['auth@1']!.getLoginStatus!()).resolves.toBeNull();
+            await expect(source.capabilities['auth@1']!.signInRanOut!()).resolves.toBeUndefined();
+
+            expect(memoryStore.has('cookie')).toBe(false);
+            expect(memoryStore.has('anonymous_cookie')).toBe(false);
+            const logoutCall = fetchSpy.mock.calls.find(call => String(call[0]).includes('/logout'));
+            expect(logoutCall).toBeDefined();
+            expect(String(logoutCall?.[0])).toContain('cookie=MUSIC_U%3Dexpired_user');
+            expect((logoutCall?.[1] as RequestInit | undefined)?.credentials).toBe('omit');
+        });
+
+        it('does not clear new cookie or trigger native logout on signInRanOut() when a newer login replaced the cookie', async () => {
+            memoryStore.set('cookie', 'MUSIC_U=old_user');
+            memoryStore.set('anonymous_cookie', 'MUSIC_A=current_anon');
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+                ok: true,
+                status: 200,
+                text: async () => JSON.stringify({ code: 301 }),
+            } as unknown as Response);
+            vi.spyOn(console, 'log').mockImplementation(() => {});
+
+            const source = createNeteaseSource();
+            await expect(source.capabilities['auth@1']!.getLoginStatus!()).resolves.toBeNull();
+            const callsBeforeRanOut = fetchSpy.mock.calls.length;
+
+            // Simulate a concurrent login replacing the cookie before signInRanOut runs.
+            memoryStore.set('cookie', 'MUSIC_U=fresh_user');
+            await source.capabilities['auth@1']!.signInRanOut!();
+
+            expect(memoryStore.get('cookie')).toBe('MUSIC_U=fresh_user');
+            expect(memoryStore.get('anonymous_cookie')).toBe('MUSIC_A=current_anon');
+            expect(fetchSpy).toHaveBeenCalledTimes(callsBeforeRanOut);
+        });
+    });
 });

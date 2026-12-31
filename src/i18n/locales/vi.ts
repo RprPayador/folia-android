@@ -8020,6 +8020,8 @@ export default {
     "skipToContent": "Chuyển đến nội dung chính",
     "playerPanel": "Bảng điều khiển phát nhạc",
     "playerPanelTabs": "Thẻ bảng điều khiển phát nhạc",
+    "openPlayerPanel": "Mở bảng điều khiển phát nhạc",
+    "closePlayerPanel": "Đóng bảng điều khiển phát nhạc",
     "playbackControls": "Điều khiển phát nhạc",
     "playerViewHeading": "Đang phát",
     "latticeViewHeading": "Tường hàng đợi",
