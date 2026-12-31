@@ -282,7 +282,8 @@ const VisPlaygroundSettingsPanel: React.FC<VisPlaygroundSettingsPanelProps> = (p
                 activeId={activeSection}
                 onSelect={id => onSectionChange(id as VisPlaygroundEditSection)}
                 label={t('options.lyricsStyleSettings')}
-                className="px-4 pt-2 sm:px-6"
+                density="compact"
+                className="pl-4 pr-2 pt-2 sm:pl-6 sm:pr-0"
                 style={tabsSafeStyle}
                 action={(
                     <span className={tabsSafeStyle ? undefined : 'pr-3 sm:pr-4'}>
