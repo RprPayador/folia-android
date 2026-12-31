@@ -120,7 +120,12 @@ const { usePlaybackRuntimeRefs } = await import('@/components/app/playback/usePl
 const { useAndroidNativeBridge } = await import('@/hooks/useAndroidNativeBridge');
 const { selectDisplayPlayerState, usePlaybackStore } = await import('@/stores/usePlaybackStore');
 const { useStatusMessageStore } = await import('@/stores/useStatusMessageStore');
-const { playbackFade, registerPlaybackFadeGraph } = await import('@/services/playbackFade');
+const { playbackFade, registerPlaybackFadeGraph, consumeProgrammaticPause } = await import('@/services/playbackFade');
+const {
+    getLastExternalMediaConflictAtMs,
+    recordAndroidAudioInterruption,
+    resetAndroidAudioInterruptionStateForTests,
+} = await import('@/services/androidAudioInterruption');
 const { dropPlaysInFlight, makeSongCurrent } = await import('@/components/app/playback/currentSong');
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -230,6 +235,7 @@ const mountPlaybackMachine = ({ androidNative = false }: { androidNative?: boole
     const timeSignal = motionValue(0);
     let exposed!: {
         refs: ReturnType<typeof usePlaybackRuntimeRefs>;
+        suppressAutoplayRef: { current: boolean };
         queue: ReturnType<typeof usePlaybackQueueController>;
         transport: ReturnType<typeof usePlaybackTransportController>;
         interaction: ReturnType<typeof usePlaybackInteractionBridge>;
@@ -238,6 +244,10 @@ const mountPlaybackMachine = ({ androidNative = false }: { androidNative?: boole
 
     function Harness() {
         const refs = usePlaybackRuntimeRefs();
+        const suppressAutoplayRef = React.useRef(false);
+        const clearSuppressedAutoplay = React.useCallback(() => {
+            suppressAutoplayRef.current = false;
+        }, []);
         refs.audioRef.current = deck as unknown as HTMLAudioElement;
 
         const audioSrc = usePlaybackStore(state => state.audioSrc);
@@ -269,6 +279,8 @@ const mountPlaybackMachine = ({ androidNative = false }: { androidNative?: boole
             audioRef: refs.audioRef,
             blobUrlRef: refs.blobUrlRef,
             shouldAutoPlayRef: refs.shouldAutoPlay,
+            autoPlaySourceRef: refs.autoPlaySourceRef,
+            clearSuppressedAutoplay,
             mainPlaybackSnapshotRef: { current: null },
             playbackAutoSkipCountRef: refs.playbackAutoSkipCountRef,
             pendingResumeTimeRef: refs.pendingResumeTimeRef,
@@ -281,12 +293,13 @@ const mountPlaybackMachine = ({ androidNative = false }: { androidNative?: boole
             localSongs: [],
             isLyricsLoading,
             shouldAutoPlayRef: refs.shouldAutoPlay,
+            autoPlaySourceRef: refs.autoPlaySourceRef,
             audioContextRef: refs.audioContextRef,
             analyserRef: refs.analyserRef,
             gainNodeRef: refs.gainNodeRef,
             connectDecks: () => true,
             getActiveChain: () => null,
-            suppressAutoplayRef: { current: false },
+            suppressAutoplayRef,
             isAutoplayHeld: false,
             syncOutputGain: vi.fn(),
             getTargetPlaybackVolume: () => 1,
@@ -342,7 +355,7 @@ const mountPlaybackMachine = ({ androidNative = false }: { androidNative?: boole
             onSeek: vi.fn(),
         });
 
-        exposed = { refs, queue, transport, interaction, isLyricsLoading };
+        exposed = { refs, suppressAutoplayRef, queue, transport, interaction, isLyricsLoading };
         return null;
     }
 
@@ -355,6 +368,7 @@ const mountPlaybackMachine = ({ androidNative = false }: { androidNative?: boole
         deck,
         playCalls,
         get refs() { return exposed.refs; },
+        get suppressAutoplayRef() { return exposed.suppressAutoplayRef; },
         get queue() { return exposed.queue; },
         get transport() { return exposed.transport; },
         get interaction() { return exposed.interaction; },
@@ -405,6 +419,7 @@ afterEach(() => {
     root = null;
     playbackFade.cancel();
     registerPlaybackFadeGraph(null);
+    resetAndroidAudioInterruptionStateForTests();
     (window as unknown as { Capacitor?: unknown }).Capacitor = originalCapacitor;
     vi.restoreAllMocks();
 });
@@ -530,7 +545,8 @@ describe('playback pause vs autoplay race state machine', () => {
             switchPromise = machine.queue.playSong(songB, [songA, songB]);
         });
 
-        // Advance past audio + cover so audioSrc is set while lyrics are still loading.
+        // Advance past audio + cover so audioSrc is set while lyrics are still loading:
+        // foreground playback starts immediately without waiting for lyrics.
         await act(async () => {
             gatesB.audio.resolve();
             await flushMicrotasks();
@@ -539,8 +555,9 @@ describe('playback pause vs autoplay race state machine', () => {
         });
         expect(usePlaybackStore.getState().audioSrc).toBe('https://cdn.example/song-b.mp3');
         expect(machine.isLyricsLoading).toBe(true);
-        expect(machine.refs.shouldAutoPlay.current).toBe(true);
-        expect(machine.playCalls).toEqual([]);
+        expect(machine.playCalls).toEqual(['https://cdn.example/song-b.mp3']);
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
+        expect(machine.refs.shouldAutoPlay.current).toBe(false);
 
         // Pause while lyrics are still loading.
         act(() => {
@@ -557,7 +574,7 @@ describe('playback pause vs autoplay race state machine', () => {
         });
 
         expect(machine.isLyricsLoading).toBe(false);
-        expect(machine.playCalls).toEqual([]);
+        expect(machine.playCalls).toEqual(['https://cdn.example/song-b.mp3']);
         expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
         expect(machine.refs.shouldAutoPlay.current).toBe(false);
     });
@@ -597,7 +614,7 @@ describe('playback pause vs autoplay race state machine', () => {
         expect(machine.playCalls).toEqual([]);
         expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
 
-        // Test Phase 3 (lyrics loading) with native headset toggle action while isLoadingToPlay is active.
+        // Test Phase 3 (lyrics loading) with native headset toggle action while audio is playing and lyrics are still loading.
         const gatesB = gateSong(songB);
         let playB!: Promise<void>;
         act(() => {
@@ -610,6 +627,7 @@ describe('playback pause vs autoplay race state machine', () => {
             await flushMicrotasks();
         });
         expect(selectDisplayPlayerState(usePlaybackStore.getState())).toBe(PlayerState.PLAYING);
+        expect(machine.playCalls).toEqual(['https://cdn.example/song-b.mp3']);
 
         await act(async () => {
             dispatchNativeAndroidMediaAction('toggle');
@@ -622,7 +640,7 @@ describe('playback pause vs autoplay race state machine', () => {
             await playB;
             await flushMicrotasks();
         });
-        expect(machine.playCalls).toEqual([]);
+        expect(machine.playCalls).toEqual(['https://cdn.example/song-b.mp3']);
         expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
     });
 
@@ -637,8 +655,6 @@ describe('playback pause vs autoplay race state machine', () => {
         await act(async () => {
             gatesB.audio.resolve();
             await flushMicrotasks();
-            gatesB.cover.resolve(null);
-            await flushMicrotasks();
         });
         expect(usePlaybackStore.getState().isLoadingToPlay).toBe(true);
         expect(machine.deck.paused).toBe(true);
@@ -651,6 +667,8 @@ describe('playback pause vs autoplay race state machine', () => {
         expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
 
         await act(async () => {
+            gatesB.cover.resolve(null);
+            await flushMicrotasks();
             gatesB.lyrics.resolve();
             await playB;
             await flushMicrotasks();
@@ -662,7 +680,7 @@ describe('playback pause vs autoplay race state machine', () => {
     it('resumes cleanly when user explicitly plays after pausing during loading (post-load and mid-load)', async () => {
         const machine = mountPlaybackMachine();
 
-        // Case 1: Pause during lyrics loading, wait until loaded, then explicitly resume.
+        // Case 1: Pause during lyrics loading (after audio already started), wait until loaded, then explicitly resume.
         const gatesA = gateSong(songA);
         let playA!: Promise<void>;
         act(() => {
@@ -678,14 +696,17 @@ describe('playback pause vs autoplay race state machine', () => {
             await playA;
             await flushMicrotasks();
         });
-        expect(machine.playCalls).toEqual([]);
+        expect(machine.playCalls).toEqual(['https://cdn.example/song-a.mp3']);
         expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
 
         await act(async () => {
             await machine.transport.resumePlayback();
             await flushMicrotasks();
         });
-        expect(machine.playCalls).toEqual(['https://cdn.example/song-a.mp3']);
+        expect(machine.playCalls).toEqual([
+            'https://cdn.example/song-a.mp3',
+            'https://cdn.example/song-a.mp3',
+        ]);
         expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
         expect(machine.deck.paused).toBe(false);
 
@@ -709,6 +730,7 @@ describe('playback pause vs autoplay race state machine', () => {
             await flushMicrotasks();
         });
         expect(machine.playCalls).toEqual([
+            'https://cdn.example/song-a.mp3',
             'https://cdn.example/song-a.mp3',
             'https://cdn.example/song-b.mp3',
         ]);
@@ -803,5 +825,147 @@ describe('playback pause vs autoplay race state machine', () => {
 
         expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
         expect(machine.refs.shouldAutoPlay.current).toBe(false);
+    });
+
+    it('clears stale suppressAutoplayRef on explicit playSong while preserving it for isAutomixAdvance', async () => {
+        const machine = mountPlaybackMachine();
+
+        // Simulate stale suppressAutoplayRef left from a cancelled automix blend.
+        machine.suppressAutoplayRef.current = true;
+
+        // Automix advance must respect suppressAutoplayRef and NOT clear it before the bridge consumes it.
+        await act(async () => {
+            await machine.queue.playSong(songA, [songA, songB], false, { isAutomixAdvance: true });
+            await flushMicrotasks();
+        });
+        expect(machine.playCalls).toEqual([]);
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+
+        // Explicit user playSong clears stale suppressAutoplayRef and plays immediately.
+        machine.suppressAutoplayRef.current = true;
+        await act(async () => {
+            await machine.queue.playSong(songB, [songA, songB]);
+            await flushMicrotasks();
+        });
+        expect(machine.suppressAutoplayRef.current).toBe(false);
+        expect(machine.playCalls).toEqual(['https://cdn.example/song-b.mp3']);
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
+    });
+
+    it('marks programmatic pause before setAudioSrc(null) when switching from a playing track so async onPause does not swallow autoplay', async () => {
+        const machine = mountPlaybackMachine();
+
+        // Start playing song A so deck.paused === false.
+        await act(async () => {
+            await machine.queue.playSong(songA, [songA, songB]);
+            await flushMicrotasks();
+        });
+        expect(machine.deck.paused).toBe(false);
+
+        // Switch to song B and pause at cover gate right after setAudioSrc(null).
+        const gatesB = gateSong(songB);
+        let switchPromise!: Promise<void>;
+        act(() => {
+            switchPromise = machine.queue.playSong(songB, [songA, songB]);
+        });
+        await act(async () => {
+            gatesB.audio.resolve();
+            await flushMicrotasks();
+        });
+
+        expect(usePlaybackStore.getState().audioSrc).toBeNull();
+        expect(machine.refs.shouldAutoPlay.current).toBe(true);
+        // The async DOM pause event from setAudioSrc(null) must be recognized as programmatic.
+        expect(consumeProgrammaticPause(machine.deck as unknown as HTMLAudioElement)).toBe(true);
+
+        // Finish loading song B: autoplay proceeds cleanly.
+        await act(async () => {
+            gatesB.cover.resolve(null);
+            await flushMicrotasks();
+            gatesB.lyrics.resolve();
+            await switchPromise;
+            await flushMicrotasks();
+        });
+        expect(machine.playCalls).toEqual([
+            'https://cdn.example/song-a.mp3',
+            'https://cdn.example/song-b.mp3',
+        ]);
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
+    });
+
+    it('clears external_media_conflict and plays on explicit start or manual track step, while blocking automatic queue advance on Android', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const machine = mountPlaybackMachine({ androidNative: true });
+        await act(async () => {
+            await flushMicrotasks();
+        });
+
+        // 1. Explicit playlist click during external_media_conflict clears conflict and plays.
+        recordAndroidAudioInterruption({
+            seq: 1,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'conflict',
+            kind: 'external_media_conflict',
+            timestampMs: Date.now(),
+        });
+        await act(async () => {
+            await machine.queue.playSong(songA, [songA, songB, songC]);
+            await flushMicrotasks();
+        });
+        expect(getLastExternalMediaConflictAtMs()).toBe(0);
+        expect(machine.playCalls).toEqual(['https://cdn.example/song-a.mp3']);
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
+
+        // 2. Manual next track during external_media_conflict clears conflict and plays.
+        recordAndroidAudioInterruption({
+            seq: 2,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'conflict',
+            kind: 'external_media_conflict',
+            timestampMs: Date.now(),
+        });
+        await act(async () => {
+            await machine.queue.handleNextTrack();
+            await flushMicrotasks();
+        });
+        expect(getLastExternalMediaConflictAtMs()).toBe(0);
+        expect(machine.playCalls).toEqual([
+            'https://cdn.example/song-a.mp3',
+            'https://cdn.example/song-b.mp3',
+        ]);
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PLAYING);
+
+        // 3. Automatic end-of-track advance during external_media_conflict does NOT clear conflict and is blocked with console.warn.
+        recordAndroidAudioInterruption({
+            seq: 3,
+            serviceGeneration: 1,
+            active: false,
+            phase: 'conflict',
+            kind: 'external_media_conflict',
+            timestampMs: Date.now(),
+        });
+        await act(async () => {
+            await machine.queue.handleNextTrack({
+                allowStopOnMissing: true,
+                playedToEnd: true,
+                shouldNavigateToPlayer: false,
+            });
+            await flushMicrotasks();
+        });
+        expect(getLastExternalMediaConflictAtMs()).toBeGreaterThan(0);
+        expect(machine.playCalls).toEqual([
+            'https://cdn.example/song-a.mp3',
+            'https://cdn.example/song-b.mp3',
+        ]);
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(warnSpy).toHaveBeenCalledWith(
+            expect.stringContaining('[PlaybackAudioBridge]'),
+            expect.objectContaining({
+                autoPlaySource: 'auto',
+                reason: expect.stringContaining('external_media_conflict'),
+            }),
+        );
     });
 });

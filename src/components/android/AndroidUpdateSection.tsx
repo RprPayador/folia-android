@@ -8,6 +8,7 @@ import {
 } from '../../services/androidUpdateService';
 import { openOutsideLink } from '../../utils/system/outsideLink';
 import { Button, Row } from '../modal/settings/kit';
+import { AndroidUpdateLiveStatus, resolveAndroidUpdateErrorMessage } from './AndroidUpdateLiveStatus';
 import { useAndroidVersionInfo, useAndroidVersionStore } from './androidVersionStore';
 
 // Folia Android manual update check rows for Settings -> Help/About and General pages.
@@ -29,22 +30,7 @@ export const AndroidUpdateSection: React.FC<AndroidUpdateSectionProps> = ({ sub 
     const isChecking = updateStatus === 'checking';
     const notesLines = latestRelease ? formatReleaseNotesLines(latestRelease.body, 5) : [];
 
-    const resolveErrorMessage = (): string => {
-        switch (errorCode) {
-            case 'rate-limited':
-                return t('android.updates.errorRateLimited');
-            case 'timeout':
-                return t('android.updates.errorTimeout');
-            case 'no-releases':
-                return t('android.updates.errorNoReleases');
-            case 'invalid-response':
-                return t('android.updates.errorInvalidResponse');
-            case 'http-error':
-                return t('android.updates.errorHttp', { status: httpStatus ?? 0 });
-            default:
-                return t('android.updates.errorNetwork');
-        }
-    };
+    const errorMessage = resolveAndroidUpdateErrorMessage(t, errorCode, httpStatus);
 
     const hint = versionInfo.isPreview
         ? t('android.updates.checkHintPreview', { repo: ANDROID_REPO_SLUG, version: versionInfo.version })
@@ -52,6 +38,7 @@ export const AndroidUpdateSection: React.FC<AndroidUpdateSectionProps> = ({ sub 
 
     return (
         <>
+            <AndroidUpdateLiveStatus />
             <Row
                 sub={sub}
                 label={t('android.updates.checkTitle')}
@@ -135,7 +122,7 @@ export const AndroidUpdateSection: React.FC<AndroidUpdateSectionProps> = ({ sub 
                     label={(
                         <span className="inline-flex items-center gap-2 text-[color:var(--st-t2)]">
                             <AlertCircle size={15} className="shrink-0 text-[color:var(--st-err,var(--android-like-cloud-ink,#ef6f6f))]" aria-hidden="true" />
-                            <span>{resolveErrorMessage()}</span>
+                            <span>{errorMessage}</span>
                         </span>
                     )}
                 >

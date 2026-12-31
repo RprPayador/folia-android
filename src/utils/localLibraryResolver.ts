@@ -46,16 +46,37 @@ export const resolveLocalLibraryEntity = ({
   if (!displayName) return null;
   const normalizedName = normalizeLocalLibraryName(displayName);
   const index = preparedIndex ?? buildLocalLibraryIndex(entities);
-  const candidateIds = (index.entityIdsByAlias.get(`${kind}:${normalizedName}`) || [])
-    .map(id => followEntityRedirect(id, index.entitiesById))
-    .filter((id): id is string => Boolean(id));
-  const uniqueCandidateIds = Array.from(new Set(candidateIds));
+  const uniqueCandidateIds = new Set<string>();
+  const rawCandidateIds = index.entityIdsByAlias.get(`${kind}:${normalizedName}`);
+  if (rawCandidateIds) {
+    for (const id of rawCandidateIds) {
+      const redirected = followEntityRedirect(id, index.entitiesById);
+      if (redirected) uniqueCandidateIds.add(redirected);
+    }
+  }
 
-  const contextualIds = [currentEntityId, ...preferredEntityIds]
-    .map(id => id && followEntityRedirect(id, index.entitiesById))
-    .filter((id): id is string => Boolean(id));
-  const contextualMatch = contextualIds.find(id => uniqueCandidateIds.includes(id));
-  const resolvedId = uniqueCandidateIds.length === 1 ? uniqueCandidateIds[0] : contextualMatch;
+  let resolvedId: string | undefined;
+  if (uniqueCandidateIds.size === 1) {
+    resolvedId = uniqueCandidateIds.values().next().value;
+  } else if (uniqueCandidateIds.size > 1) {
+    if (currentEntityId) {
+      const redirectedCurrent = followEntityRedirect(currentEntityId, index.entitiesById);
+      if (redirectedCurrent && uniqueCandidateIds.has(redirectedCurrent)) {
+        resolvedId = redirectedCurrent;
+      }
+    }
+    if (!resolvedId) {
+      for (const preferredId of preferredEntityIds) {
+        if (!preferredId) continue;
+        const redirectedPreferred = followEntityRedirect(preferredId, index.entitiesById);
+        if (redirectedPreferred && uniqueCandidateIds.has(redirectedPreferred)) {
+          resolvedId = redirectedPreferred;
+          break;
+        }
+      }
+    }
+  }
+
   const resolved = resolvedId ? index.entitiesById.get(resolvedId) : undefined;
   if (resolved) return { entity: resolved, created: false };
 
@@ -65,7 +86,7 @@ export const resolveLocalLibraryEntity = ({
     displayName,
     aliases: [displayName],
     normalizedAliases: [normalizedName],
-    needsReview: uniqueCandidateIds.length > 1 || undefined,
+    needsReview: uniqueCandidateIds.size > 1 || undefined,
     createdAt: now,
     updatedAt: now,
   };

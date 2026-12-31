@@ -664,11 +664,14 @@ class MediaPlaybackServicePolicyTest {
     }
 
     @Test
-    fun ensureForegroundForBackgroundPromotesSynchronouslyOnMainThreadAndPostsOffMainThread() {
+    fun ensureForegroundForBackgroundPostsNonBlockingOnAllThreadsAndSkipsFastPathWhenUnneeded() {
         val previousService = MediaPlaybackService.activeInstance
         val previousPending = MediaPlaybackService.pendingForegroundStart
         try {
+            MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.pendingForegroundStart = false
+
+            // 1. Main thread with active playback not yet foreground: posts non-blocking runnable instead of running synchronously.
             val mainThreadService = TestMediaPlaybackService().apply {
                 onMainThread = true
                 isPlaying = true
@@ -677,11 +680,31 @@ class MediaPlaybackServicePolicyTest {
             MediaPlaybackService.activeInstance = mainThreadService
 
             MediaPlaybackService.ensureForegroundForBackground()
+            // Duplicate call before queue drains (e.g. onPause + onStop) also posts non-blocking.
+            MediaPlaybackService.ensureForegroundForBackground()
 
+            assertFalse(mainThreadService.isForeground)
+            assertEquals(0, mainThreadService.startForegroundCount)
+            assertEquals(0, mainThreadService.notifyCount)
+            assertEquals(2, mainThreadService.postedRunnables.size)
+
+            mainThreadService.postedRunnables.removeAt(0).run()
             assertTrue(mainThreadService.isForeground)
             assertEquals(1, mainThreadService.startForegroundCount)
-            assertTrue(mainThreadService.postedRunnables.isEmpty())
+            assertEquals(0, mainThreadService.notifyCount)
 
+            // Second queued runnable observes isForeground == true and skips without re-notifying.
+            mainThreadService.postedRunnables.removeAt(0).run()
+            assertEquals(1, mainThreadService.startForegroundCount)
+            assertEquals(0, mainThreadService.notifyCount)
+
+            // 2. Already foreground fast path: returns immediately without allocating/posting a Runnable or calling notify.
+            MediaPlaybackService.ensureForegroundForBackground()
+            assertTrue(mainThreadService.postedRunnables.isEmpty())
+            assertEquals(1, mainThreadService.startForegroundCount)
+            assertEquals(0, mainThreadService.notifyCount)
+
+            // 3. Off-main thread with active playback not yet foreground: posts runnable and promotes when executed.
             val bgThreadService = TestMediaPlaybackService().apply {
                 onMainThread = false
                 isPlaying = true
@@ -698,7 +721,23 @@ class MediaPlaybackServicePolicyTest {
             bgThreadService.postedRunnables.removeAt(0).run()
             assertTrue(bgThreadService.isForeground)
             assertEquals(1, bgThreadService.startForegroundCount)
+            assertEquals(0, bgThreadService.notifyCount)
+
+            // 4. Inactive playback fast path: skips without posting.
+            val pausedService = TestMediaPlaybackService().apply {
+                onMainThread = true
+                isPlaying = false
+                isBuffering = false
+                isForeground = false
+            }
+            MediaPlaybackService.activeInstance = pausedService
+
+            MediaPlaybackService.ensureForegroundForBackground()
+            assertTrue(pausedService.postedRunnables.isEmpty())
+            assertEquals(0, pausedService.startForegroundCount)
+            assertEquals(0, pausedService.notifyCount)
         } finally {
+            MediaPlaybackService.resetCloseDismissal()
             MediaPlaybackService.activeInstance = previousService
             MediaPlaybackService.pendingForegroundStart = previousPending
         }

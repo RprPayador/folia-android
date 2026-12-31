@@ -257,7 +257,7 @@ internal class PluginSafLibraryHandler(
             }
         }
 
-        runtime.submitIoTask(call = call, rejectedMessage = "Plugin is destroyed") {
+        runtime.submitHeavyIoTask(call = call, rejectedMessage = "Plugin is destroyed") {
             var activeFolder = rootFolderName.orEmpty()
             var lastCompleted = 0
             var lastTotal = 0
@@ -274,7 +274,7 @@ internal class PluginSafLibraryHandler(
                     lastTotal = total
                     emitLocalScanProgress(true, folder, completed, total)
                 }
-                if (runtime.isDestroyed.get()) return@submitIoTask
+                if (runtime.isDestroyed.get()) return@submitHeavyIoTask
                 emitLocalScanProgress(false, result.rootFolderName, result.audioTracks.size, result.audioTracks.size)
 
                 val filesArr = JSArray()

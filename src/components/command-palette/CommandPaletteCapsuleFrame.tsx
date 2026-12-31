@@ -14,6 +14,7 @@ type CommandPaletteCapsuleFrameProps = {
     /** The bar as it is when the palette closes: what the panel folds back into. */
     exitFrame: CapsuleFrame;
     isOpen: boolean;
+    isDaylight?: boolean;
     hasClearBackdrop: boolean;
     backdropStyle: React.CSSProperties;
     onClose: () => void;
@@ -54,6 +55,7 @@ const CommandPaletteCapsuleFrame: React.FC<CommandPaletteCapsuleFrameProps> = ({
     frame,
     exitFrame,
     isOpen,
+    isDaylight = false,
     hasClearBackdrop,
     backdropStyle,
     onClose,
@@ -68,6 +70,7 @@ const CommandPaletteCapsuleFrame: React.FC<CommandPaletteCapsuleFrameProps> = ({
             <motion.div
                 data-folia-keyboard-window="true"
                 data-palette-frame="capsule"
+                data-palette-daylight={isDaylight ? 'true' : 'false'}
                 className={`fixed inset-0 z-[150] flex items-end justify-center pt-[calc(var(--folia-safe-top,0px)+16px)] pr-[calc(var(--folia-safe-right,0px)+16px)] pb-[max(var(--capsule-bottom-gap,0px),var(--folia-safe-bottom,0px))] pl-[calc(var(--folia-safe-left,0px)+16px)] ${hasClearBackdrop ? '' : 'backdrop-blur-md'}`}
                 style={{
                     ...backdropStyle,

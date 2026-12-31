@@ -309,6 +309,85 @@ describe('sync schema parsing', () => {
         expect(bundle?.themes[0].fingerprint).toBe('netease:id:123');
     });
 
+    it('deduplicates duplicate theme fingerprints in sync library exports by newer updatedAt', () => {
+        const exportedAt = '2026-07-08T00:00:00.000Z';
+        const makeTheme = (primaryColor: string) => ({
+            light: { name: 'Light', backgroundColor: '#fff', primaryColor, secondaryColor: '#333', accentColor: '#555', fontStyle: 'sans', animationIntensity: 'normal' },
+            dark: { name: 'Dark', backgroundColor: '#111', primaryColor: '#fff', secondaryColor: '#ddd', accentColor: '#aaa', fontStyle: 'sans', animationIntensity: 'normal' },
+        });
+        const bundle = parseSyncLibraryExportBundle({
+            kind: 'folia-sync-export',
+            schemaVersion: 1,
+            exportedAt,
+            settings: null,
+            themes: [
+                {
+                    fingerprint: 'netease:id:1',
+                    updatedAt: '2026-07-08T02:00:00.000Z',
+                    source: 'edited',
+                    theme: makeTheme('#222222'),
+                },
+                {
+                    fingerprint: 'netease:id:1',
+                    updatedAt: '2026-07-08T01:00:00.000Z',
+                    source: 'auto',
+                    theme: makeTheme('#111111'),
+                },
+                {
+                    fingerprint: 'netease:id:2',
+                    updatedAt: '2026-07-08T01:00:00.000Z',
+                    source: 'auto',
+                    theme: makeTheme('#333333'),
+                },
+                {
+                    fingerprint: 'netease:id:2',
+                    updatedAt: '2026-07-08T03:00:00.000Z',
+                    source: 'manual',
+                    theme: makeTheme('#444444'),
+                },
+                {
+                    fingerprint: 'netease:id:3',
+                    updatedAt: '2026-07-08T04:00:00.000Z',
+                    source: 'auto',
+                    theme: makeTheme('#555555'),
+                },
+                {
+                    fingerprint: 'netease:id:3',
+                    updatedAt: '2026-07-08T04:00:00.000Z',
+                    source: 'edited',
+                    theme: makeTheme('#666666'),
+                },
+            ],
+        });
+
+        expect(bundle?.themes).toHaveLength(3);
+        expect(bundle?.themes.map(theme => ({
+            fingerprint: theme.fingerprint,
+            updatedAt: theme.updatedAt,
+            source: theme.source,
+            primaryColor: theme.theme.light.primaryColor,
+        }))).toEqual([
+            {
+                fingerprint: 'netease:id:1',
+                updatedAt: '2026-07-08T02:00:00.000Z',
+                source: 'edited',
+                primaryColor: '#222222',
+            },
+            {
+                fingerprint: 'netease:id:2',
+                updatedAt: '2026-07-08T03:00:00.000Z',
+                source: 'manual',
+                primaryColor: '#444444',
+            },
+            {
+                fingerprint: 'netease:id:3',
+                updatedAt: '2026-07-08T04:00:00.000Z',
+                source: 'edited',
+                primaryColor: '#666666',
+            },
+        ]);
+    });
+
     it('rejects sync library exports with malformed nested records', () => {
         const baseBundle = {
             kind: 'folia-sync-export',

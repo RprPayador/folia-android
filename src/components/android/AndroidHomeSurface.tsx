@@ -249,9 +249,10 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const streamingMultiSourceLayout = useAndroidUiStore(state => state.streamingMultiSourceLayout);
     const expandedCarouselSectionId = useAndroidUiStore(state => state.expandedCarouselSectionId);
     const setExpandedCarouselSectionId = useAndroidUiStore(state => state.setExpandedCarouselSectionId);
-    const isMobileStreamingMenuOpen = useAndroidUiStore(state => state.isMobileStreamingMenuOpen);
-    const setMobileStreamingMenuOpen = useAndroidUiStore(state => state.setMobileStreamingMenuOpen);
-    const toggleMobileStreamingMenuOpen = useAndroidUiStore(state => state.toggleMobileStreamingMenuOpen);
+    const [isMobileStreamingMenuOpen, setMobileStreamingMenuOpen] = useState(false);
+    const toggleMobileStreamingMenuOpen = useCallback(() => {
+        setMobileStreamingMenuOpen(prev => !prev);
+    }, []);
     const selectedCollection = useAndroidUiStore(state => state.selectedCollection);
     const setSelectedCollection = useAndroidUiStore(state => state.setSelectedCollection);
     const isCookieDialogOpen = useAndroidUiStore(state => state.isCookieDialogOpen);
@@ -548,7 +549,7 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
         } else {
             openLoginWindow(targetProviderId, anchor ?? undefined);
         }
-    }, [setCookieDialogOpen, setMobileStreamingMenuOpen]);
+    }, [setCookieDialogOpen]);
 
     const handleLogoutSource = useCallback(async (targetProviderId: OnlineProviderId) => {
         await account.logout(targetProviderId);
@@ -598,7 +599,13 @@ export const AndroidHomeSurface: React.FC<AndroidHomeSurfaceProps> = ({
     const isMobileStreamingDrawerOpen = !useLeftRail && activeSection === 'streaming' && isMobileStreamingMenuOpen;
     const handleCloseMobileStreamingMenu = useCallback(() => {
         setMobileStreamingMenuOpen(false);
-    }, [setMobileStreamingMenuOpen]);
+    }, []);
+
+    useEffect(() => {
+        if (useLeftRail || activeSection !== 'streaming' || !isInteractive) {
+            setMobileStreamingMenuOpen(false);
+        }
+    }, [activeSection, isInteractive, useLeftRail]);
 
     useDialogA11y({
         isOpen: isMobileStreamingDrawerOpen && isInteractive,

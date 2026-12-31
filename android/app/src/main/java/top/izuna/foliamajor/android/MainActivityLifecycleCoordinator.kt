@@ -576,3 +576,40 @@ internal object MainActivityNetworkPolicyCoordinator {
         )
     }
 }
+
+/**
+ * 封装 `MainActivity` 切后台渲染降载与前台通知补晋升的生命周期协作决策：
+ * - 非多窗口模式下在 `onPause` 提前通知前端降载并请求非阻塞前台服务检查；
+ * - 多窗口分屏模式下 `onPause` 不冻结仍可见的窗口，由 `onStop` 兜底降载；
+ * - `onStart` 与 `onResume` 均发出前台恢复信号（由前端 `lastBackgroundRef` 幂等去重），
+ *   避免取消手势或关闭系统弹窗仅触发 `onPause -> onResume` 时动画停留在冻结态。
+ */
+internal object MainActivityBackgroundTransitionCoordinator {
+    fun onStart(emitBackgroundState: (Boolean) -> Unit) {
+        emitBackgroundState(false)
+    }
+
+    fun onResume(emitBackgroundState: (Boolean) -> Unit) {
+        emitBackgroundState(false)
+    }
+
+    fun onPause(
+        isInMultiWindowMode: Boolean,
+        ensureForegroundForBackground: () -> Unit,
+        emitBackgroundState: (Boolean) -> Unit,
+    ) {
+        if (isInMultiWindowMode) {
+            return
+        }
+        emitBackgroundState(true)
+        ensureForegroundForBackground()
+    }
+
+    fun onStop(
+        ensureForegroundForBackground: () -> Unit,
+        emitBackgroundState: (Boolean) -> Unit,
+    ) {
+        ensureForegroundForBackground()
+        emitBackgroundState(true)
+    }
+}
