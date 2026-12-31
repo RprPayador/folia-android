@@ -103,7 +103,7 @@ describe('syncCoordinator importSyncLibraryBundle', () => {
         repoMocks.restoreLocalThemeCache.mockResolvedValue(undefined);
     });
 
-    it('pushes remote first, writes local cache & settings with refreshed monotonic timestamp, and dispatches folia-themes-synced', async () => {
+    it('commits local cache & settings first, dispatches folia-themes-synced, and then pushes remote with refreshed monotonic timestamp', async () => {
         const callOrder: string[] = [];
         repoMocks.fetchRemoteSyncState.mockImplementation(async () => {
             callOrder.push('fetchRemoteState');
@@ -132,7 +132,7 @@ describe('syncCoordinator importSyncLibraryBundle', () => {
         const { importSyncLibraryBundle } = await import('@/services/sync/syncCoordinator');
         await expect(importSyncLibraryBundle(inputBundle, { pushRemote: true })).resolves.toBe(true);
 
-        expect(callOrder).toEqual(['fetchRemoteState', 'pushRemote', 'saveLocal', 'applySettings', 'event:folia-themes-synced']);
+        expect(callOrder).toEqual(['fetchRemoteState', 'saveLocal', 'applySettings', 'event:folia-themes-synced', 'pushRemote']);
         const pushedBundle = repoMocks.pushSyncLibraryBundleToRemote.mock.calls[0]?.[0] as SyncLibraryExportBundle;
         const savedBundle = repoMocks.saveSyncLibraryBundleToLocalCache.mock.calls[0]?.[0] as SyncLibraryExportBundle;
         expect(pushedBundle.settings?.updatedAt).toBeDefined();
@@ -195,21 +195,63 @@ describe('syncCoordinator importSyncLibraryBundle', () => {
         expect(settingsMocks.applySyncedVisualSettings).not.toHaveBeenCalled();
     });
 
-    it('leaves local cache, visual settings, and timestamp untouched when remote push fails', async () => {
-        localStorage.setItem(LOCAL_SETTINGS_UPDATED_AT_KEY, '2026-07-01T00:00:00.000Z');
-        repoMocks.pushSyncLibraryBundleToRemote.mockRejectedValue(new Error('401 Unauthorized'));
+    it('preserves committed local state and records error status when remote push fails mid-flight so subsequent syncNow converges without overwriting local', async () => {
+        const previousLocalAt = '2026-07-01T00:00:00.000Z';
+        localStorage.setItem(LOCAL_SETTINGS_UPDATED_AT_KEY, previousLocalAt);
+        repoMocks.fetchRemoteSyncState.mockResolvedValueOnce({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            settingsUpdatedAt: '2026-07-02T00:00:00.000Z',
+            themesUpdatedAt: '2026-07-02T00:00:00.000Z',
+            themeCount: 1,
+        });
+        repoMocks.pushSyncLibraryBundleToRemote.mockRejectedValueOnce(new Error('Network timeout on batch 2'));
 
-        const { importSyncLibraryBundle } = await import('@/services/sync/syncCoordinator');
-        await expect(importSyncLibraryBundle(createBundle(true), { pushRemote: true })).rejects.toThrow('401 Unauthorized');
+        const { importSyncLibraryBundle, syncNow } = await import('@/services/sync/syncCoordinator');
+        await expect(importSyncLibraryBundle(createBundle(true), { pushRemote: true })).rejects.toThrow('Network timeout on batch 2');
 
-        expect(repoMocks.saveSyncLibraryBundleToLocalCache).not.toHaveBeenCalled();
-        expect(settingsMocks.applySyncedVisualSettings).not.toHaveBeenCalled();
-        expect(dispatchEvent).not.toHaveBeenCalled();
-        expect(localStorage.getItem(LOCAL_SETTINGS_UPDATED_AT_KEY)).toBe('2026-07-01T00:00:00.000Z');
+        expect(repoMocks.saveSyncLibraryBundleToLocalCache).toHaveBeenCalledTimes(1);
+        expect(settingsMocks.applySyncedVisualSettings).toHaveBeenCalledTimes(1);
+        expect(repoMocks.restoreLocalThemeCache).not.toHaveBeenCalled();
+        expect(dispatchEvent).toHaveBeenCalledTimes(1);
+        expect((dispatchEvent.mock.calls[0]?.[0] as Event).type).toBe('folia-themes-synced');
+
+        const committedBundle = repoMocks.saveSyncLibraryBundleToLocalCache.mock.calls[0]?.[0] as SyncLibraryExportBundle;
+        const refreshedAt = committedBundle.settings?.updatedAt ?? '';
+        expect(Date.parse(refreshedAt)).toBeGreaterThan(Date.parse('2026-07-02T00:00:00.000Z'));
+        expect(localStorage.getItem(LOCAL_SETTINGS_UPDATED_AT_KEY)).toBe(refreshedAt);
         expect(syncConfigMocks.setSyncStatus).toHaveBeenLastCalledWith({
             state: 'error',
-            lastError: '401 Unauthorized',
+            lastError: 'Network timeout on batch 2',
         });
+
+        // Subsequent sync sees partial remote data at <= refreshedAt, does not overwrite local, and uploads remaining themes.
+        repoMocks.fetchRemoteSyncState.mockResolvedValueOnce({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            settingsUpdatedAt: refreshedAt,
+            themesUpdatedAt: refreshedAt,
+            themeCount: 1,
+        });
+        repoMocks.pushMissingLocalThemesToRemote.mockResolvedValueOnce({
+            uploadedCount: 1,
+            downloadedCount: 0,
+            checkedLocalThemeCount: 1,
+            diffBucketCount: 1,
+            skippedRemoteThemeScan: false,
+        });
+        repoMocks.fetchRemoteSettingsIfNewer.mockImplementationOnce(async (localAt: string | null, state: { settingsUpdatedAt: string | null } | null) => (
+            state?.settingsUpdatedAt && localAt && Date.parse(state.settingsUpdatedAt) > Date.parse(localAt)
+                ? { schemaVersion: SYNC_SCHEMA_VERSION, updatedAt: state.settingsUpdatedAt, data: { visualizerMode: 'classic' } }
+                : null
+        ));
+        settingsMocks.applySyncedVisualSettings.mockClear();
+
+        const syncResult = await syncNow({ applyRemoteSettings: true, syncThemes: true });
+        expect(syncResult).toMatchObject({
+            uploadedThemeCount: 1,
+            downloadedThemeCount: 0,
+            appliedRemoteSettings: false,
+        });
+        expect(settingsMocks.applySyncedVisualSettings).not.toHaveBeenCalled();
     });
 
     it('leaves local state untouched when fetching remote state fails before push', async () => {
@@ -244,13 +286,43 @@ describe('syncCoordinator importSyncLibraryBundle', () => {
         expect((dispatchEvent.mock.calls[0]?.[0] as Event).type).toBe('folia-themes-synced');
     });
 
-    it('rolls back visual settings, timestamp, and theme cache if applying settings throws', async () => {
+    it('does not push to remote when saving local theme cache fails', async () => {
+        const previousLocalAt = '2026-07-01T00:00:00.000Z';
+        localStorage.setItem(LOCAL_SETTINGS_UPDATED_AT_KEY, previousLocalAt);
+        repoMocks.fetchRemoteSyncState.mockResolvedValueOnce({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            settingsUpdatedAt: '2026-07-02T00:00:00.000Z',
+            themesUpdatedAt: '2026-07-02T00:00:00.000Z',
+            themeCount: 1,
+        });
+        repoMocks.saveSyncLibraryBundleToLocalCache.mockRejectedValueOnce(new Error('IndexedDB write failed'));
+
+        const { importSyncLibraryBundle } = await import('@/services/sync/syncCoordinator');
+        await expect(importSyncLibraryBundle(createBundle(true), { pushRemote: true })).rejects.toThrow('IndexedDB write failed');
+
+        expect(repoMocks.pushSyncLibraryBundleToRemote).not.toHaveBeenCalled();
+        expect(settingsMocks.applySyncedVisualSettings).not.toHaveBeenCalled();
+        expect(dispatchEvent).not.toHaveBeenCalled();
+        expect(localStorage.getItem(LOCAL_SETTINGS_UPDATED_AT_KEY)).toBe(previousLocalAt);
+        expect(syncConfigMocks.setSyncStatus).toHaveBeenLastCalledWith({
+            state: 'error',
+            lastError: 'IndexedDB write failed',
+        });
+    });
+
+    it('rolls back visual settings, timestamp, and theme cache without pushing remote if applying settings throws', async () => {
         const previousSnapshot = {
             entries: [],
             registryRecords: [{ fingerprint: 'netease:id:1', cacheKey: 'dual_theme_1', updatedAt: '2026-07-01T00:00:00.000Z', source: 'manual' as const }],
             watermark: null,
         };
         localStorage.setItem(LOCAL_SETTINGS_UPDATED_AT_KEY, '2026-07-01T00:00:00.000Z');
+        repoMocks.fetchRemoteSyncState.mockResolvedValueOnce({
+            schemaVersion: SYNC_SCHEMA_VERSION,
+            settingsUpdatedAt: '2026-07-02T00:00:00.000Z',
+            themesUpdatedAt: '2026-07-02T00:00:00.000Z',
+            themeCount: 1,
+        });
         repoMocks.snapshotLocalThemeCache.mockResolvedValue(previousSnapshot);
         settingsMocks.buildSyncedVisualSettings.mockReturnValue({ visualizerMode: 'classic' });
         settingsMocks.applySyncedVisualSettings
@@ -260,8 +332,9 @@ describe('syncCoordinator importSyncLibraryBundle', () => {
             .mockImplementationOnce(() => undefined);
 
         const { importSyncLibraryBundle } = await import('@/services/sync/syncCoordinator');
-        await expect(importSyncLibraryBundle(createBundle(true), { pushRemote: false })).rejects.toThrow('Settings store write failed');
+        await expect(importSyncLibraryBundle(createBundle(true), { pushRemote: true })).rejects.toThrow('Settings store write failed');
 
+        expect(repoMocks.pushSyncLibraryBundleToRemote).not.toHaveBeenCalled();
         expect(settingsMocks.applySyncedVisualSettings).toHaveBeenNthCalledWith(2, { mockState: true }, { visualizerMode: 'classic' });
         expect(localStorage.getItem(LOCAL_SETTINGS_UPDATED_AT_KEY)).toBe('2026-07-01T00:00:00.000Z');
         expect(repoMocks.restoreLocalThemeCache).toHaveBeenCalledWith(previousSnapshot);

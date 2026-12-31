@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAndroidBackDismiss } from '../../../hooks/useAndroidBackDismiss';
+import { useMenuKeyboardNav } from '../../../hooks/useMenuKeyboardNav';
 import { hasBlockingAndroidBackOverlay } from '../../shared/androidBackGuards';
 import { summaryOfSection } from './exploreWall';
 import type { WallSection } from './wallLayout';
@@ -24,8 +25,31 @@ type LatticeSectionFinderProps = {
 export default function LatticeSectionFinder({ sections, current, onChoose }: LatticeSectionFinderProps) {
     const { t } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
+    const [openedByKeyboard, setOpenedByKeyboard] = useState(false);
+    const menuId = useId();
     const pillRef = useRef<HTMLButtonElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
+
+    const closeMenu = useCallback(() => {
+        setIsOpen(false);
+        setOpenedByKeyboard(false);
+    }, []);
+
+    const openFromKeyboard = useCallback(() => {
+        setOpenedByKeyboard(true);
+        setIsOpen(true);
+    }, []);
+
+    const { menuKeyDown, triggerKeyDown } = useMenuKeyboardNav({
+        isOpen,
+        menuRef: listRef,
+        triggerRef: pillRef,
+        onOpen: openFromKeyboard,
+        onClose: closeMenu,
+        initialFocusSelector: '[aria-current="true"], .is-current',
+        autoFocusOnOpen: openedByKeyboard,
+        restoreFocusOnClose: true,
+    });
 
     // A press anywhere else closes the list: on the wall it starts a drag, and the list would be in its way.
     useEffect(() => {
@@ -33,53 +57,64 @@ export default function LatticeSectionFinder({ sections, current, onChoose }: La
         const closeFromOutside = (event: PointerEvent) => {
             const target = event.target instanceof Node ? event.target : null;
             if (target && (pillRef.current?.contains(target) || listRef.current?.contains(target))) return;
-            setIsOpen(false);
+            closeMenu();
         };
         window.addEventListener('pointerdown', closeFromOutside, true);
         return () => window.removeEventListener('pointerdown', closeFromOutside, true);
-    }, [isOpen]);
+    }, [closeMenu, isOpen]);
 
     const section = sections[current];
 
     useAndroidBackDismiss(isOpen && Boolean(section), () => {
         if (hasBlockingAndroidBackOverlay()) return false;
-        setIsOpen(false);
+        closeMenu();
         return true;
     });
 
     if (!section) return null;
 
-    // Escape, with the focus on the pill or in the list, closes the list and nothing else.
-    const closeOnEscape = (event: KeyboardEvent<HTMLElement>) => {
-        if (event.key !== 'Escape' || !isOpen) return;
-        event.preventDefault();
-        event.stopPropagation();
-        setIsOpen(false);
-        pillRef.current?.focus({ preventScroll: true });
-    };
     const position = `${current + 1}/${sections.length}`;
     const name = section.heading ? `${position} · ${section.heading}` : position;
 
     return (
         <>
             <button ref={pillRef} type="button" className="lattice-back lattice-sections-pill"
-                aria-haspopup="menu" aria-expanded={isOpen}
+                aria-haspopup="menu" aria-expanded={isOpen} aria-controls={isOpen ? menuId : undefined}
                 aria-label={`${t('home.latticeSections')}: ${name}`} title={t('home.latticeSections')}
                 onMouseDown={event => event.preventDefault()}
-                onClick={() => setIsOpen(open => !open)}
-                onKeyDown={closeOnEscape}>
+                onClick={event => {
+                    const fromKeyboard = event.detail === 0;
+                    if (isOpen) {
+                        closeMenu();
+                    } else {
+                        setOpenedByKeyboard(fromKeyboard);
+                        setIsOpen(true);
+                    }
+                }}
+                onKeyDown={triggerKeyDown}>
                 <span className="lattice-sections-name">{name}</span>
                 <ChevronDown size={16} />
             </button>
             {isOpen && (
-                <div ref={listRef} className="lattice-sections-list" role="menu" aria-label={t('home.latticeSections')} onKeyDown={closeOnEscape}>
+                <div
+                    ref={listRef}
+                    id={menuId}
+                    className="lattice-sections-list"
+                    role="menu"
+                    aria-label={t('home.latticeSections')}
+                    onKeyDown={menuKeyDown}
+                >
                     {sections.map((entry, index) => (
                         <button key={`${index}:${entry.key}`} type="button" role="menuitem"
+                            aria-current={index === current ? 'true' : undefined}
                             className={index === current ? 'is-current' : ''}
                             onMouseDown={event => event.preventDefault()}
-                            onClick={() => {
-                                setIsOpen(false);
+                            onClick={event => {
+                                closeMenu();
                                 onChoose(index);
+                                if (event.detail === 0) {
+                                    pillRef.current?.focus({ preventScroll: true });
+                                }
                             }}>
                             <span>{String(index + 1).padStart(2, '0')}</span>
                             {/* A section without a heading is told by what it holds. */}

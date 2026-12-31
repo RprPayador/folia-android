@@ -87,7 +87,6 @@ describe('Android multi-source streaming store & helpers', () => {
             isStreamingMenuExpanded: false,
             streamingMultiSourceLayout: 'accordion',
             expandedCarouselSectionId: null,
-            isMobileStreamingMenuOpen: false,
             selectedCollection: null,
             isCookieDialogOpen: false,
             cookieDialogProviderId: null,
@@ -149,7 +148,7 @@ describe('Android multi-source streaming store & helpers', () => {
         expect(formatStreamingSectionHeading('SoundCloud', 'Stream 动态流')).toBe('SoundCloud · Stream 动态流');
     });
 
-    it('persists left-rail collapsible streaming submenu state and closes portrait dropdown via Back overlay', () => {
+    it('persists left-rail collapsible streaming submenu state', () => {
         expect(useAndroidUiStore.getState().isStreamingMenuExpanded).toBe(false);
 
         useAndroidUiStore.getState().toggleStreamingMenuExpanded();
@@ -159,16 +158,6 @@ describe('Android multi-source streaming store & helpers', () => {
         useAndroidUiStore.getState().setStreamingMenuExpanded(false);
         expect(useAndroidUiStore.getState().isStreamingMenuExpanded).toBe(false);
         expect(storage.getItem(ANDROID_STREAMING_MENU_EXPANDED_STORAGE_KEY)).toBe('false');
-
-        // Portrait dropdown opens, closes via Back (closeTopOverlay), and resets on section change.
-        useAndroidUiStore.getState().toggleMobileStreamingMenuOpen();
-        expect(useAndroidUiStore.getState().isMobileStreamingMenuOpen).toBe(true);
-        expect(useAndroidUiStore.getState().closeTopOverlay('home')).toBe(true);
-        expect(useAndroidUiStore.getState().isMobileStreamingMenuOpen).toBe(false);
-
-        useAndroidUiStore.getState().setMobileStreamingMenuOpen(true);
-        useAndroidUiStore.getState().setActiveSection('local');
-        expect(useAndroidUiStore.getState().isMobileStreamingMenuOpen).toBe(false);
     });
 
     it('never leaks another provider fallback playlists into a signed-out or empty provider section', () => {

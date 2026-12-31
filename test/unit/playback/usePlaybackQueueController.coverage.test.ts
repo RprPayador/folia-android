@@ -504,4 +504,46 @@ describe('usePlaybackQueueController uncovered exports', () => {
         });
         expect(idsOf(usePlaybackStore.getState().playQueue)).toEqual(['a']);
     });
+
+    it('persists shuffled queue in default shuffle mode (shuffleRoundNoRepeat=false) with currentSong pinned first', () => {
+        const [a, b, c, d] = [onlineSong('a'), onlineSong('b'), onlineSong('c'), onlineSong('d')];
+        useAudioSettingsStore.setState({ shuffleRoundNoRepeat: false });
+        usePlaybackStore.setState({
+            activePlaybackContext: 'main',
+            currentSong: a,
+            playQueue: [a, b, c, d],
+            isFmMode: false,
+        });
+        vi.spyOn(Math, 'random').mockReturnValue(0);
+
+        const { controller, persistLastPlaybackCache } = useMountedController();
+        controller.shuffleQueue();
+
+        const nextQueue = usePlaybackStore.getState().playQueue;
+        expect(nextQueue[0]).toEqual(a);
+        expect(idsOf(nextQueue).slice().sort()).toEqual(['a', 'b', 'c', 'd']);
+        expect(persistLastPlaybackCache).toHaveBeenCalledTimes(1);
+        expect(persistLastPlaybackCache).toHaveBeenCalledWith(a, nextQueue);
+        expect(invalidateAndRefetchMock).toHaveBeenCalledWith(a, nextQueue, expect.anything(), undefined);
+    });
+
+    it('persists shuffled queue safely when currentSong is null in default shuffle mode', () => {
+        const [a, b, c] = [onlineSong('a'), onlineSong('b'), onlineSong('c')];
+        useAudioSettingsStore.setState({ shuffleRoundNoRepeat: false });
+        usePlaybackStore.setState({
+            activePlaybackContext: 'main',
+            currentSong: null,
+            playQueue: [a, b, c],
+            isFmMode: false,
+        });
+        vi.spyOn(Math, 'random').mockReturnValue(0);
+
+        const { controller, persistLastPlaybackCache } = useMountedController();
+        controller.shuffleQueue();
+
+        const nextQueue = usePlaybackStore.getState().playQueue;
+        expect(idsOf(nextQueue).slice().sort()).toEqual(['a', 'b', 'c']);
+        expect(persistLastPlaybackCache).toHaveBeenCalledTimes(1);
+        expect(persistLastPlaybackCache).toHaveBeenCalledWith(null, nextQueue);
+    });
 });
