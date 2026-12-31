@@ -973,6 +973,7 @@ export default {
     "close": "关闭命令台",
     "runPinnedCommand": "执行快捷命令：{{command}}",
     "empty": "没有匹配的命令",
+    "resultCount": "{{n}} 条匹配命令",
     "syncNotConfigured": "同步服务尚未开启，请先在连接与集成设置中完成配置并启用同步。",
     "obsCssNoAsset": "当前没有正在使用的上传资产。请先上传自定义背景、立绘、表情或头像。",
     "run": "执行",

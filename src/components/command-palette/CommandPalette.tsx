@@ -22,6 +22,7 @@ import CommandPaletteCapsuleFrame from './CommandPaletteCapsuleFrame';
 import { useCapsulePaletteStore } from '../../stores/useCapsulePaletteStore';
 import { useComboboxAria } from '../shared/useComboboxAria';
 import { useDialogFocusTrap } from '../shared/useDialogFocusTrap';
+import { LiveStatus } from '../shared/LiveStatus';
 import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
 import { isAndroidRuntime } from '../../platform/runtime';
 import { useAndroidUiStore } from '../android/androidUiStore';
@@ -92,6 +93,7 @@ const groupLabelKey: Record<string, string> = {
 
 const IDLE_PLACEHOLDER_COUNT = 5;
 const IDLE_PLACEHOLDER_INTERVAL_MS = 2800;
+const LIVE_STATUS_DEBOUNCE_MS = 280;
 
 const pickNextPlaceholderIndex = (currentIndex: number) => {
     const offset = 1 + Math.floor(Math.random() * (IDLE_PLACEHOLDER_COUNT - 1));
@@ -147,6 +149,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
     }, [isExecuting]);
     const [idlePlaceholderIndex, setIdlePlaceholderIndex] = useState(() => Math.floor(Math.random() * IDLE_PLACEHOLDER_COUNT));
     const [isShowingAllCommands, setIsShowingAllCommands] = useState(false);
+    const [liveStatus, setLiveStatus] = useState<{ message: string; announceKey: string } | null>(null);
     const surface = activeCommand?.surface ?? null;
     const surfaceArgs = useMemo<CommandSurfaceRenderArgs>(() => ({
         context,
@@ -257,6 +260,33 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
         : t('commandPalette.inputLabel', { defaultValue: 'Command palette' });
     const showsSyntaxHints = syntaxSuggestions.length > 0;
     const showsMatchList = !isInlineFrame && !isShowingAllCommands && !surfaceBody && matches.length > 0;
+    const trimmedQuery = query.trim();
+    const shouldAnnounceMatches = isOpen && !isInlineFrame && !isShowingAllCommands && !surfaceBody && trimmedQuery !== '';
+    const pendingLiveMessage = shouldAnnounceMatches
+        ? (matches.length === 0
+            ? (t('commandPalette.empty') || 'No matching command')
+            : t('commandPalette.resultCount', { n: matches.length, defaultValue: '{{n}} matching commands' }))
+        : null;
+    const pendingLiveAnnounceKey = shouldAnnounceMatches
+        ? `${trimmedQuery}:${matches.length}`
+        : null;
+
+    useEffect(() => {
+        if (!shouldAnnounceMatches || pendingLiveMessage === null || pendingLiveAnnounceKey === null) {
+            setLiveStatus(null);
+            return undefined;
+        }
+        if (isComposing) {
+            return undefined;
+        }
+        const timer = window.setTimeout(() => {
+            setLiveStatus({
+                message: pendingLiveMessage,
+                announceKey: pendingLiveAnnounceKey,
+            });
+        }, LIVE_STATUS_DEBOUNCE_MS);
+        return () => window.clearTimeout(timer);
+    }, [isComposing, pendingLiveAnnounceKey, pendingLiveMessage, shouldAnnounceMatches]);
     const matchCombobox = useComboboxAria({
         isExpanded: isOpen && showsMatchList && !showsSyntaxHints,
         optionCount: matches.length,
@@ -742,6 +772,15 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({
                 color: 'var(--text-primary)',
             }}
         >
+            <LiveStatus
+                visuallyHidden
+                politeness="polite"
+                atomic
+                announceKey={liveStatus?.announceKey}
+                data-testid="command-palette-live-status"
+            >
+                {liveStatus?.message ?? null}
+            </LiveStatus>
             {capsuleFrame ? (
                 // 输入行在底，正好落在胶囊原来的位置；内容在外框展开时稍晚一点淡入。
                 <motion.div

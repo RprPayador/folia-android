@@ -973,6 +973,7 @@ export default {
     "close": "Close command palette",
     "runPinnedCommand": "Run pinned command: {{command}}",
     "empty": "No matching command",
+    "resultCount": "{{n}} matching commands",
     "syncNotConfigured": "Sync is not enabled. Configure and enable it in Connections settings first.",
     "obsCssNoAsset": "No uploaded OBS assets are in use. Upload a custom background, portrait, emoji, or avatar first.",
     "run": "Run",
