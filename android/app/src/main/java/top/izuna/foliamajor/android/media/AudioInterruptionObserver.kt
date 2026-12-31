@@ -107,10 +107,15 @@ object AudioInterruptionPolicy {
      * belong to WebView itself and must never self-trigger. During pause-drain or start-sync
      * transition grace windows, transient `!isAppPlaybackActive` audio tracks within quota are
      * suppressed so Chromium AudioTrack drain/start latency does not false-trigger.
+     *
+     * Outside active playback and grace windows, requires an explicit active USAGE_MEDIA
+     * configuration (`activeMediaConfigCount >= 1`) rather than process-unattributed
+     * `AudioManager.isMusicActive` alone.
      */
     fun isExternalMediaConflict(
         activeMediaConfigCount: Int,
         isAppPlaybackActive: Boolean,
+        @Suppress("UNUSED_PARAMETER")
         isMusicActive: Boolean = false,
         expectedAppMediaStreamCount: Int = DEFAULT_APP_MEDIA_STREAM_QUOTA,
         inTransitionGrace: Boolean = false,
@@ -122,8 +127,7 @@ object AudioInterruptionPolicy {
         if (inTransitionGrace) {
             return activeMediaConfigCount > allowedStreams
         }
-        if (activeMediaConfigCount >= 1 || isMusicActive) return true
-        return false
+        return activeMediaConfigCount >= 1
     }
 
     fun resolveLockReleaseGraceMs(
@@ -276,7 +280,7 @@ open class AudioInterruptionObserver(
 ) {
     companion object {
         const val LEGACY_AUDIO_MODE_POLL_INTERVAL_MS = 1_000L
-        const val CONFLICT_CONFIRM_DEBOUNCE_MS = 200L
+        const val CONFLICT_CONFIRM_DEBOUNCE_MS = 600L
         const val PAUSE_DRAIN_CONFLICT_GRACE_MS = 2_000L
         const val START_SYNC_CONFLICT_GRACE_MS = 2_500L
     }
@@ -320,7 +324,7 @@ open class AudioInterruptionObserver(
         }
         val currentUsages = readCurrentPlaybackUsages()
         lastObservedUsages = currentUsages
-        evaluateMediaConflict(currentUsages, fromConfirmTimer = true)
+        evaluateMediaConflict(currentUsages, fromConfirmTimer = false)
     }
 
     internal open fun hasAudioManager(): Boolean = audioManager != null
@@ -431,12 +435,10 @@ open class AudioInterruptionObserver(
         val activeMediaCount = usages.count { AudioInterruptionPolicy.isMediaUsage(it) }
         val appActive = isAppPlaybackActive()
         val expectedStreams = expectedAppMediaStreamCount()
-        val musicActive = isMusicActive()
         val inGrace = isInConflictTransitionGrace(nowMs)
         val candidateConflict = AudioInterruptionPolicy.isExternalMediaConflict(
             activeMediaConfigCount = activeMediaCount,
             isAppPlaybackActive = appActive,
-            isMusicActive = musicActive,
             expectedAppMediaStreamCount = expectedStreams,
             inTransitionGrace = inGrace,
         )
@@ -445,7 +447,6 @@ open class AudioInterruptionObserver(
             tracker.onMediaPlaybackConfigsChanged(
                 activeUsages = usages,
                 isAppPlaybackActive = appActive,
-                isMusicActive = musicActive,
                 expectedAppMediaStreamCount = expectedStreams,
                 inTransitionGrace = inGrace,
             )
@@ -456,7 +457,6 @@ open class AudioInterruptionObserver(
             tracker.onMediaPlaybackConfigsChanged(
                 activeUsages = usages,
                 isAppPlaybackActive = appActive,
-                isMusicActive = musicActive,
                 expectedAppMediaStreamCount = expectedStreams,
                 inTransitionGrace = inGrace,
             )?.let(onEvent)
@@ -469,7 +469,6 @@ open class AudioInterruptionObserver(
                 tracker.onMediaPlaybackConfigsChanged(
                     activeUsages = usages,
                     isAppPlaybackActive = appActive,
-                    isMusicActive = musicActive,
                     expectedAppMediaStreamCount = expectedStreams,
                     inTransitionGrace = inGrace,
                 )?.let(onEvent)

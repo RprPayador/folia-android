@@ -800,22 +800,21 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
 
         /**
-         * Called from MainActivity.onStop before the Activity finishes leaving foreground so any
-         * active playback session is guaranteed to hold foreground priority before backgrounding.
+         * Called from MainActivity.onPause (non-multi-window) and MainActivity.onStop before the
+         * Activity finishes leaving foreground so any active playback session holds foreground
+         * priority without blocking the main-thread transition frame.
          */
         fun ensureForegroundForBackground() {
             val running = activeInstance ?: return
-            if (!running.isAliveForUpdates()) return
-            val promote = Runnable {
-                if (running.isAliveForUpdates() && !dismissedByUser && running.isPlaybackActive && !running.isForeground) {
-                    running.publishNotification(force = true)
-                }
-            }
-            if (running.isOnMainThread()) {
-                promote.run()
-            } else {
-                running.postToMain(promote)
-            }
+            if (!running.isAliveForUpdates() || dismissedByUser) return
+            if (running.isForeground || !running.isPlaybackActive) return
+            running.postToMain(
+                Runnable {
+                    if (!running.isAliveForUpdates() || dismissedByUser) return@Runnable
+                    if (running.isForeground || !running.isPlaybackActive) return@Runnable
+                    running.publishNotification(force = false)
+                },
+            )
         }
 
         /**
@@ -2863,39 +2862,34 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             "[MediaPlaybackService] Rejected unauthorized onStartCommand intent (action=${action ?: "<null>"})",
         )
         val shouldStopIdle = shouldStopIdleServiceOnRejectedCommand()
-        var satisfiedForegroundContract = false
         if (isAtLeastSdk(Build.VERSION_CODES.O, sdkIntProvider) && !isForeground && !isDestroyed) {
+            var promotedTemporarily = false
             try {
                 performStartForeground(performBuildNotification())
-                satisfiedForegroundContract = true
+                promotedTemporarily = true
             } catch (err: Exception) {
                 Log.w(
                     TAG,
-                    "[MediaPlaybackService] Rejected startCommand foreground fallback skipped (${err.javaClass.simpleName})",
+                    "[MediaPlaybackService] Failed to satisfy rejected FGS contract (${err.javaClass.simpleName})",
                 )
             }
-        }
-        if (shouldStopIdle) {
-            if (satisfiedForegroundContract) {
+            if (promotedTemporarily) {
                 try {
-                    performStopForeground()
+                    if (shouldStopIdle || isStopping) {
+                        performStopForeground()
+                    } else {
+                        performDetachForeground()
+                    }
                 } catch (err: Exception) {
                     Log.w(
                         TAG,
-                        "[MediaPlaybackService] Failed to stop foreground after rejected idle start (${err.javaClass.simpleName})",
+                        "[MediaPlaybackService] Failed to tear down rejected temporary foreground state (${err.javaClass.simpleName})",
                     )
                 }
             }
+        }
+        if (shouldStopIdle) {
             performStopSelfResult(startId)
-        } else if (satisfiedForegroundContract && !isForeground && !isDestroyed) {
-            try {
-                performDetachForeground()
-            } catch (err: Exception) {
-                Log.w(
-                    TAG,
-                    "[MediaPlaybackService] Failed to detach foreground after rejected paused start (${err.javaClass.simpleName})",
-                )
-            }
         }
     }
 

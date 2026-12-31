@@ -372,13 +372,13 @@ class MediaNotificationBuilderTest {
         for ((action, expectedKeyCode) in expectedMappings) {
             assertEquals(expectedKeyCode, MediaNotificationBuilder.resolveMediaButtonKeyCode(action))
 
-            val fgIntent = builder.buildForegroundServiceActionIntent(action) { RecordingIntent() }
+            val fgIntent = builder.buildForegroundServiceActionIntent(action, intentFactory = { RecordingIntent() })
             assertEquals(Intent.ACTION_MEDIA_BUTTON, fgIntent.action)
             assertNull(fgIntent.getStringExtra(MediaPlaybackService.EXTRA_INTERNAL_COMMAND_TOKEN))
             @Suppress("DEPRECATION")
             assertNotNull(fgIntent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT))
 
-            val svcIntent = builder.buildServiceActionIntent(action) { RecordingIntent() }
+            val svcIntent = builder.buildServiceActionIntent(action, intentFactory = { RecordingIntent() })
             assertEquals(Intent.ACTION_MEDIA_BUTTON, svcIntent.action)
             assertNull(svcIntent.getStringExtra(MediaPlaybackService.EXTRA_INTERNAL_COMMAND_TOKEN))
             @Suppress("DEPRECATION")

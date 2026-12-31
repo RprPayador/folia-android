@@ -72,9 +72,6 @@ internal class MediaNotificationBuilder(
             }
         }
 
-        internal fun resolveNotificationSmallIcon(isPlaying: Boolean): Int =
-            if (isPlaying) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause
-
         internal fun resolveMediaButtonKeyCode(intentAction: String): Int? = when (intentAction) {
             MediaPlaybackService.ACTION_PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
             MediaPlaybackService.ACTION_TOGGLE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
@@ -82,6 +79,9 @@ internal class MediaNotificationBuilder(
             MediaPlaybackService.ACTION_PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
             else -> null
         }
+
+        internal fun resolveNotificationSmallIcon(isPlaying: Boolean): Int =
+            if (isPlaying) android.R.drawable.ic_media_play else android.R.drawable.ic_media_pause
 
         internal fun buildColdStartResumeIntentSpec(
             mediaId: String?,
@@ -546,40 +546,46 @@ internal class MediaNotificationBuilder(
                 serviceActionIntent(actionSpec.intentAction, actionSpec.requestCode)
         }
 
-    internal fun buildForegroundServiceActionIntent(
+    private fun buildServiceChannelActionIntent(
         action: String,
-        intentFactory: (Context) -> Intent = { ctx -> Intent(ctx, MediaPlaybackService::class.java) },
-    ): Intent {
-        val mediaKeyCode = resolveMediaButtonKeyCode(action)
-        if (mediaKeyCode != null) {
-            return intentFactory(context).apply {
-                this.action = Intent.ACTION_MEDIA_BUTTON
-                putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, mediaKeyCode))
-            }
-        }
-        return intentFactory(context).apply {
+        startedForeground: Boolean,
+        intentFactory: (Context) -> Intent,
+        keyEventFactory: (Int, Int) -> KeyEvent,
+    ): Intent = intentFactory(context).apply {
+        val keyCode = resolveMediaButtonKeyCode(action)
+        if (keyCode != null) {
+            this.action = Intent.ACTION_MEDIA_BUTTON
+            putExtra(Intent.EXTRA_KEY_EVENT, keyEventFactory(KeyEvent.ACTION_DOWN, keyCode))
+        } else {
             this.action = action
-            putExtra(MediaPlaybackService.EXTRA_STARTED_FOREGROUND, true)
+            if (startedForeground) {
+                putExtra(MediaPlaybackService.EXTRA_STARTED_FOREGROUND, true)
+            }
             MediaPlaybackService.attachInternalCommandToken(this, context)
         }
     }
 
+    internal fun buildForegroundServiceActionIntent(
+        action: String,
+        intentFactory: (Context) -> Intent = { ctx -> Intent(ctx, MediaPlaybackService::class.java) },
+        keyEventFactory: (Int, Int) -> KeyEvent = { eventAction, keyCode -> KeyEvent(eventAction, keyCode) },
+    ): Intent = buildServiceChannelActionIntent(
+        action = action,
+        startedForeground = true,
+        intentFactory = intentFactory,
+        keyEventFactory = keyEventFactory,
+    )
+
     internal fun buildServiceActionIntent(
         action: String,
         intentFactory: (Context) -> Intent = { ctx -> Intent(ctx, MediaPlaybackService::class.java) },
-    ): Intent {
-        val mediaKeyCode = resolveMediaButtonKeyCode(action)
-        if (mediaKeyCode != null) {
-            return intentFactory(context).apply {
-                this.action = Intent.ACTION_MEDIA_BUTTON
-                putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, mediaKeyCode))
-            }
-        }
-        return intentFactory(context).apply {
-            this.action = action
-            MediaPlaybackService.attachInternalCommandToken(this, context)
-        }
-    }
+        keyEventFactory: (Int, Int) -> KeyEvent = { eventAction, keyCode -> KeyEvent(eventAction, keyCode) },
+    ): Intent = buildServiceChannelActionIntent(
+        action = action,
+        startedForeground = false,
+        intentFactory = intentFactory,
+        keyEventFactory = keyEventFactory,
+    )
 
     internal fun buildBroadcastActionIntent(
         action: String,
