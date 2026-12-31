@@ -21,6 +21,7 @@ import {
     type PaperMotion,
 } from './scratchpadPaper';
 import { PRIMARY_MODIFIER_LABEL } from '../../../utils/platform';
+import { useDialogA11y } from '../../shared/useDialogA11y';
 
 // src/components/app/scratchpad/ScratchpadSheet.tsx
 // 展开整页（设计稿 F 定稿）：整张纸向右下转 4°（设计稿 6°，用户嫌斜，2026-11-06 改小；降低动态效果时不转，同歌手页），这一页的米白信息条横贯整张纸，
@@ -95,7 +96,7 @@ const BACK_SIZE = 48;
  * 纸上不算空白的地方：点空白处收回左缘的面板（用户要的，2026-11-06，与 Esc 一样），这些不算——信息条、细纸带、按钮、
  * 黑三角，以及卡片画布与三行总览（它们自己判断：在空着的地方点一下、又没有选中什么时才收，见 ScratchpadCanvas / ScratchpadOverview）。
  */
-const SHEET_NOT_BLANK_SELECTOR = 'button, a[href], input, .scratchpad-sheet-band, .scratchpad-triangle, .scratchpad-overview-help, .scratchpad-canvas, .scratchpad-overview, .scratchpad-canvas-side .scratchpad-jump, [role="menu"], [role="dialog"]';
+const SHEET_NOT_BLANK_SELECTOR = 'button, a[href], input, .scratchpad-sheet-band, .scratchpad-triangle, .scratchpad-overview-help, .scratchpad-canvas, .scratchpad-overview, .scratchpad-canvas-side .scratchpad-jump, [role="menu"], [role="dialog"]:not(.scratchpad-f)';
 const CLICK_SLOP_PX = 6;
 
 /** 安全区：转过之后的底边离窗口底边至少留这么多。 */
@@ -188,6 +189,11 @@ const ScratchpadSheet: React.FC<ScratchpadSheetProps> = ({
     // 兜底：换页、进出总览之后（这一页是空的、没有画布来接焦点时）焦点还在 body 上，就交给整页自己，
     // Esc 冒到抽屉上收回侧栏，按键不落到被盖住的墙上。等换页的动画（先退后进）走完再看。
     const rootRef = useRef<HTMLDivElement>(null);
+    useDialogA11y({
+        isOpen: isPresent,
+        panelRef: rootRef,
+        onClose: onCollapse,
+    });
     const showsOverview = Boolean(overview);
     // 总览右上角「?」点开的一行操作说明（离开总览就收起）。
     const [helpOpen, setHelpOpen] = useState(false);
@@ -285,6 +291,9 @@ const ScratchpadSheet: React.FC<ScratchpadSheetProps> = ({
         <div
             ref={rootRef}
             className={`scratchpad-f${handoff ? ' is-handoff' : ''}`}
+            role="dialog"
+            aria-modal="true"
+            aria-label={showsOverview ? t('scratchpad.crumbOverview', { title: t('scratchpad.title') }) : title}
             tabIndex={-1}
             onPointerDown={handleBlankPointerDown}
             onClick={handleBlankClick}
