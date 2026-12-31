@@ -169,6 +169,37 @@ test.describe('android-touch: portrait library, player back hitbox & immersive c
         expect(visibleBack!.rect.w).toBeGreaterThanOrEqual(48);
         expect(visibleBack!.rect.h).toBeGreaterThanOrEqual(48);
 
+        // Verify 390x844 player header stays transparent (PR #257) and bottom 4 utility buttons follow 1A frameless dock.
+        const portraitHudAudit = await page.evaluate(() => {
+            const header = document.querySelector<HTMLElement>('[data-testid="android-player-header"]');
+            const actions = document.querySelector<HTMLElement>('[data-testid="android-player-bottom-actions"]');
+            const buttons = [...(actions?.querySelectorAll<HTMLButtonElement>('button') ?? [])].map(btn => {
+                const cs = getComputedStyle(btn);
+                const rect = btn.getBoundingClientRect();
+                return {
+                    testId: btn.dataset.testid ?? null,
+                    backgroundColor: cs.backgroundColor,
+                    borderTopWidth: cs.borderTopWidth,
+                    height: rect.height,
+                };
+            });
+            return {
+                headerBackgroundColor: header ? getComputedStyle(header).backgroundColor : null,
+                actionsBackgroundColor: actions ? getComputedStyle(actions).backgroundColor : null,
+                actionsBorderTopWidth: actions ? getComputedStyle(actions).borderTopWidth : null,
+                buttons,
+            };
+        });
+        expect(portraitHudAudit.headerBackgroundColor).toBe('rgba(0, 0, 0, 0)');
+        expect(portraitHudAudit.actionsBackgroundColor).toBe('rgba(0, 0, 0, 0)');
+        expect(portraitHudAudit.actionsBorderTopWidth).toBe('0px');
+        expect(portraitHudAudit.buttons.length).toBe(4);
+        for (const btn of portraitHudAudit.buttons) {
+            expect(btn.backgroundColor, `${btn.testId} backgroundColor`).toBe('rgba(0, 0, 0, 0)');
+            expect(btn.borderTopWidth, `${btn.testId} borderTopWidth`).toBe('0px');
+            expect(btn.height, `${btn.testId} height`).toBeGreaterThanOrEqual(44);
+        }
+
         // Verify phone-portrait dual-like row uses centered compact pills (not full-width 2-col grid boxes).
         const dualLikeAudit = await page.evaluate(() => {
             const row = document.querySelector<HTMLElement>('[data-testid="android-dual-like-row"]');
@@ -224,7 +255,6 @@ test.describe('android-touch: portrait library, player back hitbox & immersive c
         await wakePlayerHudAndClick(page, localLikeBtn);
         await expect(localLikeBtn).toHaveAttribute('aria-pressed', 'false');
         await expect(localLikeBtn).not.toHaveClass(/is-liked-local/);
-
         // Wait past 3.5s idle threshold -> HUD fades out and disables pointer-events.
         await expect.poll(async () => {
             const snap = await inspectPlayerBack(page);
