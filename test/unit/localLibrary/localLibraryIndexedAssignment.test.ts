@@ -280,4 +280,159 @@ describe('indexed import assignment', () => {
         expect(albumMembers.get('album-a')).toEqual([existingMemberA]);
         expect(albumMembers.get('album-b')).toEqual([existingMemberB]);
     });
+
+    it('keeps pre-batch album member priority ahead of batch members even when the first batch track skips preferred lookup', () => {
+        const artistPre: LocalLibraryEntity = {
+            id: 'artist-pre',
+            kind: 'artist',
+            displayName: 'Mika',
+            aliases: ['Mika'],
+            normalizedAliases: ['mika'],
+            createdAt: 1,
+            updatedAt: 1,
+        };
+        const artistBatch: LocalLibraryEntity = {
+            id: 'artist-batch',
+            kind: 'artist',
+            displayName: 'Mika',
+            aliases: ['Mika'],
+            normalizedAliases: ['mika'],
+            createdAt: 1,
+            updatedAt: 1,
+        };
+        const album: LocalLibraryEntity = {
+            id: 'album-shared',
+            kind: 'album',
+            displayName: 'Compilation',
+            aliases: ['Compilation'],
+            normalizedAliases: ['compilation'],
+            createdAt: 1,
+            updatedAt: 1,
+        };
+        const existingMember: LocalLibraryAssignment = {
+            songId: 'pre-existing-song',
+            artistEntityIds: ['artist-pre'],
+            artistOrigin: 'import',
+            albumEntityId: 'album-shared',
+            albumOrigin: 'import',
+            updatedAt: 1,
+        };
+        const firstBatchCurrent: LocalLibraryAssignment = {
+            songId: 'batch-1',
+            artistEntityIds: ['artist-batch'],
+            artistOrigin: 'manual',
+            albumEntityId: 'album-shared',
+            albumOrigin: 'import',
+            updatedAt: 1,
+        };
+        const lookup: ImportAssignmentLookup = {
+            index: {
+                entitiesById: new Map([
+                    [artistPre.id, artistPre],
+                    [artistBatch.id, artistBatch],
+                    [album.id, album],
+                ]),
+                entityIdsByAlias: new Map([
+                    ['artist:mika', ['artist-pre', 'artist-batch']],
+                    ['album:compilation', ['album-shared']],
+                ]),
+                assignmentsBySongId: new Map(),
+            },
+            currentAssignments: new Map([['batch-1', firstBatchCurrent]]),
+            contextAlbumIds: new Map(),
+            artistAliasEntityIds: new Map([['mika', ['artist-pre', 'artist-batch']]]),
+            albumIdsByArtistEntity: new Map(),
+            albumMembers: new Map([['album-shared', [existingMember]]]),
+        };
+
+        let nextId = 0;
+        const { assignments, created } = computeImportedAssignments(
+            [
+                // First track in batch preserves its existing artist assignment, so it does not read album preferred artists.
+                song('Lib/Comp', 'Mika', 'Compilation', 'batch-1'),
+                // Second track has no current artist assignment and must still see pre-batch member before batch-1.
+                song('Lib/Comp', 'Mika', 'Compilation', 'batch-2'),
+            ],
+            lookup,
+            true,
+            () => `created-${nextId++}`,
+        );
+
+        expect(created).toHaveLength(0);
+        expect(assignments[0]?.artistEntityIds).toEqual(['artist-batch']);
+        expect(assignments[1]?.artistEntityIds).toEqual(['artist-pre']);
+    });
+
+    it('disambiguates a 400-track compilation with ambiguous artists consistently', () => {
+        const artistA: LocalLibraryEntity = {
+            id: 'artist-a',
+            kind: 'artist',
+            displayName: 'Mika',
+            aliases: ['Mika'],
+            normalizedAliases: ['mika'],
+            createdAt: 1,
+            updatedAt: 1,
+        };
+        const artistB: LocalLibraryEntity = {
+            id: 'artist-b',
+            kind: 'artist',
+            displayName: 'Mika',
+            aliases: ['Mika'],
+            normalizedAliases: ['mika'],
+            createdAt: 1,
+            updatedAt: 1,
+        };
+        const album: LocalLibraryEntity = {
+            id: 'album-comp',
+            kind: 'album',
+            displayName: 'Mega Compilation',
+            aliases: ['Mega Compilation'],
+            normalizedAliases: ['mega compilation'],
+            createdAt: 1,
+            updatedAt: 1,
+        };
+        const existingMember: LocalLibraryAssignment = {
+            songId: 'existing-0',
+            artistEntityIds: ['artist-b'],
+            artistOrigin: 'import',
+            albumEntityId: 'album-comp',
+            albumOrigin: 'import',
+            updatedAt: 1,
+        };
+        const lookup: ImportAssignmentLookup = {
+            index: {
+                entitiesById: new Map([
+                    [artistA.id, artistA],
+                    [artistB.id, artistB],
+                    [album.id, album],
+                ]),
+                entityIdsByAlias: new Map([
+                    ['artist:mika', ['artist-a', 'artist-b']],
+                    ['album:mega compilation', ['album-comp']],
+                ]),
+                assignmentsBySongId: new Map(),
+            },
+            currentAssignments: new Map(),
+            contextAlbumIds: new Map(),
+            artistAliasEntityIds: new Map([['mika', ['artist-a', 'artist-b']]]),
+            albumIdsByArtistEntity: new Map(),
+            albumMembers: new Map([['album-comp', [existingMember]]]),
+        };
+
+        const tracks = Array.from({ length: 400 }, (_, i) => song(
+            'Lib/Mega Compilation',
+            i % 2 === 0 ? 'Mika' : `Guest ${i % 20}`,
+            'Mega Compilation',
+            `comp-${String(i).padStart(4, '0')}`,
+        ));
+
+        let nextId = 0;
+        const { assignments } = computeImportedAssignments(tracks, lookup, true, () => `created-${nextId++}`);
+
+        expect(assignments).toHaveLength(400);
+        for (let i = 0; i < 400; i += 2) {
+            expect(assignments[i]?.artistEntityIds).toEqual(['artist-b']);
+            expect(assignments[i]?.albumEntityId).toBe('album-comp');
+        }
+    });
 });
