@@ -32,6 +32,15 @@ import {
     NavidromeSubsonicErrorKind,
 } from '../types/navidrome';
 import md5 from 'blueimp-md5';
+import {
+    getStoredBoolean,
+    readStoredJson,
+    readStoredString,
+    removeStoredKey,
+    setStoredBoolean,
+    setStoredJson,
+    setStoredString,
+} from '../stores/storagePrimitives';
 
 const SUBSONIC_AUTH_ERROR_CODES = new Set([40, 41, 42, 43, 44, 50]);
 
@@ -120,82 +129,100 @@ const notifyNavidromeConfigChanged = (): void => {
     });
 };
 
-// Check if Navidrome is enabled
-export const isNavidromeEnabled = (): boolean => {
-    return localStorage.getItem(ENABLED_KEY) === 'true';
+/** Canonical server URL for identity comparison: strips trailing slashes and normalizes origin. */
+export const normalizeNavidromeServerUrl = (url: string): string => {
+    const trimmed = url.trim().replace(/\/+$/, '');
+    try {
+        const parsed = new URL(trimmed);
+        return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+    } catch {
+        return trimmed;
+    }
 };
+
+/** Canonical identity key for a Navidrome server + username pair. */
+export const getNavidromeServerIdentityKey = (
+    config: Pick<NavidromeConfig, 'serverUrl' | 'username'> | null | undefined,
+): string | null => {
+    if (!config) return null;
+    return JSON.stringify([normalizeNavidromeServerUrl(config.serverUrl), config.username]);
+};
+
+export const isSameNavidromeServerIdentity = (
+    a: Pick<NavidromeConfig, 'serverUrl' | 'username'> | null | undefined,
+    b: Pick<NavidromeConfig, 'serverUrl' | 'username'> | null | undefined,
+): boolean => getNavidromeServerIdentityKey(a) === getNavidromeServerIdentityKey(b);
+
+// Check if Navidrome is enabled
+export const isNavidromeEnabled = (): boolean => getStoredBoolean(ENABLED_KEY, false);
 
 // Set Navidrome enabled state
 export const setNavidromeEnabled = (enabled: boolean): void => {
-    localStorage.setItem(ENABLED_KEY, enabled ? 'true' : 'false');
+    setStoredBoolean(ENABLED_KEY, enabled);
 };
 
 // Get stored configuration
 export const getNavidromeConfig = (): NavidromeConfig | null => {
-    try {
-        const stored = localStorage.getItem(CONFIG_KEY);
-        if (stored) {
-            return JSON.parse(stored);
-        }
-    } catch (e) {
-        console.error('[Navidrome] Failed to parse config:', e);
-    }
-    return null;
+    const parsed = readStoredJson(CONFIG_KEY, (error) => {
+        console.error('[Navidrome] Failed to parse config:', error);
+    });
+    return parsed && typeof parsed === 'object' ? parsed as NavidromeConfig : null;
 };
 
 export type NavidromeConfigOrigin = 'manual' | 'server';
 
-export const hasNavidromeEnabledPreference = (): boolean => localStorage.getItem(ENABLED_KEY) !== null;
+export const hasNavidromeEnabledPreference = (): boolean => readStoredString(ENABLED_KEY) !== null;
 
 export const getNavidromeConfigOrigin = (): NavidromeConfigOrigin => (
-    localStorage.getItem(CONFIG_ORIGIN_KEY) === 'server' ? 'server' : 'manual'
+    readStoredString(CONFIG_ORIGIN_KEY) === 'server' ? 'server' : 'manual'
 );
 
-export const isNavidromeServerPresetDismissed = (): boolean => localStorage.getItem(PRESET_DISMISSED_KEY) === 'true';
+export const isNavidromeServerPresetDismissed = (): boolean => readStoredString(PRESET_DISMISSED_KEY) === 'true';
 
 // Save configuration
 export const saveNavidromeConfig = (config: NavidromeConfig, origin: NavidromeConfigOrigin = 'manual'): void => {
+    const previousConfig = getNavidromeConfig();
     clearStableUrlSaltCache();
-    localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
-    if (origin === 'server') {
-        localStorage.setItem(CONFIG_ORIGIN_KEY, 'server');
-    } else {
-        localStorage.removeItem(CONFIG_ORIGIN_KEY);
+    if (!isSameNavidromeServerIdentity(previousConfig, config)) {
+        clearNavidromeServerProfile();
     }
-    localStorage.removeItem(PRESET_DISMISSED_KEY);
+    setStoredJson(CONFIG_KEY, config);
+    if (origin === 'server') {
+        setStoredString(CONFIG_ORIGIN_KEY, 'server');
+    } else {
+        removeStoredKey(CONFIG_ORIGIN_KEY);
+    }
+    removeStoredKey(PRESET_DISMISSED_KEY);
     notifyNavidromeConfigChanged();
 };
 
 // Clear configuration
 export const clearNavidromeConfig = (): void => {
     clearStableUrlSaltCache();
-    localStorage.removeItem(CONFIG_KEY);
-    localStorage.removeItem(CONFIG_ORIGIN_KEY);
+    removeStoredKey(CONFIG_KEY);
+    removeStoredKey(CONFIG_ORIGIN_KEY);
     clearNavidromeServerProfile();
     notifyNavidromeConfigChanged();
 };
 
 // 只给设置页「清除」按钮用：用户主动登出才算放弃预置，程序内部的清除不该连带关掉它。
 export const dismissNavidromeServerPreset = (): void => {
-    localStorage.setItem(PRESET_DISMISSED_KEY, 'true');
+    setStoredString(PRESET_DISMISSED_KEY, 'true');
 };
 
 export const getCachedNavidromeServerProfile = (): NavidromeServerProfile | null => {
-    try {
-        const stored = localStorage.getItem(SERVER_PROFILE_KEY);
-        return stored ? JSON.parse(stored) : null;
-    } catch (e) {
-        console.error('[Navidrome] Failed to parse server profile:', e);
-        return null;
-    }
+    const parsed = readStoredJson(SERVER_PROFILE_KEY, (error) => {
+        console.error('[Navidrome] Failed to parse server profile:', error);
+    });
+    return parsed && typeof parsed === 'object' ? parsed as NavidromeServerProfile : null;
 };
 
 export const saveNavidromeServerProfile = (profile: NavidromeServerProfile): void => {
-    localStorage.setItem(SERVER_PROFILE_KEY, JSON.stringify(profile));
+    setStoredJson(SERVER_PROFILE_KEY, profile);
 };
 
 export const clearNavidromeServerProfile = (): void => {
-    localStorage.removeItem(SERVER_PROFILE_KEY);
+    removeStoredKey(SERVER_PROFILE_KEY);
 };
 
 // For Subsonic API, we need the plain password to compute token = md5(password + salt)

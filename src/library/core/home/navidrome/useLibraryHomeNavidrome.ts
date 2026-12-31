@@ -55,12 +55,20 @@ export const useLibraryHomeNavidrome = (resource: LibraryNavidromeHomeResource):
     const cardsBySection = useMemo(() => {
         const cards = { albums: [], 'recently-added': [], 'recently-played': [], playlists: [], artists: [] } as Record<NavidromeHomeSection, LibraryHomeCard[]>;
         if (!config) return cards;
+        const hasLoadedData = data.albums.length > 0
+            || data.recentlyAddedAlbums.length > 0
+            || data.recentlyPlayedAlbums.length > 0
+            || data.playlists.length > 0
+            || data.artists.length > 0
+            || data.randomSongs.length > 0
+            || data.favoriteSongs.length > 0;
+        if (error && !hasLoadedData) return cards;
         const coverArtUrl = (coverArtId: string, size?: number) => navidromeApi.getCoverArtUrl(config, coverArtId, size);
         for (const entry of NAVIDROME_HOME_SECTIONS) {
             cards[entry.key] = buildNavidromeSectionCards(entry.key, data, { t, coverArtUrl });
         }
         return cards;
-    }, [config, data, t]);
+    }, [config, data, error, t]);
     const items = cardsBySection[section];
 
     const sections = useMemo(() => NAVIDROME_HOME_SECTIONS.map(entry => ({

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import type { PlayerChromeVisibilityMode } from '../types/remoteControl';
+import { readStoredString, setStoredString } from '../stores/storagePrimitives';
 
 // src/hooks/usePlayerChromeAutoHide.ts
 // Coordinates persisted player-chrome modes with the legacy auto-hide setting.
@@ -25,7 +26,7 @@ const getNextPlayerChromeVisibilityMode = (mode: PlayerChromeVisibilityMode): Pl
 };
 
 const getInitialPlayerChromeVisibilityMode = (autoHidePlayerChrome: boolean, initialPlayerChromeHidden: boolean): PlayerChromeVisibilityMode => {
-    const storedMode = localStorage.getItem(PLAYER_CHROME_VISIBILITY_MODE_STORAGE_KEY);
+    const storedMode = readStoredString(PLAYER_CHROME_VISIBILITY_MODE_STORAGE_KEY);
     if (isPlayerChromeVisibilityMode(storedMode)) {
         return storedMode;
     }
@@ -71,7 +72,7 @@ export const usePlayerChromeAutoHide = ({
     }, [setPlayerChromeVisibilityModeTo]);
 
     useEffect(() => {
-        localStorage.setItem(PLAYER_CHROME_VISIBILITY_MODE_STORAGE_KEY, playerChromeVisibilityMode);
+        setStoredString(PLAYER_CHROME_VISIBILITY_MODE_STORAGE_KEY, playerChromeVisibilityMode);
     }, [playerChromeVisibilityMode]);
 
     useEffect(() => {
