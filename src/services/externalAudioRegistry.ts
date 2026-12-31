@@ -21,7 +21,7 @@ const extractExternalAudioSongId = (song: SongResult | null | undefined): string
     ];
     for (const songId of candidates) {
         if (isExternalAudioSongId(songId)) {
-            return songId!;
+            return songId;
         }
     }
     return null;

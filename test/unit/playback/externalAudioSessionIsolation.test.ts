@@ -14,7 +14,7 @@ vi.mock('@/components/app/playback/source/songAudioSource', () => ({
 }));
 
 vi.mock('@/stores/usePlaybackStore', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('@/stores/usePlaybackStore')>();
+    const actual = await importOriginal<Record<string, unknown>>();
     return {
         ...actual,
         reloadAudioSrc: reloadAudioSrcMock,

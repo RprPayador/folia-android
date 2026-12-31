@@ -9,7 +9,7 @@ export type PlaybackSongSource = OnlineProviderId | 'local' | 'navidrome' | 'sta
 
 export const ANDROID_EXTERNAL_AUDIO_ID_PREFIX = 'android-external-audio:';
 
-export const isExternalAudioSongId = (songId: string | null | undefined): boolean => (
+export const isExternalAudioSongId = (songId: string | null | undefined): songId is string => (
     typeof songId === 'string' && songId.startsWith(ANDROID_EXTERNAL_AUDIO_ID_PREFIX)
 );
 
