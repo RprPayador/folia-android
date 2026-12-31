@@ -2436,4 +2436,220 @@ describe('SoundCloud playback error grading, HLS fragment marker, and library/li
         const user = await source.capabilities['auth@1']!.submitLoginForm!({ cookie: 'oauth_token=valid-token' });
         expect(user).toEqual({ id: '9009', nickname: 'Valid SC User' });
     });
+
+    it('invalidates account caches in getLoginStatus on credential change or account switch, preserves caches on stable polling, and clears exploreCursorUrls in openLoginPage', async () => {
+        const respondClientId = createClientIdResponder();
+        let hasCookie = true;
+        let updatedAt: number | null = 1_760_000_001_000;
+        let currentUserId = 7001;
+        let currentUsername = 'Account A';
+        let meCalls = 0;
+        let libraryCalls = 0;
+        let likesCalls = 0;
+        let playlistCalls = 0;
+        let systemPlaylistCalls = 0;
+        let streamPage2Calls = 0;
+
+        const systemUrn = 'soundcloud:system-playlists:daily-drops:shared';
+        const systemPlaylistId = buildSoundCloudSystemPlaylistId(systemUrn);
+
+        const transport: SoundCloudTransport = {
+            request: vi.fn(async (input) => {
+                const cidRes = respondClientId(input);
+                if (cidRes) return cidRes;
+                const parsed = new URL(input.url);
+                if (parsed.pathname === '/me') {
+                    meCalls += 1;
+                    return okJson({ id: currentUserId, username: currentUsername });
+                }
+                if (parsed.pathname === '/me/library/all') {
+                    libraryCalls += 1;
+                    return okJson({
+                        collection: [
+                            {
+                                type: 'playlist',
+                                playlist: {
+                                    id: currentUserId === 7001 ? 81001 : 82001,
+                                    title: currentUserId === 7001 ? 'Account A Playlist' : 'Account B Playlist',
+                                    is_album: false,
+                                    track_count: 1,
+                                    user: { id: currentUserId, username: currentUsername },
+                                },
+                            },
+                        ],
+                    });
+                }
+                if (parsed.pathname === `/users/${currentUserId}/track_likes`) {
+                    likesCalls += 1;
+                    return okJson({
+                        collection: [
+                            {
+                                track: makeTrack({
+                                    id: currentUserId === 7001 ? 910001 : 920001,
+                                    title: currentUserId === 7001 ? 'Account A Like' : 'Account B Like',
+                                }),
+                            },
+                        ],
+                        next_href: null,
+                    });
+                }
+                if (parsed.pathname === '/playlists/77001') {
+                    playlistCalls += 1;
+                    return okJson({
+                        id: 77001,
+                        title: `Playlist for ${currentUsername}`,
+                        track_count: 1,
+                        tracks: [makeTrack({ id: 770001 + playlistCalls, title: `Playlist Track v${playlistCalls}` })],
+                        user: { id: currentUserId, username: currentUsername },
+                    });
+                }
+                if (parsed.pathname.startsWith('/system-playlists/')) {
+                    systemPlaylistCalls += 1;
+                    return okJson({
+                        kind: 'system-playlist',
+                        urn: systemUrn,
+                        id: systemUrn,
+                        title: `Daily Drops v${systemPlaylistCalls}`,
+                        tracks: [makeTrack({ id: 780001 + systemPlaylistCalls, title: `System Track v${systemPlaylistCalls}` })],
+                        user: { id: 193, username: 'SoundCloud' },
+                    });
+                }
+                if (parsed.pathname === '/mixed-selections') {
+                    return okJson({ collection: [], next_href: null });
+                }
+                if (parsed.pathname === '/stream' && parsed.searchParams.get('page') === '2') {
+                    streamPage2Calls += 1;
+                    return okJson({
+                        collection: [{ track: makeTrack({ id: 800002, title: 'Stream Page 2' }) }],
+                        next_href: null,
+                    });
+                }
+                if (parsed.pathname === '/stream') {
+                    return okJson({
+                        collection: [{ track: makeTrack({ id: 800001, title: 'Stream Page 1' }) }],
+                        next_href: 'https://api-v2.soundcloud.com/stream?page=2',
+                    });
+                }
+                if (parsed.pathname === '/charts') {
+                    return okJson({
+                        collection: [{ track: makeTrack({ id: 800010, title: 'Chart Track' }) }],
+                        next_href: null,
+                    });
+                }
+                return { ok: false, status: 404, statusText: 'Not Found', bodyText: '' };
+            }),
+            getAuthStatus: vi.fn(async () => ({ hasCookie, updatedAt })),
+            saveCookie: vi.fn(async () => ({ hasCookie: true, updatedAt })),
+            clearAuth: vi.fn(async () => {
+                hasCookie = false;
+                updatedAt = null;
+                return { hasCookie: false, updatedAt: null };
+            }),
+            openWebLogin: vi.fn(async () => {
+                hasCookie = true;
+                updatedAt = 1_760_000_005_000;
+                return { status: 'authenticated' as const, hasCookie: true, updatedAt };
+            }),
+        };
+
+        const source = createSource(createMockEnv(transport));
+        const auth = source.capabilities['auth@1']!;
+        const library = source.capabilities['library@1']!;
+        const catalog = source.capabilities['catalog@1']!;
+        const explore = source.capabilities['explore@1']!;
+
+        // 1. Account A populates cachedLibrary, cachedLikes, playlistDetailCache, systemPlaylistDetailCache, and exploreCursorUrls.
+        expect(await auth.getLoginStatus()).toMatchObject({ id: '7001', nickname: 'Account A' });
+        const playlistsA = await library.getUserPlaylists('7001', 20, 0);
+        expect(playlistsA.items.some(item => item.name === 'Account A Playlist')).toBe(true);
+        const likesA = await catalog.getPlaylistTracks!(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0);
+        expect(likesA.items.map(track => track.title)).toEqual(['Account A Like']);
+        const detailA = await catalog.getPlaylistTracks!('sc:p:77001', 20, 0);
+        expect(detailA.items.map(track => track.title)).toEqual(['Playlist Track v1']);
+        const sysA = await catalog.getPlaylistTracks!(systemPlaylistId, 20, 0);
+        expect(sysA.items.map(track => track.title)).toEqual(['System Track v1']);
+        const feedA = await explore.getFeed();
+        const streamCursorA = feedA.sections.find(section => section.id === 'soundcloud-feed')?.moreCursor;
+        expect(streamCursorA).toMatch(/^stream:/);
+        expect(libraryCalls).toBe(1);
+        expect(likesCalls).toBe(1);
+        expect(playlistCalls).toBe(1);
+        expect(systemPlaylistCalls).toBe(1);
+
+        // 2. Repeated getLoginStatus with unchanged credentials does NOT clear any runtime caches.
+        expect(await auth.getLoginStatus()).toMatchObject({ id: '7001', nickname: 'Account A' });
+        await library.getUserPlaylists('7001', 20, 0);
+        await catalog.getPlaylistTracks!(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0);
+        await catalog.getPlaylistTracks!('sc:p:77001', 20, 0);
+        await catalog.getPlaylistTracks!(systemPlaylistId, 20, 0);
+        const cursorHitBeforeSwitch = await explore.getSectionItems!(streamCursorA!);
+        expect(cursorHitBeforeSwitch.items).toHaveLength(1);
+        expect(libraryCalls).toBe(1);
+        expect(likesCalls).toBe(1);
+        expect(playlistCalls).toBe(1);
+        expect(systemPlaylistCalls).toBe(1);
+        expect(streamPage2Calls).toBe(1);
+
+        // 3. Bypass openLoginPage: update transport credentials to Account B (new updatedAt) and call getLoginStatus.
+        currentUserId = 8002;
+        currentUsername = 'Account B';
+        updatedAt = 1_760_000_002_000;
+        expect(await auth.getLoginStatus()).toMatchObject({ id: '8002', nickname: 'Account B' });
+
+        // All 5 caches must be invalidated and refetched for Account B.
+        const staleCursorAfterSwitch = await explore.getSectionItems!(streamCursorA!);
+        expect(staleCursorAfterSwitch.items).toEqual([]);
+        expect(streamPage2Calls).toBe(1);
+
+        const playlistsB = await library.getUserPlaylists('8002', 20, 0);
+        expect(playlistsB.items.some(item => item.name === 'Account B Playlist')).toBe(true);
+        const likesB = await catalog.getPlaylistTracks!(SOUNDCLOUD_LIKES_COLLECTION_ID, 20, 0);
+        expect(likesB.items.map(track => track.title)).toEqual(['Account B Like']);
+        const detailB = await catalog.getPlaylistTracks!('sc:p:77001', 20, 0);
+        expect(detailB.items.map(track => track.title)).toEqual(['Playlist Track v2']);
+        const sysB = await catalog.getPlaylistTracks!(systemPlaylistId, 20, 0);
+        expect(sysB.items.map(track => track.title)).toEqual(['System Track v2']);
+        expect(libraryCalls).toBe(2);
+        expect(likesCalls).toBe(2);
+        expect(playlistCalls).toBe(2);
+        expect(systemPlaylistCalls).toBe(2);
+
+        // 4. Account switch when updatedAt is null (fingerprint unchanged, profile.id changed) clears caches while keeping fresh cachedProfile.
+        updatedAt = null;
+        expect(await auth.getLoginStatus()).toMatchObject({ id: '8002', nickname: 'Account B' });
+        await catalog.getPlaylistTracks!('sc:p:77001', 20, 0);
+        const playlistCallsBeforeIdSwitch = playlistCalls;
+        currentUserId = 7001;
+        currentUsername = 'Account A';
+        const meCallsBeforeIdSwitch = meCalls;
+        expect(await auth.getLoginStatus()).toMatchObject({ id: '7001', nickname: 'Account A' });
+        expect(meCalls).toBe(meCallsBeforeIdSwitch + 1);
+        // cachedProfile must be retained so library.getUserPlaylists('') does not trigger an extra /me call.
+        await library.getUserPlaylists('', 20, 0);
+        expect(meCalls).toBe(meCallsBeforeIdSwitch + 1);
+        // Playlist detail cache must have been invalidated by the account ID change.
+        await catalog.getPlaylistTracks!('sc:p:77001', 20, 0);
+        expect(playlistCalls).toBe(playlistCallsBeforeIdSwitch + 1);
+
+        // 5. Native logout (hasCookie: true -> false) detected via getLoginStatus clears caches.
+        const playlistCallsBeforeLogout = playlistCalls;
+        hasCookie = false;
+        updatedAt = null;
+        expect(await auth.getLoginStatus()).toBeNull();
+        await catalog.getPlaylistTracks!('sc:p:77001', 20, 0);
+        expect(playlistCalls).toBe(playlistCallsBeforeLogout + 1);
+
+        // 6. openLoginPage success path clears exploreCursorUrls along with other account caches.
+        hasCookie = true;
+        updatedAt = 1_760_000_004_000;
+        expect(await auth.getLoginStatus()).toMatchObject({ id: '7001' });
+        const feedBeforeOpenLogin = await explore.getFeed();
+        const cursorBeforeOpenLogin = feedBeforeOpenLogin.sections.find(section => section.id === 'soundcloud-feed')?.moreCursor;
+        expect(cursorBeforeOpenLogin).toMatch(/^stream:/);
+        const loginKey = await auth.startLogin!();
+        await auth.openLoginPage!(loginKey);
+        expect(await auth.checkLogin!(loginKey)).toEqual({ state: 'confirmed' });
+        const cursorAfterOpenLogin = await explore.getSectionItems!(cursorBeforeOpenLogin!);
+        expect(cursorAfterOpenLogin.items).toEqual([]);
+    });
 });

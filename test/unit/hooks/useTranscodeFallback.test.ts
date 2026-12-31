@@ -416,4 +416,29 @@ describe('useTranscodeFallback', () => {
         await flushMicrotasks();
         expect(transcodeMocks.startPlayableTranscode).toHaveBeenCalledTimes(66);
     });
+
+    it('preserves a newer pendingResumeTimeRef seek written before transcode source replacement completes', async () => {
+        const song = makeLocalSong('loc-seek-race');
+        renderProbe();
+
+        const deferred = createDeferred<TranscodeFallbackResult>();
+        transcodeMocks.startPlayableTranscode.mockReturnValueOnce({
+            requestId: 'req-seek-race',
+            result: deferred.promise,
+        });
+        getRecoveryTarget.mockReturnValue({ deck: 'A', role: 'active', song, source: 'file:///seek-race.flac' });
+        const activeEl = makeAudioElement({ currentSrc: 'file:///seek-race.flac', errorCode: 3, currentTime: 8 });
+
+        expect(handleFallback?.(activeEl)).toBe(true);
+
+        // User triggers a pre-metadata seek to 96s before transcode finishes; even if currentTime were reset, pending wins.
+        pendingResumeTimeRef.current = 96;
+        currentTime.set(0);
+
+        deferred.resolve({ ok: true, representation: makeRepresentation('local:loc-seek-race') });
+        await flushMicrotasks();
+
+        expect(pendingResumeTimeRef.current).toBe(96);
+        expect(replaceRecoverySource).toHaveBeenCalledWith(activeEl, 'file:///seek-race.flac', 'folia-transcode://recovered.flac');
+    });
 });

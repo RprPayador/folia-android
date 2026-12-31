@@ -1,6 +1,9 @@
 // @builtin-sources
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SongResult } from '../../../src/types';
+import type * as CoverCacheModule from '../../../src/services/coverCache';
+import { COVER_PROXY_PRIORITY_HEADER } from '../../../src/utils/coverProxyQueue';
+import { registerCoverUrlRule } from '../../../src/utils/coverUrl';
 import { setBuiltinSourceRpc } from '../helpers/builtinSources';
 import { getPlaybackSongKey } from '../../../src/utils/appPlaybackGuards';
 import { recordAndroidNetworkState, resetAndroidNetworkStateForTests } from '../../../src/services/androidNetworkState';
@@ -13,7 +16,7 @@ const isPreviewAudioSource = vi.fn<(url: string) => boolean>();
 const saveAudioBlob = vi.fn<(key: string, blob: Blob) => Promise<void>>();
 const notifyAudioCached = vi.fn<(key: string, keptUrl?: string) => void>();
 const announceCacheLimit = vi.fn<() => Promise<void>>(async () => {});
-const saveToCache = vi.fn<(key: string, value: unknown) => Promise<void>>();
+const saveCoverBlob = vi.fn<(key: string, blob: Blob) => Promise<void>>();
 
 vi.mock('../../../src/services/onlineMusic/resourceCache', () => ({
     hasCachedSongAudio: (song: SongResult, level?: string) => hasCachedSongAudio(song, level),
@@ -32,9 +35,13 @@ vi.mock('../../../src/services/audioCache', () => ({
     cacheLimitBytes: () => 4096,
     announceCacheLimit: () => announceCacheLimit(),
 }));
-vi.mock('../../../src/services/db', () => ({
-    saveToCache: (key: string, value: unknown) => saveToCache(key, value),
-}));
+vi.mock('../../../src/services/coverCache', async (importOriginal) => {
+    const actual = await importOriginal<typeof CoverCacheModule>();
+    return {
+        ...actual,
+        saveCoverBlob: (key: string, blob: Blob) => saveCoverBlob(key, blob),
+    };
+});
 
 const { cachePlayedTrackAssets, isUncacheableLocalAudioSource } = await import('../../../src/services/playedTrackCache');
 const { getSongResourceCacheKey } = await import('../../../src/services/onlineMusic/resourceKeys');
@@ -101,7 +108,7 @@ describe('cachePlayedTrackAssets', () => {
         levelOfAudioSource.mockReturnValue(undefined);
         isPreviewAudioSource.mockReturnValue(false);
         saveAudioBlob.mockResolvedValue(undefined);
-        saveToCache.mockResolvedValue(undefined);
+        saveCoverBlob.mockResolvedValue(undefined);
         vi.stubGlobal('fetch', vi.fn(async () => audioResponse()));
         // Every file fetched plays as long as the song, unless a test says otherwise.
         header = 200;
@@ -133,7 +140,9 @@ describe('cachePlayedTrackAssets', () => {
 
         expect(written).toEqual({ audio: true, cover: true });
         expect(saveAudioBlob).toHaveBeenCalledTimes(1);
-        expect(saveToCache).toHaveBeenCalledTimes(1);
+        expect(saveCoverBlob).toHaveBeenCalledTimes(1);
+        expect(saveCoverBlob.mock.calls[0][0]).toBe(getSongResourceCacheKey('cover', onlineSong));
+        expect(saveCoverBlob.mock.calls[0][1]).toBeInstanceOf(Blob);
     });
 
     // The audio key names the song and no quality level, so the level is kept beside the copy. It is
@@ -408,7 +417,7 @@ describe('cachePlayedTrackAssets', () => {
 
         expect(written).toEqual({ audio: false, cover: true });
         expect(saveAudioBlob).not.toHaveBeenCalled();
-        expect(saveToCache).toHaveBeenCalledTimes(1);
+        expect(saveCoverBlob).toHaveBeenCalledTimes(1);
     });
 
     // Playing from cache renders a blob: URL. There is nothing to refetch for the audio, but that
@@ -419,7 +428,7 @@ describe('cachePlayedTrackAssets', () => {
         const written = await cachePlayedTrackAssets(onlineSong, 'blob:whatever');
 
         expect(written).toEqual({ audio: false, cover: true });
-        expect(saveToCache).toHaveBeenCalledTimes(1);
+        expect(saveCoverBlob).toHaveBeenCalledTimes(1);
     });
 
     it('stores the audio alone when the cover is already cached', async () => {
@@ -428,7 +437,7 @@ describe('cachePlayedTrackAssets', () => {
         const written = await cachePlayedTrackAssets(onlineSong, 'https://cdn.example/audio.mp3');
 
         expect(written).toEqual({ audio: true, cover: false });
-        expect(saveToCache).not.toHaveBeenCalled();
+        expect(saveCoverBlob).not.toHaveBeenCalled();
     });
 
     // A cover that is already cached reaches this as the app's own blob: URL for it. Refetching that
@@ -437,7 +446,7 @@ describe('cachePlayedTrackAssets', () => {
         const written = await cachePlayedTrackAssets(onlineSong, 'https://cdn.example/audio.mp3', 'blob:cover');
 
         expect(written).toEqual({ audio: true, cover: false });
-        expect(saveToCache).not.toHaveBeenCalled();
+        expect(saveCoverBlob).not.toHaveBeenCalled();
     });
 
     // A local song's cover has its own `cover_local_<id>` entry written by the library path. Storing
@@ -446,7 +455,7 @@ describe('cachePlayedTrackAssets', () => {
         const written = await cachePlayedTrackAssets(localSong, 'blob:local-file');
 
         expect(written).toEqual({ audio: false, cover: false });
-        expect(saveToCache).not.toHaveBeenCalled();
+        expect(saveCoverBlob).not.toHaveBeenCalled();
     });
 
     it('reports nothing written when a download fails', async () => {
@@ -457,7 +466,7 @@ describe('cachePlayedTrackAssets', () => {
 
         expect(written).toEqual({ audio: false, cover: false });
         expect(saveAudioBlob).not.toHaveBeenCalled();
-        expect(saveToCache).not.toHaveBeenCalled();
+        expect(saveCoverBlob).not.toHaveBeenCalled();
     });
 
     // 缓存命中优先于 provider：一份错误页一旦被存成音频，之后每次播放都会顶替真音源。
@@ -587,7 +596,7 @@ describe('cachePlayedTrackAssets', () => {
             expect(fetch).not.toHaveBeenCalled();
             expect(saveAudioBlob).not.toHaveBeenCalled();
             expect(saveSongAudioLevel).not.toHaveBeenCalled();
-            expect(saveToCache).not.toHaveBeenCalled();
+            expect(saveCoverBlob).not.toHaveBeenCalled();
         });
 
         it.each([
@@ -622,7 +631,7 @@ describe('cachePlayedTrackAssets', () => {
             expect(fetch).toHaveBeenCalledTimes(2);
             expect(saveAudioBlob).toHaveBeenCalledTimes(1);
             expect(saveSongAudioLevel).toHaveBeenCalledTimes(1);
-            expect(saveToCache).toHaveBeenCalledTimes(1);
+            expect(saveCoverBlob).toHaveBeenCalledTimes(1);
         });
     });
 
@@ -643,7 +652,7 @@ describe('cachePlayedTrackAssets', () => {
             expect(written).toEqual({ audio: false, cover: false });
             expect(fetch).not.toHaveBeenCalled();
             expect(saveAudioBlob).not.toHaveBeenCalled();
-            expect(saveToCache).not.toHaveBeenCalled();
+            expect(saveCoverBlob).not.toHaveBeenCalled();
         });
 
         it('skips full-track audio and remote cover downloads when Data Saver is enabled', async () => {
@@ -662,7 +671,7 @@ describe('cachePlayedTrackAssets', () => {
             expect(written).toEqual({ audio: false, cover: false });
             expect(fetch).not.toHaveBeenCalled();
             expect(saveAudioBlob).not.toHaveBeenCalled();
-            expect(saveToCache).not.toHaveBeenCalled();
+            expect(saveCoverBlob).not.toHaveBeenCalled();
         });
 
         it('skips full-track audio and remote cover downloads when offline', async () => {
@@ -681,7 +690,7 @@ describe('cachePlayedTrackAssets', () => {
             expect(written).toEqual({ audio: false, cover: false });
             expect(fetch).not.toHaveBeenCalled();
             expect(saveAudioBlob).not.toHaveBeenCalled();
-            expect(saveToCache).not.toHaveBeenCalled();
+            expect(saveCoverBlob).not.toHaveBeenCalled();
         });
 
         it('skips remote cover download when offline even if audio is already cached', async () => {
@@ -700,7 +709,7 @@ describe('cachePlayedTrackAssets', () => {
 
             expect(written).toEqual({ audio: false, cover: false });
             expect(fetch).not.toHaveBeenCalled();
-            expect(saveToCache).not.toHaveBeenCalled();
+            expect(saveCoverBlob).not.toHaveBeenCalled();
         });
 
         it('keeps existing caching behavior on unmetered Wi-Fi', async () => {
@@ -719,7 +728,89 @@ describe('cachePlayedTrackAssets', () => {
             expect(written).toEqual({ audio: true, cover: true });
             expect(fetch).toHaveBeenCalledTimes(2);
             expect(saveAudioBlob).toHaveBeenCalledTimes(1);
-            expect(saveToCache).toHaveBeenCalledTimes(1);
+            expect(saveCoverBlob).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('remote cover proxy queue and status guard', () => {
+        const registerProxiedCoverHost = (hostSuffix: string): (() => void) => registerCoverUrlRule({
+            provider: 'netease',
+            sized: () => null,
+            identity: () => null,
+            original: () => null,
+            requestedSize: () => undefined,
+            proxiedOnWeb: (url) => url.hostname === hostSuffix || url.hostname.endsWith(`.${hostSuffix}`),
+        });
+
+        it('fetches proxied built-in online cover through /api/lyric-proxy with low priority and persists via saveCoverBlob', async () => {
+            const undo = registerProxiedCoverHost('music.126.net');
+            try {
+                hasCachedSongAudio.mockResolvedValue(true);
+                const coverUrl = 'https://p1.music.126.net/example-cover.jpg';
+                const proxiedSong = {
+                    ...onlineSong,
+                    album: { coverUrl },
+                } as unknown as SongResult;
+
+                const written = await cachePlayedTrackAssets(proxiedSong, 'blob:cached-audio');
+
+                expect(written).toEqual({ audio: false, cover: true });
+                expect(fetch).toHaveBeenCalledExactlyOnceWith(
+                    `/api/lyric-proxy?url=${encodeURIComponent(coverUrl)}`,
+                    {
+                        mode: 'cors',
+                        headers: { [COVER_PROXY_PRIORITY_HEADER]: 'low' },
+                    },
+                );
+                expect(saveCoverBlob).toHaveBeenCalledTimes(1);
+                expect(saveCoverBlob.mock.calls[0][0]).toBe(getSongResourceCacheKey('cover', proxiedSong));
+                expect(saveCoverBlob.mock.calls[0][1]).toBeInstanceOf(Blob);
+            } finally {
+                undo();
+            }
+        });
+
+        it('does not persist a cover or report cover written when cover fetch returns non-2xx', async () => {
+            hasCachedSongAudio.mockResolvedValue(true);
+            vi.stubGlobal('fetch', vi.fn(async () => ({
+                ok: false,
+                status: 403,
+                blob: async () => new Blob(['Forbidden']),
+            })));
+            vi.spyOn(console, 'error').mockImplementation(() => { });
+
+            const written = await cachePlayedTrackAssets(onlineSong, 'blob:cached-audio');
+
+            expect(written).toEqual({ audio: false, cover: false });
+            expect(saveCoverBlob).not.toHaveBeenCalled();
+        });
+
+        it('skips proxied cover fetch when network policy disables cover caching', async () => {
+            const undo = registerProxiedCoverHost('music.126.net');
+            try {
+                hasCachedSongAudio.mockResolvedValue(true);
+                recordAndroidNetworkState({
+                    seq: 1,
+                    connected: true,
+                    validated: true,
+                    transport: 'cellular',
+                    metered: true,
+                    dataSaver: false,
+                    reason: 'cellular',
+                });
+                const proxiedSong = {
+                    ...onlineSong,
+                    album: { coverUrl: 'https://p1.music.126.net/metered-cover.jpg' },
+                } as unknown as SongResult;
+
+                const written = await cachePlayedTrackAssets(proxiedSong, 'blob:cached-audio');
+
+                expect(written).toEqual({ audio: false, cover: false });
+                expect(fetch).not.toHaveBeenCalled();
+                expect(saveCoverBlob).not.toHaveBeenCalled();
+            } finally {
+                undo();
+            }
         });
     });
 });

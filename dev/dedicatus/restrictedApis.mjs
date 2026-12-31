@@ -123,4 +123,17 @@ export const RESTRICTED_APIS = [
             { path: 'src/**/*.d.ts', why: '类型声明' },
         ],
     },
+    {
+        code: 'D447',
+        message: 'Playwright 自动化测试不使用 waitForTimeout 固定延时：改用定位器断言（expect(locator).toBeVisible / toHaveCount）、expect.poll、DOM/动画稳定条件或 page.clock 虚拟时钟。',
+        selectors: [
+            "CallExpression[callee.type='MemberExpression'][callee.computed=false][callee.property.name='waitForTimeout']",
+            "CallExpression[callee.type='MemberExpression'][callee.computed=true][callee.property.value='waitForTimeout']",
+        ],
+        include: ['test/ui/**', 'test/component/**'],
+        exclude: [
+            { path: 'test/ui/**/*.probe.ts', why: '性能与渲染计数探针脚本按固定采样窗口采集帧数据' },
+            { path: 'test/component/**/*.probe.ts', why: '性能与渲染计数探针脚本按固定采样窗口采集帧数据' },
+        ],
+    },
 ];

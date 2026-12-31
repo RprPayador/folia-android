@@ -87,6 +87,7 @@ export const CODES = {
     D444: { name: '界面直接显示错误原文', level: 'error' },
     D445: { name: '自建按词分割器', level: 'error' },
     D446: { name: '非交互元素直接绑定 onClick', level: 'error' },
+    D447: { name: 'Playwright 测试中使用 waitForTimeout 固定延时', level: 'error' },
     D490: { name: '其他严格规则', level: 'error' },
     // no-unnecessary-condition：一半是对的（必填的 prop 写 ?.()），一半是防运行环境（navigator.mediaDevices?.、import.meta.env?.），只提醒
     D491: { name: '多余的条件判断', level: 'warning' },
