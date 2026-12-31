@@ -402,51 +402,51 @@ export const useAndroidNativeEvents = ({
 
         refs.handleMediaActionRef.current = handleMediaAction;
 
-        const registerListeners = async () => {
+        const registerListener = async (
+            eventName: string,
+            attach: () => Promise<AndroidPluginListenerHandle> | AndroidPluginListenerHandle,
+            onAttached?: () => void,
+        ): Promise<void> => {
             try {
-                const mediaHandle = await plugin.addListener('mediaAction', handleMediaAction);
+                const handle = await attach();
                 if (disposed) {
-                    void mediaHandle.remove();
+                    void handle.remove();
                 } else {
-                    handles.push(mediaHandle);
-                    setMediaListenerRegistered(true);
+                    handles.push(handle);
+                    onAttached?.();
                 }
-
-                const interruptionHandle = await plugin.addListener('audioInterruption', handleAudioInterruption);
-                if (disposed) {
-                    void interruptionHandle.remove();
-                } else {
-                    handles.push(interruptionHandle);
-                }
-
-                const networkHandle = await plugin.addListener('networkStateChanged', handleNetworkStateChanged);
-                if (disposed) {
-                    void networkHandle.remove();
-                } else {
-                    handles.push(networkHandle);
-                }
-
-                const bgHandle = await plugin.addListener('appBackgroundChanged', event => {
-                    handleBackgroundChange(event.background, true);
-                });
-                if (disposed) {
-                    void bgHandle.remove();
-                } else {
-                    handles.push(bgHandle);
-                }
-
-                const insetsHandle = await plugin.addListener('safeAreaInsetsChanged', onSystemBarsChanged);
-                if (disposed) {
-                    void insetsHandle.remove();
-                } else {
-                    handles.push(insetsHandle);
-                }
-            } catch (error) {
-                console.warn('[AndroidBridge] Failed to attach native listeners', error);
+            } catch (error: unknown) {
+                console.warn(`[AndroidBridge] Failed to attach ${eventName} listener`, error);
             }
         };
 
-        void registerListeners();
+        const registerListeners = () => {
+            void registerListener(
+                'mediaAction',
+                () => plugin.addListener('mediaAction', handleMediaAction),
+                () => setMediaListenerRegistered(true),
+            );
+            void registerListener(
+                'audioInterruption',
+                () => plugin.addListener('audioInterruption', handleAudioInterruption),
+            );
+            void registerListener(
+                'networkStateChanged',
+                () => plugin.addListener('networkStateChanged', handleNetworkStateChanged),
+            );
+            void registerListener(
+                'appBackgroundChanged',
+                () => plugin.addListener('appBackgroundChanged', event => {
+                    handleBackgroundChange(event.background, true);
+                }),
+            );
+            void registerListener(
+                'safeAreaInsetsChanged',
+                () => plugin.addListener('safeAreaInsetsChanged', onSystemBarsChanged),
+            );
+        };
+
+        registerListeners();
 
         return () => {
             disposed = true;
