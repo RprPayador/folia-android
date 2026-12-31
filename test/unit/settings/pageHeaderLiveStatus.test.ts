@@ -142,4 +142,29 @@ describe('PageHeader settings search LiveStatus', () => {
         expect(secondChild!.textContent).toBe('No matching settings');
         expect(secondChild).not.toBe(firstChild);
     });
+
+    it('keeps the title row as header.firstElementChild and clears live status when announceSummary becomes false', () => {
+        renderHeader({ summary: '4 found', summaryAnnounceKey: 'theme', announceSummary: true });
+
+        const header = container.querySelector('header');
+        const titleRow = header?.firstElementChild as HTMLElement | null;
+        expect(titleRow?.querySelector('h2')?.textContent).toBe('Search Settings');
+        expect(titleRow?.getAttribute('data-testid')).not.toBe('settings-search-live-status');
+
+        act(() => {
+            vi.advanceTimersByTime(150);
+        });
+
+        // Simulate parent modal starting its exit animation before debounce settles.
+        renderHeader({ summary: '4 found', summaryAnnounceKey: 'theme', announceSummary: false });
+
+        const region = container.querySelector('[data-testid="settings-search-live-status"]')!;
+        expect(container.textContent).toContain('4 found');
+        expect(region.textContent).toBe('');
+
+        act(() => {
+            vi.advanceTimersByTime(500);
+        });
+        expect(region.textContent).toBe('');
+    });
 });

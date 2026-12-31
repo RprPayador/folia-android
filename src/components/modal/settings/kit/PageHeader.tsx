@@ -21,6 +21,8 @@ type PageHeaderProps = {
     summary?: string;
     /** Changes on consecutive identical summaries (e.g. repeated zero-result queries) so LiveStatus re-announces. */
     summaryAnnounceKey?: string | number;
+    /** Set to false while a parent modal is exiting so pending live announcements are canceled immediately. */
+    announceSummary?: boolean;
     closeLabel: string;
     onClose: () => void;
     /**
@@ -39,7 +41,7 @@ const ANDROID_SAFE_HORIZONTAL_STYLE: React.CSSProperties = {
     paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
 };
 
-export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeId, onSelect, summary, summaryAnnounceKey, closeLabel, onClose, showClose = true, safeHorizontal = false }) => {
+export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeId, onSelect, summary, summaryAnnounceKey, announceSummary = true, closeLabel, onClose, showClose = true, safeHorizontal = false }) => {
     const isAndroid = isAndroidRuntime();
     const hasTabs = summary === undefined && contents.length > 1;
     const horizontalStyle = safeHorizontal ? ANDROID_SAFE_HORIZONTAL_STYLE : undefined;
@@ -47,7 +49,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeI
     const [announcedSummary, setAnnouncedSummary] = useState<{ text: string; announceKey?: string | number } | null>(null);
 
     useEffect(() => {
-        if (normalizedSummary === null) {
+        if (!announceSummary || normalizedSummary === null) {
             setAnnouncedSummary(null);
             return undefined;
         }
@@ -58,19 +60,10 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeI
             });
         }, SUMMARY_LIVE_STATUS_DEBOUNCE_MS);
         return () => window.clearTimeout(timer);
-    }, [normalizedSummary, summaryAnnounceKey]);
+    }, [announceSummary, normalizedSummary, summaryAnnounceKey]);
 
     return (
         <header className="shrink-0">
-            <LiveStatus
-                visuallyHidden
-                politeness="polite"
-                atomic
-                announceKey={announcedSummary?.announceKey}
-                data-testid="settings-search-live-status"
-            >
-                {announcedSummary?.text ?? null}
-            </LiveStatus>
             <div
                 className={`flex items-center justify-between gap-3 pl-4 pr-3 pt-4 md:pl-8 md:pr-4 md:pt-5${hasTabs || summary !== undefined ? '' : ' border-b border-[var(--st-line)] pb-3 md:pb-4'}`}
                 style={horizontalStyle}
@@ -106,6 +99,15 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ title, contents, activeI
                     style={horizontalStyle}
                 />
             )}
+            <LiveStatus
+                visuallyHidden
+                politeness="polite"
+                atomic
+                announceKey={announcedSummary?.announceKey}
+                data-testid="settings-search-live-status"
+            >
+                {announcedSummary?.text ?? null}
+            </LiveStatus>
         </header>
     );
 };
