@@ -35,7 +35,7 @@ export const ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT = 'folia-android-gesture-exc
 export const ANDROID_EXTERNAL_INTENT_EVENT = 'folia-android-external-intent';
 /** Window global used to hand off a cold-start external intent payload before React mounts listeners. */
 export const ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL = '__foliaPendingExternalIntent';
-/** Window global populated early by MainActivity indicating whether this Activity was recreated from savedInstanceState. */
+/** Read-only window global injected by MainActivity exposing savedInstanceState recreation context. */
 export const ANDROID_LAUNCH_CONTEXT_GLOBAL = '__foliaAndroidLaunchContext';
 /** Sentinel treeUri shared with AndroidLocalMediaProxy for staged external audio URIs. */
 export const ANDROID_EXTERNAL_AUDIO_TREE_URI = 'folia-external-audio://session';
@@ -94,11 +94,6 @@ export interface AndroidImmersiveModeState {
     immersive: boolean;
     statusBarVisible: boolean;
     navigationBarVisible: boolean;
-}
-
-/** Native Activity launch context indicating whether this process/Activity was recreated from savedInstanceState. */
-export interface AndroidLaunchContext {
-    restoredFromSavedState: boolean;
 }
 
 export interface AndroidMediaQueueItemPayload {
@@ -346,6 +341,13 @@ export interface AndroidSystemThemeState {
     effectiveIsDaylight: boolean;
     surfaceColorHex: string;
     seq?: number;
+}
+
+/** Read-only native Activity launch context exposed to distinguish cold starts from savedInstanceState recreations. */
+export interface AndroidLaunchContext {
+    restoredFromSavedState: boolean;
+    immersiveRequested?: boolean;
+    lightSystemBarsRequested?: boolean;
 }
 
 export type AndroidExternalIntentKind = 'share' | 'deeplink' | 'audio' | 'voice_search' | 'unsupported';
@@ -609,6 +611,8 @@ export interface FoliaAndroidNativePlugin {
     setSystemBarAppearance(options: { light: boolean; immersive?: boolean }): Promise<AndroidSystemBarsState> | Promise<void>;
     /** Reads the current Android native system theme snapshot (mode, uiMode daylight state, and surface color). */
     getSystemTheme?: () => Promise<AndroidSystemThemeState>;
+    /** Reads the native Activity launch context (whether recreated from savedInstanceState and initial bar state). */
+    getLaunchContext?: () => Promise<AndroidLaunchContext>;
     /** Persists and applies the user-selected native theme preference (`light` | `dark` | `system`). */
     setNativeTheme?: (options: { mode: AndroidNativeThemeMode }) => Promise<AndroidSystemThemeState>;
     /** Consumes and returns any cold-start pending external intent (share, Deep Link, or external audio). */
@@ -616,8 +620,6 @@ export interface FoliaAndroidNativePlugin {
     /** Hides (true) or restores (false) the system status and navigation bars. */
     setImmersiveMode(options: { enabled: boolean }): Promise<AndroidSystemBarsState>;
     getImmersiveMode(): Promise<AndroidImmersiveModeState>;
-    /** Returns whether MainActivity was recreated from a non-null savedInstanceState. */
-    getLaunchContext?: () => Promise<AndroidLaunchContext>;
     /** Returns the installed Android package's versionName and versionCode. */
     getAppInfo?: () => Promise<AndroidAppInfo>;
     /** Opens an HTTPS URL in a package-locked real Android system browser / Custom Tabs. */
@@ -751,14 +753,23 @@ export const getAndroidNativePlugin = (): FoliaAndroidNativePlugin | null => {
     return cap?.Plugins?.FoliaAndroid ?? null;
 };
 
-/** Reads the early-injected Android Activity launch context global if present and well-formed. */
+/** Reads and validates the native-injected read-only launch context global when present. */
 export const readAndroidLaunchContextGlobal = (): AndroidLaunchContext | null => {
     if (typeof window === 'undefined') return null;
     const raw = (window as unknown as Record<string, unknown>)[ANDROID_LAUNCH_CONTEXT_GLOBAL];
     if (!raw || typeof raw !== 'object') return null;
-    const restored = (raw as { restoredFromSavedState?: unknown }).restoredFromSavedState;
-    if (typeof restored !== 'boolean') return null;
-    return { restoredFromSavedState: restored };
+    const candidate = raw as Record<string, unknown>;
+    if (typeof candidate.restoredFromSavedState !== 'boolean') return null;
+    const result: AndroidLaunchContext = {
+        restoredFromSavedState: candidate.restoredFromSavedState,
+    };
+    if (typeof candidate.immersiveRequested === 'boolean') {
+        result.immersiveRequested = candidate.immersiveRequested;
+    }
+    if (typeof candidate.lightSystemBarsRequested === 'boolean') {
+        result.lightSystemBarsRequested = candidate.lightSystemBarsRequested;
+    }
+    return result;
 };
 
 export interface AndroidLocalCoverNativeBridge {

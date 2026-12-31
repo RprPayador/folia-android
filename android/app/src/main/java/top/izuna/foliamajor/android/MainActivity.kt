@@ -27,6 +27,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.getcapacitor.BridgeActivity
 import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
 import top.izuna.foliamajor.android.local.AndroidLocalMediaProxy
@@ -93,6 +95,12 @@ class MainActivity : BridgeActivity() {
 
     val lightSystemBarsRequested: Boolean
         get() = systemBarsTracker.isLightSystemBars()
+
+    internal fun getLaunchContextSnapshot(): AndroidLaunchContextSnapshot = AndroidLaunchContextSnapshot(
+        restoredFromSavedState = isRestoredFromSavedState,
+        immersiveRequested = immersiveRequested,
+        lightSystemBarsRequested = lightSystemBarsRequested,
+    )
 
     private val httpScopeTag = Any()
     private val neteaseBridge = NeteaseBridge(
@@ -763,7 +771,7 @@ class MainActivity : BridgeActivity() {
     }
 
     private fun pushLaunchContextToWebView() {
-        postWebViewScript(PluginSystemBridgeHandler.buildLaunchContextInitScript(isRestoredFromSavedState))
+        postWebViewScript(AndroidLaunchContextPolicy.buildWebSyncScript(getLaunchContextSnapshot()))
     }
 
     internal fun applyWebViewRendererPriority(webView: WebView) {
@@ -780,6 +788,18 @@ class MainActivity : BridgeActivity() {
         webView.isHorizontalScrollBarEnabled = false
     }
 
+    private fun injectLaunchContextIntoWebView(webView: WebView) {
+        val script = AndroidLaunchContextPolicy.buildWebSyncScript(getLaunchContextSnapshot())
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
+            }.onFailure { err ->
+                logMainDebug("[configureWebView] Failed to register document-start launch context script", err)
+            }
+        }
+        webView.post { webView.evaluateJavascript(script, null) }
+    }
+
     private fun configureWebView() {
         val webView = bridge?.webView ?: return
         applyNativeSurfaceBackground()
@@ -794,6 +814,7 @@ class MainActivity : BridgeActivity() {
             displayZoomControls = false
         }
         applyWebViewRendererPriority(webView)
+        injectLaunchContextIntoWebView(webView)
         bridge.webViewClient = FoliaBridgeWebViewClient(
             bridge = bridge,
             neteaseBridge = neteaseBridge,

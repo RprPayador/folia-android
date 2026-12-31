@@ -102,6 +102,7 @@ export const useAndroidNativeBridge = ({
     activeDeck,
     isShowingTail,
     isPlaybackHydrated = true,
+    isInitialViewResolved = true,
     unknownArtistLabel,
     currentView,
     isDaylight,
@@ -335,6 +336,7 @@ export const useAndroidNativeBridge = ({
     useAndroidSystemBarsAndBack({
         runtime: ANDROID_BRIDGE_RUNTIME,
         refs: sharedRefs,
+        isInitialViewResolved,
         currentView,
         backgroundColor,
         isDaylight,

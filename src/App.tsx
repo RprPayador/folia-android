@@ -650,6 +650,7 @@ export default function App() {
                 getDisplayAudioElement={playback.automix.getDisplayElement}
                 activeDeck={playback.automix.activeDeck}
                 isShowingTail={playback.isShowingTail}
+                isInitialViewResolved={navigation.isInitialViewResolved}
                 unknownArtistLabel={t('player.unknownArtist')}
                 currentView={currentView}
                 isDaylight={isDaylight}

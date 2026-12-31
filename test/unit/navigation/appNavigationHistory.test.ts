@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
     isStartupLatticeDeferred,
+    parseLastAppViewSnapshot,
+    resolveInitialNavigationPlan,
     resolveStartupView,
     resolvePlayerCapsuleNavigationTarget,
+    serializeLastAppViewSnapshot,
     shouldNavigatePlayerBackThroughHistory,
     shouldReplacePlayerNavigation,
     type NavigationHistoryState,
@@ -77,5 +80,104 @@ describe('startup view resolution', () => {
         expect(isStartupLatticeDeferred({ openPlayerOnLaunch: true, playbackEntryView: 'lattice' })).toBe(true);
         expect(isStartupLatticeDeferred({ openPlayerOnLaunch: true, playbackEntryView: 'player' })).toBe(false);
         expect(isStartupLatticeDeferred({ openPlayerOnLaunch: false, playbackEntryView: 'lattice' })).toBe(false);
+    });
+});
+
+describe('last app view snapshot normalization and initial navigation plan', () => {
+    it('serializes and parses versioned view snapshots including latticeSource', () => {
+        expect(parseLastAppViewSnapshot(serializeLastAppViewSnapshot('home'))).toEqual({ v: 1, view: 'home' });
+        expect(parseLastAppViewSnapshot(serializeLastAppViewSnapshot('player'))).toEqual({ v: 1, view: 'player' });
+        expect(parseLastAppViewSnapshot(serializeLastAppViewSnapshot('lattice', 'explore'))).toEqual({
+            v: 1,
+            view: 'lattice',
+            latticeSource: 'explore',
+        });
+        expect(parseLastAppViewSnapshot(serializeLastAppViewSnapshot('lattice'))).toEqual({
+            v: 1,
+            view: 'lattice',
+            latticeSource: 'queue',
+        });
+    });
+
+    it('accepts legacy plain string values and rejects corrupted or unknown payloads', () => {
+        expect(parseLastAppViewSnapshot('player')).toEqual({ v: 1, view: 'player' });
+        expect(parseLastAppViewSnapshot('lattice')).toEqual({ v: 1, view: 'lattice', latticeSource: 'queue' });
+        expect(parseLastAppViewSnapshot(null)).toBeNull();
+        expect(parseLastAppViewSnapshot('')).toBeNull();
+        expect(parseLastAppViewSnapshot('{broken')).toBeNull();
+        expect(parseLastAppViewSnapshot(JSON.stringify({ v: 2, view: 'player' }))).toBeNull();
+        expect(parseLastAppViewSnapshot(JSON.stringify({ v: 1, view: 'unknown' }))).toBeNull();
+        expect(parseLastAppViewSnapshot(JSON.stringify({ v: 1, view: 'lattice', latticeSource: 'bad' }))).toBeNull();
+    });
+
+    it('restores view snapshot only on Android savedInstanceState recreation without pending external intent', () => {
+        const restoredExplore = resolveInitialNavigationPlan({
+            isAndroid: true,
+            isRestoredFromSavedState: true,
+            hasPendingExternalIntent: false,
+            lastAppViewSnapshot: { v: 1, view: 'lattice', latticeSource: 'explore' },
+            openPlayerOnLaunch: false,
+            playbackEntryView: 'player',
+            queueLength: 0,
+        });
+        expect(restoredExplore).toEqual({
+            view: 'lattice',
+            latticeSource: 'explore',
+            shouldRestoreAndroidUiSnapshot: true,
+            shouldClearAndroidUiSnapshot: false,
+            shouldResetLocalNavigationContext: false,
+            deferLatticeUpgrade: false,
+        });
+
+        const deferredQueueLattice = resolveInitialNavigationPlan({
+            isAndroid: true,
+            isRestoredFromSavedState: true,
+            hasPendingExternalIntent: false,
+            lastAppViewSnapshot: { v: 1, view: 'lattice', latticeSource: 'queue' },
+            openPlayerOnLaunch: false,
+            playbackEntryView: 'player',
+            queueLength: 0,
+        });
+        expect(deferredQueueLattice).toEqual({
+            view: 'player',
+            shouldRestoreAndroidUiSnapshot: true,
+            shouldClearAndroidUiSnapshot: false,
+            shouldResetLocalNavigationContext: false,
+            deferLatticeUpgrade: true,
+        });
+
+        const externalIntentPriority = resolveInitialNavigationPlan({
+            isAndroid: true,
+            isRestoredFromSavedState: true,
+            hasPendingExternalIntent: true,
+            lastAppViewSnapshot: { v: 1, view: 'player' },
+            openPlayerOnLaunch: false,
+            playbackEntryView: 'player',
+            queueLength: 2,
+        });
+        expect(externalIntentPriority).toEqual({
+            view: 'home',
+            shouldRestoreAndroidUiSnapshot: false,
+            shouldClearAndroidUiSnapshot: true,
+            shouldResetLocalNavigationContext: true,
+            deferLatticeUpgrade: false,
+        });
+
+        const coldStart = resolveInitialNavigationPlan({
+            isAndroid: true,
+            isRestoredFromSavedState: false,
+            hasPendingExternalIntent: false,
+            lastAppViewSnapshot: { v: 1, view: 'player' },
+            openPlayerOnLaunch: false,
+            playbackEntryView: 'player',
+            queueLength: 2,
+        });
+        expect(coldStart).toEqual({
+            view: 'home',
+            shouldRestoreAndroidUiSnapshot: false,
+            shouldClearAndroidUiSnapshot: true,
+            shouldResetLocalNavigationContext: true,
+            deferLatticeUpgrade: false,
+        });
     });
 });

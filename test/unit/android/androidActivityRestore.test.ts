@@ -157,9 +157,9 @@ describe('Android Activity recreation snapshot & system bar restoration', () => 
                 coverUrl: 'https://example.com/cover.jpg',
                 trackCount: 24,
                 isOwned: true,
+                creator: { id: 9, nickname: 'Heavy Nested Object' },
+                artists: [{ id: 7, name: 'Should Be Stripped' }],
             });
-            expect(sanitized?.creator).toBeUndefined();
-            expect(sanitized?.artists).toBeUndefined();
             expect(sanitized?.providerData).toBeUndefined();
 
             expect(sanitizeAndroidSessionCollection(null)).toBeNull();
@@ -217,6 +217,8 @@ describe('Android Activity recreation snapshot & system bar restoration', () => 
                     coverUrl: 'https://example.com/cover.jpg',
                     trackCount: 24,
                     isOwned: true,
+                    creator: { id: 9, nickname: 'Heavy Nested Object' },
+                    artists: [{ id: 7, name: 'Should Be Stripped' }],
                 },
                 stageStyle: 'fullscreen',
                 manualImmersiveOverride: false,

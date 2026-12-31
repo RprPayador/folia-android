@@ -41,18 +41,18 @@ export const createDeferred = <T = void>(): DeferredHandle<T> => {
 export interface FakeFoliaAndroidPluginOptions {
     initialSafeAreaInsets?: Partial<AndroidSystemBarsState>;
     initialImmersiveState?: Partial<AndroidImmersiveModeState>;
-    initialLaunchContext?: Partial<AndroidLaunchContext>;
     initialSystemTheme?: Partial<AndroidSystemThemeState>;
+    initialLaunchContext?: Partial<AndroidLaunchContext>;
     getSafeAreaInsets?: () => Promise<AndroidSystemBarsState>;
     getAppInfo?: () => Promise<AndroidAppInfo>;
     getAudioInterruptionState?: () => Promise<AndroidAudioInterruptionEvent>;
     getNetworkState?: () => Promise<AndroidNetworkStateEvent>;
     getImmersiveMode?: () => Promise<AndroidImmersiveModeState>;
-    getLaunchContext?: () => Promise<AndroidLaunchContext>;
     setImmersiveMode?: (options: { enabled: boolean }) => Promise<AndroidSystemBarsState>;
     setKeepScreenOn?: (options: { enabled: boolean }) => Promise<void>;
     setSystemBarAppearance?: (options: { light: boolean }) => Promise<void>;
     getSystemTheme?: () => Promise<AndroidSystemThemeState>;
+    getLaunchContext?: () => Promise<AndroidLaunchContext>;
     setNativeTheme?: (options: { mode: AndroidNativeThemeMode }) => Promise<AndroidSystemThemeState>;
     consumePendingExternalIntent?: () => Promise<AndroidPendingExternalIntentResult>;
     notifyMediaBridgeReady?: () => Promise<AndroidMediaBridgeReadyResult>;
@@ -99,13 +99,16 @@ export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOpti
         ...DEFAULT_IMMERSIVE_STATE,
         ...options.initialImmersiveState,
     };
-    const launchContextSnapshot: AndroidLaunchContext = {
-        restoredFromSavedState: false,
-        ...options.initialLaunchContext,
-    };
     let systemThemeSnapshot: AndroidSystemThemeState = {
         ...DEFAULT_SYSTEM_THEME_STATE,
         ...options.initialSystemTheme,
+    };
+
+    const launchContextSnapshot: AndroidLaunchContext = {
+        restoredFromSavedState: false,
+        immersiveRequested: false,
+        lightSystemBarsRequested: false,
+        ...options.initialLaunchContext,
     };
 
     const defaultAddListener: FakeAddListenerFn = async (eventName, listener) => {
@@ -142,7 +145,6 @@ export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOpti
             transport: 'wifi' as const,
         }))),
         getImmersiveMode: vi.fn(options.getImmersiveMode ?? (async () => ({ ...immersiveSnapshot }))),
-        getLaunchContext: vi.fn(options.getLaunchContext ?? (async () => ({ ...launchContextSnapshot }))),
         setImmersiveMode: vi.fn(options.setImmersiveMode ?? (async ({ enabled }: { enabled: boolean }) => ({
             ...safeAreaSnapshot,
             immersive: enabled,
@@ -152,6 +154,7 @@ export const createFakeFoliaAndroidPlugin = (options: FakeFoliaAndroidPluginOpti
         setKeepScreenOn: vi.fn(options.setKeepScreenOn ?? (async () => undefined)),
         setSystemBarAppearance: vi.fn(options.setSystemBarAppearance ?? (async () => undefined)),
         getSystemTheme: vi.fn(options.getSystemTheme ?? (async () => ({ ...systemThemeSnapshot }))),
+        getLaunchContext: vi.fn(options.getLaunchContext ?? (async () => ({ ...launchContextSnapshot }))),
         setNativeTheme: vi.fn(options.setNativeTheme ?? (async ({ mode }: { mode: AndroidNativeThemeMode }) => {
             const effectiveIsDaylight = mode === 'light'
                 ? true

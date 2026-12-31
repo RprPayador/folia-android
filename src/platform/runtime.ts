@@ -143,6 +143,21 @@ export const resolveAndroidNativeSourceApiBase = (sourceId: string): string => (
     isAndroidRuntime() ? resolveRawAndroidNativeSourceApiBase(sourceId) : ''
 );
 
+/** True when Android recreated MainActivity from a non-null savedInstanceState bundle (never active in Electron/Web). */
+export const isAndroidRestoredFromSavedState = (): boolean => (
+    isAndroidRuntime() && readAndroidLaunchContextGlobal()?.restoredFromSavedState === true
+);
+
+/** True when native Android staged a pending external intent or shared content payload before React mounted. */
+export const hasPendingAndroidExternalIntentGlobal = (): boolean => {
+    if (!isAndroidRuntime() || typeof window === 'undefined') return false;
+    const host = window as unknown as Record<string, unknown>;
+    const pendingExternal = host[ANDROID_PENDING_EXTERNAL_INTENT_GLOBAL];
+    if (pendingExternal && typeof pendingExternal === 'object') return true;
+    const pendingShared = host[ANDROID_PENDING_SHARED_CONTENT_GLOBAL];
+    return Boolean(pendingShared && typeof pendingShared === 'object');
+};
+
 export {
     ANDROID_APP_VERSION,
     ANDROID_AUDIO_INTERRUPTION_EVENT,

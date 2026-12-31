@@ -18,6 +18,10 @@ export const ANDROID_STREAMING_LAYOUT_STORAGE_KEY = 'android_streaming_multi_sou
 export const ANDROID_CLASSIC_SPLIT_FOCUS_LIST_STORAGE_KEY = 'android_classic_split_focus_list_enabled';
 export const ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY = 'android_ui_session_snapshot_v1';
 
+const VALID_ANDROID_HOME_SECTIONS = new Set<AndroidHomeSection>(['folia', 'local', 'streaming']);
+const VALID_ANDROID_STREAMING_SUB_TABS = new Set<AndroidStreamingSubTab>(['playlists', 'albums', 'recommended']);
+const VALID_ANDROID_STAGE_STYLES = new Set<AndroidStageStyle>(['auto', 'split', 'fullscreen']);
+
 export interface AndroidUiSessionSnapshot {
     version: 1;
     activeSection: AndroidHomeSection;
@@ -27,48 +31,114 @@ export interface AndroidUiSessionSnapshot {
     manualImmersiveOverride: boolean | null;
 }
 
-const VALID_HOME_SECTIONS = new Set<AndroidHomeSection>(['folia', 'local', 'streaming']);
-const VALID_STREAMING_SUB_TABS = new Set<AndroidStreamingSubTab>(['playlists', 'albums', 'recommended']);
-const VALID_STAGE_STYLES = new Set<AndroidStageStyle>(['auto', 'split', 'fullscreen']);
+const MAX_SNAPSHOT_COLLECTION_ARTISTS = 20;
 
-const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const sanitizeSnapshotMediaId = (value: unknown): string | number | null => {
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    return null;
+};
 
 /**
- * Whitelists lightweight serializable fields from a ProviderCollection so Activity recreation
- * snapshots remain small, schema-safe, and free of non-serializable or unbounded nested blobs.
+ * Strips oversized or non-serializable fields from a ProviderCollection so only lightweight
+ * identity and display metadata are persisted in the temporary Android shell snapshot.
  */
-export const sanitizeAndroidSessionCollection = (value: unknown): ProviderCollection | null => {
+export const sanitizeSelectedCollectionForSnapshot = (value: unknown): ProviderCollection | null => {
     if (!value || typeof value !== 'object') return null;
-    const raw = value as Record<string, unknown>;
-    if (typeof raw.providerId !== 'string' || raw.providerId.trim().length === 0) return null;
-    if (typeof raw.name !== 'string') return null;
-    if (typeof raw.type !== 'string' || raw.type.trim().length === 0) return null;
-    const id = raw.id;
-    if (typeof id !== 'string' && !isFiniteNumber(id)) return null;
-    if (typeof id === 'string' && id.trim().length === 0) return null;
+    const candidate = value as Record<string, unknown>;
+    const providerId = typeof candidate.providerId === 'string' ? candidate.providerId.trim() : '';
+    const type = typeof candidate.type === 'string' ? candidate.type.trim() : '';
+    const name = typeof candidate.name === 'string' ? candidate.name : null;
+    const rawId = candidate.id;
+    const id = typeof rawId === 'string'
+        ? (rawId.trim().length > 0 ? rawId : null)
+        : (typeof rawId === 'number' && Number.isFinite(rawId) ? rawId : null);
+    if (!providerId || !type || name === null || id === null) return null;
 
     const sanitized: ProviderCollection = {
-        providerId: raw.providerId,
+        providerId,
         id,
-        name: raw.name,
-        type: raw.type,
+        name,
+        type,
     };
-    if (typeof raw.coverUrl === 'string') sanitized.coverUrl = raw.coverUrl;
-    if (typeof raw.description === 'string') sanitized.description = raw.description;
-    if (isFiniteNumber(raw.trackCount)) sanitized.trackCount = raw.trackCount;
-    if (isFiniteNumber(raw.albumCount)) sanitized.albumCount = raw.albumCount;
-    if (typeof raw.isOwned === 'boolean') sanitized.isOwned = raw.isOwned;
-    if (isFiniteNumber(raw.publishedAt)) sanitized.publishedAt = raw.publishedAt;
-    if (typeof raw.publisher === 'string') sanitized.publisher = raw.publisher;
-    if (isFiniteNumber(raw.playCount)) sanitized.playCount = raw.playCount;
-    if (isFiniteNumber(raw.updatedAt)) sanitized.updatedAt = raw.updatedAt;
-    if (isFiniteNumber(raw.tracksUpdatedAt)) sanitized.tracksUpdatedAt = raw.tracksUpdatedAt;
-    if (typeof raw.isLiked === 'boolean') sanitized.isLiked = raw.isLiked;
-    if (raw.listeningRank === 'week' || raw.listeningRank === 'all') {
-        sanitized.listeningRank = raw.listeningRank;
+    if (typeof candidate.coverUrl === 'string' && candidate.coverUrl.length > 0) {
+        sanitized.coverUrl = candidate.coverUrl;
+    }
+    if (typeof candidate.description === 'string') {
+        sanitized.description = candidate.description;
+    }
+    if (typeof candidate.trackCount === 'number' && Number.isFinite(candidate.trackCount)) {
+        sanitized.trackCount = candidate.trackCount;
+    }
+    if (typeof candidate.albumCount === 'number' && Number.isFinite(candidate.albumCount)) {
+        sanitized.albumCount = candidate.albumCount;
+    }
+    if (typeof candidate.isOwned === 'boolean') {
+        sanitized.isOwned = candidate.isOwned;
+    }
+    if (candidate.creator && typeof candidate.creator === 'object') {
+        const rawCreator = candidate.creator as Record<string, unknown>;
+        const creatorId = sanitizeSnapshotMediaId(rawCreator.id);
+        const nickname = typeof rawCreator.nickname === 'string' ? rawCreator.nickname.trim() : '';
+        if (creatorId !== null && nickname.length > 0) {
+            sanitized.creator = { id: creatorId, nickname };
+        }
+    }
+    if (Array.isArray(candidate.artists)) {
+        const artists: NonNullable<ProviderCollection['artists']> = [];
+        for (const entry of candidate.artists) {
+            if (artists.length >= MAX_SNAPSHOT_COLLECTION_ARTISTS) break;
+            if (!entry || typeof entry !== 'object') continue;
+            const rawArtist = entry as Record<string, unknown>;
+            const artistId = sanitizeSnapshotMediaId(rawArtist.id);
+            const artistName = typeof rawArtist.name === 'string' ? rawArtist.name.trim() : '';
+            if (artistId !== null && artistName.length > 0) {
+                artists.push({ id: artistId, name: artistName });
+            }
+        }
+        if (artists.length > 0) {
+            sanitized.artists = artists;
+        }
+    }
+    if (typeof candidate.publisher === 'string') {
+        sanitized.publisher = candidate.publisher;
+    }
+    if (typeof candidate.publishedAt === 'number' && Number.isFinite(candidate.publishedAt)) {
+        sanitized.publishedAt = candidate.publishedAt;
+    }
+    if (typeof candidate.playCount === 'number' && Number.isFinite(candidate.playCount)) {
+        sanitized.playCount = candidate.playCount;
+    }
+    if (typeof candidate.updatedAt === 'number' && Number.isFinite(candidate.updatedAt)) {
+        sanitized.updatedAt = candidate.updatedAt;
+    }
+    if (typeof candidate.tracksUpdatedAt === 'number' && Number.isFinite(candidate.tracksUpdatedAt)) {
+        sanitized.tracksUpdatedAt = candidate.tracksUpdatedAt;
+    }
+    if (typeof candidate.isLiked === 'boolean') {
+        sanitized.isLiked = candidate.isLiked;
+    }
+    if (candidate.listeningRank === 'week' || candidate.listeningRank === 'all') {
+        sanitized.listeningRank = candidate.listeningRank;
+    }
+    if (candidate.providerData && typeof candidate.providerData === 'object') {
+        const rawProviderData = candidate.providerData as Record<string, unknown>;
+        const preservedProviderData: Record<string, string> = {};
+        if (typeof rawProviderData.localAlbumName === 'string') {
+            preservedProviderData.localAlbumName = rawProviderData.localAlbumName;
+        }
+        if (typeof rawProviderData.localArtistName === 'string') {
+            preservedProviderData.localArtistName = rawProviderData.localArtistName;
+        }
+        if (Object.keys(preservedProviderData).length > 0) {
+            sanitized.providerData = preservedProviderData;
+        }
     }
     return sanitized;
 };
+
+/** Alias preserved for callers importing the PR #301 sanitizer symbol name. */
+export const sanitizeAndroidSessionCollection = sanitizeSelectedCollectionForSnapshot;
 
 /** Parses and strictly validates a persisted Android UI session snapshot; returns null on corruption. */
 export const parseAndroidUiSessionSnapshot = (raw: string | null): AndroidUiSessionSnapshot | null => {
@@ -77,52 +147,44 @@ export const parseAndroidUiSessionSnapshot = (raw: string | null): AndroidUiSess
         const parsed = JSON.parse(raw) as unknown;
         if (!parsed || typeof parsed !== 'object') return null;
         const record = parsed as Record<string, unknown>;
-        if (record.version !== 1) return null;
-        if (typeof record.activeSection !== 'string' || !VALID_HOME_SECTIONS.has(record.activeSection as AndroidHomeSection)) {
+        if (record.version !== 1 && record.v !== 1) return null;
+        if (typeof record.activeSection !== 'string' || !VALID_ANDROID_HOME_SECTIONS.has(record.activeSection as AndroidHomeSection)) {
             return null;
         }
-        if (typeof record.activeTab !== 'string' || !VALID_STREAMING_SUB_TABS.has(record.activeTab as AndroidStreamingSubTab)) {
+        if (typeof record.activeTab !== 'string' || !VALID_ANDROID_STREAMING_SUB_TABS.has(record.activeTab as AndroidStreamingSubTab)) {
             return null;
         }
-        if (typeof record.stageStyle !== 'string' || !VALID_STAGE_STYLES.has(record.stageStyle as AndroidStageStyle)) {
+        if (typeof record.stageStyle !== 'string' || !VALID_ANDROID_STAGE_STYLES.has(record.stageStyle as AndroidStageStyle)) {
             return null;
         }
-        const manualImmersiveOverride = record.manualImmersiveOverride === null || typeof record.manualImmersiveOverride === 'boolean'
-            ? record.manualImmersiveOverride
-            : null;
+        if (record.manualImmersiveOverride !== null && typeof record.manualImmersiveOverride !== 'boolean') {
+            return null;
+        }
         const selectedCollection = record.selectedCollection === null || record.selectedCollection === undefined
             ? null
-            : sanitizeAndroidSessionCollection(record.selectedCollection);
+            : sanitizeSelectedCollectionForSnapshot(record.selectedCollection);
         return {
             version: 1,
             activeSection: record.activeSection as AndroidHomeSection,
             activeTab: record.activeTab as AndroidStreamingSubTab,
             selectedCollection,
             stageStyle: record.stageStyle as AndroidStageStyle,
-            manualImmersiveOverride,
+            manualImmersiveOverride: record.manualImmersiveOverride,
         };
     } catch {
         return null;
     }
 };
 
-const persistAndroidUiSessionSnapshot = (state: {
-    activeSection: AndroidHomeSection;
-    activeTab: AndroidStreamingSubTab;
-    selectedCollection: ProviderCollection | null;
-    stageStyle: AndroidStageStyle;
-    manualImmersiveOverride: boolean | null;
-}): void => {
-    if (!isAndroidRuntime()) return;
-    const snapshot: AndroidUiSessionSnapshot = {
-        version: 1,
-        activeSection: state.activeSection,
-        activeTab: state.activeTab,
-        selectedCollection: sanitizeAndroidSessionCollection(state.selectedCollection),
-        stageStyle: state.stageStyle,
-        manualImmersiveOverride: state.manualImmersiveOverride,
-    };
-    setStoredString(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshot));
+export const readAndroidUiSessionSnapshot = (): AndroidUiSessionSnapshot | null => {
+    const raw = readStoredString(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY);
+    if (raw === null) return null;
+    const parsed = parseAndroidUiSessionSnapshot(raw);
+    if (!parsed) {
+        removeStoredKey(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY);
+        return null;
+    }
+    return parsed;
 };
 
 /** Clears any persisted Android UI shell session snapshot (e.g. on fresh cold start or corruption). */
@@ -130,15 +192,26 @@ export const clearAndroidUiSessionSnapshot = (): void => {
     removeStoredKey(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY);
 };
 
+const persistAndroidUiSessionSnapshot = (state: Pick<
+    AndroidUiSessionSnapshot,
+    'activeSection' | 'activeTab' | 'selectedCollection' | 'stageStyle' | 'manualImmersiveOverride'
+>): void => {
+    if (!isAndroidRuntime()) return;
+    const snapshot: AndroidUiSessionSnapshot = {
+        version: 1,
+        activeSection: state.activeSection,
+        activeTab: state.activeTab,
+        selectedCollection: sanitizeSelectedCollectionForSnapshot(state.selectedCollection),
+        stageStyle: state.stageStyle,
+        manualImmersiveOverride: state.manualImmersiveOverride,
+    };
+    setStoredString(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshot));
+};
+
 /** Restores the lightweight Android UI shell snapshot when Activity recreation is detected. */
 export const restoreAndroidUiSessionSnapshot = (): AndroidUiSessionSnapshot | null => {
-    const raw = readStoredString(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY);
-    if (!raw) return null;
-    const snapshot = parseAndroidUiSessionSnapshot(raw);
-    if (!snapshot) {
-        clearAndroidUiSessionSnapshot();
-        return null;
-    }
+    const snapshot = readAndroidUiSessionSnapshot();
+    if (!snapshot) return null;
     useAndroidUiStore.setState({
         activeSection: snapshot.activeSection,
         activeTab: snapshot.activeTab,
@@ -265,6 +338,7 @@ interface AndroidUiState {
     setCommandPaletteOpen: (open: boolean) => void;
     setKeepScreenOn: (enabled: boolean) => void;
     setManualImmersiveOverride: (override: boolean | null) => void;
+    restoreSessionSnapshot: () => boolean;
     closeTopOverlay: (currentView?: 'home' | 'player' | 'lattice') => boolean;
 }
 
@@ -360,6 +434,7 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
         set({ manualImmersiveOverride });
         persistAndroidUiSessionSnapshot(get());
     },
+    restoreSessionSnapshot: () => restoreAndroidUiSessionSnapshot() !== null,
     closeTopOverlay: (currentView = 'home') => {
         const state = get();
         if (state.isCookieDialogOpen) {

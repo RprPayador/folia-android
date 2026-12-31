@@ -1127,6 +1127,52 @@ class MainActivityLifecycleCoordinatorTest {
     }
 
     @Test
+    fun launchContextPolicySerializesReadOnlyGlobalForColdStartAndRestoredState() {
+        val coldSnapshot = AndroidLaunchContextSnapshot(
+            restoredFromSavedState = false,
+            immersiveRequested = false,
+            lightSystemBarsRequested = true,
+        )
+        val coldScript = AndroidLaunchContextPolicy.buildWebSyncScript(coldSnapshot)
+        assertTrue(coldScript.contains("\"restoredFromSavedState\":false"))
+        assertTrue(coldScript.contains("\"immersiveRequested\":false"))
+        assertTrue(coldScript.contains("\"lightSystemBarsRequested\":true"))
+        assertTrue(coldScript.contains("Object.freeze"))
+        assertTrue(coldScript.contains("Object.defineProperty(window,'${AndroidLaunchContextPolicy.WEB_STATE_GLOBAL}'"))
+        assertTrue(coldScript.contains("configurable:true,writable:false,enumerable:true"))
+
+        val restoredSnapshot = AndroidLaunchContextSnapshot(
+            restoredFromSavedState = true,
+            immersiveRequested = true,
+            lightSystemBarsRequested = false,
+        )
+        val restoredScript = AndroidLaunchContextPolicy.buildWebSyncScript(restoredSnapshot)
+        assertTrue(restoredScript.contains("\"restoredFromSavedState\":true"))
+        assertTrue(restoredScript.contains("\"immersiveRequested\":true"))
+        assertTrue(restoredScript.contains("\"lightSystemBarsRequested\":false"))
+    }
+
+    @Test
+    fun intentStateRestoresSystemBarFlagsAndKeepsOneTimeSecurityDedupeAcrossRecreation() {
+        val original = MainActivityIntentState()
+        original.immersiveRequested = true
+        original.lightSystemBarsRequested = false
+        assertTrue(original.markConsumedIfNew(MainActivityIntentState.KIND_OAUTH_REDIRECT, "oauth-callback-1"))
+
+        val saved = original.saveToMap()
+
+        val restored = MainActivityIntentState()
+        restored.restoreFromMap(saved)
+
+        assertTrue(restored.immersiveRequested)
+        assertFalse(restored.lightSystemBarsRequested)
+        assertFalse(
+            "Consumed OAuth redirect must not replay after Activity recreation",
+            restored.markConsumedIfNew(MainActivityIntentState.KIND_OAUTH_REDIRECT, "oauth-callback-1"),
+        )
+    }
+
+    @Test
     fun backgroundTransitionCoordinatorThrottlesEarlyOnNonMultiWindowPauseAndRecoversOnResume() {
         val events = mutableListOf<String>()
 

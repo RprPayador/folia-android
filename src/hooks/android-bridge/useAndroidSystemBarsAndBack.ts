@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { PlayerState } from '../../types';
-import { ANDROID_BACK_EVENT } from '../../platform/runtime';
+import {
+    ANDROID_BACK_EVENT,
+    isAndroidRestoredFromSavedState,
+    readAndroidLaunchContextGlobal,
+} from '../../platform/runtime';
 import { getContrastRatio } from '../../utils/themeColorMath';
 import { useAndroidGestureExclusion } from '../useAndroidGestureExclusion';
 import {
@@ -106,6 +110,7 @@ export const resolveAndroidBackInterceptionEnabled = ({
 export interface UseAndroidSystemBarsAndBackParams {
     runtime: AndroidBridgeRuntime;
     refs: AndroidBridgeSharedRefs;
+    isInitialViewResolved?: boolean;
     currentView: 'home' | 'player' | 'lattice';
     backgroundColor?: string;
     isDaylight: boolean;
@@ -124,6 +129,7 @@ export interface UseAndroidSystemBarsAndBackParams {
 export const useAndroidSystemBarsAndBack = ({
     runtime,
     refs,
+    isInitialViewResolved = true,
     currentView,
     backgroundColor,
     isDaylight,
@@ -156,6 +162,24 @@ export const useAndroidSystemBarsAndBack = ({
     // (an event from before a request that is still in flight), and trusting one would drop the next
     // request. Every change of the desired state is sent exactly once.
     const requestedImmersiveRef = useRef<boolean | null>(null);
+    const lastSyncedAppearanceRef = useRef<{ light: boolean; immersive: boolean; isOverlayOpen: boolean } | null>(
+        (() => {
+            if (!isAndroidRestoredFromSavedState()) return null;
+            const launchContext = readAndroidLaunchContextGlobal();
+            if (
+                !launchContext
+                || typeof launchContext.lightSystemBarsRequested !== 'boolean'
+                || typeof launchContext.immersiveRequested !== 'boolean'
+            ) {
+                return null;
+            }
+            return {
+                light: launchContext.lightSystemBarsRequested,
+                immersive: launchContext.immersiveRequested,
+                isOverlayOpen: false,
+            };
+        })(),
+    );
     const [isNativeStateRead, setIsNativeStateRead] = useState(false);
 
     // True Android immersive mode: player stage (split or fullscreen lyrics), Lattice poster wall, and
@@ -189,8 +213,10 @@ export const useAndroidSystemBarsAndBack = ({
         };
     }, [runtime]);
 
+    const isInitialNavigationSettled = isInitialViewResolved && !isInitialNavigationRestoring;
+
     useEffect(() => {
-        if (!runtime.isAndroidApp() || !isNativeStateRead || isInitialNavigationRestoring) return;
+        if (!runtime.isAndroidApp() || !isNativeStateRead || !isInitialNavigationSettled) return;
         const plugin = runtime.getAndroidNativePlugin();
         if (!plugin) return;
         if (requestedImmersiveRef.current === shouldImmerse) return;
@@ -202,13 +228,13 @@ export const useAndroidSystemBarsAndBack = ({
                 requestedImmersiveRef.current = null;
                 console.warn('[AndroidBridge] Failed to set immersive mode', error);
             });
-    }, [isInitialNavigationRestoring, isNativeStateRead, runtime, shouldImmerse]);
+    }, [isInitialNavigationSettled, isNativeStateRead, runtime, shouldImmerse]);
 
     // Sync Android system status/navigation bar icon brightness with current surface polarity.
     // Re-syncs when overlays close or immersive mode toggles so system bar rebuilds keep dark icons in daylight.
     // Deferred until native state is read and initial Activity-recreation view restoration settles to avoid first-frame flicker.
     useEffect(() => {
-        if (!runtime.isAndroidApp()) {
+        if (!runtime.isAndroidApp() || !isInitialNavigationSettled) {
             refs.syncSystemBarAppearanceRef.current = null;
             return undefined;
         }
@@ -217,27 +243,40 @@ export const useAndroidSystemBarsAndBack = ({
             refs.syncSystemBarAppearanceRef.current = null;
             return undefined;
         }
-        const syncAppearance = () => {
+        const applyAppearance = (force: boolean) => {
             const darkIcons = shouldUseDarkAndroidBarIcons({
                 currentView,
                 backgroundColor,
                 isDaylight,
                 isOverlayOpen,
             });
+            const lastSynced = lastSyncedAppearanceRef.current;
+            if (
+                !force
+                && lastSynced
+                && lastSynced.light === darkIcons
+                && lastSynced.immersive === shouldImmerse
+                && lastSynced.isOverlayOpen === isOverlayOpen
+            ) {
+                return;
+            }
+            lastSyncedAppearanceRef.current = { light: darkIcons, immersive: shouldImmerse, isOverlayOpen };
             void plugin.setSystemBarAppearance({ light: darkIcons }).catch((error: unknown) => {
+                lastSyncedAppearanceRef.current = null;
                 warnAndroidBridge('setSystemBarAppearance', error, { light: darkIcons });
             });
         };
+        const syncAppearance = () => applyAppearance(true);
         refs.syncSystemBarAppearanceRef.current = syncAppearance;
-        if (isNativeStateRead && !isInitialNavigationRestoring) {
-            syncAppearance();
+        if (isNativeStateRead) {
+            applyAppearance(false);
         }
         return () => {
             if (refs.syncSystemBarAppearanceRef.current === syncAppearance) {
                 refs.syncSystemBarAppearanceRef.current = null;
             }
         };
-    }, [backgroundColor, currentView, isDaylight, isInitialNavigationRestoring, isNativeStateRead, isOverlayOpen, refs, runtime, shouldImmerse]);
+    }, [backgroundColor, currentView, isDaylight, isInitialNavigationSettled, isNativeStateRead, isOverlayOpen, refs, runtime, shouldImmerse]);
 
     // Keep screen awake whenever the Player toggle is on OR "Prevent display sleep during playback" is enabled while playing.
     const shouldKeepScreenOn = (currentView === 'player' && keepScreenOn)

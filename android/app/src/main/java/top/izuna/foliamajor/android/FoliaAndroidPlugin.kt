@@ -415,6 +415,9 @@ class FoliaAndroidPlugin : Plugin() {
     internal var systemHealthStatusOverride: (() -> AndroidSystemHealthSnapshot)?
         get() = systemBridgeHandler.systemHealthStatusOverride
         set(value) { systemBridgeHandler.systemHealthStatusOverride = value }
+    internal var getLaunchContextOverride: (() -> AndroidLaunchContextSnapshot)?
+        get() = systemBridgeHandler.getLaunchContextOverride
+        set(value) { systemBridgeHandler.getLaunchContextOverride = value }
     internal var isRestoredFromSavedStateOverride: (() -> Boolean)?
         get() = systemBridgeHandler.isRestoredFromSavedStateOverride
         set(value) { systemBridgeHandler.isRestoredFromSavedStateOverride = value }
@@ -694,7 +697,7 @@ class FoliaAndroidPlugin : Plugin() {
         safLibraryHandler.emitLocalScanProgress(active, folderName, completedSongs, totalSongs)
 
     // -------------------------------------------------------------------------
-    // @PluginMethod (53) & @ActivityCallback (2) entry points
+    // @PluginMethod (54) & @ActivityCallback (2) entry points
     // -------------------------------------------------------------------------
 
     // --- Media domain (7) ---
@@ -748,13 +751,13 @@ class FoliaAndroidPlugin : Plugin() {
     fun getSystemTheme(call: PluginCall) = systemBridgeHandler.getSystemTheme(call)
 
     @PluginMethod
+    fun getLaunchContext(call: PluginCall) = systemBridgeHandler.getLaunchContext(call)
+
+    @PluginMethod
     fun setNativeTheme(call: PluginCall) = systemBridgeHandler.setNativeTheme(call)
 
     @PluginMethod
     fun consumePendingExternalIntent(call: PluginCall) = systemBridgeHandler.consumePendingExternalIntent(call)
-
-    @PluginMethod
-    fun getLaunchContext(call: PluginCall) = systemBridgeHandler.getLaunchContext(call)
 
     @PluginMethod
     fun getAppInfo(call: PluginCall) = systemBridgeHandler.getAppInfo(call)

@@ -55,7 +55,7 @@ type LocalMusicNavigationState = {
 
 export type { NavigationHistoryState };
 
-const LAST_APP_VIEW_KEY = 'last_app_view';
+export const LAST_APP_VIEW_KEY = 'last_app_view';
 const OPEN_PLAYER_ON_LAUNCH_KEY = 'open_player_on_launch';
 export const ANDROID_NAV_SNAPSHOT_STORAGE_KEY = 'android_nav_session_snapshot_v1';
 
@@ -90,11 +90,15 @@ export const parseAndroidNavSessionSnapshot = (
             return null;
         }
     }
-    if (isValidAppView(fallbackLastView)) {
-        return {
-            version: 1,
-            view: fallbackLastView,
-        };
+    if (fallbackLastView) {
+        const parsedFallback = parseLastAppViewSnapshot(fallbackLastView);
+        if (parsedFallback) {
+            return {
+                version: 1,
+                view: parsedFallback.view,
+                ...(parsedFallback.view === 'lattice' ? { latticeSource: parsedFallback.latticeSource ?? 'queue' } : {}),
+            };
+        }
     }
     return null;
 };
@@ -108,6 +112,143 @@ export const hasPendingAndroidExternalIntent = (): boolean => {
 
 export const clearAndroidNavSessionSnapshot = (): void => {
     removeStoredKey(ANDROID_NAV_SNAPSHOT_STORAGE_KEY);
+};
+
+const VALID_APP_VIEWS = new Set<AppView>(['home', 'player', 'lattice']);
+
+export interface LastAppViewSnapshot {
+    v: 1;
+    view: AppView;
+    latticeSource?: LatticeSource;
+}
+
+export const serializeLastAppViewSnapshot = (
+    view: AppView,
+    latticeSource?: LatticeSource,
+): string => JSON.stringify(
+    view === 'lattice'
+        ? { v: 1, view, latticeSource: latticeSource === 'explore' ? 'explore' : 'queue' }
+        : { v: 1, view },
+);
+
+export const parseLastAppViewSnapshot = (raw: string | null): LastAppViewSnapshot | null => {
+    if (!raw) return null;
+    if (VALID_APP_VIEWS.has(raw as AppView)) {
+        const view = raw as AppView;
+        return view === 'lattice' ? { v: 1, view, latticeSource: 'queue' } : { v: 1, view };
+    }
+    try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== 'object') return null;
+        const record = parsed as Record<string, unknown>;
+        if (record.v !== 1) return null;
+        if (typeof record.view !== 'string' || !VALID_APP_VIEWS.has(record.view as AppView)) {
+            return null;
+        }
+        const view = record.view as AppView;
+        if (view === 'lattice') {
+            const rawSource = record.latticeSource;
+            if (rawSource !== undefined && rawSource !== 'queue' && rawSource !== 'explore') {
+                return null;
+            }
+            return { v: 1, view, latticeSource: rawSource === 'explore' ? 'explore' : 'queue' };
+        }
+        return { v: 1, view };
+    } catch {
+        return null;
+    }
+};
+
+export interface InitialNavigationPlan {
+    view: AppView;
+    latticeSource?: LatticeSource;
+    shouldRestoreAndroidUiSnapshot: boolean;
+    shouldClearAndroidUiSnapshot: boolean;
+    shouldResetLocalNavigationContext: boolean;
+    deferLatticeUpgrade: boolean;
+}
+
+/**
+ * Resolves the initial navigation target on mount.
+ * Only consumes the persisted view & Android shell snapshots when Android recreated MainActivity
+ * from a non-null savedInstanceState bundle and no external intent takes priority.
+ */
+export const resolveInitialNavigationPlan = ({
+    isAndroid,
+    isRestoredFromSavedState,
+    hasPendingExternalIntent,
+    lastAppViewSnapshot,
+    openPlayerOnLaunch,
+    playbackEntryView,
+    queueLength,
+}: {
+    isAndroid: boolean;
+    isRestoredFromSavedState: boolean;
+    hasPendingExternalIntent: boolean;
+    lastAppViewSnapshot: LastAppViewSnapshot | null;
+    openPlayerOnLaunch: boolean;
+    playbackEntryView: PlaybackEntryView;
+    queueLength: number;
+}): InitialNavigationPlan => {
+    const canRestoreAndroidSnapshot = isAndroid && isRestoredFromSavedState && !hasPendingExternalIntent;
+    if (canRestoreAndroidSnapshot) {
+        if (lastAppViewSnapshot) {
+            if (lastAppViewSnapshot.view === 'lattice') {
+                if (lastAppViewSnapshot.latticeSource === 'explore') {
+                    return {
+                        view: 'lattice',
+                        latticeSource: 'explore',
+                        shouldRestoreAndroidUiSnapshot: true,
+                        shouldClearAndroidUiSnapshot: false,
+                        shouldResetLocalNavigationContext: false,
+                        deferLatticeUpgrade: false,
+                    };
+                }
+                if (queueLength > 0) {
+                    return {
+                        view: 'lattice',
+                        latticeSource: 'queue',
+                        shouldRestoreAndroidUiSnapshot: true,
+                        shouldClearAndroidUiSnapshot: false,
+                        shouldResetLocalNavigationContext: false,
+                        deferLatticeUpgrade: false,
+                    };
+                }
+                // Queue is restored asynchronously from IndexedDB; start on player and upgrade in place once hydrated.
+                return {
+                    view: 'player',
+                    shouldRestoreAndroidUiSnapshot: true,
+                    shouldClearAndroidUiSnapshot: false,
+                    shouldResetLocalNavigationContext: false,
+                    deferLatticeUpgrade: true,
+                };
+            }
+            return {
+                view: lastAppViewSnapshot.view,
+                shouldRestoreAndroidUiSnapshot: true,
+                shouldClearAndroidUiSnapshot: false,
+                shouldResetLocalNavigationContext: false,
+                deferLatticeUpgrade: false,
+            };
+        }
+        const fallbackView = resolveStartupView({ openPlayerOnLaunch, playbackEntryView, queueLength });
+        return {
+            view: fallbackView,
+            shouldRestoreAndroidUiSnapshot: true,
+            shouldClearAndroidUiSnapshot: false,
+            shouldResetLocalNavigationContext: false,
+            deferLatticeUpgrade: fallbackView === 'player' && isStartupLatticeDeferred({ openPlayerOnLaunch, playbackEntryView }),
+        };
+    }
+
+    const startupView = resolveStartupView({ openPlayerOnLaunch, playbackEntryView, queueLength });
+    return {
+        view: startupView,
+        shouldRestoreAndroidUiSnapshot: false,
+        shouldClearAndroidUiSnapshot: isAndroid,
+        shouldResetLocalNavigationContext: true,
+        deferLatticeUpgrade: startupView === 'player' && isStartupLatticeDeferred({ openPlayerOnLaunch, playbackEntryView }),
+    };
 };
 
 const buildHistoryState = (
@@ -210,6 +351,7 @@ export function useAppNavigation() {
     // without being handed it; this hook stays the only writer.
     const currentView = useAppViewStore(state => state.view);
     const setCurrentView = useAppViewStore(state => state.setView);
+    const [isInitialViewResolved, setIsInitialViewResolved] = useState(false);
     const [focusedPlaylistIndex, setFocusedPlaylistIndex] = useState(0);
     // 应用历史记录的内存日志（N1）：面包屑跳层（popCollectionTo）据此算出要后退几步。寿命与这个 hook 相同（App 只挂一份）。
     const [historyJournal] = useState(createNavigationHistoryJournal);
@@ -257,7 +399,7 @@ export function useAppNavigation() {
         state: NavigationHistoryState,
         options?: { persistAndroidSnapshot?: boolean },
     ) => {
-        setStoredString(LAST_APP_VIEW_KEY, state.view);
+        setStoredString(LAST_APP_VIEW_KEY, serializeLastAppViewSnapshot(state.view, state.latticeSource));
         if (options?.persistAndroidSnapshot !== false && isAndroidRuntime()) {
             const navSnapshot: AndroidNavSessionSnapshot = {
                 version: 1,
@@ -426,11 +568,27 @@ export function useAppNavigation() {
         const savedNavSnapshot = isAndroid
             ? parseAndroidNavSessionSnapshot(rawNavSnapshot, rawLastAppView)
             : null;
+        if (isAndroid && rawNavSnapshot !== null && savedNavSnapshot === null) {
+            clearAndroidNavSessionSnapshot();
+        }
+        if (isAndroid && rawNavSnapshot === null && rawLastAppView !== null && savedNavSnapshot === null) {
+            removeStoredKey(LAST_APP_VIEW_KEY);
+        }
         const nativePlugin = isAndroid ? getAndroidNativePlugin() : null;
 
-        if (isAndroid && earlyLaunchContext?.restoredFromSavedState === true && !pendingExternalIntent && savedNavSnapshot) {
+        if (isAndroid && earlyLaunchContext?.restoredFromSavedState === true && !pendingExternalIntent) {
             useAppViewStore.getState().setIsInitialNavigationRestoring(false);
-            applyRestoredAndroidSnapshot(savedNavSnapshot);
+            if (savedNavSnapshot) {
+                applyRestoredAndroidSnapshot(savedNavSnapshot);
+            } else {
+                restoreAndroidUiSessionSnapshot();
+                const fallbackView = getStartupView();
+                applyInitialViewEntry(fallbackView);
+                if (fallbackView === 'player' && isStartupLatticeDeferred(startupOptions)) {
+                    armDeferredLatticeUpgrade('startup');
+                }
+            }
+            setIsInitialViewResolved(true);
         } else if (
             isAndroid
             && earlyLaunchContext === null
@@ -460,15 +618,18 @@ export function useAppNavigation() {
                         clearAndroidUiSessionSnapshot();
                     }
                     useAppViewStore.getState().setIsInitialNavigationRestoring(false);
+                    setIsInitialViewResolved(true);
                 })
                 .catch(() => {
                     if (cancelled) return;
                     applyColdStart(true);
                     useAppViewStore.getState().setIsInitialNavigationRestoring(false);
+                    setIsInitialViewResolved(true);
                 });
         } else {
             useAppViewStore.getState().setIsInitialNavigationRestoring(false);
             applyColdStart(isAndroid);
+            setIsInitialViewResolved(true);
         }
 
         const handlePopState = (event: PopStateEvent) => {
@@ -777,6 +938,7 @@ export function useAppNavigation() {
 
     return {
         currentView,
+        isInitialViewResolved,
         focusedPlaylistIndex,
         setFocusedPlaylistIndex,
         navidromeFocusedAlbumIndex,

@@ -29,6 +29,8 @@ export interface UseAndroidNativeBridgeOptions {
     isShowingTail?: boolean;
     /** True once initial persisted playback state hydration has settled (defaults to true for direct test mounts). */
     isPlaybackHydrated?: boolean;
+    /** True once initial navigation view resolution / Android snapshot restore has settled (defaults to true for direct test mounts). */
+    isInitialViewResolved?: boolean;
     unknownArtistLabel: string;
     currentView: 'home' | 'player' | 'lattice';
     isDaylight: boolean;

@@ -380,10 +380,6 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         returnKind: 'object',
     },
     {
-        name: 'getLaunchContext',
-        returnKind: 'object',
-    },
-    {
         name: 'setKeepScreenOn',
         returnKind: 'void',
     },
@@ -405,6 +401,12 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
                 kotlinExtractor: NATIVE_THEME_MODE_EXTRACTOR,
             },
         ],
+    },
+    {
+        name: 'getLaunchContext',
+        returnKind: 'object',
+        includeMethodBodyPuts: false,
+        kotlinResponseHelpers: ['buildLaunchContextPayload'],
     },
     {
         name: 'setNativeTheme',
@@ -1072,7 +1074,7 @@ export const COLD_START_GLOBAL_MANIFEST: readonly ColdStartGlobalContractEntry[]
     {
         globalName: '__foliaAndroidLaunchContext',
         tsConstantName: 'ANDROID_LAUNCH_CONTEXT_GLOBAL',
-        kotlinFile: 'PluginSystemBridgeHandler.kt',
+        kotlinFile: 'MainActivityLifecycleCoordinator.kt',
     },
 ];
 
