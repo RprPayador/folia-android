@@ -501,24 +501,24 @@ export const PlayerActionBar: FC<PlayerActionBarProps> = ({ mode, isActiveSurfac
     const { t } = useTranslation();
 
     if (mode === 'phone-portrait') {
-        const tileBase = 'flex min-h-[54px] min-w-0 flex-col items-center justify-center gap-1 rounded-2xl border px-1 py-1.5 text-[10.5px] font-medium leading-[1.15] transition-colors active:scale-95';
-        const tileNeutral = 'android-hud-tile';
-        const tileActive = 'android-hud-tile is-warning-active';
-        const tileLabelClass = 'w-full break-words line-clamp-2 text-center';
+        const dockItemBase = 'flex min-h-[48px] min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10.5px] font-medium leading-[1.15] transition-colors active:scale-95';
+        const dockItemNeutral = 'android-dock-item';
+        const dockItemActive = 'android-dock-item is-active';
+        const dockLabelClass = 'w-full break-words line-clamp-2 text-center';
         return (
             <div
                 data-testid={isActiveSurface ? 'android-player-bottom-actions' : undefined}
-                className="grid w-full grid-flow-col auto-cols-fr gap-1.5"
+                className="android-utility-dock grid w-full grid-flow-col auto-cols-fr items-stretch gap-1"
             >
                 {actions.onOpenLattice && (
                     <button
                         type="button"
                         onClick={actions.onOpenLattice}
                         data-testid={isActiveSurface ? 'android-player-lattice-btn' : undefined}
-                        className={`${tileBase} ${tileNeutral}`}
+                        className={`${dockItemBase} ${dockItemNeutral}`}
                     >
                         <LayoutGrid size={18} className="shrink-0" />
-                        <span className={tileLabelClass}>{t('home.lattice')}</span>
+                        <span className={dockLabelClass}>{t('home.lattice')}</span>
                     </button>
                 )}
 
@@ -528,10 +528,10 @@ export const PlayerActionBar: FC<PlayerActionBarProps> = ({ mode, isActiveSurfac
                     data-testid={isActiveSurface ? 'android-lyric-style-btn' : undefined}
                     aria-haspopup="dialog"
                     aria-expanded={actions.isStylePickerOpen}
-                    className={`${tileBase} ${tileNeutral}`}
+                    className={`${dockItemBase} ${dockItemNeutral}`}
                 >
                     <Sparkles size={18} className="shrink-0" />
-                    <span className={tileLabelClass}>{t('android.actions.lyricStyle')}</span>
+                    <span className={dockLabelClass}>{t('android.actions.lyricStyle')}</span>
                 </button>
 
                 <button
@@ -540,10 +540,10 @@ export const PlayerActionBar: FC<PlayerActionBarProps> = ({ mode, isActiveSurfac
                     data-testid={isActiveSurface ? 'android-quality-btn' : undefined}
                     aria-haspopup="dialog"
                     aria-expanded={actions.isQualityPickerOpen}
-                    className={`${tileBase} ${tileNeutral}`}
+                    className={`${dockItemBase} ${dockItemNeutral}`}
                 >
                     <SlidersHorizontal size={18} className="shrink-0" />
-                    <span className={tileLabelClass}>{t('android.actions.quality')}</span>
+                    <span className={dockLabelClass}>{t('android.actions.quality')}</span>
                 </button>
 
                 <button
@@ -551,10 +551,10 @@ export const PlayerActionBar: FC<PlayerActionBarProps> = ({ mode, isActiveSurfac
                     onClick={actions.onToggleKeepScreenOn}
                     data-testid={isActiveSurface ? 'android-keep-screen-on-btn' : undefined}
                     aria-pressed={actions.keepScreenOn}
-                    className={`${tileBase} ${actions.keepScreenOn ? tileActive : tileNeutral}`}
+                    className={`${dockItemBase} ${actions.keepScreenOn ? dockItemActive : dockItemNeutral}`}
                 >
                     <Sun size={18} className="shrink-0" />
-                    <span className={tileLabelClass}>{t('android.actions.keepScreenOn')}</span>
+                    <span className={dockLabelClass}>{t('android.actions.keepScreenOn')}</span>
                 </button>
             </div>
         );
