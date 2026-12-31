@@ -31,6 +31,14 @@ export interface AndroidUiSessionSnapshot {
     manualImmersiveOverride: boolean | null;
 }
 
+const MAX_SNAPSHOT_COLLECTION_ARTISTS = 20;
+
+const sanitizeSnapshotMediaId = (value: unknown): string | number | null => {
+    if (typeof value === 'string') return value;
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    return null;
+};
+
 /**
  * Strips oversized or non-serializable fields from a ProviderCollection so only lightweight
  * identity and display metadata are persisted in the temporary Android shell snapshot.
@@ -68,6 +76,30 @@ export const sanitizeSelectedCollectionForSnapshot = (value: unknown): ProviderC
     if (typeof candidate.isOwned === 'boolean') {
         sanitized.isOwned = candidate.isOwned;
     }
+    if (candidate.creator && typeof candidate.creator === 'object') {
+        const rawCreator = candidate.creator as Record<string, unknown>;
+        const creatorId = sanitizeSnapshotMediaId(rawCreator.id);
+        const nickname = typeof rawCreator.nickname === 'string' ? rawCreator.nickname.trim() : '';
+        if (creatorId !== null && nickname.length > 0) {
+            sanitized.creator = { id: creatorId, nickname };
+        }
+    }
+    if (Array.isArray(candidate.artists)) {
+        const artists: NonNullable<ProviderCollection['artists']> = [];
+        for (const entry of candidate.artists) {
+            if (artists.length >= MAX_SNAPSHOT_COLLECTION_ARTISTS) break;
+            if (!entry || typeof entry !== 'object') continue;
+            const rawArtist = entry as Record<string, unknown>;
+            const artistId = sanitizeSnapshotMediaId(rawArtist.id);
+            const artistName = typeof rawArtist.name === 'string' ? rawArtist.name.trim() : '';
+            if (artistId !== null && artistName.length > 0) {
+                artists.push({ id: artistId, name: artistName });
+            }
+        }
+        if (artists.length > 0) {
+            sanitized.artists = artists;
+        }
+    }
     if (typeof candidate.publisher === 'string') {
         sanitized.publisher = candidate.publisher;
     }
@@ -85,6 +117,19 @@ export const sanitizeSelectedCollectionForSnapshot = (value: unknown): ProviderC
     }
     if (typeof candidate.isLiked === 'boolean') {
         sanitized.isLiked = candidate.isLiked;
+    }
+    if (candidate.providerData && typeof candidate.providerData === 'object') {
+        const rawProviderData = candidate.providerData as Record<string, unknown>;
+        const preservedProviderData: Record<string, string> = {};
+        if (typeof rawProviderData.localAlbumName === 'string') {
+            preservedProviderData.localAlbumName = rawProviderData.localAlbumName;
+        }
+        if (typeof rawProviderData.localArtistName === 'string') {
+            preservedProviderData.localArtistName = rawProviderData.localArtistName;
+        }
+        if (Object.keys(preservedProviderData).length > 0) {
+            sanitized.providerData = preservedProviderData;
+        }
     }
     return sanitized;
 };

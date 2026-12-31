@@ -221,6 +221,56 @@ describe('androidUiStore session snapshot persistence and sanitization', () => {
         });
     });
 
+    it('preserves lightweight artists, creator, and local album/artist filter keys for AndroidCollectionDetail restoration', () => {
+        const onlineAlbum: ProviderCollection = {
+            providerId: 'netease',
+            id: 'alb-9',
+            name: 'After Hours',
+            type: 'album',
+            artists: [
+                { id: 'ar-1', name: 'The Weeknd' },
+                { id: '', name: 'Featured Artist' },
+            ],
+            creator: { id: 'u-1', nickname: 'Curator', avatarUrl: 'https://example.com/avatar.jpg' },
+            providerData: { hugeBlob: 'drop-me' },
+        };
+        expect(sanitizeSelectedCollectionForSnapshot(onlineAlbum)).toEqual({
+            providerId: 'netease',
+            id: 'alb-9',
+            name: 'After Hours',
+            type: 'album',
+            artists: [
+                { id: 'ar-1', name: 'The Weeknd' },
+                { id: '', name: 'Featured Artist' },
+            ],
+            creator: { id: 'u-1', nickname: 'Curator' },
+        });
+
+        const localAlbum: ProviderCollection = {
+            providerId: 'local',
+            id: 'local_album:Midnight',
+            name: 'Midnight',
+            type: 'local_album',
+            artists: [{ id: '', name: 'Local Band' }],
+            providerData: {
+                localAlbumName: 'Midnight',
+                localArtistName: 'Local Band',
+                hugeBlob: 'drop-me',
+            },
+        };
+        expect(sanitizeSelectedCollectionForSnapshot(localAlbum)).toEqual({
+            providerId: 'local',
+            id: 'local_album:Midnight',
+            name: 'Midnight',
+            type: 'local_album',
+            artists: [{ id: '', name: 'Local Band' }],
+            providerData: {
+                localAlbumName: 'Midnight',
+                localArtistName: 'Local Band',
+            },
+        });
+    });
+
     it('does not write Android UI session snapshot outside Android runtime', () => {
         setNativeAndroidEnvironment(false);
         useAndroidUiStore.getState().setActiveSection('folia');
