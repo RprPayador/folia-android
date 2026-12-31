@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Plus, X } from 'lucide-react';
@@ -284,7 +284,8 @@ interface LyricRuleListProps {
 
 const LyricRuleList: React.FC<LyricRuleListProps> = ({ rules, songLines, perRule, verdicts = NO_VERDICTS, hasLibrary, stacked = false, onChange }) => {
     const { t } = useTranslation();
-    const addRef = useRef<HTMLSpanElement>(null);
+    const addRef = useRef<HTMLButtonElement>(null);
+    const menuId = useId();
     const [menuOpen, setMenuOpen] = useState(false);
     const add = (draft: LyricLineRuleDraft) => onChange([...rules, { id: createLyricLineRuleId(), on: true, ...draft }]);
     const hasPreset = (id: string) => rules.some(rule => rule.shape === 'preset' && rule.text === id);
@@ -294,10 +295,19 @@ const LyricRuleList: React.FC<LyricRuleListProps> = ({ rules, songLines, perRule
         <div className="mt-5">
             <div className="mb-2 flex min-h-6 items-center justify-between gap-3 px-1">
                 <h3 className="text-[13px] font-semibold leading-5 text-[color:var(--st-t2)]">{t('lyricFilter.rulesTitle')}</h3>
-                <span ref={addRef} aria-haspopup="menu" aria-expanded={menuOpen}>
-                    <Button variant="quiet" icon={Plus} onClick={() => setMenuOpen(open => !open)}>{t('lyricFilter.addRule')}</Button>
-                </span>
+                <Button
+                    ref={addRef}
+                    variant="quiet"
+                    icon={Plus}
+                    aria-haspopup="menu"
+                    aria-expanded={menuOpen}
+                    aria-controls={menuOpen ? menuId : undefined}
+                    onClick={() => setMenuOpen(open => !open)}
+                >
+                    {t('lyricFilter.addRule')}
+                </Button>
                 <Menu
+                    id={menuId}
                     anchorRef={addRef}
                     open={menuOpen}
                     onClose={() => setMenuOpen(false)}

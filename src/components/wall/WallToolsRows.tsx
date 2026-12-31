@@ -174,7 +174,6 @@ export function WallToolsQuickRow({ actions, onDone }: { actions: readonly WallT
                     <button
                         key={action.id}
                         type="button"
-                        role="menuitem"
                         className={action.busy ? 'lattice-tools-quick-action is-busy' : 'lattice-tools-quick-action'}
                         data-wall-tools-quick={action.id}
                         aria-label={action.label}
@@ -212,7 +211,7 @@ export function WallToolsRow({ entry, onDone }: { entry: WallToolsEntry; onDone:
         return (
             <button
                 type="button"
-                role="menuitemcheckbox"
+                role="switch"
                 aria-checked={entry.checked}
                 className="lattice-tools-action"
                 onClick={() => entry.onToggle(!entry.checked)}
@@ -228,7 +227,6 @@ export function WallToolsRow({ entry, onDone }: { entry: WallToolsEntry; onDone:
     const button = (
         <button
             type="button"
-            role="menuitem"
             className="lattice-tools-action"
             onClick={() => {
                 entry.onSelect();

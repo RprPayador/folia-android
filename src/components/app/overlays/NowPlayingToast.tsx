@@ -317,7 +317,18 @@ const NowPlayingToast: React.FC<NowPlayingToastProps> = ({
                 </motion.div>
             )}
         </AnimatePresence>
-        {isPositioning && <NowPlayingCardPositioner isDaylight={isDaylight} onSave={position.save} onCancel={position.cancel} onReset={position.reset} />}
+        {isPositioning && (
+            <NowPlayingCardPositioner
+                isDaylight={isDaylight}
+                onSave={position.save}
+                onCancel={position.cancel}
+                onReset={position.reset}
+                onNudge={position.nudge}
+                atBoundary={position.atBoundary}
+                currentPoint={position.currentPoint}
+                announcementSeq={position.announcementSeq}
+            />
+        )}
         </>
     );
 };

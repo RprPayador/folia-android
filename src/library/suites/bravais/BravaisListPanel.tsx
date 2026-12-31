@@ -8,6 +8,7 @@ import BravaisSeamFilterField from './BravaisSeamFilterField';
 import { setBravaisLinkedKey, useBravaisUiStore } from './bravaisUiStore';
 import BravaisSeamCrumbs from './BravaisSeamCrumbs';
 import BravaisSeamPlayScope from './BravaisSeamPlayScope';
+import { InteractiveSurface } from '../../../components/shared/InteractiveSurface';
 
 // src/library/suites/bravais/BravaisListPanel.tsx
 // 列表面板（设计稿 §5「面板」「歌曲列表」）：缝加宽到 min(420, 视口 − 52)，标题横排压在顶部，下面是工具行（本地文件夹的
@@ -43,27 +44,30 @@ const ListRow = ({ index, style, items, highlightKey, nowPlayingKey, playLabel, 
         item.key === nowPlayingKey ? 'is-current' : '',
         item.unavailable ? 'is-unavailable' : '',
     ].filter(Boolean).join(' ');
+    const rowLabel = item.subtitle ? `${item.title} · ${item.subtitle}` : item.title;
     return (
-        <div
+        <InteractiveSurface
             style={style}
             className={classes}
-            role="option"
-            aria-selected={item.key === highlightKey}
+            role="listitem"
+            aria-label={rowLabel}
+            aria-current={item.key === nowPlayingKey ? 'true' : undefined}
+            aria-pressed={item.key === highlightKey}
             data-bravais-list-row={item.key}
             onMouseEnter={() => setBravaisLinkedKey(item.key)}
             onMouseLeave={() => setBravaisLinkedKey(null)}
             onClick={() => actions.locate(item.key)}
             onDoubleClick={() => actions.play(item.key)}
         >
-            <span className="bravais-list-badge">{item.badge}</span>
-            <span className="bravais-list-text">
+            <span className="bravais-list-badge relative z-[1] pointer-events-none">{item.badge}</span>
+            <span className="bravais-list-text relative z-[1] pointer-events-none">
                 <strong>{item.title}</strong>
                 {item.subtitle && <small title={item.subtitleHint}>{item.subtitle}</small>}
             </span>
-            {item.durationLabel && <span className="bravais-list-time">{item.durationLabel}</span>}
+            {item.durationLabel && <span className="bravais-list-time relative z-[1] pointer-events-none">{item.durationLabel}</span>}
             <button
                 type="button"
-                className="bravais-list-play"
+                className="bravais-list-play relative z-10"
                 data-bravais-list-play={item.key}
                 disabled={Boolean(item.unavailable)}
                 aria-label={`${playLabel} · ${item.title}`}
@@ -76,7 +80,7 @@ const ListRow = ({ index, style, items, highlightKey, nowPlayingKey, playLabel, 
             >
                 <Play aria-hidden />
             </button>
-        </div>
+        </InteractiveSurface>
     );
 };
 
@@ -144,8 +148,8 @@ const BravaisListPanel: React.FC<{ layer: BravaisLayer; depth: number; actions: 
                     </button>
                 </div>
             )}
-            <div className="bravais-panel-list" role="listbox" aria-label={entries?.panelTitle}>
-                {items.length > 0 ? (
+            {items.length > 0 ? (
+                <div className="bravais-panel-list" role="list" aria-label={entries?.panelTitle}>
                     <List
                         listRef={listRef}
                         rowCount={items.length}
@@ -156,8 +160,12 @@ const BravaisListPanel: React.FC<{ layer: BravaisLayer; depth: number; actions: 
                         className="custom-scrollbar"
                         style={{ height: '100%', width: '100%' }}
                     />
-                ) : collection?.status && <BravaisSeamStatusLine status={collection.status} />}
-            </div>
+                </div>
+            ) : (
+                <div className="bravais-panel-list">
+                    {collection?.status && <BravaisSeamStatusLine status={collection.status} />}
+                </div>
+            )}
             <div className="bravais-seam-actions">
                 <BravaisSeamPlayScope seam={seam} buttonClassName="bravais-chrome-button" />
                 {seam.onEnqueueScope && (

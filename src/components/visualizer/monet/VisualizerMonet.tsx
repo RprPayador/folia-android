@@ -1,7 +1,8 @@
 import React, { useMemo, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion, useMotionValueEvent, useDragControls, useMotionValue } from 'framer-motion';
-import { RotateCcw } from 'lucide-react';
+import { Check, RotateCcw } from 'lucide-react';
+import PositionNudgeControls from '../../shared/PositionNudgeControls';
 import { Tooltip } from '../../modal/settings/kit/Tooltip';
 import { SettingsKitThemeContext } from '../../modal/settings/kit/kitTheme';
 import { useElementWidth } from '../../../hooks/useElementWidth';
@@ -222,10 +223,38 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
     const initialOffsetX = monetTuning.portraitOffsetX ?? 0;
     const initialScreenOffsetX = initialOffsetX * side;
     const offsetX = useMotionValue(initialScreenOffsetX);
+    const [discreteOffsetX, setDiscreteOffsetX] = useState(initialScreenOffsetX);
+    const [announcementSeq, setAnnouncementSeq] = useState(0);
 
     useEffect(() => {
         offsetX.set(initialScreenOffsetX);
+        setDiscreteOffsetX(initialScreenOffsetX);
     }, [initialScreenOffsetX, offsetX]);
+
+    const minScreenOffsetX = mirrored ? 0 : -150;
+    const maxScreenOffsetX = mirrored ? 150 : 0;
+    const clampScreenOffsetX = (value: number) => Math.min(maxScreenOffsetX, Math.max(minScreenOffsetX, value));
+    const nudgePortraitOffset = (dx: number, coarse: boolean) => {
+        const step = coarse ? 20 : 5;
+        const next = clampScreenOffsetX(Math.round(offsetX.get()) + dx * step);
+        offsetX.set(next);
+        setDiscreteOffsetX(next);
+        setAnnouncementSeq(prev => prev + 1);
+    };
+    const resetPortraitOffset = () => {
+        offsetX.set(0);
+        setDiscreteOffsetX(0);
+        setAnnouncementSeq(prev => prev + 1);
+    };
+    const savePortraitOffset = () => {
+        // Saved as the original layout counts it (see initialOffsetX).
+        const finalOffset = Math.round(offsetX.get() * side);
+        handleSetMonetTuning?.({
+            ...monetTuning,
+            portraitOffsetX: finalOffset,
+        });
+        setIsEditingPosition(false);
+    };
 
     const dragControls = useDragControls();
     const isDraggingRef = useRef(false);
@@ -553,23 +582,58 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                                             zIndex: 5,
                                         }}
                                     >
-                                        <button
-                                            type="button"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                offsetX.set(0);
-                                            }}
-                                            className={`absolute -top-10 ${mirrored ? 'left-0' : 'right-0'} pointer-events-auto rounded-full p-2 text-xs backdrop-blur-md transition-all active:scale-95 flex items-center justify-center font-medium`}
+                                        <div
+                                            role="toolbar"
+                                            aria-label={t('options.monetPortraitOffsetX')}
+                                            className={`absolute -top-11 ${mirrored ? 'left-0' : 'right-0'} pointer-events-auto flex items-center gap-1 rounded-full px-1.5 py-1 text-xs backdrop-blur-md`}
                                             style={{
                                                 backgroundColor: colorWithAlpha(theme.backgroundColor, 0.86),
                                                 color: theme.primaryColor,
                                                 border: `1px solid ${colorWithAlpha(theme.primaryColor, 0.16)}`,
                                                 boxShadow: `0 4px 12px ${colorWithAlpha('#000000', 0.12)}`,
                                             }}
-                                            title={t('ui.reset')}
                                         >
-                                            <RotateCcw size={14} />
-                                        </button>
+                                            <PositionNudgeControls
+                                                axis="horizontal"
+                                                onNudge={(dx, _dy, coarse) => nudgePortraitOffset(dx, coarse)}
+                                                disabled={{
+                                                    left: discreteOffsetX <= minScreenOffsetX,
+                                                    right: discreteOffsetX >= maxScreenOffsetX,
+                                                }}
+                                                labels={{
+                                                    left: t('options.monetPortraitMoveLeft'),
+                                                    right: t('options.monetPortraitMoveRight'),
+                                                }}
+                                                announcement={announcementSeq > 0
+                                                    ? t('options.monetPortraitPositionStatus', { offset: Math.round(discreteOffsetX * side) })
+                                                    : ''}
+                                                iconSize={14}
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    resetPortraitOffset();
+                                                }}
+                                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full opacity-75 transition-all hover:opacity-100 active:scale-95 focus-visible:outline focus-visible:outline-2"
+                                                title={t('ui.reset')}
+                                                aria-label={t('ui.reset')}
+                                            >
+                                                <RotateCcw size={14} aria-hidden="true" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    savePortraitOffset();
+                                                }}
+                                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full opacity-85 transition-all hover:opacity-100 active:scale-95 focus-visible:outline focus-visible:outline-2"
+                                                title={t('options.save')}
+                                                aria-label={t('options.save')}
+                                            >
+                                                <Check size={14} aria-hidden="true" />
+                                            </button>
+                                        </div>
                                     </div>
                                 )}
 
@@ -586,6 +650,7 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                                         isDraggingRef.current = true;
                                     }}
                                     onDragEnd={() => {
+                                        setDiscreteOffsetX(clampScreenOffsetX(Math.round(offsetX.get())));
                                         // Delay resetting drag reference to avoid triggering click save
                                         setTimeout(() => {
                                             isDraggingRef.current = false;
@@ -636,8 +701,7 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                                                 onKeyDown={(e) => {
                                                     if (!isEditingPosition || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
                                                     e.preventDefault();
-                                                    const next = offsetX.get() + (e.key === 'ArrowLeft' ? -5 : 5);
-                                                    offsetX.set(mirrored ? Math.min(150, Math.max(0, next)) : Math.min(0, Math.max(-150, next)));
+                                                    nudgePortraitOffset(e.key === 'ArrowLeft' ? -1 : 1, e.shiftKey);
                                                 }}
                                                 onPointerDown={(e) => {
                                                     if (isEditingPosition) {
@@ -648,17 +712,12 @@ const VisualizerMonet: React.FC<VisualizerMonetProps> = (props) => {
                                                 onClick={(e) => {
                                                     e.stopPropagation();
                                                     if (isDraggingRef.current) return;
-                                                    
+
                                                     if (!isEditingPosition) {
+                                                        setDiscreteOffsetX(clampScreenOffsetX(Math.round(offsetX.get())));
                                                         setIsEditingPosition(true);
                                                     } else {
-                                                        // Saved as the original layout counts it (see initialOffsetX).
-                                                        const finalOffset = Math.round(offsetX.get() * side);
-                                                        handleSetMonetTuning?.({
-                                                            ...monetTuning,
-                                                            portraitOffsetX: finalOffset,
-                                                        });
-                                                        setIsEditingPosition(false);
+                                                        savePortraitOffset();
                                                     }
                                                 }}
                                                 onMouseEnter={() => setIsHangerHovered(true)}

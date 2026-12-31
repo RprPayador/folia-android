@@ -1,8 +1,28 @@
-import { useEffect, useLayoutEffect, useRef, type PointerEvent, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type KeyboardEvent, type RefObject } from 'react';
 import { useMotionValue, type MotionValue } from 'framer-motion';
 import { useStageSettingsStore } from '../../../../stores/useStageSettingsStore';
-import { clampCardPoint, relativeCardPosition, resolveCardPoint, type CardViewport, type NowPlayingCardPosition } from '../../../../utils/nowPlayingCardPosition';
+import { cardPositionBounds, clampCardPoint, relativeCardPosition, resolveCardPoint, type CardViewport, type NowPlayingCardPosition } from '../../../../utils/nowPlayingCardPosition';
 import { useNowPlayingCardLayoutStore } from './nowPlayingCardLayoutStore';
+
+const BUTTON_NUDGE_STEP_PX = 16;
+const BUTTON_NUDGE_COARSE_STEP_PX = 48;
+
+export type NowPlayingCardBoundary = {
+    up: boolean;
+    down: boolean;
+    left: boolean;
+    right: boolean;
+};
+
+const computeBoundary = (point: NowPlayingCardPosition, vp: CardViewport): NowPlayingCardBoundary => {
+    const bounds = cardPositionBounds(vp);
+    return {
+        left: point.x <= bounds.left + 0.5,
+        right: point.x >= bounds.right - 0.5,
+        up: point.y <= bounds.top + 0.5,
+        down: point.y >= bounds.bottom - 0.5,
+    };
+};
 
 // Pointer-frequency positions stay in MotionValues; only Save writes the settings store.
 export const useNowPlayingCardPosition = (
@@ -21,23 +41,48 @@ export const useNowPlayingCardPosition = (
     const top = useMotionValue(0);
     const draft = useRef<NowPlayingCardPosition | null>(saved);
     const dragging = useRef<{ id: number; dx: number; dy: number } | null>(null);
+    const [discreteState, setDiscreteState] = useState<{
+        point: NowPlayingCardPosition;
+        atBoundary: NowPlayingCardBoundary;
+        announcementSeq: number;
+    }>({
+        point: { x: 24, y: 0 },
+        atBoundary: { up: false, down: false, left: false, right: false },
+        announcementSeq: 0,
+    });
     const viewport = (): CardViewport => ({
         width: window.innerWidth, height: window.innerHeight,
         cardWidth: frame.current?.offsetWidth ?? size.width,
         cardHeight: frame.current?.offsetHeight ?? size.height,
     });
+    const syncDiscrete = (point: NowPlayingCardPosition, vp: CardViewport, announce: boolean) => {
+        const atBoundary = computeBoundary(point, vp);
+        const rounded = { x: Math.round(point.x), y: Math.round(point.y) };
+        setDiscreteState(prev => ({
+            point: rounded,
+            atBoundary,
+            announcementSeq: announce ? prev.announcementSeq + 1 : prev.announcementSeq,
+        }));
+    };
     const move = (point: NowPlayingCardPosition) => {
-        const clamped = clampCardPoint(point, viewport());
+        const vp = viewport();
+        const clamped = clampCardPoint(point, vp);
         left.set(clamped.x);
         top.set(clamped.y);
         invalidate();
-        return clamped;
+        return { clamped, vp };
     };
-    const apply = () => move(resolveCardPoint(positioning ? draft.current : saved, viewport(), bottom.get()));
+    const apply = () => {
+        const { clamped, vp } = move(resolveCardPoint(positioning ? draft.current : saved, viewport(), bottom.get()));
+        if (positioning) syncDiscrete(clamped, vp, false);
+    };
 
     useLayoutEffect(() => {
         draft.current = saved;
         dragging.current = null;
+        if (!positioning) {
+            setDiscreteState(prev => (prev.announcementSeq === 0 ? prev : { ...prev, announcementSeq: 0 }));
+        }
     }, [positioning, saved]);
     useLayoutEffect(() => {
         if (positioning && visible) frame.current?.querySelector('button')?.focus({ preventScroll: true });
@@ -70,10 +115,19 @@ export const useNowPlayingCardPosition = (
     };
     const reset = () => {
         draft.current = null;
-        move(resolveCardPoint(null, viewport(), bottom.get()));
+        const { clamped, vp } = move(resolveCardPoint(null, viewport(), bottom.get()));
+        syncDiscrete(clamped, vp, true);
     };
-    const update = (point: NowPlayingCardPosition) => {
-        draft.current = relativeCardPosition(move(point), viewport());
+    const update = (point: NowPlayingCardPosition, announce = false) => {
+        const { clamped, vp } = move(point);
+        draft.current = relativeCardPosition(clamped, vp);
+        if (announce) syncDiscrete(clamped, vp, true);
+    };
+    /** Single-pointer or keyboard discrete nudge by (dx, dy) in pixels. */
+    const nudge = (dx: number, dy: number, coarse = false) => {
+        if (!positioning) return;
+        const scale = coarse ? BUTTON_NUDGE_COARSE_STEP_PX : BUTTON_NUDGE_STEP_PX;
+        update({ x: left.get() + dx * scale, y: top.get() + dy * scale }, true);
     };
     const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
         if (!positioning || event.button !== 0 || !event.isPrimary) return;
@@ -87,12 +141,13 @@ export const useNowPlayingCardPosition = (
         const drag = dragging.current;
         if (!positioning || !drag || drag.id !== event.pointerId) return;
         event.preventDefault();
-        update({ x: event.clientX - drag.dx, y: event.clientY - drag.dy });
+        update({ x: event.clientX - drag.dx, y: event.clientY - drag.dy }, false);
     };
     const onPointerUp = (event: PointerEvent<HTMLButtonElement>) => {
         if (dragging.current?.id !== event.pointerId) return;
         dragging.current = null;
         if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+        syncDiscrete({ x: left.get(), y: top.get() }, viewport(), true);
     };
     const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
         if (!positioning) return;
@@ -106,11 +161,14 @@ export const useNowPlayingCardPosition = (
         if (!delta) return;
         event.preventDefault();
         event.stopPropagation();
-        update({ x: left.get() + delta[0], y: top.get() + delta[1] });
+        update({ x: left.get() + delta[0], y: top.get() + delta[1] }, true);
     };
 
     return {
-        positioning, save, cancel: finish, reset,
+        positioning, save, cancel: finish, reset, nudge,
+        currentPoint: discreteState.point,
+        atBoundary: discreteState.atBoundary,
+        announcementSeq: discreteState.announcementSeq,
         style: saved !== null || positioning ? { left, top } : { left: 24, bottom },
         handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp, onLostPointerCapture: () => { dragging.current = null; }, onKeyDown },
     };

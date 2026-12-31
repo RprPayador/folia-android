@@ -5,6 +5,7 @@ import type { LibraryArtistAlbum } from '../../core/artist/artist.contract';
 import type { TrackArtistLink } from '../../core/shared/trackLinks';
 import { isSongUnavailable } from '../../../services/onlineMusic/songAvailability';
 import { formatTime } from '../../../utils/appPlaybackHelpers';
+import { InteractiveSurface } from '../../../components/shared/InteractiveSurface';
 
 // src/library/suites/tui/LibraryTuiArtistRows.tsx
 // TUI 歌手页的两种行：热门歌曲（序号、歌名、歌手、专辑、时长、[+]）与专辑（名字、年份）。等宽排列，单击移动焦点，
@@ -56,11 +57,16 @@ export const LibraryTuiArtistSongRow: React.FC<LibraryTuiArtistSongRowProps> = (
 }) => {
     const unavailable = isSongUnavailable(song);
     const tag = unavailable ? unavailableLabel : song.isVideo ? videoLabel : '';
+    const artistNames = artistLinks.map(link => link.artist.name).filter(Boolean).join(', ');
+    const rowLabel = artistNames ? `${song.name} · ${artistNames}` : song.name;
     return (
-        <div
-            role="option"
-            aria-selected={isFocused}
+        <InteractiveSurface
+            role="listitem"
+            aria-label={rowLabel}
+            aria-current={isFocused ? 'true' : undefined}
+            buttonTabIndex={isFocused ? 0 : -1}
             data-tui-artist-song={index}
+            data-tui-focused={isFocused ? 'true' : undefined}
             data-library-entry={entryKey}
             style={{
                 height: LIBRARY_TUI_ARTIST_ROW_HEIGHT,
@@ -71,13 +77,13 @@ export const LibraryTuiArtistSongRow: React.FC<LibraryTuiArtistSongRowProps> = (
             onDoubleClick={onPlay}
             className={`grid cursor-default select-none ${LIBRARY_TUI_ARTIST_SONG_COLUMNS} items-center gap-x-3 px-4 text-[13px]`}
         >
-            <span style={{ color: isFocused ? accentColor : undefined }}>{isFocused ? '>' : ' '}</span>
-            <span className="tabular-nums opacity-50">{String(index + 1).padStart(2, '0')}</span>
-            <span className={cell}>
+            <span className="relative z-[1] pointer-events-none" style={{ color: isFocused ? accentColor : undefined }}>{isFocused ? '>' : ' '}</span>
+            <span className="relative z-[1] pointer-events-none tabular-nums opacity-50">{String(index + 1).padStart(2, '0')}</span>
+            <span className={`${cell} relative z-[1] pointer-events-none`}>
                 {song.name}
                 {tag ? <span className="opacity-70">{`  (${tag})`}</span> : null}
             </span>
-            <span className={`${cell} opacity-70`}>
+            <span className={`${cell} relative z-10 opacity-70`}>
                 {artistLinks.map((link, linkIndex) => (
                     <React.Fragment key={`${link.artist.id ?? 'artist'}-${linkIndex}`}>
                         {linkIndex > 0 ? ', ' : ''}
@@ -97,7 +103,7 @@ export const LibraryTuiArtistSongRow: React.FC<LibraryTuiArtistSongRowProps> = (
                     </React.Fragment>
                 ))}
             </span>
-            <span className={`${cell} opacity-55`}>
+            <span className={`${cell} relative z-10 opacity-55`}>
                 {onOpenAlbum ? (
                     <button
                         type="button"
@@ -112,8 +118,8 @@ export const LibraryTuiArtistSongRow: React.FC<LibraryTuiArtistSongRowProps> = (
                     </button>
                 ) : song.album?.name || ''}
             </span>
-            <span className="tabular-nums opacity-55">{formatTime((song.durationMs || 0) / 1000)}</span>
-            <span>
+            <span className="relative z-[1] pointer-events-none tabular-nums opacity-55">{formatTime((song.durationMs || 0) / 1000)}</span>
+            <span className="relative z-10">
                 {onEnqueue ? (
                     <button
                         type="button"
@@ -130,7 +136,7 @@ export const LibraryTuiArtistSongRow: React.FC<LibraryTuiArtistSongRowProps> = (
                     </button>
                 ) : null}
             </span>
-        </div>
+        </InteractiveSurface>
     );
 };
 
@@ -161,21 +167,25 @@ export const LibraryTuiArtistAlbumRow = ({
     const album = albums[index];
     if (!album) return null;
     const isFocused = index === focusedRow;
+    const year = albumYear(album);
     return (
-        <div
-            role="option"
-            aria-selected={isFocused}
+        <InteractiveSurface
+            role="listitem"
+            aria-label={year ? `${album.name} · ${year}` : album.name}
+            aria-current={isFocused ? 'true' : undefined}
+            buttonTabIndex={isFocused ? 0 : -1}
             data-tui-artist-album={index}
+            data-tui-focused={isFocused ? 'true' : undefined}
             data-library-entry={entryKeys[index]}
             style={{ ...style, backgroundColor: isFocused ? accentBackground : undefined }}
             onClick={() => onFocusRow(index)}
             onDoubleClick={() => onOpenRow?.(index)}
             className={`grid cursor-default select-none ${LIBRARY_TUI_ARTIST_ALBUM_COLUMNS} items-center gap-x-3 px-4 text-[13px]`}
         >
-            <span style={{ color: isFocused ? accentColor : undefined }}>{isFocused ? '>' : ' '}</span>
-            <span className="tabular-nums opacity-50">{String(index + 1).padStart(4, '0')}</span>
-            <span className={cell}>{album.name}</span>
-            <span className="tabular-nums opacity-55">{albumYear(album)}</span>
-        </div>
+            <span className="relative z-[1] pointer-events-none" style={{ color: isFocused ? accentColor : undefined }}>{isFocused ? '>' : ' '}</span>
+            <span className="relative z-[1] pointer-events-none tabular-nums opacity-50">{String(index + 1).padStart(4, '0')}</span>
+            <span className={`${cell} relative z-[1] pointer-events-none`}>{album.name}</span>
+            <span className="relative z-[1] pointer-events-none tabular-nums opacity-55">{year}</span>
+        </InteractiveSurface>
     );
 };

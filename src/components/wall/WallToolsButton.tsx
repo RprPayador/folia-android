@@ -5,10 +5,10 @@ import { useTranslation } from 'react-i18next';
 import { useLatticeSettingsStore } from '../../stores/useLatticeSettingsStore';
 import { openCommandPalette } from '../../stores/useAppViewStore';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
-import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
 import { usePlayerBottomBarBottomPx } from '../../hooks/usePlayerBottomBarBottomPx';
 import { holdCompanionHover, releaseCompanionHover, useBottomDockStore, useIsDockCompactWithCapsule } from '../../stores/useBottomDockStore';
 import { SlideActionButton } from '../shared/SlideActionButton';
+import { useDialogA11y } from '../shared/useDialogA11y';
 import { WallToolsQuickRow, WallToolsRow, type WallToolsEntry, type WallToolsQuickAction } from './WallToolsRows';
 import { useWallToolsCommonActions } from './useWallToolsCommonActions';
 import { WallToolsQueueIsland } from './WallToolsQueueIsland';
@@ -96,6 +96,8 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
         setShowHelp(false);
     }
     const rootRef = useRef<HTMLDivElement>(null);
+    const panelRef = useRef<HTMLDivElement>(null);
+    const triggerButtonRef = useRef<HTMLButtonElement>(null);
     const lightsOn = useLatticeSettingsStore(state => state.latticeLightsOn);
     const handleToggleLatticeLights = useLatticeSettingsStore(state => state.handleToggleLatticeLights);
     const tintEnabled = useLatticeSettingsStore(state => state.latticePosterTintEnabled);
@@ -128,7 +130,17 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
         setShowHelp(false);
     };
 
-    useAndroidBackDismiss(isOpen, close);
+    useDialogA11y({
+        isOpen,
+        panelRef,
+        onClose: close,
+        autoFocus: false,
+        restoreFocus: true,
+        returnFocusRef: triggerButtonRef,
+        handleEscape: true,
+        handleAndroidBack: true,
+        trapFocus: false,
+    });
 
     useEffect(() => {
         if (!isOpen) return undefined;
@@ -139,22 +151,10 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
                 setShowHelp(false);
             }
         };
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
-                // 面板里的东西（队列浮岛的拖拽、内联输入）已经用掉了这次 Esc：只撤那一步，面板不收。
-                if (event.defaultPrevented) return;
-                // 这次 Esc 只用来收起面板：墙自己的 Esc 阶梯（bravais 在 window 上听、认 defaultPrevented）不再处理它。
-                event.preventDefault();
-                setIsOpen(false);
-                setShowHelp(false);
-            }
-        };
 
         document.addEventListener('pointerdown', handlePointerDown);
-        document.addEventListener('keydown', handleKeyDown);
         return () => {
             document.removeEventListener('pointerdown', handlePointerDown);
-            document.removeEventListener('keydown', handleKeyDown);
         };
     }, [isOpen]);
 
@@ -200,9 +200,12 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
                 <AnimatePresence initial={false}>
                     {isOpen && (
                         <motion.div
+                            ref={panelRef}
                             id={panelId}
-                            role="menu"
+                            role="dialog"
+                            aria-modal="false"
                             aria-label={label}
+                            tabIndex={-1}
                             initial={{ opacity: 0, scale: 0.9, originX: 1, originY: 1 }}
                             animate={{ opacity: 1, scale: 1 }}
                             exit={{ opacity: 0, scale: 0.9 }}
@@ -214,11 +217,11 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
                             <WallToolsRow entry={common.volume} onDone={close} />
                             {rows.map(entry => <WallToolsRow key={entry.id} entry={entry} onDone={close} />)}
                             <WallToolsRow entry={tintRow} onDone={close} />
-                            <div className="lattice-tools-help-section" role="none">
+                            <div className="lattice-tools-help-section">
                                 {footer}
                                 <button
                                     type="button"
-                                    role="menuitemcheckbox"
+                                    role="switch"
                                     aria-checked={lightsOn}
                                     aria-label={t('home.latticeLights')}
                                     className="lattice-tools-lights-toggle"
@@ -229,7 +232,6 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
                                 </button>
                                 <button
                                     type="button"
-                                    role="menuitem"
                                     className="lattice-tools-action lattice-tools-help-trigger"
                                     aria-label={t('home.latticeHelp')}
                                     title={t('home.latticeHelp')}
@@ -265,6 +267,10 @@ export function WallToolsSurface({ idPrefix, label, isDaylight, destination, ent
 
             {!isDocked && above}
             <SlideActionButton
+                buttonRef={triggerButtonRef}
+                ariaExpanded={isOpen}
+                ariaControls={isOpen ? panelId : undefined}
+                ariaHasPopup="dialog"
                 docked={isDocked}
                 icon={isOpen ? X : Settings2}
                 title={label}

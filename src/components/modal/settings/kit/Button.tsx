@@ -33,15 +33,34 @@ type ButtonProps = {
     disabled?: boolean;
     testId?: string;
     className?: string;
+    'aria-haspopup'?: React.AriaAttributes['aria-haspopup'];
+    'aria-expanded'?: React.AriaAttributes['aria-expanded'];
+    'aria-controls'?: string;
     children?: React.ReactNode;
 };
 
-export const Button: React.FC<ButtonProps> = ({ onClick, variant, icon: Icon, tip, disabled, testId, className, children }) => {
+export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+    {
+        onClick,
+        variant,
+        icon: Icon,
+        tip,
+        disabled,
+        testId,
+        className,
+        'aria-haspopup': ariaHasPopup,
+        'aria-expanded': ariaExpanded,
+        'aria-controls': ariaControls,
+        children,
+    },
+    ref,
+) {
     const { labelId } = useRowNaming();
 
     return (
         <Tooltip text={tip} className={className ? 'inline-flex min-w-0 max-w-full' : 'inline-flex shrink-0'}>
             <button
+                ref={ref}
                 type="button"
                 onClick={onClick}
                 disabled={disabled}
@@ -49,6 +68,9 @@ export const Button: React.FC<ButtonProps> = ({ onClick, variant, icon: Icon, ti
                 aria-label={children ? undefined : tip}
                 // An icon alone says what it does, not to what: the row it sits in says that.
                 aria-describedby={children ? undefined : labelId}
+                aria-haspopup={ariaHasPopup}
+                aria-expanded={ariaExpanded}
+                aria-controls={ariaControls}
                 className={`st-btn ${children ? '' : 'st-icon-btn '}${BASE_CLASS} ${(children ? TEXT_CLASS : ICON_CLASS)[variant ?? 'fill']}${className ? ` ${className}` : ''}`}
             >
                 {Icon && <Icon size={14} />}
@@ -56,6 +78,6 @@ export const Button: React.FC<ButtonProps> = ({ onClick, variant, icon: Icon, ti
             </button>
         </Tooltip>
     );
-};
+});
 
 export default Button;

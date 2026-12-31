@@ -1091,10 +1091,10 @@ test.describe('[tui-only] artist page keys and header', () => {
         await openArtist(page, 'artist-main');
         await waitForArtist(page, main.albumCount);
         const playable = topKeys(main, true);
-        await expect(tuiSongRow(page, topKeys(main)[0])).toHaveAttribute('aria-selected', 'true');
+        await expect(tuiSongRow(page, topKeys(main)[0])).toHaveAttribute('data-tui-focused', 'true');
 
         await pressOnPage(page, 'ArrowDown');
-        await expect(tuiSongRow(page, topKeys(main)[1])).toHaveAttribute('aria-selected', 'true');
+        await expect(tuiSongRow(page, topKeys(main)[1])).toHaveAttribute('data-tui-focused', 'true');
         await pressOnPage(page, 'Shift+Enter');
         await expect.poll(() => calls(page, 'addSongToQueue')).toHaveLength(1);
         expect((await lastCall(page, 'addSongToQueue'))?.ids).toEqual([topKeys(main)[1]]);
@@ -1123,7 +1123,7 @@ test.describe('[tui-only] artist page keys and header', () => {
         await pressOnPage(page, 'ArrowDown');
         await pressOnPage(page, 'ArrowDown');
         const albumId = `${main.albumPrefix}-2`;
-        await expect(artistLayer(page).locator(`[data-library-entry="album:${albumId}"]`)).toHaveAttribute('aria-selected', 'true');
+        await expect(artistLayer(page).locator(`[data-library-entry="album:${albumId}"]`)).toHaveAttribute('data-tui-focused', 'true');
         await pressOnPage(page, 'Enter');
         await expect.poll(() => stack(page)).toEqual([main.name, artistAlbumName(2)]);
         expect(await topDescriptor(page)).toEqual({ source: 'online', providerId: PROBE_PROVIDER_A, type: 'album', id: albumId, name: artistAlbumName(2) });
@@ -1132,7 +1132,7 @@ test.describe('[tui-only] artist page keys and header', () => {
         await back(page);
         await waitForArtist(page, main.albumCount);
         expect(await artistFocus(page)).toBe(`album:${albumId}`);
-        await expect(artistLayer(page).locator(`[data-library-entry="album:${albumId}"]`)).toHaveAttribute('aria-selected', 'true');
+        await expect(artistLayer(page).locator(`[data-library-entry="album:${albumId}"]`)).toHaveAttribute('data-tui-focused', 'true');
         await expect(artistLayer(page).locator('[data-tui-pane="albums"]')).toHaveAttribute('aria-current', 'true');
     });
 
@@ -1144,7 +1144,7 @@ test.describe('[tui-only] artist page keys and header', () => {
         await waitForArtist(page, main.albumCount);
         await pressOnPage(page, 'ArrowDown');
         await pressOnPage(page, 'ArrowDown');
-        await expect(tuiSongRow(page, topKeys(main)[2])).toHaveAttribute('aria-selected', 'true');
+        await expect(tuiSongRow(page, topKeys(main)[2])).toHaveAttribute('data-tui-focused', 'true');
         await expect(artistLayer(page).locator('footer')).toContainText('Alt+Enter album');
 
         await pressOnPage(page, 'Alt+Shift+Enter');
@@ -1156,7 +1156,7 @@ test.describe('[tui-only] artist page keys and header', () => {
         expect(await topDescriptor(page)).toMatchObject({ source: 'online', providerId: PROBE_PROVIDER_A, type: 'album', id: PROBE_ALBUM.id });
         await back(page);
         await waitForArtist(page, main.albumCount);
-        await expect(tuiSongRow(page, topKeys(main)[2])).toHaveAttribute('aria-selected', 'true');
+        await expect(tuiSongRow(page, topKeys(main)[2])).toHaveAttribute('data-tui-focused', 'true');
     });
 
     test('Escape collapses the biography, then clears the filter, then leaves', async ({ mount, page }) => {
@@ -1271,7 +1271,7 @@ test.describe('[switch] artist page between suites', () => {
         await waitForSuite(page, 'tui');
         await waitForArtist(page, filtered.length);
         expect((await artist(page))!.query).toBe('cedar');
-        await expect(tuiSongRow(page, focusedSong)).toHaveAttribute('aria-selected', 'true');
+        await expect(tuiSongRow(page, focusedSong)).toHaveAttribute('data-tui-focused', 'true');
         await expect(artistLayer(page).locator('[data-tui-filter]')).toContainText('cedar');
         expect(await allRequests(page)).toEqual([]);
     });
@@ -1285,7 +1285,7 @@ test.describe('[switch] artist page between suites', () => {
         await expect.poll(async () => (await artist(page))?.albumIds).toEqual(filtered);
         await pressOnPage(page, 'Tab');
         await pressOnPage(page, 'ArrowDown');
-        await expect(artistLayer(page).locator(`[data-library-entry="album:${filtered[1]}"]`)).toHaveAttribute('aria-selected', 'true');
+        await expect(artistLayer(page).locator(`[data-library-entry="album:${filtered[1]}"]`)).toHaveAttribute('data-tui-focused', 'true');
 
         await clearLog(page);
         await setSuite(page, 'grid');

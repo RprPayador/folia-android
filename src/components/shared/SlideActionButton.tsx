@@ -34,6 +34,12 @@ export interface SlideActionButtonProps {
      * （胶囊的玻璃就是它的底），也没有左滑那一下（滑轨会横在胶囊上），只剩点按。位置由调用方平移。
      */
     docked?: boolean;
+    /** Optional ref forwarded to the primary trigger button (e.g. for dialog focus restoration). */
+    buttonRef?: React.Ref<HTMLButtonElement>;
+    /** Optional ARIA disclosure/popup state forwarded to the primary trigger button. */
+    ariaExpanded?: boolean;
+    ariaControls?: string;
+    ariaHasPopup?: React.AriaAttributes['aria-haspopup'];
 }
 
 export const SlideActionButton: React.FC<SlideActionButtonProps> = ({
@@ -48,6 +54,10 @@ export const SlideActionButton: React.FC<SlideActionButtonProps> = ({
     accentForeground = '#ffffff',
     disabled = false,
     docked = false,
+    buttonRef: externalButtonRef,
+    ariaExpanded,
+    ariaControls,
+    ariaHasPopup,
 }) => {
     const [showGuideLine, setShowGuideLine] = useState(false);
     const [isFocusedWithin, setIsFocusedWithin] = useState(false);
@@ -55,6 +65,14 @@ export const SlideActionButton: React.FC<SlideActionButtonProps> = ({
     const gestureRef = useRef<{ startX: number; startY: number; triggered: boolean } | null>(null);
     const suppressClickRef = useRef(false);
     const buttonRef = useRef<HTMLButtonElement>(null);
+    const setPrimaryButtonRef = (node: HTMLButtonElement | null) => {
+        buttonRef.current = node;
+        if (typeof externalButtonRef === 'function') {
+            externalButtonRef(node);
+        } else if (externalButtonRef) {
+            externalButtonRef.current = node;
+        }
+    };
     const trackEndIconRef = useRef<HTMLDivElement>(null);
     const trackFillRef = useRef<HTMLDivElement>(null);
     const supportsHover = typeof window !== 'undefined'
@@ -212,9 +230,12 @@ export const SlideActionButton: React.FC<SlideActionButtonProps> = ({
                 </div>
             )}
             <button
-                ref={buttonRef}
+                ref={setPrimaryButtonRef}
                 type="button"
                 disabled={disabled}
+                aria-expanded={ariaExpanded}
+                aria-controls={ariaControls}
+                aria-haspopup={ariaHasPopup}
                 onPointerDown={(event) => {
                     // 挂在胶囊上（docked）时没有滑动，按下就是一次普通的点按。
                     if (disabled || docked) return;
