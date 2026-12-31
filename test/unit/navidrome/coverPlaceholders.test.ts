@@ -16,6 +16,18 @@ describe('coverPlaceholders', () => {
         expect(decoded).toContain('stop-color="#e0f2fe"');
     });
 
+    it.each([
+        ['🎧 Focus', '🎧F'],
+        ['Music 🎵', 'M🎵'],
+        ['𠮷野 家', '𠮷家'],
+    ])('extracts Unicode code points for multi-word non-BMP labels: %s', (label, expected) => {
+        const placeholder = createCoverPlaceholder(label);
+        const decoded = decodeURIComponent(placeholder);
+
+        expect(placeholder.startsWith('data:image/svg+xml')).toBe(true);
+        expect(decoded).toContain(`>${expected}</text>`);
+    });
+
     it('prefers artistImageUrl over coverArt for navidrome artists', () => {
         const getCoverArtUrl = vi.fn((coverArtId: string, size?: number) => `cover:${coverArtId}:${size}`);
 
