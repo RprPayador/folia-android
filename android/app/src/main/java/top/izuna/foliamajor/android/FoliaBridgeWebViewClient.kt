@@ -488,6 +488,15 @@ open class FoliaBridgeWebViewClient(
         super.onPageFinished(view, url)
     }
 
+    internal open fun callSuperShouldInterceptRequest(
+        view: WebView,
+        request: WebResourceRequest,
+    ): WebResourceResponse? = super.shouldInterceptRequest(view, request)
+
+    internal open fun convertToWebResourceResponse(
+        localResponse: LocalInterceptResponse,
+    ): WebResourceResponse = localResponse.toWebResourceResponse()
+
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         callSuperOnPageStarted(view, url, favicon)
         if (shouldTriggerPageReloadStarted(url)) {
@@ -542,10 +551,10 @@ open class FoliaBridgeWebViewClient(
                 )
             }
             if (localResponse != null) {
-                return localResponse.toWebResourceResponse()
+                return convertToWebResourceResponse(localResponse)
             }
         }
-        return super.shouldInterceptRequest(view, request)
+        return callSuperShouldInterceptRequest(view, request)
     }
 
     /**
