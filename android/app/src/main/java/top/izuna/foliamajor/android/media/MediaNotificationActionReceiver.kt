@@ -53,7 +53,17 @@ class MediaNotificationActionReceiver : BroadcastReceiver() {
             }
             try {
                 NotificationManagerCompat.from(context).cancel(MediaPlaybackService.NOTIFICATION_ID)
-            } catch (err: Exception) {
+            } catch (err: SecurityException) {
+                Log.w(
+                    TAG,
+                    "[MediaNotificationActionReceiver] Failed to cancel notification (${err.javaClass.simpleName})",
+                )
+            } catch (err: IllegalStateException) {
+                Log.w(
+                    TAG,
+                    "[MediaNotificationActionReceiver] Failed to cancel notification (${err.javaClass.simpleName})",
+                )
+            } catch (err: IllegalArgumentException) {
                 Log.w(
                     TAG,
                     "[MediaNotificationActionReceiver] Failed to cancel notification (${err.javaClass.simpleName})",

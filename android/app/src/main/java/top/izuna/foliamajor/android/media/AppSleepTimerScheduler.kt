@@ -79,7 +79,13 @@ internal object AppSleepTimerScheduler {
             val ctx = appContext ?: return
             val alarmManager = try {
                 ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-            } catch (err: Exception) {
+            } catch (err: SecurityException) {
+                Log.w(TAG, "[AppSleepTimerScheduler] Failed to obtain AlarmManager (${err.javaClass.simpleName})")
+                null
+            } catch (err: IllegalStateException) {
+                Log.w(TAG, "[AppSleepTimerScheduler] Failed to obtain AlarmManager (${err.javaClass.simpleName})")
+                null
+            } catch (err: IllegalArgumentException) {
                 Log.w(TAG, "[AppSleepTimerScheduler] Failed to obtain AlarmManager (${err.javaClass.simpleName})")
                 null
             } ?: return
@@ -93,7 +99,17 @@ internal object AppSleepTimerScheduler {
                 )
                 activeAlarmIntent = pendingIntent
                 performScheduleSleepTimerAlarm(alarmManager, triggerAtElapsedMs, pendingIntent)
-            } catch (err: Exception) {
+            } catch (err: SecurityException) {
+                Log.w(
+                    TAG,
+                    "[AppSleepTimerScheduler] Failed to schedule Doze-compatible sleep timer alarm (${err.javaClass.simpleName})",
+                )
+            } catch (err: IllegalStateException) {
+                Log.w(
+                    TAG,
+                    "[AppSleepTimerScheduler] Failed to schedule Doze-compatible sleep timer alarm (${err.javaClass.simpleName})",
+                )
+            } catch (err: IllegalArgumentException) {
                 Log.w(
                     TAG,
                     "[AppSleepTimerScheduler] Failed to schedule Doze-compatible sleep timer alarm (${err.javaClass.simpleName})",
@@ -113,7 +129,19 @@ internal object AppSleepTimerScheduler {
                         buildSleepTimerAlarmIntent(ctx, token = ""),
                         PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
                     )
-                } catch (err: Exception) {
+                } catch (err: SecurityException) {
+                    Log.w(
+                        TAG,
+                        "[AppSleepTimerScheduler] Failed to look up existing sleep timer alarm (${err.javaClass.simpleName})",
+                    )
+                    null
+                } catch (err: IllegalStateException) {
+                    Log.w(
+                        TAG,
+                        "[AppSleepTimerScheduler] Failed to look up existing sleep timer alarm (${err.javaClass.simpleName})",
+                    )
+                    null
+                } catch (err: IllegalArgumentException) {
                     Log.w(
                         TAG,
                         "[AppSleepTimerScheduler] Failed to look up existing sleep timer alarm (${err.javaClass.simpleName})",
@@ -128,7 +156,11 @@ internal object AppSleepTimerScheduler {
                 val alarmManager = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
                 alarmManager?.cancel(pendingIntent)
                 pendingIntent.cancel()
-            } catch (err: Exception) {
+            } catch (err: SecurityException) {
+                Log.w(TAG, "[AppSleepTimerScheduler] Failed to cancel sleep timer alarm (${err.javaClass.simpleName})")
+            } catch (err: IllegalStateException) {
+                Log.w(TAG, "[AppSleepTimerScheduler] Failed to cancel sleep timer alarm (${err.javaClass.simpleName})")
+            } catch (err: IllegalArgumentException) {
                 Log.w(TAG, "[AppSleepTimerScheduler] Failed to cancel sleep timer alarm (${err.javaClass.simpleName})")
             }
         }
@@ -203,7 +235,13 @@ internal object AppSleepTimerScheduler {
         if (context == null) return
         val resolved = try {
             context.applicationContext ?: context
-        } catch (err: Exception) {
+        } catch (err: SecurityException) {
+            Log.w(TAG, "[AppSleepTimerScheduler] Failed to resolve applicationContext (${err.javaClass.simpleName})")
+            context
+        } catch (err: IllegalStateException) {
+            Log.w(TAG, "[AppSleepTimerScheduler] Failed to resolve applicationContext (${err.javaClass.simpleName})")
+            context
+        } catch (err: UnsupportedOperationException) {
             Log.w(TAG, "[AppSleepTimerScheduler] Failed to resolve applicationContext (${err.javaClass.simpleName})")
             context
         }
@@ -215,7 +253,13 @@ internal object AppSleepTimerScheduler {
         return try {
             controller.postSet(spec)
             true
-        } catch (err: Exception) {
+        } catch (err: SecurityException) {
+            Log.w(TAG, "[AppSleepTimerScheduler] Failed to schedule sleep timer (${err.javaClass.simpleName})")
+            false
+        } catch (err: IllegalStateException) {
+            Log.w(TAG, "[AppSleepTimerScheduler] Failed to schedule sleep timer (${err.javaClass.simpleName})")
+            false
+        } catch (err: IllegalArgumentException) {
             Log.w(TAG, "[AppSleepTimerScheduler] Failed to schedule sleep timer (${err.javaClass.simpleName})")
             false
         }
