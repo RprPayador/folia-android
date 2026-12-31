@@ -15,8 +15,8 @@ import {
     getAndroidNativePlugin,
     hasAndroidLocalLibraryBridge,
     type AndroidLocalScanProgressEvent,
+    type AndroidLocalScanResult,
     type AndroidScannedCoverRecord,
-    type AndroidScannedFileRecord,
     type AndroidScannedLyricRecord,
 } from '../platform/runtime';
 import { buildImportedMetadataSnapshot } from '../utils/localSongMetadata';
@@ -32,6 +32,7 @@ import {
     getLocalLibrarySnapshot,
     getLocalSong,
     getLocalSongs,
+    getLocalSongsByIds,
     saveLocalLibrarySnapshot,
     saveLocalSong,
     saveLocalSongs,
@@ -149,9 +150,9 @@ const isUnderAnyPath = (path: string, parents: ReadonlySet<string>): boolean => 
     return false;
 };
 
-const buildSnapshotTreeFromFiles = (
+export const buildSnapshotTreeFromScanResult = (
     rootFolderName: string,
-    files: readonly AndroidScannedFileRecord[],
+    scanResult: Pick<AndroidLocalScanResult, 'audioTracks' | 'lyrics' | 'covers'>,
     ignoredFolderPaths: readonly string[],
 ): LocalLibrarySnapshotNode => {
     const nodeMap = new Map<string, LocalLibrarySnapshotNode>();
@@ -196,18 +197,34 @@ const buildSnapshotTreeFromFiles = (
         ignoredNode.ignored = true;
     }
 
-    for (const record of files) {
-        const lastSlash = record.relativePath.lastIndexOf('/');
-        const parentPath = lastSlash > 0 ? record.relativePath.slice(0, lastSlash) : rootFolderName;
+    const pushSnapshotFile = (
+        name: string,
+        relativePath: string,
+        kind: LocalLibrarySnapshotFile['kind'],
+        size: number,
+        lastModified: number,
+    ) => {
+        const lastSlash = relativePath.lastIndexOf('/');
+        const parentPath = lastSlash > 0 ? relativePath.slice(0, lastSlash) : rootFolderName;
         const parentNode = ensureFolderNode(parentPath);
         parentNode.files.push({
-            name: record.name,
-            relativePath: record.relativePath,
-            kind: record.kind,
-            size: record.size,
-            lastModified: record.lastModified,
-            signature: buildFileSignature(record.relativePath, record.size, record.lastModified),
+            name,
+            relativePath,
+            kind,
+            size,
+            lastModified,
+            signature: buildFileSignature(relativePath, size, lastModified),
         });
+    };
+
+    for (const track of scanResult.audioTracks) {
+        pushSnapshotFile(track.fileName, track.relativePath, 'audio', track.size, track.lastModified);
+    }
+    for (const lyric of scanResult.lyrics) {
+        pushSnapshotFile(lyric.name, lyric.relativePath, lyric.kind, lyric.size, lyric.lastModified);
+    }
+    for (const cover of scanResult.covers) {
+        pushSnapshotFile(cover.name, cover.relativePath, 'cover', cover.size, cover.lastModified);
     }
 
     const finalizeNode = (node: LocalLibrarySnapshotNode): LocalLibrarySnapshotNode => {
@@ -983,7 +1000,7 @@ const executeScanAndPersistAndroidRoot = async (
         await dropDeletedSongsFromPlaylists(removedIds);
     }
 
-    const rawTree = buildSnapshotTreeFromFiles(rootFolderName, scanResult.files, ignoredFolderPaths);
+    const rawTree = buildSnapshotTreeFromScanResult(rootFolderName, scanResult, ignoredFolderPaths);
     const snapshot: LocalLibrarySnapshot = {
         rootFolderName,
         androidTreeUri: treeUri,
@@ -1008,7 +1025,18 @@ const executeScanAndPersistAndroidRoot = async (
 
     // Re-read the latest DB records right before persistence so concurrent user edits
     // made during the native scan or proxy fetches are merged instead of overwritten.
-    const latestSongs = await getLocalSongs();
+    const candidateSongIds = new Set<string>();
+    for (const song of keptUnreadableSongs) {
+        candidateSongIds.add(song.id);
+    }
+    for (const prepared of preparedTracks) {
+        if (prepared?.existingSong) {
+            candidateSongIds.add(prepared.existingSong.id);
+        }
+    }
+    const latestSongs = candidateSongIds.size > 0
+        ? await getLocalSongsByIds(Array.from(candidateSongIds))
+        : [];
     const latestSongsById = new Map(latestSongs.map(song => [song.id, song]));
     const staleEmbeddedCoverAssetIds = new Set<string>();
     const songsToPersist: LocalSong[] = [];
