@@ -180,6 +180,7 @@ const CommandPaletteVolumeControl: React.FC<CommandPaletteVolumeControlProps> = 
                     step="0.01"
                     value={shownVolume}
                     disabled={isVolumeFixed}
+                    data-android-gesture-exclusion="slider"
                     onInput={(event) => handleSliderInput(Number(event.currentTarget.value))}
                     onChange={(event) => handleSliderInput(Number(event.currentTarget.value))}
                     onPointerUp={commitVolumeChange}
