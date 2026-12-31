@@ -5,11 +5,42 @@ import {
     setupAndroidSession,
     waitForAndroidHome,
 } from './helpers/androidFixtures';
+import {
+    auditDialogAcrossSafeInsets,
+    STANDARD_MODAL_SAFE_INSETS,
+} from './helpers/dialogSafeAreaAudit';
 
 // test/ui/android/authAndSubmenu.spec.ts
 // Verifies collapsible Streaming source submenus, unified Bandcamp/SoundCloud login dialogs,
-// dialog focus management (Tab trap + opener focus restoration), and Escape / Android hardware back dismissal
-// across tablet (1024x768), phone landscape (844x390), and phone portrait (390x844).
+// dialog focus management (Tab trap + opener focus restoration), safe-area non-occlusion & >= 44px
+// touch hitboxes under non-zero insets, and Escape / Android hardware back dismissal across
+// tablet (1024x768), phone landscape (844x390), and phone portrait (390x844).
+
+const buildCookieLoginAuditOptions = (providerId: 'bandcamp' | 'soundcloud') => ({
+    name: `AndroidCookieLoginDialog:${providerId}`,
+    panelSelector: '[data-testid="android-cookie-login-dialog"] [role="dialog"]',
+    footerSelector: '[data-testid="android-cookie-login-footer"]',
+    targets: [
+        {
+            selector: ':scope > div:first-child button',
+            label: 'header-close-btn',
+            minWidth: 44,
+            minHeight: 44,
+        },
+        {
+            selector: `[data-testid="android-dialog-weblogin-btn-${providerId}"]`,
+            label: `weblogin-btn-${providerId}`,
+            minWidth: 44,
+            minHeight: 44,
+        },
+        {
+            selector: '[data-testid="android-cookie-login-footer"] button[type="button"]',
+            label: 'footer-close-btn',
+            minWidth: 44,
+            minHeight: 44,
+        },
+    ],
+});
 
 test.describe('android-touch: auth dialogs & streaming submenu', () => {
     for (const [label, viewport] of [
@@ -64,17 +95,23 @@ test.describe('android-touch: auth dialogs & streaming submenu', () => {
             const focusStillInside = await dialogPanel.evaluate(panel => panel.contains(document.activeElement));
             expect(focusStillInside).toBe(true);
 
+            // Audit safe-area boundaries, >= 44px hitboxes, and elementFromPoint hit-testing under non-zero insets.
+            await auditDialogAcrossSafeInsets(page, buildCookieLoginAuditOptions('bandcamp'), STANDARD_MODAL_SAFE_INSETS);
+
             // Dismiss Bandcamp dialog via Escape -> closes dialog and restores focus to opener.
             await page.keyboard.press('Escape');
             await expect(dialog).toHaveCount(0);
             await expect(bandcampLoginBtn).toBeFocused();
 
-            // Open SoundCloud unified login dialog -> verify OAuth primary CTA + collapsible fallback disclosure.
+            // Open SoundCloud unified login dialog -> verify OAuth primary CTA + safe-area audit + fallback disclosure.
             const soundcloudLoginBtn = page.getByTestId('android-submenu-login-soundcloud');
             await soundcloudLoginBtn.focus();
             await soundcloudLoginBtn.click();
             await expect(dialog).toBeVisible();
             await expect(page.getByTestId('android-dialog-weblogin-btn-soundcloud')).toBeVisible();
+
+            await auditDialogAcrossSafeInsets(page, buildCookieLoginAuditOptions('soundcloud'), STANDARD_MODAL_SAFE_INSETS);
+
             await expect(page.getByTestId('android-dialog-fallback-disclosure')).toBeVisible();
             await page.getByTestId('android-dialog-fallback-summary').click();
             await expect(page.getByTestId('android-dialog-external-browser-btn-soundcloud')).toBeVisible();
@@ -127,6 +164,8 @@ test.describe('android-touch: auth dialogs & streaming submenu', () => {
         const dialog = page.getByTestId('android-cookie-login-dialog');
         await expect(dialog).toBeVisible();
         await expect(page.getByTestId('android-dialog-weblogin-btn-soundcloud')).toBeVisible();
+
+        await auditDialogAcrossSafeInsets(page, buildCookieLoginAuditOptions('soundcloud'), STANDARD_MODAL_SAFE_INSETS);
 
         await page.keyboard.press('Escape');
         await expect(dialog).toHaveCount(0);
