@@ -56,7 +56,7 @@ export const sanitizeSelectedCollectionForSnapshot = (value: unknown): ProviderC
     if (!providerId || !type || name === null || id === null) return null;
 
     const sanitized: ProviderCollection = {
-        providerId: providerId as OnlineProviderId,
+        providerId,
         id,
         name,
         type,
