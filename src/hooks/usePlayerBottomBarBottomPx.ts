@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useSpring, useTransform, type MotionValue } from 'framer-motion';
+import { useMotionValue, useSpring, useTransform, type MotionValue } from 'framer-motion';
 import { playerBottomBarLiveOffset } from '../stores/motionSignals';
 import { usePlayerChromeSettingsStore } from '../stores/usePlayerChromeSettingsStore';
 import { useIsPlayerBottomBarHost, usePreviewBottomBarOffset } from '../components/floating-player/PlayerBottomBarLayoutContext';
@@ -8,8 +8,11 @@ import {
     COMPACT_CAPSULE_BASE_BOTTOM_PX,
     COMPACT_SUBTITLE_CLEARANCE_PX,
     PLAYER_BOTTOM_BAR_BASE_OFFSET_PX,
+    PLAYER_BOTTOM_BAR_SUBTITLE_CLEARANCE_PX,
+    resolveAndroidSubtitleGeometry,
     resolvePlayerBottomComponentBottomPx,
     resolvePlayerSubtitleBottomFromPresence,
+    shouldAndroidSubtitleYieldToHud,
 } from '../utils/playerBottomBarLayout';
 import { useBottomDockStore } from '../stores/useBottomDockStore';
 
@@ -66,22 +69,47 @@ export const usePlayerSubtitleBottomPx = (isPlayerChromeHidden: boolean): Motion
     const isControlBarHidden = usePlayerChromeSettingsStore(state => state.hidePlayerProgressBar);
     // 紧凑档（窗口窄于 960，progress-bar v3）的胶囊更低（底距 16、高 56），字幕跟着低一截。只看播放页那棵树。
     const isCompact = useBottomDockStore(state => state.layout === 'compact') && isBottomBarHost;
+    // Android 播放页多行 HUD 高度与显隐契约；非 Android 播放页（含桌面、预览与 OBS）恒为 null。
+    const androidPlayerHud = useBottomDockStore(state => (isBottomBarHost ? state.androidPlayerHud : null));
+    const androidGeometry = androidPlayerHud ? resolveAndroidSubtitleGeometry(androidPlayerHud) : null;
     // 底栏被整条关掉只对播放页成立；预览里那个全局开关和它无关。
-    const isControlBarAbsent = isPlayerChromeHidden || (isBottomBarHost && isControlBarHidden);
+    const isControlBarAbsent = androidGeometry
+        ? (isPlayerChromeHidden || !androidGeometry.isHudPresent)
+        : (isPlayerChromeHidden || (isBottomBarHost && isControlBarHidden));
     const controlBarPresence = useSpring(isControlBarAbsent ? 0 : 1, SUBTITLE_PRESENCE_SPRING);
+    const isAndroidHudActive = useMotionValue(androidGeometry ? 1 : 0);
+    const androidBaseBottom = useMotionValue(androidGeometry?.baseBottomPx ?? PLAYER_BOTTOM_BAR_BASE_OFFSET_PX);
+    const androidClearance = useMotionValue(androidGeometry?.clearancePx ?? PLAYER_BOTTOM_BAR_SUBTITLE_CLEARANCE_PX);
 
     useEffect(() => {
         // useSpring 的 set 是「动画到」，不是跳变，所以这里就是那段过渡本身。
         controlBarPresence.set(isControlBarAbsent ? 0 : 1);
     }, [controlBarPresence, isControlBarAbsent]);
 
+    useEffect(() => {
+        isAndroidHudActive.set(androidGeometry ? 1 : 0);
+        if (androidGeometry) {
+            androidBaseBottom.set(androidGeometry.baseBottomPx);
+            androidClearance.set(androidGeometry.clearancePx);
+        }
+    }, [androidBaseBottom, androidClearance, androidGeometry, isAndroidHudActive]);
+
     return useTransform(
-        [controlBarPresence, playerBottomBarLiveOffset],
-        ([presence, offset]: number[]) => resolvePlayerSubtitleBottomFromPresence(
-            isBottomBarHost ? offset : previewOffset,
-            presence,
-            isCompact ? COMPACT_SUBTITLE_GEOMETRY : undefined,
-        ),
+        [controlBarPresence, playerBottomBarLiveOffset, isAndroidHudActive, androidBaseBottom, androidClearance],
+        ([presence, offset, androidActive, baseBottomPx, clearancePx]: number[]) => {
+            if (androidActive > 0) {
+                return resolvePlayerSubtitleBottomFromPresence(
+                    PLAYER_BOTTOM_BAR_BASE_OFFSET_PX,
+                    presence,
+                    { baseBottomPx, clearancePx },
+                );
+            }
+            return resolvePlayerSubtitleBottomFromPresence(
+                isBottomBarHost ? offset : previewOffset,
+                presence,
+                isCompact ? COMPACT_SUBTITLE_GEOMETRY : undefined,
+            );
+        },
     );
 };
 
@@ -91,11 +119,17 @@ const COMPACT_SUBTITLE_GEOMETRY = {
 } as const;
 
 /**
- * 紧凑档里胶囊展开（或出了快捷行）时会盖住字幕那一带，字幕淡出让位，收起再淡回来。
+ * 紧凑档里胶囊展开（或出了快捷行），或 Android 极矮横屏展开多行 HUD 时会盖住字幕那一带，
+ * 字幕淡出让位，收起或 HUD 隐藏后再淡回来。
  * 只改透明度：字幕层不能用 transform 挪（下面压着 blur 辉光，多一个合成层会变色），也不该逐帧改 bottom。
  */
 export const usePlayerSubtitleYieldsToDock = (): boolean => {
     const isBottomBarHost = useIsPlayerBottomBarHost();
-    const yields = useBottomDockStore(state => state.layout === 'compact' && (state.capsule === 'expanded' || state.capsule === 'quick'));
-    return isBottomBarHost && yields;
+    const yieldsToCompactDock = useBottomDockStore(
+        state => state.layout === 'compact' && (state.capsule === 'expanded' || state.capsule === 'quick'),
+    );
+    const yieldsToAndroidHud = useBottomDockStore(
+        state => shouldAndroidSubtitleYieldToHud(state.androidPlayerHud),
+    );
+    return isBottomBarHost && (yieldsToCompactDock || yieldsToAndroidHud);
 };

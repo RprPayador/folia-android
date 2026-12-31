@@ -5,7 +5,9 @@ import { PlayerState } from '../../types';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { useOnlineProviderAccountStore } from '../../stores/useOnlineProviderAccountStore';
+import { useBottomDockStore } from '../../stores/useBottomDockStore';
 import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
+import { resolveAndroidHudFallbackFooterHeightPx } from '../../utils/playerBottomBarLayout';
 import { canOpenPlaylistPickerFor, openAddSongsToPlaylist } from '../../stores/useAddToPlaylistStore';
 import { useWallChromeIdle } from '../wall/useWallChromeIdle';
 import { useReducedMotionFor } from '../../hooks/useReducedMotionFor';
@@ -67,6 +69,21 @@ const clearPlayerFoldCssVars = (root: HTMLElement): void => {
     for (const prop of PLAYER_FOLD_CSS_VARS) {
         root.style.removeProperty(prop);
     }
+};
+
+/** 测量全屏底栏实际交互控件区（不含顶部透明 scrim 留白，含 safe-bottom）距视口底边的占用高度。 */
+const measureFullscreenFooterOccupiedHeightPx = (footer: HTMLElement | null): number | null => {
+    if (!footer) return null;
+    const footerRect = footer.getBoundingClientRect();
+    if (footerRect.height <= 0) return null;
+    const content = footer.firstElementChild;
+    if (content instanceof HTMLElement) {
+        const contentRect = content.getBoundingClientRect();
+        if (contentRect.height > 0 && footerRect.bottom > contentRect.top) {
+            return Math.ceil(footerRect.bottom - contentRect.top);
+        }
+    }
+    return Math.ceil(footerRect.height);
 };
 
 const clearFullscreenHudCssVars = (root: HTMLElement): void => {
@@ -336,6 +353,76 @@ const AndroidPlayerOverlayInner: React.FC<AndroidPlayerOverlayProps> = props => 
         : Math.max(0, (currentSong?.durationMs ?? 0) / 1000);
     const isPhoneLandscape = !viewport.isTablet && viewport.isLandscape;
     const isCompactLandscapeSheet = isPhoneLandscape || viewport.height <= 480;
+
+    const [measuredFooterHeightPx, setMeasuredFooterHeightPx] = useState<number | null>(null);
+
+    // Observe the mounted fullscreen footer height so subtitles stay cleanly above controls across form factors.
+    useEffect(() => {
+        if (!isPresent || stageMode !== 'fullscreen' || !showFullscreenHud) {
+            setMeasuredFooterHeightPx(null);
+            return undefined;
+        }
+        const footer = fullscreenFooterRef.current;
+        if (!footer) {
+            setMeasuredFooterHeightPx(null);
+            return undefined;
+        }
+        const syncFooterHeight = () => {
+            const measured = measureFullscreenFooterOccupiedHeightPx(footer);
+            setMeasuredFooterHeightPx(prev => (prev === measured ? prev : measured));
+        };
+        syncFooterHeight();
+        if (typeof ResizeObserver === 'undefined') {
+            return undefined;
+        }
+        const observer = new ResizeObserver(syncFooterHeight);
+        observer.observe(footer);
+        if (footer.firstElementChild instanceof HTMLElement) {
+            observer.observe(footer.firstElementChild);
+        }
+        return () => observer.disconnect();
+    }, [isPhoneLandscape, isPresent, safeAreaInsets.bottom, showFullscreenHud, stageMode, viewport.isTablet]);
+
+    const fallbackFooterHeightPx = resolveAndroidHudFallbackFooterHeightPx({
+        isTablet: viewport.isTablet,
+        isPhoneLandscape,
+        safeBottomPx: safeAreaInsets.bottom,
+    });
+    const effectiveFooterOccupiedHeightPx = stageMode === 'fullscreen'
+        ? (measuredFooterHeightPx ?? fallbackFooterHeightPx)
+        : 0;
+
+    // Publish current Android player stage, HUD visibility, and footer occupied height to the shared subtitle layout contract.
+    useEffect(() => {
+        if (!isPresent) {
+            useBottomDockStore.getState().setAndroidPlayerHud(null);
+            return undefined;
+        }
+        useBottomDockStore.getState().setAndroidPlayerHud({
+            stage: stageMode,
+            hudVisible: hudVisible && !isFullscreenHudExiting,
+            footerOccupiedHeightPx: effectiveFooterOccupiedHeightPx,
+            safeTopPx: safeAreaInsets.top,
+            safeBottomPx: safeAreaInsets.bottom,
+            viewportHeightPx: viewport.height,
+            isPhoneLandscape,
+            isTablet: viewport.isTablet,
+        });
+        return () => {
+            useBottomDockStore.getState().setAndroidPlayerHud(null);
+        };
+    }, [
+        effectiveFooterOccupiedHeightPx,
+        hudVisible,
+        isFullscreenHudExiting,
+        isPhoneLandscape,
+        isPresent,
+        safeAreaInsets.bottom,
+        safeAreaInsets.top,
+        stageMode,
+        viewport.height,
+        viewport.isTablet,
+    ]);
 
     const dualLikes = useMemo(
         () => resolveAndroidDualLikeState(currentSong, isLocalLiked, onlineAccounts),

@@ -136,3 +136,128 @@ export const resolveUnscaledSubtitleBarOffset = (scale: number, belowBoxPx = 0, 
     (distancePx + belowBoxPx) / scale
     - PLAYER_BOTTOM_BAR_SUBTITLE_CLEARANCE_PX
 );
+
+/*
+ * Android 播放页多形态字幕安全区几何：
+ * - fullscreen 态：HUD 展开时抬升至底部多行控件上方并保留清晰净空；HUD 闲置隐藏后回落至底部安全区上方。
+ * - split-landscape 态：右侧歌词区下方无底栏控件，字幕停在底部安全区基线。
+ * - tabletop 态：由 android.css 锚定在折叠铰链上方，此处不施加额外底栏抬升。
+ */
+
+export type AndroidPlayerStageMode = 'fullscreen' | 'split-landscape' | 'tabletop';
+
+export interface AndroidPlayerHudLayout {
+    stage: AndroidPlayerStageMode;
+    hudVisible: boolean;
+    /** 底部交互控件区（自视口底边算起，含 safe-bottom，不含顶部透明 scrim 留白）占用的高度（px）。 */
+    footerOccupiedHeightPx: number;
+    safeTopPx: number;
+    safeBottomPx: number;
+    viewportHeightPx: number;
+    isPhoneLandscape: boolean;
+    isTablet: boolean;
+}
+
+export interface AndroidSubtitleGeometry {
+    baseBottomPx: number;
+    clearancePx: number;
+    isHudPresent: boolean;
+}
+
+/** Android 播放页 HUD 隐藏或分屏右侧无底栏时，字幕离底部安全区的基线留白（px）。 */
+export const ANDROID_SUBTITLE_IDLE_BOTTOM_GAP_PX = 20;
+/** Android 全屏竖屏/平板 HUD 展开时，字幕位于底部控件顶边之上的视觉净空（px）。 */
+export const ANDROID_SUBTITLE_HUD_CLEARANCE_PX = 16;
+/** Android 手机横屏 HUD 展开时，字幕位于底部紧凑控件顶边之上的视觉净空（px）。 */
+export const ANDROID_PHONE_LANDSCAPE_SUBTITLE_CLEARANCE_PX = 12;
+/** 手机横屏顶部栏估算高度（不含 safeTop，px），用于评估剩余舞台净高。 */
+const ANDROID_PHONE_LANDSCAPE_HEADER_HEIGHT_PX = 60;
+/** 手机横屏 HUD 展开时，同时容纳主歌词与译文字幕所需的最小剩余净高（px）；低于该值则淡出字幕让位。 */
+export const ANDROID_SUBTITLE_MIN_LANDSCAPE_STAGE_HEIGHT_PX = 240;
+
+/** 首帧测量完成前各形态底部控件高度兜底值（不含 safeBottom，px），避免首帧跳动。 */
+export const ANDROID_HUD_FALLBACK_FOOTER_HEIGHT_PX = {
+    phonePortrait: 228,
+    phoneLandscape: 110,
+    tablet: 236,
+} as const;
+
+const sanitizeNonNegativePx = (value: number): number => (
+    Number.isFinite(value) && value > 0 ? value : 0
+);
+
+/** 计算 Android 全屏 HUD 底部控件在首帧测量前的兜底占用高度（含 safeBottomPx）。 */
+export const resolveAndroidHudFallbackFooterHeightPx = ({
+    isTablet,
+    isPhoneLandscape,
+    safeBottomPx,
+}: {
+    isTablet: boolean;
+    isPhoneLandscape: boolean;
+    safeBottomPx: number;
+}): number => {
+    const safeBottom = sanitizeNonNegativePx(safeBottomPx);
+    if (isTablet) return ANDROID_HUD_FALLBACK_FOOTER_HEIGHT_PX.tablet + safeBottom;
+    if (isPhoneLandscape) return ANDROID_HUD_FALLBACK_FOOTER_HEIGHT_PX.phoneLandscape + safeBottom;
+    return ANDROID_HUD_FALLBACK_FOOTER_HEIGHT_PX.phonePortrait + safeBottom;
+};
+
+/** 计算 Android 播放页字幕层的基线底距、HUD 净空与是否处于 HUD 在场态。 */
+export const resolveAndroidSubtitleGeometry = (hud: AndroidPlayerHudLayout): AndroidSubtitleGeometry => {
+    const safeBottom = sanitizeNonNegativePx(hud.safeBottomPx);
+    const baseBottomPx = Math.round(safeBottom + ANDROID_SUBTITLE_IDLE_BOTTOM_GAP_PX);
+
+    if (hud.stage !== 'fullscreen') {
+        return {
+            baseBottomPx,
+            clearancePx: 0,
+            isHudPresent: false,
+        };
+    }
+
+    const fallbackFooter = resolveAndroidHudFallbackFooterHeightPx({
+        isTablet: hud.isTablet,
+        isPhoneLandscape: hud.isPhoneLandscape,
+        safeBottomPx: safeBottom,
+    });
+    const footerOccupied = Number.isFinite(hud.footerOccupiedHeightPx) && hud.footerOccupiedHeightPx > 0
+        ? hud.footerOccupiedHeightPx
+        : fallbackFooter;
+    const visualGap = hud.isPhoneLandscape
+        ? ANDROID_PHONE_LANDSCAPE_SUBTITLE_CLEARANCE_PX
+        : ANDROID_SUBTITLE_HUD_CLEARANCE_PX;
+    const targetVisibleBottomPx = Math.max(baseBottomPx, Math.round(footerOccupied + visualGap));
+
+    return {
+        baseBottomPx,
+        clearancePx: Math.max(0, targetVisibleBottomPx - baseBottomPx),
+        isHudPresent: hud.hudVisible,
+    };
+};
+
+/**
+ * 极矮横屏且 Android 全屏 HUD 展开时，扣除顶部栏与底部控件后不足以同时容纳主歌词与译文字幕，
+ * 字幕平滑淡出让位；HUD 隐藏或非全屏横屏时恢复显示。
+ */
+export const shouldAndroidSubtitleYieldToHud = (hud: AndroidPlayerHudLayout | null): boolean => {
+    if (!hud || hud.stage !== 'fullscreen' || !hud.hudVisible || !hud.isPhoneLandscape) {
+        return false;
+    }
+    if (!Number.isFinite(hud.viewportHeightPx) || hud.viewportHeightPx <= 0) {
+        return false;
+    }
+    const safeTop = sanitizeNonNegativePx(hud.safeTopPx);
+    const safeBottom = sanitizeNonNegativePx(hud.safeBottomPx);
+    const fallbackFooter = resolveAndroidHudFallbackFooterHeightPx({
+        isTablet: hud.isTablet,
+        isPhoneLandscape: hud.isPhoneLandscape,
+        safeBottomPx: safeBottom,
+    });
+    const footerOccupied = Number.isFinite(hud.footerOccupiedHeightPx) && hud.footerOccupiedHeightPx > 0
+        ? hud.footerOccupiedHeightPx
+        : fallbackFooter;
+    const remainingStageHeightPx = hud.viewportHeightPx
+        - (safeTop + ANDROID_PHONE_LANDSCAPE_HEADER_HEIGHT_PX)
+        - (footerOccupied + ANDROID_PHONE_LANDSCAPE_SUBTITLE_CLEARANCE_PX);
+    return remainingStageHeightPx < ANDROID_SUBTITLE_MIN_LANDSCAPE_STAGE_HEIGHT_PX;
+};
