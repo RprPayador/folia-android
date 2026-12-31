@@ -8,6 +8,7 @@ import type { PlaybackNavigationOptions, PlaybackSnapshot } from '../../../../ty
 import type { FoliaPlaylistSummary } from '../../../../types/foliaPlaylist';
 import type { NavidromeSong } from '../../../../types/navidrome';
 import type { MediaId } from '../../../../types/onlineMusic';
+import type { AutoPlaySource } from '../usePlaybackRuntimeRefs';
 import type { PlaybackFailureSkipOptions } from './singleTrackPlaybackHelpers';
 import { usePersonalFmLookahead } from './usePersonalFmLookahead';
 import { usePlaybackQueueOperations } from './usePlaybackQueueOperations';
@@ -57,6 +58,8 @@ export type UsePlaybackQueueControllerParams = {
     audioRef: RefObject<HTMLAudioElement | null>;
     blobUrlRef: RefObject<string | null>;
     shouldAutoPlayRef: RefObject<boolean>;
+    autoPlaySourceRef?: RefObject<AutoPlaySource>;
+    clearSuppressedAutoplay?: () => void;
     mainPlaybackSnapshotRef: RefObject<PlaybackSnapshot | null>;
     playbackAutoSkipCountRef: RefObject<number>;
     pendingResumeTimeRef: RefObject<number | null>;
@@ -97,6 +100,8 @@ export function usePlaybackQueueController({
     audioRef,
     blobUrlRef,
     shouldAutoPlayRef,
+    autoPlaySourceRef,
+    clearSuppressedAutoplay,
     mainPlaybackSnapshotRef,
     playbackAutoSkipCountRef,
     pendingResumeTimeRef,
@@ -133,6 +138,8 @@ export function usePlaybackQueueController({
         audioRef,
         blobUrlRef,
         shouldAutoPlayRef,
+        autoPlaySourceRef,
+        clearSuppressedAutoplay,
         mainPlaybackSnapshotRef,
         playbackAutoSkipCountRef,
         pendingResumeTimeRef,

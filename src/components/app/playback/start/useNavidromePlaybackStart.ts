@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
+import { clearExternalMediaConflictBlock } from '../../../../services/androidAudioInterruption';
 import { getFromCacheWithMigration, saveToCache } from '../../../../services/db';
 import { beginHifiTrack, hifiRouteFor } from '../../../../services/hifi/hifiPlayback';
 import { notifyPlaybackFailed } from '../../../../services/hostExtensionHooks';
@@ -40,6 +41,8 @@ import {
     settlePlayerStateForStart,
 } from './libraryPlaybackStartHelpers';
 import { findNavidromeLyricFallback } from './navidromeLyricFallback';
+import { isExplicitPlaybackStart } from './singleTrackPlaybackHelpers';
+import type { AutoPlaySource } from '../usePlaybackRuntimeRefs';
 
 // src/components/app/playback/start/useNavidromePlaybackStart.ts
 
@@ -59,6 +62,8 @@ export type UseNavidromePlaybackStartParams = {
     interruptStagePlaybackForMainTransition: () => PlaybackSnapshot | null;
     blobUrlRef: RefObject<string | null>;
     shouldAutoPlayRef: RefObject<boolean>;
+    autoPlaySourceRef?: RefObject<AutoPlaySource>;
+    clearSuppressedAutoplay?: () => void;
     pendingResumeTimeRef: RefObject<number | null>;
     lastAudioRecoverySourceRef: RefObject<string | null>;
     setManagedCachedCoverUrl: (nextUrl: string | null) => void;
@@ -76,6 +81,8 @@ export function useNavidromePlaybackStart({
     interruptStagePlaybackForMainTransition,
     blobUrlRef,
     shouldAutoPlayRef,
+    autoPlaySourceRef,
+    clearSuppressedAutoplay,
     pendingResumeTimeRef,
     lastAudioRecoverySourceRef,
     setManagedCachedCoverUrl,
@@ -93,6 +100,13 @@ export function useNavidromePlaybackStart({
         const providerDropsAtStart = providerDropsSoFar();
         const queueRewritten = queueRewrittenFor(options);
         const start = playStartOf(options);
+        const isExplicitStart = isExplicitPlaybackStart(options);
+        if (!options.isAutomixAdvance) {
+            clearSuppressedAutoplay?.();
+        }
+        if (isExplicitStart && start.autoplay) {
+            clearExternalMediaConflictBlock();
+        }
         interruptStagePlaybackForMainTransition();
 
         const shouldNavigateToPlayer = options.shouldNavigateToPlayer ?? true;
@@ -281,6 +295,9 @@ export function useNavidromePlaybackStart({
 
             const shouldAutoPlay = start.autoplay && !wasExplicitlyPausedSince(transportIntentAtStart);
             shouldAutoPlayRef.current = shouldAutoPlay;
+            if (autoPlaySourceRef) {
+                autoPlaySourceRef.current = shouldAutoPlay && isExplicitStart ? 'explicit' : 'auto';
+            }
             askForSong(unifiedSong);
             // A new song starts at its beginning: a time to resume at was left for another song. A play
             // asked to start further in leaves its own for the deck's loadedmetadata; mpv loads there itself.
@@ -344,7 +361,9 @@ export function useNavidromePlaybackStart({
         }
     }, [
         audioQuality,
+        autoPlaySourceRef,
         blobUrlRef,
+        clearSuppressedAutoplay,
         interruptStagePlaybackForMainTransition,
         lastAudioRecoverySourceRef,
         lyricsLoadingWritesRef,

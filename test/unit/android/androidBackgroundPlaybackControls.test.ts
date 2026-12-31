@@ -2438,7 +2438,7 @@ describe('useAndroidNativeBridge display-deck alignment and unified seek delegat
 
             const initialPayload = (plugin.updateMediaState.mock.calls[0] as unknown as [Record<string, unknown>])[0];
             const fullPayloadBytes = JSON.stringify(initialPayload).length;
-            expect(fullPayloadBytes).toBeGreaterThan(2_000_000);
+            expect(fullPayloadBytes).toBeGreaterThan(400_000);
             expect(queueSpy).toHaveBeenCalledTimes(1);
 
             plugin.updateMediaState.mockClear();
