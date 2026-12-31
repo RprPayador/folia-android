@@ -43,7 +43,7 @@ vi.mock('@/services/audioCache', () => ({
     onAudioCached: () => () => { },
     cacheLimitBytes: () => 0,
 }));
-vi.mock('@/services/coverCache', () => ({ getCachedCoverUrl: vi.fn(), hasCachedCover: vi.fn(), saveCoverBlob: vi.fn() }));
+vi.mock('@/services/coverCache', () => ({ fetchCoverBlob: vi.fn(), getCachedCoverUrl: vi.fn(), hasCachedCover: vi.fn(), saveCoverBlob: vi.fn() }));
 
 // Statically, so the (large) module graph behind onlinePlayback is paid during collection.
 const { registerOnlineMusicProvider, unregisterOnlineMusicProvider } = await import('@/services/onlineMusic/providerRegistry');
