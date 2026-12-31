@@ -125,18 +125,29 @@ test.describe('android-touch: multi-source streaming, detail & search', () => {
         await page.getByTestId('android-header-search-btn').click();
         await expect(page.getByTestId('search-workspace')).toBeVisible();
 
-        // Search clear button is hidden when empty, appears when typed, has >= 44px hitbox,
-        // and returns focus to search-input after clearing.
+        // Clear button stays hidden when input is empty, meets >= 44px touch hitbox when populated,
+        // passes elementFromPoint hit-testing, and clears query while returning focus to search-input.
         const searchInput = page.getByTestId('search-input');
         const clearBtn = page.getByTestId('search-clear-btn');
         await expect(clearBtn).toHaveCount(0);
 
-        await searchInput.fill('待清空关键词');
+        await searchInput.fill('月光');
         await expect(clearBtn).toBeVisible();
-        const clearBtnBox = await clearBtn.boundingBox();
-        expect(clearBtnBox).not.toBeNull();
-        expect(clearBtnBox?.width ?? 0).toBeGreaterThanOrEqual(43.5);
-        expect(clearBtnBox?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+        const clearBtnMetrics = await clearBtn.evaluate(el => {
+            const rect = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            return {
+                width: rect.width,
+                height: rect.height,
+                hitSelf: Boolean(hit && (hit === el || el.contains(hit))),
+                ariaLabel: el.getAttribute('aria-label') ?? '',
+            };
+        });
+        expect(clearBtnMetrics.width).toBeGreaterThanOrEqual(43.5);
+        expect(clearBtnMetrics.height).toBeGreaterThanOrEqual(43.5);
+        expect(clearBtnMetrics.hitSelf).toBe(true);
+        expect(clearBtnMetrics.ariaLabel.trim().length).toBeGreaterThan(0);
+
         await clearBtn.click();
         await expect(searchInput).toHaveValue('');
         await expect(clearBtn).toHaveCount(0);
@@ -187,6 +198,89 @@ test.describe('android-touch: multi-source streaming, detail & search', () => {
         // Back button closes fullscreen detail cleanly.
         await page.getByTestId('android-collection-detail-back').click();
         await expect(page.getByTestId('android-collection-detail')).toHaveCount(0);
+
+        // Re-enable NetEase and verify narrow-screen SearchWorkspace clear button + SearchResultRow
+        // single-line ellipsis truncation and aria-label accessibility attributes.
+        await toggleSourceInSubmenu(page, 'netease', true);
+        const longTrackTitle = '月光奏鸣曲第三乐章超长副标题窄屏单行省略号截断回归测试曲目名称_LongNarrowScreenEllipsisTitleVerification';
+        await page.route('**/cloudsearch**', async route => {
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    code: 200,
+                    result: {
+                        songCount: 1,
+                        songs: [
+                            {
+                                id: 910099,
+                                name: longTrackTitle,
+                                ar: [{ id: 88, name: 'Ludwig van Beethoven & Extended Chamber Ensemble' }],
+                                al: { id: 89, name: 'Piano Sonatas Complete Anthology Vol. 14', picUrl: '' },
+                                dt: 325000,
+                                fee: 0,
+                                noCopyrightRcmd: null,
+                            },
+                        ],
+                    },
+                }),
+            });
+        });
+
+        await page.getByTestId('android-header-search-btn').click();
+        await expect(page.getByTestId('search-workspace')).toBeVisible();
+
+        const searchInput = page.getByTestId('search-input');
+        const clearBtn = page.getByTestId('search-clear-btn');
+        await expect(clearBtn).toHaveCount(0);
+        await searchInput.fill('月光');
+        await expect(clearBtn).toBeVisible();
+        const clearRect = await clearBtn.boundingBox();
+        expect(clearRect?.width ?? 0).toBeGreaterThanOrEqual(43);
+        expect(clearRect?.height ?? 0).toBeGreaterThanOrEqual(43);
+        await clearBtn.click();
+        await expect(searchInput).toHaveValue('');
+        await expect(searchInput).toBeFocused();
+
+        await searchInput.fill('月光');
+        await page.getByTestId('search-submit-btn').click();
+        const firstRow = page.locator('[data-testid="search-workspace"] .search-row').first();
+        await expect(firstRow).toBeVisible();
+        await expect(firstRow).toContainText('月光奏鸣曲第三乐章');
+
+        const rowAudit = await firstRow.evaluate(row => {
+            const coverBtn = row.querySelector<HTMLButtonElement>('.search-row-cover');
+            const titleBtn = row.querySelector<HTMLButtonElement>('button.truncate');
+            const actionBtns = Array.from(row.querySelectorAll<HTMLButtonElement>('.search-row-action'));
+            const titleStyle = titleBtn ? getComputedStyle(titleBtn) : null;
+            const titleRect = titleBtn?.getBoundingClientRect();
+            const firstActionRect = actionBtns[0]?.getBoundingClientRect();
+            return {
+                coverAriaLabel: coverBtn?.getAttribute('aria-label') ?? '',
+                actionAriaLabels: actionBtns.map(btn => btn.getAttribute('aria-label') ?? ''),
+                textOverflow: titleStyle?.textOverflow ?? '',
+                whiteSpace: titleStyle?.whiteSpace ?? '',
+                overflowX: titleStyle?.overflowX ?? '',
+                isTruncated: titleBtn ? titleBtn.scrollWidth > titleBtn.clientWidth : false,
+                titleHeight: titleRect?.height ?? 999,
+                overlapsAction: Boolean(titleRect && firstActionRect && titleRect.right > firstActionRect.left + 1),
+            };
+        });
+
+        expect(rowAudit.coverAriaLabel.trim().length).toBeGreaterThan(0);
+        expect(rowAudit.actionAriaLabels.length).toBeGreaterThan(0);
+        for (const ariaLabel of rowAudit.actionAriaLabels) {
+            expect(ariaLabel.trim().length).toBeGreaterThan(0);
+        }
+        expect(rowAudit.textOverflow).toBe('ellipsis');
+        expect(rowAudit.whiteSpace).toBe('nowrap');
+        expect(rowAudit.overflowX).toBe('hidden');
+        expect(rowAudit.isTruncated).toBe(true);
+        expect(rowAudit.titleHeight).toBeLessThanOrEqual(32);
+        expect(rowAudit.overlapsAction).toBe(false);
+
+        await dispatchAndroidBack(page);
+        await expect(page.getByTestId('search-workspace')).toHaveCount(0);
     });
 
     test('phone portrait 390x844: SearchWorkspace clear button >= 44px & focus return, narrow SearchResultRow single-line ellipsis & aria-label', async ({ page }) => {
