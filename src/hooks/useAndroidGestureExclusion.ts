@@ -48,6 +48,58 @@ const EXCLUSION_TARGET_RULES: readonly ExclusionTargetRule[] = [
     },
 ];
 
+const EXCLUSION_MOTION_RELEVANT_SELECTOR = [
+    ...EXCLUSION_TARGET_RULES.map(rule => rule.selector),
+    '[aria-modal="true"]',
+].join(', ');
+
+const EXCLUSION_TRANSITION_PROPERTIES = new Set([
+    'all',
+    'transform',
+    'opacity',
+    'visibility',
+    'translate',
+    'scale',
+    'left',
+    'right',
+    'top',
+    'bottom',
+    'width',
+    'height',
+    'inset',
+    'margin',
+    'padding',
+]);
+
+/** Checks whether a CSS transition property can affect exclusion rect geometry or visibility. */
+const isTransitionPropertyRelevant = (event: Event): boolean => {
+    const rawPropertyName = 'propertyName' in event && typeof event.propertyName === 'string'
+        ? event.propertyName.trim().toLowerCase()
+        : '';
+    if (rawPropertyName === '') {
+        return true;
+    }
+    if (EXCLUSION_TRANSITION_PROPERTIES.has(rawPropertyName)) {
+        return true;
+    }
+    return (
+        rawPropertyName.startsWith('margin-')
+        || rawPropertyName.startsWith('padding-')
+        || rawPropertyName.startsWith('inset-')
+    );
+};
+
+/** Checks whether a CSS motion event target is an exclusion target/modal or contains one in its subtree. */
+const isMotionEventTargetRelevant = (target: EventTarget | null): boolean => {
+    if (typeof Element === 'undefined' || !(target instanceof Element)) {
+        return false;
+    }
+    return (
+        target.matches(EXCLUSION_MOTION_RELEVANT_SELECTOR)
+        || target.querySelector(EXCLUSION_MOTION_RELEVANT_SELECTOR) !== null
+    );
+};
+
 const isElementHiddenAttribute = (element: Element): boolean => {
     if (element.hasAttribute('hidden')) {
         return true;
@@ -305,6 +357,18 @@ export const useAndroidGestureExclusion = (
         }
 
         const onLayoutEvent = () => scheduleSync();
+        const onTransitionMotionEvent = (event: Event) => {
+            if (!isTransitionPropertyRelevant(event) || !isMotionEventTargetRelevant(event.target)) {
+                return;
+            }
+            scheduleSync();
+        };
+        const onAnimationMotionEvent = (event: Event) => {
+            if (!isMotionEventTargetRelevant(event.target)) {
+                return;
+            }
+            scheduleSync();
+        };
         const onGestureExclusionResync = () => {
             lastSignatureRef.current = null;
             scheduleSync();
@@ -312,6 +376,10 @@ export const useAndroidGestureExclusion = (
         window.addEventListener('resize', onLayoutEvent, { passive: true });
         window.addEventListener('orientationchange', onLayoutEvent, { passive: true });
         window.addEventListener('scroll', onLayoutEvent, { passive: true, capture: true });
+        window.addEventListener('transitionend', onTransitionMotionEvent, { passive: true, capture: true });
+        window.addEventListener('transitioncancel', onTransitionMotionEvent, { passive: true, capture: true });
+        window.addEventListener('animationend', onAnimationMotionEvent, { passive: true, capture: true });
+        window.addEventListener('animationcancel', onAnimationMotionEvent, { passive: true, capture: true });
         window.addEventListener(ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT, onGestureExclusionResync, { passive: true });
         const visualViewport = window.visualViewport;
         visualViewport?.addEventListener('resize', onLayoutEvent, { passive: true });
@@ -330,6 +398,10 @@ export const useAndroidGestureExclusion = (
             window.removeEventListener('resize', onLayoutEvent);
             window.removeEventListener('orientationchange', onLayoutEvent);
             window.removeEventListener('scroll', onLayoutEvent, true);
+            window.removeEventListener('transitionend', onTransitionMotionEvent, true);
+            window.removeEventListener('transitioncancel', onTransitionMotionEvent, true);
+            window.removeEventListener('animationend', onAnimationMotionEvent, true);
+            window.removeEventListener('animationcancel', onAnimationMotionEvent, true);
             window.removeEventListener(ANDROID_GESTURE_EXCLUSION_RESYNC_EVENT, onGestureExclusionResync);
             visualViewport?.removeEventListener('resize', onLayoutEvent);
         };

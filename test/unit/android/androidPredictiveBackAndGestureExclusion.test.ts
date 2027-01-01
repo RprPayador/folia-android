@@ -888,4 +888,178 @@ describe('Android gesture exclusion rect collection and hook', () => {
             domHost.remove();
         }
     });
+
+    it('re-syncs exclusion rects on transitionend, transitioncancel, animationend, and animationcancel for relevant subtrees', async () => {
+        fakeNative = createFakeFoliaAndroidPlugin();
+        fakeNative.install();
+
+        const dispatchMotionEvent = (
+            target: EventTarget,
+            type: 'transitionend' | 'transitioncancel' | 'animationend' | 'animationcancel',
+            propertyName?: string,
+        ) => {
+            const event = new Event(type, { bubbles: true });
+            if (propertyName !== undefined) {
+                Object.defineProperty(event, 'propertyName', { value: propertyName, configurable: true });
+            }
+            target.dispatchEvent(event);
+        };
+
+        let panelRect = makeDomRect(-360, 660, 0, 704);
+        let controlOpacity = '0';
+        const domHost = document.createElement('div');
+        const splitPanel = document.createElement('div');
+        splitPanel.className = 'android-split-panel';
+
+        const idleControl = document.createElement('div');
+        idleControl.className = 'android-split-idle-control';
+
+        const scrubber = document.createElement('div');
+        scrubber.className = 'android-scrubber';
+        scrubber.getBoundingClientRect = () => panelRect;
+        idleControl.appendChild(scrubber);
+        splitPanel.appendChild(idleControl);
+
+        const unrelatedLyricLine = document.createElement('div');
+        unrelatedLyricLine.className = 'lyric-line';
+        domHost.append(splitPanel, unrelatedLyricLine);
+        document.body.appendChild(domHost);
+
+        const originalGetComputedStyle = window.getComputedStyle.bind(window);
+        vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudoElt) => {
+            const style = originalGetComputedStyle(element, pseudoElt);
+            if (element === idleControl) {
+                return new Proxy(style, {
+                    get(target, prop, receiver) {
+                        if (prop === 'opacity') {
+                            return controlOpacity;
+                        }
+                        return Reflect.get(target, prop, receiver);
+                    },
+                });
+            }
+            return style;
+        });
+
+        const Host: React.FC<{ triggerKey: string }> = ({ triggerKey }) => {
+            useAndroidGestureExclusion(triggerKey, 100);
+            return null;
+        };
+
+        try {
+            await act(async () => {
+                root.render(React.createElement(Host, { triggerKey: 'player-split' }));
+                await flushMicrotasks();
+            });
+            // Initial frame: offscreen and opacity: 0 -> empty exclusion rects.
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(1);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({ rects: [] });
+
+            // Panel slides into viewport and fades in; transform transitionend on ancestor panel triggers resync.
+            panelRect = makeDomRect(16, 660, 344, 704);
+            controlOpacity = '1';
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                dispatchMotionEvent(splitPanel, 'transitionend', 'transform');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(2);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [{ left: 16, top: 660, right: 344, bottom: 704, priority: 100 }],
+            });
+
+            // Unrelated property (background-color) on relevant container does NOT trigger sync even when geometry changed.
+            panelRect = makeDomRect(16, 620, 344, 664);
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                dispatchMotionEvent(idleControl, 'transitionend', 'background-color');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(2);
+
+            // Unrelated element (lyric line) transitioning transform or ending animation does NOT trigger sync.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                dispatchMotionEvent(unrelatedLyricLine, 'transitionend', 'transform');
+                dispatchMotionEvent(unrelatedLyricLine, 'animationend');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(2);
+
+            // Non-Element target (window) does not throw and does not trigger sync.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                dispatchMotionEvent(window, 'transitionend', 'transform');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(2);
+
+            // Opacity transitionend on idle control container triggers resync with updated rect.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                dispatchMotionEvent(idleControl, 'transitionend', 'opacity');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(3);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [{ left: 16, top: 620, right: 344, bottom: 664, priority: 100 }],
+            });
+
+            // animationend (e.g. .android-hud-in) on ancestor container triggers resync.
+            panelRect = makeDomRect(16, 600, 344, 644);
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                dispatchMotionEvent(idleControl, 'animationend');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(4);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [{ left: 16, top: 600, right: 344, bottom: 644, priority: 100 }],
+            });
+
+            // transitioncancel and animationcancel also re-sync final state when animations are interrupted.
+            panelRect = makeDomRect(16, 580, 344, 624);
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                dispatchMotionEvent(splitPanel, 'transitioncancel', 'transform');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(5);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [{ left: 16, top: 580, right: 344, bottom: 624, priority: 100 }],
+            });
+
+            panelRect = makeDomRect(16, 560, 344, 604);
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                dispatchMotionEvent(idleControl, 'animationcancel');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(6);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [{ left: 16, top: 560, right: 344, bottom: 604, priority: 100 }],
+            });
+
+            // Unmounting removes all four motion listeners and clears rects.
+            await act(async () => {
+                root.unmount();
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(7);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({ rects: [] });
+
+            panelRect = makeDomRect(16, 540, 344, 584);
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                dispatchMotionEvent(splitPanel, 'transitionend', 'transform');
+                dispatchMotionEvent(splitPanel, 'transitioncancel', 'opacity');
+                dispatchMotionEvent(idleControl, 'animationend');
+                dispatchMotionEvent(idleControl, 'animationcancel');
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(7);
+        } finally {
+            domHost.remove();
+        }
+    });
 });

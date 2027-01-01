@@ -29,6 +29,7 @@ export interface AndroidUiSessionSnapshot {
     selectedCollection: ProviderCollection | null;
     stageStyle: AndroidStageStyle;
     manualImmersiveOverride: boolean | null;
+    useClassicGrid: boolean;
 }
 
 const MAX_SNAPSHOT_COLLECTION_ARTISTS = 20;
@@ -160,6 +161,9 @@ export const parseAndroidUiSessionSnapshot = (raw: string | null): AndroidUiSess
         if (record.manualImmersiveOverride !== null && typeof record.manualImmersiveOverride !== 'boolean') {
             return null;
         }
+        if (record.useClassicGrid !== undefined && typeof record.useClassicGrid !== 'boolean') {
+            return null;
+        }
         const selectedCollection = record.selectedCollection === null || record.selectedCollection === undefined
             ? null
             : sanitizeSelectedCollectionForSnapshot(record.selectedCollection);
@@ -170,6 +174,7 @@ export const parseAndroidUiSessionSnapshot = (raw: string | null): AndroidUiSess
             selectedCollection,
             stageStyle: record.stageStyle as AndroidStageStyle,
             manualImmersiveOverride: record.manualImmersiveOverride,
+            useClassicGrid: record.useClassicGrid === true,
         };
     } catch {
         return null;
@@ -194,7 +199,7 @@ export const clearAndroidUiSessionSnapshot = (): void => {
 
 const persistAndroidUiSessionSnapshot = (state: Pick<
     AndroidUiSessionSnapshot,
-    'activeSection' | 'activeTab' | 'selectedCollection' | 'stageStyle' | 'manualImmersiveOverride'
+    'activeSection' | 'activeTab' | 'selectedCollection' | 'stageStyle' | 'manualImmersiveOverride' | 'useClassicGrid'
 >): void => {
     if (!isAndroidRuntime()) return;
     const snapshot: AndroidUiSessionSnapshot = {
@@ -204,6 +209,7 @@ const persistAndroidUiSessionSnapshot = (state: Pick<
         selectedCollection: sanitizeSelectedCollectionForSnapshot(state.selectedCollection),
         stageStyle: state.stageStyle,
         manualImmersiveOverride: state.manualImmersiveOverride,
+        useClassicGrid: state.useClassicGrid,
     };
     setStoredString(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshot));
 };
@@ -218,6 +224,7 @@ export const restoreAndroidUiSessionSnapshot = (): AndroidUiSessionSnapshot | nu
         selectedCollection: snapshot.selectedCollection,
         stageStyle: snapshot.stageStyle,
         manualImmersiveOverride: snapshot.manualImmersiveOverride,
+        useClassicGrid: snapshot.useClassicGrid,
         expandedCarouselSectionId: null,
     });
     return snapshot;
@@ -418,7 +425,10 @@ export const useAndroidUiStore = create<AndroidUiState>((set, get) => ({
         persistClassicSplitFocusListEnabled(classicSplitFocusListEnabled);
         set({ classicSplitFocusListEnabled });
     },
-    setUseClassicGrid: useClassicGrid => set({ useClassicGrid }),
+    setUseClassicGrid: useClassicGrid => {
+        set({ useClassicGrid });
+        persistAndroidUiSessionSnapshot(get());
+    },
     setCookieDialogOpen: (isCookieDialogOpen, providerId) => set(state => ({
         isCookieDialogOpen,
         cookieDialogProviderId: isCookieDialogOpen

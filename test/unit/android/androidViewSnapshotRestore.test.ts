@@ -75,6 +75,7 @@ const resetStores = () => {
         activeTab: 'playlists',
         selectedCollection: null,
         stageStyle: 'auto',
+        useClassicGrid: false,
         manualImmersiveOverride: null,
         isQueueSheetOpen: false,
         isStylePickerOpen: false,
@@ -191,6 +192,7 @@ describe('androidUiStore session snapshot persistence and sanitization', () => {
         useAndroidUiStore.getState().setSelectedCollection(heavyCollection);
         useAndroidUiStore.getState().setStageStyle('fullscreen');
         useAndroidUiStore.getState().setManualImmersiveOverride(true);
+        useAndroidUiStore.getState().setUseClassicGrid(true);
         // Transient overlays must not be serialized into the snapshot.
         useAndroidUiStore.getState().setQueueSheetOpen(true);
         useAndroidUiStore.getState().setCommandPaletteOpen(true);
@@ -217,6 +219,7 @@ describe('androidUiStore session snapshot persistence and sanitization', () => {
             },
             stageStyle: 'fullscreen',
             manualImmersiveOverride: true,
+            useClassicGrid: true,
         });
     });
 
@@ -274,6 +277,42 @@ describe('androidUiStore session snapshot persistence and sanitization', () => {
         setNativeAndroidEnvironment(false);
         useAndroidUiStore.getState().setActiveSection('folia');
         useAndroidUiStore.getState().setStageStyle('split');
+        useAndroidUiStore.getState().setUseClassicGrid(true);
+        expect(localStorage.getItem(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY)).toBeNull();
+    });
+
+    it('defaults missing useClassicGrid to false for legacy v1 snapshots and rejects non-boolean values', () => {
+        const legacyParsed = parseAndroidUiSessionSnapshot(JSON.stringify({
+            v: 1,
+            activeSection: 'folia',
+            activeTab: 'playlists',
+            selectedCollection: null,
+            stageStyle: 'auto',
+            manualImmersiveOverride: null,
+        }));
+        expect(legacyParsed).toEqual({
+            version: 1,
+            activeSection: 'folia',
+            activeTab: 'playlists',
+            selectedCollection: null,
+            stageStyle: 'auto',
+            manualImmersiveOverride: null,
+            useClassicGrid: false,
+        });
+
+        localStorage.setItem(
+            ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY,
+            JSON.stringify({
+                v: 1,
+                activeSection: 'folia',
+                activeTab: 'playlists',
+                selectedCollection: null,
+                stageStyle: 'auto',
+                manualImmersiveOverride: null,
+                useClassicGrid: 'invalid',
+            }),
+        );
+        expect(readAndroidUiSessionSnapshot()).toBeNull();
         expect(localStorage.getItem(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY)).toBeNull();
     });
 
@@ -346,6 +385,7 @@ describe('useAppNavigation Android saved-state restoration', () => {
                 },
                 stageStyle: 'fullscreen',
                 manualImmersiveOverride: false,
+                useClassicGrid: true,
             }),
         );
         setLaunchContextGlobal({
@@ -366,6 +406,7 @@ describe('useAppNavigation Android saved-state restoration', () => {
         expect(ui.selectedCollection?.id).toBe('alb-9');
         expect(ui.stageStyle).toBe('fullscreen');
         expect(ui.manualImmersiveOverride).toBe(false);
+        expect(ui.useClassicGrid).toBe(true);
         unmount();
     });
 
@@ -402,6 +443,7 @@ describe('useAppNavigation Android saved-state restoration', () => {
                 selectedCollection: null,
                 stageStyle: 'split',
                 manualImmersiveOverride: true,
+                useClassicGrid: true,
             }),
         );
         setLaunchContextGlobal({
@@ -416,6 +458,7 @@ describe('useAppNavigation Android saved-state restoration', () => {
         expect(getLatest().localMusicState.activeRow).toBe(0);
         expect(localStorage.getItem(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY)).toBeNull();
         expect(useAndroidUiStore.getState().activeSection).toBe('streaming');
+        expect(useAndroidUiStore.getState().useClassicGrid).toBe(false);
         unmount();
     });
 
