@@ -107,6 +107,8 @@ vi.mock('@/services/prefetchService', () => ({
 vi.mock('@/services/hifi/hifiPlayback', () => ({
     hifiRouteFor: () => 'web',
     beginHifiTrack: async () => {},
+    releaseUnclaimedHifiTrack: () => false,
+    whenHifiRuntimeKnown: async () => {},
 }));
 
 vi.mock('@/services/hostExtensionHooks', () => ({
