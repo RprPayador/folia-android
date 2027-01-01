@@ -873,7 +873,47 @@ describe('useAndroidNativeBridge notification controls and background lifecycle'
         }));
     });
 
-    it('resolves local /__folia_cover/ artwork into an inline base64 data URL for native notification artwork', async () => {
+    it('passes content-addressed /__folia_cover/sha256 paths directly to native without WebView fetch or Base64 encoding', async () => {
+        const { plugin } = installNativePlugin();
+        const timeSignal = motionValue(0);
+        const fetchSpy = vi.spyOn(globalThis, 'fetch');
+        const assetPath = '/__folia_cover/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+        function Probe() {
+            useAndroidNativeBridge({
+                currentSong: sampleSong,
+                cachedCoverUrl: `${assetPath}?size=1024`,
+                playerState: PlayerState.PLAYING,
+                duration: 226,
+                currentTime: timeSignal,
+                unknownArtistLabel: 'Unknown',
+                currentView: 'player',
+                isDaylight: false,
+                onNavigateHome: vi.fn(),
+                onCloseOverlay: () => false,
+                onPlay: vi.fn(),
+                onPause: vi.fn(),
+                onPrev: vi.fn(),
+                onNext: vi.fn(),
+                onSeek: vi.fn(),
+            });
+            return null;
+        }
+
+        root = createRoot(document.createElement('div'));
+        await act(async () => {
+            root!.render(React.createElement(Probe));
+        });
+
+        await vi.waitFor(() => {
+            expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
+                coverUrl: assetPath,
+            }));
+        });
+        expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('keeps inline base64 fallback for /__folia_local_media artwork', async () => {
         const { plugin } = installNativePlugin();
         const timeSignal = motionValue(0);
         const fakeJpeg = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' });
@@ -885,7 +925,7 @@ describe('useAndroidNativeBridge notification controls and background lifecycle'
         function Probe() {
             useAndroidNativeBridge({
                 currentSong: sampleSong,
-                cachedCoverUrl: '/__folia_cover/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef?size=1024',
+                cachedCoverUrl: '/__folia_local_media?id=track-1&cover=1',
                 playerState: PlayerState.PLAYING,
                 duration: 226,
                 currentTime: timeSignal,
@@ -910,7 +950,8 @@ describe('useAndroidNativeBridge notification controls and background lifecycle'
 
         await vi.waitFor(() => {
             expect(fetchSpy).toHaveBeenCalledWith(
-                expect.stringContaining('/__folia_cover/sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'),
+                expect.stringContaining('/__folia_local_media?id=track-1&cover=1'),
+                expect.anything(),
             );
             expect(plugin.updateMediaState).toHaveBeenLastCalledWith(expect.objectContaining({
                 coverUrl: expect.stringMatching(/^data:image\/jpeg;base64,/),

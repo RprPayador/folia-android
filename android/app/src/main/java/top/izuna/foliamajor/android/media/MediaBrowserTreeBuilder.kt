@@ -9,6 +9,7 @@ import android.util.Log
 import androidx.core.net.toUri
 import androidx.media.MediaBrowserServiceCompat
 import top.izuna.foliamajor.android.R
+import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Future
@@ -25,6 +26,7 @@ internal data class SessionQueueSyncResult(
     val queueTitle: CharSequence,
 )
 
+@Suppress("LongParameterList")
 internal class MediaBrowserTreeBuilder(
     private val ownPackageName: () -> String?,
     private val ownUid: () -> Int,
@@ -35,6 +37,7 @@ internal class MediaBrowserTreeBuilder(
     private val grantArtworkUriReadPermission: (clientPackageName: String, uri: Uri) -> Unit,
     private val resolveActionLabel: (resId: Int, fallback: String) -> String,
     private val resolveQuantityLabel: (resId: Int, quantity: Int, fallback: String) -> String,
+    private val localCoverStore: () -> AndroidLocalCoverStore? = { null },
 ) {
     private val authorizedBrowserPackages = LinkedHashSet<String>()
     private val publishedMetadataArtworkUri = AtomicReference<Uri?>(null)
@@ -285,8 +288,12 @@ internal class MediaBrowserTreeBuilder(
             }
             return cachedUriString
         }
-        val cachedFile = mediaArtworkCache()?.resolveCachedFile(rawCover)
-        val contentUri = cachedFile?.let { resolveArtworkContentUri(it) }
+        val coverFile = if (rawCover.startsWith(AndroidLocalCoverStore.LOCAL_COVER_PATH_PREFIX)) {
+            localCoverStore()?.resolveCoverFileForPath(rawCover)
+        } else {
+            mediaArtworkCache()?.resolveCachedFile(rawCover)
+        }
+        val contentUri = coverFile?.let { resolveArtworkContentUri(it) }
         val resolved = if (contentUri != null) {
             resolvedUriSink?.add(contentUri)
             for (pkg in allowedPackages) {

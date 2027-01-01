@@ -18,7 +18,10 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
+import top.izuna.foliamajor.android.local.LocalCoverThumbnailResult
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.Base64
@@ -611,6 +614,95 @@ class MediaArtworkLoaderTest {
 
             loader.prefetchAdjacentQueueArtwork(queue, activeMediaId = "track-1")
             assertEquals(0, loader.activeQueuePrefetchCountForTest())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun loadLocalCoverAsyncReadsFromStoreDirectlyAndCancelsStaleTaskOnRapidTrackSwitch() {
+        val tempDir = Files.createTempDirectory("media_artwork_local_cover_test").toFile()
+        try {
+            val assetIdA = "sha256:${"a".repeat(64)}"
+            val assetIdB = "sha256:${"b".repeat(64)}"
+            val pathA = "/__folia_cover/$assetIdA"
+            val pathB = "/__folia_cover/$assetIdB"
+            val payloadA = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+            val payloadB = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+            val thumbB = "webp-512-b".toByteArray()
+
+            AndroidLocalCoverStore(
+                rootDir = tempDir,
+                thumbnailGenerator = { _, size ->
+                    if (size == 512) LocalCoverThumbnailResult(thumbB, "image/webp") else null
+                },
+            ).use { store ->
+                val storedA = store.write(assetIdA, payloadA, "image/jpeg")
+                store.write(assetIdB, payloadB, "image/png")
+                store.handleRequest(pathB, "GET", "size=512", null).stream?.close()
+                assertTrue(store.awaitPendingThumbnails(5_000L))
+
+                var activeCover = pathA
+                val decodedFiles = CopyOnWriteArrayList<File>()
+                val delivered = CopyOnWriteArrayList<String>()
+                val queuedTasks = CopyOnWriteArrayList<FutureTask<Unit>>()
+                val stubBitmap = allocateTestBitmap()
+
+                val loader = MediaArtworkLoader(
+                    isAlive = { true },
+                    currentCoverUrl = { activeCover },
+                    callFactory = { throw AssertionError("Network callFactory must not be invoked for local covers") },
+                    networkPolicy = { ArtworkNetworkPolicy(online = false, dataSaverRestricted = true, metered = true) },
+                    artworkCache = { null },
+                    submitInlineDecodeTask = { task ->
+                        val ft = FutureTask(task, Unit)
+                        queuedTasks.add(ft)
+                        ft
+                    },
+                    decodeBitmap = { throw AssertionError("ByteArray decodeBitmap should not be called when decodeBitmapFile is provided") },
+                    postToMain = { it.run() },
+                    onArtworkLoaded = { url, _ -> delivered.add(url) },
+                    onQueueArtworkCached = {},
+                    localCoverStore = { store },
+                    decodeBitmapFile = { file ->
+                        decodedFiles.add(file)
+                        stubBitmap
+                    },
+                )
+
+                // Invalid path is ignored before submitting any task.
+                activeCover = "/__folia_cover/../escape"
+                loader.loadLocalCoverAsync(activeCover)
+                assertTrue(queuedTasks.isEmpty())
+
+                // Enqueue track A, then rapidly switch to track B before task A runs.
+                activeCover = pathA
+                loader.loadLocalCoverAsync(pathA)
+                assertEquals(1, queuedTasks.size)
+                val taskA = queuedTasks[0]
+
+                activeCover = pathB
+                loader.loadLocalCoverAsync(pathB)
+                assertEquals(2, queuedTasks.size)
+                assertTrue("Previous local cover task should be cancelled on rapid switch", taskA.isCancelled)
+
+                // Running cancelled task A must not deliver stale artwork; running task B delivers B's 512 thumbnail.
+                taskA.run()
+                queuedTasks[1].run()
+
+                assertEquals(listOf(pathB), delivered)
+                assertEquals(1, decodedFiles.size)
+                assertEquals(File(tempDir, "${"b".repeat(64)}.bin.512.webp").canonicalPath, decodedFiles[0].canonicalPath)
+
+                // Verify fallback to original file when no 512 thumbnail exists (track A).
+                decodedFiles.clear()
+                delivered.clear()
+                activeCover = pathA
+                loader.loadLocalCoverAsync(pathA)
+                queuedTasks.last().run()
+                assertEquals(listOf(pathA), delivered)
+                assertEquals(storedA.dataFile.canonicalPath, decodedFiles[0].canonicalPath)
+            }
         } finally {
             tempDir.deleteRecursively()
         }

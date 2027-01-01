@@ -21,6 +21,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
+import top.izuna.foliamajor.android.local.LocalCoverThumbnailResult
 import top.izuna.foliamajor.android.media.MediaArtworkCache
 import top.izuna.foliamajor.android.media.MediaBrowserAccessPolicy
 import top.izuna.foliamajor.android.media.MediaPlaybackService
@@ -52,6 +54,9 @@ class MediaColdStartAndArtworkTest {
         var elapsedRealtimeMs: Long = 10_000L
         var testRecentStore: RecentPlaybackStore? = null
         var testArtworkCache: MediaArtworkCache? = null
+        var testLocalCoverStore: AndroidLocalCoverStore? = null
+        var decodeSampledArtworkFileOverride: ((File) -> android.graphics.Bitmap?)? = null
+        var inlineDecodeTaskSubmitter: ((Runnable) -> Future<*>?)? = null
         var artworkContentUriResolver: ((File) -> Uri?)? = null
         var launchHostResult: Boolean = true
         val launchedMediaIds = mutableListOf<String?>()
@@ -102,6 +107,15 @@ class MediaColdStartAndArtworkTest {
         override fun onCancelArtworkRequests(scopeTag: Any) {}
         override fun recentPlaybackStore(): RecentPlaybackStore? = testRecentStore
         override fun mediaArtworkCache(): MediaArtworkCache? = testArtworkCache
+        override fun localCoverStore(): AndroidLocalCoverStore? = testLocalCoverStore
+        override fun decodeSampledArtworkFile(file: File): android.graphics.Bitmap? {
+            val override = decodeSampledArtworkFileOverride
+            return if (override != null) override.invoke(file) else super.decodeSampledArtworkFile(file)
+        }
+        override fun submitInlineArtworkDecodeTask(task: Runnable): Future<*>? {
+            val submitter = inlineDecodeTaskSubmitter
+            return if (submitter != null) submitter.invoke(task) else super.submitInlineArtworkDecodeTask(task)
+        }
         override fun resolveArtworkContentUri(file: File): Uri? = artworkContentUriResolver?.invoke(file)
         override fun grantArtworkUriReadPermission(clientPackageName: String, uri: Uri) {
             grantedUris.add(clientPackageName to uri)
@@ -1576,6 +1590,186 @@ class MediaColdStartAndArtworkTest {
             MediaPlaybackService.dismissedByUser = previousDismissed
             MediaPlaybackService.pendingForegroundStart = previousPendingFg
             MediaPlaybackService.pendingServiceStart = previousPendingSvc
+        }
+    }
+
+    @Test
+    fun recentPlaybackStorePreservesValidLocalCoverPathAndRejectsInvalidOnes() {
+        val assetId = "sha256:${"c".repeat(64)}"
+        val canonicalPath = "/__folia_cover/$assetId"
+        val encodedPath = "/__folia_cover/sha256%3A${"c".repeat(64)}"
+        var inlinePersisterCalls = 0
+        val storage = InMemoryRecentStorage()
+        val store = RecentPlaybackStore(
+            storage = storage,
+            inlineCoverPersister = {
+                inlinePersisterCalls += 1
+                null
+            },
+        )
+
+        assertEquals(canonicalPath, RecentPlaybackStore.sanitizeCoverUrl(canonicalPath))
+        assertEquals(canonicalPath, RecentPlaybackStore.sanitizeCoverUrl(encodedPath))
+        assertEquals("", RecentPlaybackStore.sanitizeCoverUrl("/__folia_cover/../secret.bin"))
+        assertEquals("", RecentPlaybackStore.sanitizeCoverUrl("/__folia_cover/not-a-sha256"))
+        assertEquals("", RecentPlaybackStore.sanitizeCoverUrl("/__folia_cover/sha256:${"C".repeat(64)}"))
+
+        val recorded = store.recordState(
+            MediaPlaybackStateSnapshot(
+                title = "Local Track",
+                artist = "Local Artist",
+                album = "Local Album",
+                coverUrl = encodedPath,
+                coverProvided = true,
+                isPlaying = true,
+                durationMs = 180_000L,
+                positionMs = 12_000L,
+                mediaId = "local:track-1",
+                queue = listOf(
+                    RecentPlaybackTrack(
+                        mediaId = "local:track-1",
+                        title = "Local Track",
+                        artist = "Local Artist",
+                        album = "Local Album",
+                        coverUrl = canonicalPath,
+                        requiresNetwork = false,
+                    ),
+                    RecentPlaybackTrack(
+                        mediaId = "local:track-bad",
+                        title = "Bad Cover Track",
+                        artist = "Local Artist",
+                        album = "Local Album",
+                        coverUrl = "/__folia_cover/../escape",
+                        requiresNetwork = false,
+                    ),
+                ),
+                queueProvided = true,
+                requiresNetwork = false,
+            ),
+            nowWallMs = 1_000L,
+        )
+
+        assertNotNull(recorded)
+        assertEquals(0, inlinePersisterCalls)
+        assertEquals(canonicalPath, recorded?.recentTrack?.coverUrl)
+        assertEquals(canonicalPath, recorded?.queue?.get(0)?.coverUrl)
+        assertEquals("", recorded?.queue?.get(1)?.coverUrl)
+
+        // Cold-start reload from persisted JSON retains canonical local cover path.
+        val reloaded = RecentPlaybackStore(storage = storage).load()
+        assertNotNull(reloaded)
+        assertEquals(canonicalPath, reloaded?.recentTrack?.coverUrl)
+        assertEquals(canonicalPath, reloaded?.queue?.get(0)?.coverUrl)
+    }
+
+    private fun allocateStubBitmap(): android.graphics.Bitmap {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
+        return unsafeClass.getMethod("allocateInstance", Class::class.java)
+            .invoke(unsafe, android.graphics.Bitmap::class.java) as android.graphics.Bitmap
+    }
+
+    private fun buildLocalCoverPlaybackSnapshot(localPath: String): MediaPlaybackStateSnapshot =
+        MediaPlaybackStateSnapshot(
+            title = "Local Symphony",
+            artist = "Local Composer",
+            album = "Local Album",
+            coverUrl = localPath,
+            coverProvided = true,
+            isPlaying = true,
+            durationMs = 240_000L,
+            positionMs = 5_000L,
+            mediaId = "local:symphony-1",
+            queue = listOf(
+                RecentPlaybackTrack(
+                    mediaId = "local:symphony-1",
+                    title = "Local Symphony",
+                    artist = "Local Composer",
+                    album = "Local Album",
+                    coverUrl = localPath,
+                    requiresNetwork = false,
+                ),
+            ),
+            queueProvided = true,
+            requiresNetwork = false,
+        )
+
+    @Test
+    fun mediaBrowserAndServiceResolveLocalCoverViaFileProviderWithoutCopyingToArtworkCache() {
+        val tempRoot = Files.createTempDirectory("folia_local_cover_browser_test").toFile()
+        val cacheDir = File(tempRoot, "cache").apply { mkdirs() }
+        val localCoversDir = File(tempRoot, "local-cover-assets").apply { mkdirs() }
+        try {
+            val assetId = "sha256:${"d".repeat(64)}"
+            val localPath = "/__folia_cover/$assetId"
+            val rawCoverBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10)
+            val thumb512Bytes = "webp-512-browser".toByteArray()
+            val artworkCache = MediaArtworkCache(cacheDir)
+            val recentStore = RecentPlaybackStore(
+                storage = InMemoryRecentStorage(),
+                inlineCoverPersister = { artworkCache.storeInlineDataUrl(it) },
+            )
+            val resolvedFiles = mutableListOf<File>()
+            val decodedFiles = mutableListOf<File>()
+            val stubBitmap = allocateStubBitmap()
+
+            AndroidLocalCoverStore(
+                rootDir = localCoversDir,
+                thumbnailGenerator = { _, size ->
+                    if (size == 512) LocalCoverThumbnailResult(thumb512Bytes, "image/webp") else null
+                },
+            ).use { localStore ->
+                localStore.write(assetId, rawCoverBytes, "image/jpeg")
+                localStore.handleRequest(localPath, "GET", "size=512", null).stream?.close()
+                assertTrue("Timed out awaiting 512 thumbnail", localStore.awaitPendingThumbnails(5_000L))
+                val expectedThumbFile = File(localCoversDir, "${"d".repeat(64)}.bin.512.webp").canonicalFile
+                val expectedUri = "content://top.izuna.foliamajor.android.fileprovider/local_cover_assets/${expectedThumbFile.name}"
+                val uriResolver: (File) -> Uri = { file ->
+                    resolvedFiles.add(file)
+                    TestUri("content://top.izuna.foliamajor.android.fileprovider/local_cover_assets/${file.name}")
+                }
+
+                val service = HarnessMediaPlaybackService().apply {
+                    testRecentStore = recentStore
+                    testArtworkCache = artworkCache
+                    testLocalCoverStore = localStore
+                    inlineDecodeTaskSubmitter = { task -> task.run(); null }
+                    decodeSampledArtworkFileOverride = { file -> decodedFiles.add(file); stubBitmap }
+                    artworkContentUriResolver = uriResolver
+                    platformSignatureResolver = { pkg -> pkg == "com.android.systemui" }
+                }
+
+                // 1. Applying state with /__folia_cover/<assetId> directly decodes from AndroidLocalCoverStore.
+                service.applyStateUpdate(buildLocalCoverPlaybackSnapshot(localPath))
+                assertEquals(localPath, service.currentCoverUrl)
+                assertNotNull(service.currentArtwork)
+                assertEquals(1, decodedFiles.size)
+                assertEquals(expectedThumbFile.path, decodedFiles[0].canonicalPath)
+                assertTrue(service.grantedUris.any { (pkg, uri) -> pkg == "com.android.systemui" && uri.toString() == expectedUri })
+
+                // 2. Cold-start MediaBrowser resolves FileProvider content:// URI and grants read permission.
+                resolvedFiles.clear()
+                val coldStartService = HarnessMediaPlaybackService().apply {
+                    testRecentStore = recentStore
+                    testArtworkCache = artworkCache
+                    testLocalCoverStore = localStore
+                    artworkContentUriResolver = uriResolver
+                }
+                val browseSpecs = coldStartService.browserTreeBuilder.buildBrowseChildrenSpecs(
+                    parentId = MediaBrowserAccessPolicy.MEDIA_NODE_QUEUE,
+                    clientPackageName = "com.google.android.projection.gearhead",
+                )
+                assertEquals(1, browseSpecs.size)
+                assertEquals(expectedUri, browseSpecs[0].iconUri)
+                assertEquals(listOf(expectedThumbFile.path), resolvedFiles.map { it.canonicalPath })
+                assertTrue(coldStartService.grantedUris.any { (pkg, uri) -> pkg == "com.google.android.projection.gearhead" && uri.toString() == expectedUri })
+
+                // 3. Zero duplicate files were written into cacheDir/media_artwork/.
+                val cachedEntries = File(cacheDir, "media_artwork").listFiles()?.toList().orEmpty()
+                assertTrue("Expected zero duplicate copies in cacheDir/media_artwork, found $cachedEntries", cachedEntries.isEmpty())
+            }
+        } finally {
+            tempRoot.deleteRecursively()
         }
     }
 }

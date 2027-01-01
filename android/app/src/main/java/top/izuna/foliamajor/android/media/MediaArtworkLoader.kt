@@ -16,7 +16,9 @@ import top.izuna.foliamajor.android.FoliaHttpClients
 import top.izuna.foliamajor.android.NetworkTransitionTracker
 import top.izuna.foliamajor.android.SdkIntProvider
 import top.izuna.foliamajor.android.isAtLeastSdk
+import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.URI
@@ -30,6 +32,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 // 封面加载协作者：负责域名白名单、Referer 解析、内联 Data URL 解码、OkHttp 拉取与磁盘缓存回退及邻近队列预取。
 
+@Suppress("LongParameterList")
 internal class MediaArtworkLoader(
     private val isAlive: () -> Boolean,
     private val currentCoverUrl: () -> String,
@@ -43,6 +46,8 @@ internal class MediaArtworkLoader(
     private val onQueueArtworkCached: (url: String) -> Unit,
     private val onCancelRequests: (scopeTag: Any) -> Unit = {},
     private val extraDispatchersForCancel: () -> List<Dispatcher> = { emptyList() },
+    private val localCoverStore: () -> AndroidLocalCoverStore? = { null },
+    private val decodeBitmapFile: (File) -> Bitmap? = { file -> decodeBitmap(file.readBytes()) },
 ) {
     companion object {
         private val ALLOWED_ARTWORK_HOSTS = listOf(
@@ -70,6 +75,9 @@ internal class MediaArtworkLoader(
 
         internal fun isInlineArtworkDataUrl(url: String?): Boolean =
             !url.isNullOrBlank() && url.startsWith("data:image/", ignoreCase = true)
+
+        internal fun isLocalCoverAssetPath(url: String?): Boolean =
+            AndroidLocalCoverStore.isValidLocalCoverPath(url)
 
         internal fun decodeInlineArtworkDataUrl(url: String?): ByteArray? {
             if (url.isNullOrBlank() || !url.startsWith("data:image/", ignoreCase = true)) return null
@@ -456,6 +464,45 @@ internal class MediaArtworkLoader(
             taskRef.set(future)
             activeInlineArtworkTask.getAndSet(future)?.cancel(true)
             if (!isAlive() || url != currentCoverUrl()) {
+                activeInlineArtworkTask.compareAndSet(future, null)
+                future.cancel(true)
+            }
+        }
+    }
+
+    private fun isLocalCoverRequestActive(path: String): Boolean =
+        isAlive() && path == currentCoverUrl() && !Thread.currentThread().isInterrupted
+
+    private fun decodeLocalCoverForPath(path: String): Bitmap? {
+        if (!isLocalCoverRequestActive(path)) return null
+        val file = localCoverStore()?.resolveCoverFileForPath(path) ?: return null
+        if (!isLocalCoverRequestActive(path)) return null
+        return decodeBitmapFile(file)?.takeIf { isLocalCoverRequestActive(path) }
+    }
+
+    fun loadLocalCoverAsync(path: String) {
+        if (!isAlive() || path != currentCoverUrl() || !isLocalCoverAssetPath(path)) return
+        val taskRef = AtomicReference<Future<*>?>(null)
+        val future = try {
+            submitInlineDecodeTask(Runnable {
+                try {
+                    val bitmap = decodeLocalCoverForPath(path) ?: return@Runnable
+                    postToMain(Runnable { onArtworkLoaded(path, bitmap) })
+                } catch (err: Exception) {
+                    // Keep empty artwork on local cover read/decode errors
+                    Log.w(MediaPlaybackService.TAG, "[Artwork] Failed to load local cover artwork (${err.javaClass.simpleName})")
+                } finally {
+                    taskRef.get()?.let { activeInlineArtworkTask.compareAndSet(it, null) }
+                }
+            })
+        } catch (err: RejectedExecutionException) {
+            Log.w(MediaPlaybackService.TAG, "[Artwork] Local cover load task rejected by executor (${err.javaClass.simpleName})")
+            null
+        }
+        if (future != null) {
+            taskRef.set(future)
+            activeInlineArtworkTask.getAndSet(future)?.cancel(true)
+            if (!isAlive() || path != currentCoverUrl()) {
                 activeInlineArtworkTask.compareAndSet(future, null)
                 future.cancel(true)
             }
