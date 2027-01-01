@@ -44,9 +44,12 @@ describe('action entries in the seam column', () => {
         const run = vi.fn();
         await render(React.createElement(HomeSeamShortcuts, { shortcuts: [], entries: [entry(run)], rule: false, label: 'Jump to' }));
         const button = host.querySelector<HTMLButtonElement>('[data-bravais-seam-action="recommendation-preferences"]');
+        const label = button?.querySelector<HTMLSpanElement>('.is-label');
         expect(button?.textContent).toBe('Preferences');
-        expect(button?.getAttribute('aria-label')).toBe('Preferences');
-        act(() => button!.click());
+        expect(button?.getAttribute('aria-label')).toBeNull();
+        expect(button?.getAttribute('title')).toBe('Preferences');
+        expect(label?.getAttribute('aria-hidden')).toBeNull();
+        act(() => button?.click());
         expect(run).toHaveBeenCalledTimes(1);
     });
 
@@ -61,9 +64,43 @@ describe('action entries in the seam column', () => {
         expect(order).toEqual(['shortcut-daily', 'recommendation-preferences']);
     });
 
-    it('keeps the entry in the measuring copy, as text that cannot be pressed', async () => {
-        await render(React.createElement(HomeSeamShortcuts, { shortcuts: [], entries: [entry()], rule: false, measure: true }));
+    it('starts shortcut accessible name with the visible short label and appends distinct full label as sr-only', async () => {
+        const open = vi.fn();
+        await render(React.createElement(HomeSeamShortcuts, {
+            shortcuts: [
+                { special: 'liked', label: 'Liked Songs', itemKey: 'k-liked', direct: false, open },
+                { special: 'fm-station', label: 'Guess You Like', itemKey: 'k-fm', direct: true, open },
+            ],
+            rule: false,
+            label: 'Shortcuts',
+        }));
+
+        const likedButton = host.querySelector<HTMLButtonElement>('[data-bravais-shortcut="liked"]');
+        const likedVisible = likedButton?.querySelector<HTMLSpanElement>('.is-label');
+        const likedSrOnly = likedButton?.querySelector<HTMLSpanElement>('.sr-only');
+        expect(likedButton?.getAttribute('aria-label')).toBeNull();
+        expect(likedButton?.getAttribute('title')).toBe('Liked Songs');
+        expect(likedVisible?.getAttribute('aria-hidden')).toBeNull();
+        expect(likedVisible?.textContent).toBe('libraryBravaisHome.special.liked');
+        expect(likedSrOnly?.textContent).toBe(' · Liked Songs');
+        expect(likedButton?.textContent).toBe('libraryBravaisHome.special.liked · Liked Songs');
+
+        const fmButton = host.querySelector<HTMLButtonElement>('[data-bravais-shortcut="fm-station"]');
+        expect(fmButton?.querySelector('.sr-only')).toBeNull();
+        expect(fmButton?.textContent).toBe('Guess You Like');
+        expect(fmButton?.getAttribute('title')).toBe('Guess You Like');
+    });
+
+    it('keeps the entry and shortcuts in the measuring copy without buttons, sr-only text, or ids', async () => {
+        await render(React.createElement(HomeSeamShortcuts, {
+            shortcuts: [{ special: 'liked', label: 'Liked Songs', itemKey: 'k-liked', direct: false, open: vi.fn() }],
+            entries: [entry()],
+            rule: false,
+            measure: true,
+        }));
         expect(host.querySelector('button')).toBeNull();
-        expect(host.textContent).toBe('Preferences');
+        expect(host.querySelector('.sr-only')).toBeNull();
+        expect(host.querySelector('[id]')).toBeNull();
+        expect(host.textContent).toBe('libraryBravaisHome.special.likedPreferences');
     });
 });
