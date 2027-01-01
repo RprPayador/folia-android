@@ -1062,4 +1062,119 @@ describe('Android gesture exclusion rect collection and hook', () => {
             domHost.remove();
         }
     });
+
+    it('skips querySelectorAll, getComputedStyle, and layout reads during 60Hz steady-state playback style mutations', async () => {
+        fakeNative = createFakeFoliaAndroidPlugin();
+        fakeNative.install();
+
+        const domHost = document.createElement('div');
+        const scrubberWrapper = document.createElement('div');
+        const scrubberRoot = document.createElement('div');
+        scrubberRoot.className = 'android-scrubber-root';
+        const scrubberRootRectSpy = vi.fn(() => makeDomRect(12, 680, 348, 724));
+        scrubberRoot.getBoundingClientRect = scrubberRootRectSpy;
+
+        const scrubber = document.createElement('div');
+        scrubber.className = 'android-scrubber';
+        const scrubberRectSpy = vi.fn(() => makeDomRect(24, 680, 336, 724));
+        scrubber.getBoundingClientRect = scrubberRectSpy;
+        scrubberRoot.appendChild(scrubber);
+        scrubberWrapper.appendChild(scrubberRoot);
+
+        const carouselA = document.createElement('div');
+        carouselA.className = 'android-carousel-row';
+        const carouselARectSpy = vi.fn(() => makeDomRect(0, 220, 360, 340));
+        carouselA.getBoundingClientRect = carouselARectSpy;
+
+        const carouselB = document.createElement('div');
+        carouselB.className = 'android-carousel-row';
+        const carouselBRectSpy = vi.fn(() => makeDomRect(0, 380, 360, 500));
+        carouselB.getBoundingClientRect = carouselBRectSpy;
+
+        const miniPlayerBar = document.createElement('div');
+        miniPlayerBar.className = 'mini-player-progress-bar';
+
+        const explorePlaying = document.createElement('div');
+        explorePlaying.className = 'explore-playing';
+
+        domHost.append(scrubberWrapper, carouselA, carouselB, miniPlayerBar, explorePlaying);
+        document.body.appendChild(domHost);
+
+        const Host: React.FC<{ triggerKey: string }> = ({ triggerKey }) => {
+            useAndroidGestureExclusion(triggerKey, 100);
+            return null;
+        };
+
+        try {
+            await act(async () => {
+                root.render(React.createElement(Host, { triggerKey: 'home-playing' }));
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(1);
+
+            const querySelectorAllSpy = vi.spyOn(document, 'querySelectorAll');
+            const getComputedStyleSpy = vi.spyOn(window, 'getComputedStyle');
+            scrubberRootRectSpy.mockClear();
+            scrubberRectSpy.mockClear();
+            carouselARectSpy.mockClear();
+            carouselBRectSpy.mockClear();
+            fakeNative.plugin.setGestureExclusionRects.mockClear();
+
+            // Simulate 1 second of 60Hz steady-state audio playback style & CSS variable writes.
+            await act(async () => {
+                for (let frame = 1; frame <= 60; frame += 1) {
+                    const progress = (frame / 60).toFixed(4);
+                    miniPlayerBar.style.transform = `scaleX(${progress})`;
+                    explorePlaying.style.setProperty('--ex-beat', progress);
+                    explorePlaying.style.setProperty('--ex-low', progress);
+                    explorePlaying.style.setProperty('--ex-mid', progress);
+                    explorePlaying.style.setProperty('--ex-high', progress);
+                    scrubber.style.setProperty('--android-scrubber-progress', progress);
+                    explorePlaying.classList.toggle('is-pulse', frame % 2 === 0);
+                    await flushMicrotasks();
+                    vi.advanceTimersByTime(17);
+                }
+                await flushMicrotasks();
+            });
+
+            expect(querySelectorAllSpy).toHaveBeenCalledTimes(0);
+            expect(getComputedStyleSpy).toHaveBeenCalledTimes(0);
+            expect(scrubberRootRectSpy).toHaveBeenCalledTimes(0);
+            expect(scrubberRectSpy).toHaveBeenCalledTimes(0);
+            expect(carouselARectSpy).toHaveBeenCalledTimes(0);
+            expect(carouselBRectSpy).toHaveBeenCalledTimes(0);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(0);
+
+            // Relevant non-custom style change on an ancestor still triggers exclusion sync.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                scrubberWrapper.style.opacity = '0';
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(1);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [
+                    { left: 0, top: 220, right: 360, bottom: 340, priority: 50 },
+                    { left: 0, top: 380, right: 360, bottom: 500, priority: 50 },
+                ],
+            });
+
+            // Restoring ancestor opacity re-includes the scrubber.
+            await act(async () => {
+                vi.advanceTimersByTime(150);
+                scrubberWrapper.style.opacity = '1';
+                await flushMicrotasks();
+            });
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenCalledTimes(2);
+            expect(fakeNative.plugin.setGestureExclusionRects).toHaveBeenLastCalledWith({
+                rects: [
+                    { left: 12, top: 680, right: 348, bottom: 724, priority: 100 },
+                    { left: 0, top: 220, right: 360, bottom: 340, priority: 50 },
+                    { left: 0, top: 380, right: 360, bottom: 500, priority: 50 },
+                ],
+            });
+        } finally {
+            domHost.remove();
+        }
+    });
 });

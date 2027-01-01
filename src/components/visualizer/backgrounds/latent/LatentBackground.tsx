@@ -47,9 +47,11 @@ interface LatentBackgroundProps {
 
 const MAX_SHADER_PIXELS = 1280 * 720;
 const FILL_SHADER_STYLE: React.CSSProperties = { width: '100%', height: '100%' };
-const PAUSED_SPEED_SCALE = 0.12;
 // How fast the speed goes from playing to paused or back, as a time constant: settled in about a second.
 const PAUSE_EASE_MS = 300;
+const SETTLE_EPSILON = 1e-3;
+const SPEED_EPSILON = 1e-4;
+const UNIFORM_EPSILON = 1e-4;
 const normalizeAudio = (value: number) => Math.min(1, Math.max(0, value / 255));
 const clampShaderSpeed = (value: number) => Math.min(2, Math.max(0, value));
 const clampAudioAmount = (value: number) => Math.min(1, Math.max(0, value));
@@ -101,7 +103,7 @@ export const resolveLatentShaderSpeed = (
     paused: boolean,
 ) => clampShaderSpeed(
     paused
-        ? baseSpeed * PAUSED_SPEED_SCALE
+        ? 0
         : easeTowards(baseSpeed, audioSpeed, audioAmount),
 );
 export const resolveLatentShaderColors = (
@@ -170,8 +172,9 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
     const pausedRef = useRef(paused);
     const staticModeRef = useRef(staticMode);
     const lastBgCssRef = useRef('');
-    const meshAnimatingRef = useRef(!staticMode && tuningOverride?.meshSpeed !== 0);
-    const ditheringAnimatingRef = useRef(!staticMode && tuningOverride?.ditheringSpeed !== 0);
+    const meshAnimatingRef = useRef(!staticMode && !paused && tuningOverride?.meshSpeed !== 0);
+    const ditheringAnimatingRef = useRef(!staticMode && !paused && tuningOverride?.ditheringSpeed !== 0);
+    const wakeLoopRef = useRef<(() => void) | null>(null);
     // How far the loop below has eased between paused (0) and playing (1). Outside the loop's effect,
     // so a re-run of it (a setting changed mid-ease) goes on from there.
     const playingRef = useRef(paused ? 0 : 1);
@@ -305,7 +308,11 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
         }
         // In dynamic mode the audio-response rAF loop below steps the active blend ahead of both
         // shader mounts' own renders; only static mode needs a temporary blend rAF.
-        if (!res.active || !staticMode) return undefined;
+        if (!res.active) return undefined;
+        if (!staticMode) {
+            wakeLoopRef.current?.();
+            return undefined;
+        }
         let frame = 0;
         const step = (now: number) => {
             const next = blender.sample(now);
@@ -317,10 +324,17 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
     }, [applyBlendedColors, blendMs, blendProgress, staticMode, targetColors]);
 
     useEffect(() => {
+        if (!paused && !staticMode) {
+            wakeLoopRef.current?.();
+        }
+    }, [paused, staticMode]);
+
+    useEffect(() => {
         const ditheringMount = ditheringRef.current?.paperShaderMount;
         const meshMount = meshRef.current?.paperShaderMount;
 
         if (staticMode) {
+            wakeLoopRef.current = null;
             meshAnimatingRef.current = false;
             ditheringAnimatingRef.current = false;
             ditheringMount?.setSpeed(0);
@@ -352,6 +366,15 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
         let smoothedBeatSpeed = 0;
         let previousBeatEnergy = 0;
         let latentOnsetPulse = 0;
+        // Cache last written shader speeds and scalar uniforms per mount so unchanged frames
+        // (especially when baseSpeed === 0) do not trigger redundant setSpeed / setUniforms redraws.
+        let lastDitheringMount: typeof ditheringMount = undefined;
+        let lastDitheringSpeed: number | null = null;
+        let lastPxSize: number | null = tuning.ditheringSize;
+        let lastMeshMount: typeof meshMount = undefined;
+        let lastMeshSpeed: number | null = null;
+        let lastDistortion: number | null = tuning.meshDistortion;
+        let lastSwirl: number | null = tuning.meshSwirl;
         // A pause slows the fluid over about a second and play speeds it up the same way, as the sound
         // does: a pause of a moment (the player reads paused while the next track loads) is not a
         // stop and a lurch.
@@ -364,11 +387,8 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
 
         // Keep both audio-rate and palette-blend updates inside the shader/DOM layer with zero React rerenders.
         const updateAudioResponse = (frameAt: number) => {
+            animationFrame = 0;
             if (cancelled || staticModeRef.current) return;
-            // Asked for first, so that in the next frame this runs ahead of the shader mounts' own
-            // frame callbacks: the uniforms written below (updatePaperShaderUniforms, which leaves the
-            // drawing to a running shader's own loop) are then in the frame that loop draws.
-            animationFrame = requestAnimationFrame(updateAudioResponse);
 
             const isPaused = pausedRef.current;
             // By the time since the last frame: as fast at any frame rate.
@@ -428,11 +448,9 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
                 beatSpeedTarget > smoothedBeatSpeed ? 0.42 : 0.14,
             );
 
-            const currentDitheringMount = ditheringRef.current?.paperShaderMount;
-            const currentMeshMount = meshRef.current?.paperShaderMount;
-
-            const blendStep = blenderRef.current!.isActive()
-                ? blenderRef.current!.sample(frameAt)
+            const blender = blenderRef.current;
+            const blendStep = blender?.isActive()
+                ? blender.sample(frameAt)
                 : null;
             if (blendStep?.changed) {
                 const bg = blendStep.colors[0] ?? '';
@@ -443,36 +461,110 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
                 }
             }
 
+            const isSettled = (
+                isPaused
+                && !blender?.isActive()
+                && playingRef.current <= SETTLE_EPSILON
+                && smoothedPower <= SETTLE_EPSILON
+                && smoothedBass <= SETTLE_EPSILON
+                && smoothedMid <= SETTLE_EPSILON
+                && smoothedBeatSpeed <= SETTLE_EPSILON
+                && latentOnsetPulse <= SETTLE_EPSILON
+            );
+
+            if (isSettled) {
+                playingRef.current = 0;
+                smoothedPower = 0;
+                smoothedBass = 0;
+                smoothedMid = 0;
+                smoothedBeatSpeed = 0;
+                previousBeatEnergy = 0;
+                latentOnsetPulse = 0;
+                lastFrameAt = null;
+            } else {
+                // Asked for before shader uniform/speed writes so that in the next frame this runs ahead
+                // of the shader mounts' own frame callbacks: the uniforms written below are then in the
+                // frame that loop draws.
+                animationFrame = requestAnimationFrame(updateAudioResponse);
+            }
+
+            const currentDitheringMount = ditheringRef.current?.paperShaderMount;
+            const currentMeshMount = meshRef.current?.paperShaderMount;
+
             if (currentDitheringMount) {
-                const ditheringSpeed = speedOf(tuning.ditheringSpeed, tuning.ditheringAudioSpeed);
+                if (currentDitheringMount !== lastDitheringMount) {
+                    lastDitheringMount = currentDitheringMount;
+                    lastDitheringSpeed = null;
+                    lastPxSize = tuning.ditheringSize;
+                }
+                const ditheringSpeed = isSettled ? 0 : speedOf(tuning.ditheringSpeed, tuning.ditheringAudioSpeed);
                 const ditheringAnimating = ditheringSpeed !== 0;
                 ditheringAnimatingRef.current = ditheringAnimating;
-                currentDitheringMount.setSpeed(ditheringSpeed);
-                updatePaperShaderUniforms(currentDitheringMount, {
-                    u_pxSize: Math.max(0.5, tuning.ditheringSize - smoothedBass * tuning.ditheringSize * 0.34),
-                    ...(blendStep?.changed && blendStep.colors.length >= 3
-                        ? {
-                            u_colorBack: getShaderColorFromString(blendStep.colors[1]),
-                            u_colorFront: getShaderColorFromString(blendStep.colors[2]),
-                        }
-                        : null),
-                }, ditheringAnimating);
+                const ditheringSpeedChanged = lastDitheringSpeed === null
+                    || (ditheringSpeed === 0
+                        ? lastDitheringSpeed !== 0
+                        : Math.abs(ditheringSpeed - lastDitheringSpeed) >= SPEED_EPSILON);
+                if (ditheringSpeedChanged) {
+                    currentDitheringMount.setSpeed(ditheringSpeed);
+                    lastDitheringSpeed = ditheringSpeed;
+                }
+                const nextPxSize = Math.max(0.5, tuning.ditheringSize - smoothedBass * tuning.ditheringSize * 0.34);
+                const hasDitheringColorChange = Boolean(blendStep?.changed && blendStep.colors.length >= 3);
+                const pxSizeChanged = lastPxSize === null || Math.abs(nextPxSize - lastPxSize) >= UNIFORM_EPSILON;
+                if (pxSizeChanged || hasDitheringColorChange) {
+                    updatePaperShaderUniforms(currentDitheringMount, {
+                        u_pxSize: nextPxSize,
+                        ...(hasDitheringColorChange && blendStep
+                            ? {
+                                u_colorBack: getShaderColorFromString(blendStep.colors[1]),
+                                u_colorFront: getShaderColorFromString(blendStep.colors[2]),
+                            }
+                            : null),
+                    }, ditheringAnimating);
+                    lastPxSize = nextPxSize;
+                }
             }
             if (currentMeshMount) {
-                const meshSpeed = speedOf(tuning.meshSpeed, tuning.meshAudioSpeed);
+                if (currentMeshMount !== lastMeshMount) {
+                    lastMeshMount = currentMeshMount;
+                    lastMeshSpeed = null;
+                    lastDistortion = tuning.meshDistortion;
+                    lastSwirl = tuning.meshSwirl;
+                }
+                const meshSpeed = isSettled ? 0 : speedOf(tuning.meshSpeed, tuning.meshAudioSpeed);
                 const meshAnimating = meshSpeed !== 0;
                 meshAnimatingRef.current = meshAnimating;
-                currentMeshMount.setSpeed(meshSpeed);
-                updatePaperShaderUniforms(currentMeshMount, {
-                    u_distortion: tuning.meshDistortion + smoothedPower * 0.62,
-                    u_swirl: tuning.meshSwirl + smoothedMid * 0.38,
-                    ...(blendStep?.changed && blendStep.colors.length > 3
-                        ? {
-                            u_colors: blendStep.colors.slice(3).map(getShaderColorFromString),
-                            u_colorsCount: blendStep.colors.length - 3,
-                        }
-                        : null),
-                }, meshAnimating);
+                const meshSpeedChanged = lastMeshSpeed === null
+                    || (meshSpeed === 0
+                        ? lastMeshSpeed !== 0
+                        : Math.abs(meshSpeed - lastMeshSpeed) >= SPEED_EPSILON);
+                if (meshSpeedChanged) {
+                    currentMeshMount.setSpeed(meshSpeed);
+                    lastMeshSpeed = meshSpeed;
+                }
+                const nextDistortion = tuning.meshDistortion + smoothedPower * 0.62;
+                const nextSwirl = tuning.meshSwirl + smoothedMid * 0.38;
+                const hasMeshColorChange = Boolean(blendStep?.changed && blendStep.colors.length > 3);
+                const meshUniformChanged = (
+                    lastDistortion === null
+                    || lastSwirl === null
+                    || Math.abs(nextDistortion - lastDistortion) >= UNIFORM_EPSILON
+                    || Math.abs(nextSwirl - lastSwirl) >= UNIFORM_EPSILON
+                );
+                if (meshUniformChanged || hasMeshColorChange) {
+                    updatePaperShaderUniforms(currentMeshMount, {
+                        u_distortion: nextDistortion,
+                        u_swirl: nextSwirl,
+                        ...(hasMeshColorChange && blendStep
+                            ? {
+                                u_colors: blendStep.colors.slice(3).map(getShaderColorFromString),
+                                u_colorsCount: blendStep.colors.length - 3,
+                            }
+                            : null),
+                    }, meshAnimating);
+                    lastDistortion = nextDistortion;
+                    lastSwirl = nextSwirl;
+                }
             }
 
             if (ditheringLayerRef.current) {
@@ -491,11 +583,22 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
             }
         };
 
+        const wakeLoop = () => {
+            if (cancelled || staticModeRef.current || animationFrame !== 0) return;
+            lastFrameAt = null;
+            animationFrame = requestAnimationFrame(updateAudioResponse);
+        };
+        wakeLoopRef.current = wakeLoop;
+
         animationFrame = requestAnimationFrame(updateAudioResponse);
         return () => {
             cancelled = true;
+            wakeLoopRef.current = null;
             lastFrameAt = null;
-            cancelAnimationFrame(animationFrame);
+            if (animationFrame !== 0) {
+                cancelAnimationFrame(animationFrame);
+                animationFrame = 0;
+            }
         };
     }, [applyBlendedColors, audioBands, audioPower, showMesh, staticMode, tuning]);
 

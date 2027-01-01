@@ -48,8 +48,18 @@ const EXCLUSION_TARGET_RULES: readonly ExclusionTargetRule[] = [
     },
 ];
 
+const EXCLUSION_TARGET_SELECTOR = EXCLUSION_TARGET_RULES
+    .map(rule => rule.selector)
+    .join(', ');
+
+const EXCLUSION_TRACKED_SELECTOR = [
+    EXCLUSION_TARGET_SELECTOR,
+    '[aria-modal="true"]',
+].join(', ');
+
 const EXCLUSION_MOTION_RELEVANT_SELECTOR = [
-    ...EXCLUSION_TARGET_RULES.map(rule => rule.selector),
+    EXCLUSION_TARGET_SELECTOR,
+    '.android-scrubber-root',
     '[aria-modal="true"]',
 ].join(', ');
 
@@ -70,6 +80,46 @@ const EXCLUSION_TRANSITION_PROPERTIES = new Set([
     'margin',
     'padding',
 ]);
+
+/** Extracts normalized non-custom CSS declarations from an inline style attribute string. */
+const extractNonCustomStyleDeclarations = (rawStyle: string | null | undefined): string => {
+    if (!rawStyle) {
+        return '';
+    }
+    const declarations: string[] = [];
+    for (const chunk of rawStyle.split(';')) {
+        const colonIndex = chunk.indexOf(':');
+        if (colonIndex === -1) continue;
+        const prop = chunk.slice(0, colonIndex).trim().toLowerCase();
+        if (!prop || prop.startsWith('--')) continue;
+        const value = chunk.slice(colonIndex + 1).trim();
+        declarations.push(`${prop}:${value}`);
+    }
+    return declarations.join(';');
+};
+
+/** Returns true if an inline style mutation changed any non-custom CSS property. */
+const hasNonCustomStyleChange = (
+    oldValue: string | null | undefined,
+    currentValue: string | null,
+): boolean => {
+    const nextNonCustom = extractNonCustomStyleDeclarations(currentValue);
+    if (oldValue === undefined) {
+        return nextNonCustom !== '';
+    }
+    return extractNonCustomStyleDeclarations(oldValue) !== nextNonCustom;
+};
+
+/** Checks whether requestAnimationFrame can safely frame-align layout reads in the current runtime. */
+const canScheduleAnimationFrame = (): boolean => {
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+        return false;
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return false;
+    }
+    return typeof navigator === 'undefined' || !/\bjsdom\b/i.test(navigator.userAgent);
+};
 
 /** Checks whether a CSS transition property can affect exclusion rect geometry or visibility. */
 const isTransitionPropertyRelevant = (event: Event): boolean => {
@@ -127,48 +177,102 @@ const isElementDisabled = (element: Element): boolean => {
     );
 };
 
-/** Checks that the element and its ancestors are visible and interactive. */
-const isElementVisible = (element: Element): boolean => {
+const isNodeSelfHiddenByStyle = (style: CSSStyleDeclaration): boolean => {
+    if (
+        style.display === 'none'
+        || style.visibility === 'hidden'
+        || style.visibility === 'collapse'
+    ) {
+        return true;
+    }
+    const rawOpacity = style.opacity.trim();
+    if (rawOpacity !== '') {
+        const opacity = Number(rawOpacity);
+        if (Number.isFinite(opacity) && opacity <= 0) {
+            return true;
+        }
+    }
+    return false;
+};
+
+/** Checks that the element and its ancestors are visible and interactive, memoizing ancestor results per pass. */
+const isElementVisible = (
+    element: Element,
+    visibilityCache?: Map<Element, boolean>,
+): boolean => {
     const canReadComputedStyle = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function';
-    for (let current: Element | null = element; current !== null; current = current.parentElement) {
+    const cachedSelf = visibilityCache?.get(element);
+    if (cachedSelf === false) {
+        return false;
+    }
+    if (
+        isElementHiddenAttribute(element)
+        || isElementInert(element)
+        || element.getAttribute('aria-hidden') === 'true'
+    ) {
+        visibilityCache?.set(element, false);
+        return false;
+    }
+    if (canReadComputedStyle) {
+        const selfStyle = window.getComputedStyle(element);
+        if (selfStyle.pointerEvents === 'none') {
+            return false;
+        }
+        if (cachedSelf === true) {
+            return true;
+        }
+        if (isNodeSelfHiddenByStyle(selfStyle)) {
+            visibilityCache?.set(element, false);
+            return false;
+        }
+    } else if (cachedSelf === true) {
+        return true;
+    }
+
+    const visited: Element[] = [element];
+    let visible = true;
+    for (let current: Element | null = element.parentElement; current !== null; current = current.parentElement) {
+        const cached = visibilityCache?.get(current);
+        if (cached !== undefined) {
+            visible = cached;
+            break;
+        }
         if (
             isElementHiddenAttribute(current)
             || isElementInert(current)
             || current.getAttribute('aria-hidden') === 'true'
         ) {
-            return false;
+            visible = false;
+            visibilityCache?.set(current, false);
+            break;
         }
-        if (!canReadComputedStyle) {
-            continue;
-        }
-        const style = window.getComputedStyle(current);
-        if (
-            style.display === 'none'
-            || style.visibility === 'hidden'
-            || style.visibility === 'collapse'
-        ) {
-            return false;
-        }
-        if (current === element && style.pointerEvents === 'none') {
-            return false;
-        }
-        const rawOpacity = style.opacity.trim();
-        if (rawOpacity !== '') {
-            const opacity = Number(rawOpacity);
-            if (Number.isFinite(opacity) && opacity <= 0) {
-                return false;
+        if (canReadComputedStyle) {
+            const style = window.getComputedStyle(current);
+            if (isNodeSelfHiddenByStyle(style)) {
+                visible = false;
+                visibilityCache?.set(current, false);
+                break;
             }
         }
+        visited.push(current);
     }
-    return true;
+    if (visibilityCache) {
+        for (const node of visited) {
+            visibilityCache.set(node, visible);
+        }
+    }
+    return visible;
 };
 
 /** Scopes exclusion target queries to the topmost active modal overlay when one is open. */
-const resolveExclusionQueryRoot = (rootDocument: Document): ParentNode => {
+const resolveExclusionQueryRoot = (
+    rootDocument: Document,
+    visibilityCache: Map<Element, boolean>,
+): ParentNode => {
     const modalNodes = rootDocument.querySelectorAll('[aria-modal="true"]');
     let activeModal: Element | null = null;
     for (const modal of Array.from(modalNodes)) {
-        if (isElementVisible(modal)) {
+        if (isElementVisible(modal, visibilityCache)) {
             activeModal = modal;
         }
     }
@@ -188,7 +292,8 @@ export const collectAndroidGestureExclusionRects = (
         return [];
     }
 
-    const queryRoot = resolveExclusionQueryRoot(rootDocument);
+    const visibilityCache = new Map<Element, boolean>();
+    const queryRoot = resolveExclusionQueryRoot(rootDocument, visibilityCache);
     const seenNodes = new Set<Element>();
     const rects: AndroidGestureExclusionRect[] = [];
     for (const rule of EXCLUSION_TARGET_RULES) {
@@ -196,7 +301,7 @@ export const collectAndroidGestureExclusionRects = (
         for (const node of Array.from(nodes)) {
             if (seenNodes.has(node)) continue;
             seenNodes.add(node);
-            if (isElementDisabled(node) || !isElementVisible(node)) continue;
+            if (isElementDisabled(node) || !isElementVisible(node, visibilityCache)) continue;
             const box = node.getBoundingClientRect();
             if (box.width <= 0 || box.height <= 0) continue;
 
@@ -265,11 +370,53 @@ export const useAndroidGestureExclusion = (
 
         let disposed = false;
         let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+        let pendingRaf: number | null = null;
         let lastRunAt = 0;
+        let targetsDirty = false;
+
+        const resizeObserver = typeof ResizeObserver === 'function'
+            ? new ResizeObserver(() => scheduleSync())
+            : null;
+
+        const observedTargets = new Set<Element>();
+        const observedModals = new Set<Element>();
+        const refreshObservedTargets = () => {
+            const nextTargets = new Set<Element>();
+            const nextModals = new Set<Element>();
+            const nodes = document.querySelectorAll(EXCLUSION_TRACKED_SELECTOR);
+            for (const node of Array.from(nodes)) {
+                if (node.getAttribute('aria-modal') === 'true') {
+                    nextModals.add(node);
+                }
+                if (node.matches(EXCLUSION_TARGET_SELECTOR)) {
+                    nextTargets.add(node);
+                }
+            }
+            for (const prev of Array.from(observedTargets)) {
+                if (!nextTargets.has(prev)) {
+                    resizeObserver?.unobserve(prev);
+                    observedTargets.delete(prev);
+                }
+            }
+            for (const next of Array.from(nextTargets)) {
+                if (!observedTargets.has(next)) {
+                    resizeObserver?.observe(next);
+                    observedTargets.add(next);
+                }
+            }
+            observedModals.clear();
+            for (const modal of Array.from(nextModals)) {
+                observedModals.add(modal);
+            }
+        };
 
         const syncNow = () => {
             if (disposed) return;
             lastRunAt = Date.now();
+            if (targetsDirty) {
+                targetsDirty = false;
+                refreshObservedTargets();
+            }
             const rects = collectAndroidGestureExclusionRects(
                 document,
                 window.innerWidth,
@@ -288,53 +435,153 @@ export const useAndroidGestureExclusion = (
             });
         };
 
+        const runFrameAlignedSync = () => {
+            if (disposed) return;
+            if (!canScheduleAnimationFrame()) {
+                syncNow();
+                return;
+            }
+            if (pendingRaf !== null) return;
+            pendingRaf = window.requestAnimationFrame(() => {
+                pendingRaf = null;
+                syncNow();
+            });
+        };
+
         const scheduleSync = () => {
             if (disposed) return;
             const elapsed = Date.now() - lastRunAt;
             if (elapsed >= throttleMs && pendingTimer === null) {
-                syncNow();
+                runFrameAlignedSync();
                 return;
             }
             if (pendingTimer !== null) return;
             const waitMs = Math.max(0, throttleMs - elapsed);
             pendingTimer = setTimeout(() => {
                 pendingTimer = null;
-                syncNow();
+                runFrameAlignedSync();
             }, waitMs);
         };
 
-        const resizeObserver = typeof ResizeObserver === 'function'
-            ? new ResizeObserver(() => scheduleSync())
-            : null;
+        const isTrackedOrAncestor = (element: Element): boolean => {
+            if (observedTargets.has(element) || observedModals.has(element)) {
+                return true;
+            }
+            for (const target of observedTargets) {
+                if (element.contains(target)) return true;
+            }
+            for (const modal of observedModals) {
+                if (element.contains(modal)) return true;
+            }
+            return false;
+        };
 
-        const observedTargets = new Set<Element>();
-        const refreshObservedTargets = () => {
-            if (!resizeObserver) return;
-            const nextTargets = new Set<Element>();
-            for (const rule of EXCLUSION_TARGET_RULES) {
-                const nodes = document.querySelectorAll(rule.selector);
-                for (const node of Array.from(nodes)) {
-                    nextTargets.add(node);
-                }
+        const nodeContainsRelevantElement = (node: Node): boolean => {
+            if (typeof Element === 'undefined' || !(node instanceof Element)) {
+                return false;
             }
-            for (const prev of Array.from(observedTargets)) {
-                if (!nextTargets.has(prev)) {
-                    resizeObserver.unobserve(prev);
-                    observedTargets.delete(prev);
-                }
+            if (observedTargets.has(node) || observedModals.has(node)) {
+                return true;
             }
-            for (const next of Array.from(nextTargets)) {
-                if (!observedTargets.has(next)) {
-                    resizeObserver.observe(next);
-                    observedTargets.add(next);
-                }
-            }
+            return (
+                node.matches(EXCLUSION_MOTION_RELEVANT_SELECTOR)
+                || node.querySelector(EXCLUSION_MOTION_RELEVANT_SELECTOR) !== null
+            );
         };
 
         const mutationObserver = typeof MutationObserver === 'function'
-            ? new MutationObserver(() => {
-                refreshObservedTargets();
-                scheduleSync();
+            ? new MutationObserver(records => {
+                let needsSync = false;
+                let needsTargetRefresh = false;
+
+                for (const record of records) {
+                    if (record.type === 'attributes') {
+                        if (typeof Element === 'undefined' || !(record.target instanceof Element)) {
+                            continue;
+                        }
+                        const target = record.target;
+                        const attr = record.attributeName;
+                        if (attr === 'style') {
+                            if (
+                                (isTrackedOrAncestor(target) || target.matches('.android-scrubber-root'))
+                                && hasNonCustomStyleChange(record.oldValue, target.getAttribute('style'))
+                            ) {
+                                needsSync = true;
+                            }
+                            continue;
+                        }
+                        if (attr === 'class') {
+                            if (target.matches(EXCLUSION_MOTION_RELEVANT_SELECTOR) || observedTargets.has(target)) {
+                                needsTargetRefresh = true;
+                                needsSync = true;
+                            } else if (isTrackedOrAncestor(target)) {
+                                needsSync = true;
+                            }
+                            continue;
+                        }
+                        if (attr === 'data-android-gesture-exclusion') {
+                            if (target.matches(EXCLUSION_TARGET_SELECTOR) || observedTargets.has(target)) {
+                                needsTargetRefresh = true;
+                                needsSync = true;
+                            }
+                            continue;
+                        }
+                        if (attr === 'aria-modal') {
+                            if (target.getAttribute('aria-modal') === 'true' || observedModals.has(target)) {
+                                needsTargetRefresh = true;
+                                needsSync = true;
+                            }
+                            continue;
+                        }
+                        if (
+                            attr === 'hidden'
+                            || attr === 'inert'
+                            || attr === 'aria-hidden'
+                            || attr === 'disabled'
+                            || attr === 'aria-disabled'
+                        ) {
+                            if (isTrackedOrAncestor(target) || target.matches(EXCLUSION_MOTION_RELEVANT_SELECTOR)) {
+                                needsSync = true;
+                            }
+                        }
+                        continue;
+                    }
+
+                    if (record.type === 'childList') {
+                        let hasRelevantChild = false;
+                        for (const added of Array.from(record.addedNodes)) {
+                            if (nodeContainsRelevantElement(added)) {
+                                hasRelevantChild = true;
+                                break;
+                            }
+                        }
+                        if (!hasRelevantChild) {
+                            for (const removed of Array.from(record.removedNodes)) {
+                                if (nodeContainsRelevantElement(removed)) {
+                                    hasRelevantChild = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (hasRelevantChild) {
+                            needsTargetRefresh = true;
+                            needsSync = true;
+                        } else if (
+                            typeof Element !== 'undefined'
+                            && record.target instanceof Element
+                            && isTrackedOrAncestor(record.target)
+                        ) {
+                            needsSync = true;
+                        }
+                    }
+                }
+
+                if (needsTargetRefresh) {
+                    targetsDirty = true;
+                }
+                if (needsSync) {
+                    scheduleSync();
+                }
             })
             : null;
         if (mutationObserver) {
@@ -342,6 +589,7 @@ export const useAndroidGestureExclusion = (
                 childList: true,
                 subtree: true,
                 attributes: true,
+                attributeOldValue: true,
                 attributeFilter: [
                     'class',
                     'style',
@@ -392,6 +640,10 @@ export const useAndroidGestureExclusion = (
             if (pendingTimer !== null) {
                 clearTimeout(pendingTimer);
                 pendingTimer = null;
+            }
+            if (pendingRaf !== null && typeof window.cancelAnimationFrame === 'function') {
+                window.cancelAnimationFrame(pendingRaf);
+                pendingRaf = null;
             }
             resizeObserver?.disconnect();
             mutationObserver?.disconnect();
