@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installBaseState, localImportFixture, mockNeteaseApi, openApp } from './helpers/appFixtures';
 import { waitForAppMounted } from '../helpers/appState';
+import { waitForAnimationFrames } from '../helpers/deterministicWait';
 
 // test/ui/libraryNavigation.spec.ts
 // 真实应用里集合的入口与返回（P4.0 基线）：搜索结果、播放器面板的封面页、集合里嵌套打开，以及浏览器后退与刷新。
@@ -328,7 +329,7 @@ test('reloading with a collection open lands on the home without it', async ({ p
     await waitForAppMounted(page);
     // installBaseState 的初始化脚本在刷新时会再跑一次（localStorage 回到「歌单」页签），导入的曲库在 IndexedDB 里还在。
     await expect(page.getByRole('button', { name: 'Folder' }).last()).toBeVisible();
-    await page.waitForTimeout(800);
+    await waitForAnimationFrames(page, 4);
     await expect(collectionLayer(page)).toHaveCount(0);
     expect(await historyState(page)).toMatchObject({ view: 'home', stack: [] });
     expect((await historyState(page)).hash).not.toMatch(/^#collection/);
@@ -376,7 +377,8 @@ test('[grid] browser back from a nested album plays the reverse transition', asy
     await grid(page).getByText('Fixture Album', { exact: true }).first().dispatchEvent('click');
     await expect.poll(async () => (await historyState(page)).stack).toEqual(['All Songs', 'Fixture Album']);
     await expect(grid(page).getByText('Midnight Train').first()).toBeVisible();
-    await page.waitForTimeout(1500);
+    await expect(page.locator('[data-folia-collection-morph]')).toHaveCount(0, { timeout: 5_000 });
+    await waitForAnimationFrames(page, 2);
 
     // 退场层只存在几百毫秒：用 MutationObserver 记下它出现过。
     // 嵌套返回已改为封面飞回（载体 cover、方向 out，见 0be8dbb23）。
@@ -438,12 +440,17 @@ test('[grid] bouncing between an artist and an album keeps the depth at 2–3, a
     expect(await historyState(page)).toMatchObject({ stack: ['All Songs', 'Test Artist', 'Fixture Album'] });
     const deepestLength = await historyLength();
 
+    const waitMorphSettled = async () => {
+        await expect(page.locator('[data-folia-collection-morph]')).toHaveCount(0, { timeout: 5_000 });
+        await waitForAnimationFrames(page, 2);
+    };
+
     for (let round = 1; round <= 4; round += 1) {
-        await page.waitForTimeout(600);
+        await waitMorphSettled();
         await openArtist();
         await expect.poll(async () => (await historyState(page)).stack).toEqual(['All Songs', 'Test Artist']);
         await expect.poll(reverseRuns).toBe(round);
-        await page.waitForTimeout(600);
+        await waitMorphSettled();
         await openAlbum();
         await expect.poll(async () => (await historyState(page)).stack).toEqual(['All Songs', 'Test Artist', 'Fixture Album']);
         expect(await historyLength()).toBe(deepestLength);
@@ -451,7 +458,7 @@ test('[grid] bouncing between an artist and an album keeps the depth at 2–3, a
     expect(await reverseRuns()).toBe(4);
 
     // 浏览器后退：落到上一个不同的集合（歌手页），反向转场一次。
-    await page.waitForTimeout(600);
+    await waitMorphSettled();
     await page.goBack();
     await expect.poll(async () => (await historyState(page)).stack).toEqual(['All Songs', 'Test Artist']);
     await expect(active('artist')).toHaveCount(1);
@@ -461,11 +468,11 @@ test('[grid] bouncing between an artist and an album keeps the depth at 2–3, a
     await page.goForward();
     await expect.poll(async () => (await historyState(page)).stack).toEqual(['All Songs', 'Test Artist', 'Fixture Album']);
     await expect(active('collection')).toHaveCount(1);
-    await page.waitForTimeout(600);
+    await waitMorphSettled();
     await active('collection').locator('button').filter({ has: page.locator('svg.lucide-chevron-left') }).first().click();
     await expect.poll(async () => (await historyState(page)).stack).toEqual(['All Songs', 'Test Artist']);
     await expect(active('artist')).toHaveCount(1);
-    await page.waitForTimeout(600);
+    await waitMorphSettled();
     expect(await reverseRuns()).toBe(6);
 });
 
@@ -500,7 +507,7 @@ test('[bravais] every way back flips the wall once: Back, browser back, the N1 f
     };
     const settle = async () => {
         await waitForWall(page);
-        await page.waitForTimeout(400);
+        await waitForAnimationFrames(page, 4);
     };
 
     await openArtist();

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { waitForAnimationFrames } from '../../helpers/deterministicWait';
 import {
     ANDROID_VIEWPORTS,
     encodeHtmlAttr,
@@ -354,7 +355,7 @@ test.describe('android-touch: touch library layout matrix & feed queue', () => {
         // Scrolling to Load More MUST NOT auto-trigger older page fetch.
         await loadMoreBtn.scrollIntoViewIfNeeded();
         await expect(loadMoreBtn).toBeVisible();
-        await page.waitForTimeout(300);
+        await waitForAnimationFrames(page, 4);
         expect(reads.updates).toEqual([]);
 
         // Explicit click loads page 1 ('985') -> deduplicated count becomes 27.
@@ -473,7 +474,7 @@ test.describe('android-touch: touch library layout matrix & feed queue', () => {
         // Scrolling to Discover's Load More button MUST NOT auto-trigger the next page fetch.
         await loadMoreBtn.scrollIntoViewIfNeeded();
         await expect(loadMoreBtn).toBeVisible();
-        await page.waitForTimeout(300);
+        await waitForAnimationFrames(page, 4);
         expect(discoverCursors).toEqual(['*']);
 
         // First click fails with 503 -> shows alert while keeping initial 12 items, then retry recovers to 18 items.

@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { waitForAnimationFrames } from '../helpers/deterministicWait';
 import type { ProbeCallKind } from '../../dev/probes/libraryBehavior/probeLog';
 import type { ArtistFixtureId } from '../../dev/probes/libraryBehavior/fixtureRules';
 import type { ProbeFault } from '../../dev/probes/libraryBehavior/fakeProviders';
@@ -224,9 +225,9 @@ const playFocusedTopSong = async (page: Page, suite: Suite) => {
         return;
     }
     if (suite === 'grid') {
-        await page.waitForTimeout(400);
+        await waitForAnimationFrames(page, 6);
         await pressOnPage(page, 'ArrowUp');
-        await page.waitForTimeout(400);
+        await waitForAnimationFrames(page, 6);
     }
     await pressOnPage(page, 'Enter');
 };
@@ -275,13 +276,13 @@ for (const suite of SUITES) {
             await mountProbe(mount, page, suite);
             await page.evaluate(target => window.__libraryProbe!.setLatency(target, { first: 1500, rest: 1500 }), mainTarget);
             await openArtist(page, 'artist-main');
-            await page.waitForTimeout(100);
+            await waitForAnimationFrames(page, 4);
             await openArtist(page, 'artist-guest');
             await waitForArtist(page, guest.albumCount);
 
             // 等 A 的应答真的回来（请求在延迟之后才记账），再看 B 有没有被它改写。
             await expect.poll(() => requests(page, 'artistDetail', mainTarget), { timeout: 10_000 }).not.toEqual([]);
-            await page.waitForTimeout(500);
+            await waitForAnimationFrames(page, 6);
             const view = (await artist(page))!;
             expect(view.detail?.name).toBe(guest.name);
             expect(view.topSongIds).toEqual(topKeys(guest));
@@ -320,7 +321,7 @@ for (const suite of SUITES) {
             await waitForArtist(page, guest.albumCount);
 
             await page.evaluate(target => window.__libraryProbe!.releasePagesOf(target), mainTarget);
-            await page.waitForTimeout(800);
+            await waitForAnimationFrames(page, 8);
             const view = (await artist(page))!;
             expect(view.detail?.name).toBe(guest.name);
             expect(view.albumIds).toEqual(artistAlbumIds(guest));
@@ -570,7 +571,7 @@ for (const suite of SUITES) {
             // bravais 的 Esc 是逐级的阶梯（聚焦卡 → 键盘焦点 → 列表面板 → 返回），每按一次只处理一级。
             for (let press = 0; press < (suite === 'bravais' ? 6 : 1) && (await stack(page)).length > 0; press += 1) {
                 await pressOnPage(page, 'Escape');
-                if (suite === 'bravais') await page.waitForTimeout(150);
+                if (suite === 'bravais') await waitForAnimationFrames(page, 4);
             }
             await expect.poll(() => stack(page)).toEqual([]);
             await expect(artistLayer(page)).toHaveCount(0);
@@ -670,7 +671,8 @@ for (const suite of SUITES) {
 
             // 先发出的那次晚到。
             await page.evaluate(() => window.__libraryProbe!.releaseNavidrome('getArtist', 'all'));
-            await page.waitForTimeout(500);
+            await expect.poll(() => page.evaluate(() => window.__libraryProbe!.heldNavidrome('getArtist'))).toBe(0);
+            await waitForAnimationFrames(page, 6);
             expect((await artist(page))?.detail?.name).toBe(renamed);
         });
 
@@ -751,7 +753,7 @@ test.describe('[bravais-only] artist page wall', () => {
     /** 等墙落定：翻牌放完，再多等一拍（落定后不该再有数据更新的翻牌）。 */
     const settle = async (page: Page) => {
         await waitForBravaisWall(page);
-        await page.waitForTimeout(500);
+        await waitForAnimationFrames(page, 8);
         await waitForBravaisWall(page);
     };
     const openMain = async (mount: (id: string) => Promise<unknown>, page: Page) => {
@@ -1148,7 +1150,7 @@ test.describe('[tui-only] artist page keys and header', () => {
         await expect(artistLayer(page).locator('footer')).toContainText('Alt+Enter album');
 
         await pressOnPage(page, 'Alt+Shift+Enter');
-        await page.waitForTimeout(300);
+        await waitForAnimationFrames(page, 4);
         expect(await stack(page)).toEqual([main.name]);
 
         await pressOnPage(page, 'Alt+Enter');

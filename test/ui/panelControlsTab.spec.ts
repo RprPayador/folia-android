@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY, waitForAppMounted } from '../helpers/appState';
+import { waitForAnimationFrames, waitForLocatorBoxStable } from '../helpers/deterministicWait';
 
 // test/ui/panelControlsTab.spec.ts
 // 覆盖播放面板控制页的模式取景器：箭头步进、完整列表入口，以及步进经过商籁时不再被拦截。
@@ -35,15 +36,17 @@ const openPlayerPage = async (page: import('@playwright/test').Page, bottomBarOf
 
     await page.goto('/');
     await waitForAppMounted(page);
-    await page.waitForTimeout(2000);
+    await expect(page.getByTestId('panel-toggle')).toBeVisible({ timeout: 15_000 });
 };
 
 const openControlsTab = async (page: import('@playwright/test').Page) => {
     await openPlayerPage(page);
     await page.getByTestId('panel-toggle').locator('button').last().click();
-    await page.waitForTimeout(500);
-    await page.getByRole('tab', { name: '控制', exact: true }).click();
-    await page.waitForTimeout(600);
+    const controlsTab = page.getByRole('tab', { name: '控制', exact: true });
+    await expect(controlsTab).toBeVisible();
+    await controlsTab.click();
+    await expect(controlsTab).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('[data-ponder="lyric-style"]')).toBeVisible();
 };
 
 const openOnlineLyricsTab = async (page: import('@playwright/test').Page) => {
@@ -89,8 +92,8 @@ const openQueueWithFixture = async (page: import('@playwright/test').Page) => {
     }, queue);
     await page.reload();
     await waitForAppMounted(page);
-    await page.waitForTimeout(1800);
-    // 全局键盘监听比首屏晚装上一拍，定长 sleep 只是赌它已经装好了。反复敲直到面板真的响应。
+    await expect(page.getByTestId('panel-toggle')).toBeVisible({ timeout: 15_000 });
+    // 全局键盘监听比首屏晚装上一拍，反复敲直到面板真的响应。
     await expect.poll(async () => {
         await page.keyboard.press('Control+P');
         return page.getByTestId('command-palette-panel').count();
@@ -104,13 +107,11 @@ test('steps lyric modes with the arrows and opens the full list from the name', 
     // 右箭头逐个前进：注册表顺序里 classic 的下一个。
     const lyricRow = page.locator('[data-ponder="lyric-style"]');
     await lyricRow.getByRole('button', { name: '歌词样式 +' }).click();
-    await page.waitForTimeout(200);
-    expect(await readVisualizerMode(page)).toBe('cadenza');
+    await expect.poll(() => readVisualizerMode(page)).toBe('cadenza');
 
     // 左箭头回到原处。
     await lyricRow.getByRole('button', { name: '歌词样式 −' }).click();
-    await page.waitForTimeout(200);
-    expect(await readVisualizerMode(page)).toBe('classic');
+    await expect.poll(() => readVisualizerMode(page)).toBe('classic');
 
     // 点中间那一块展开全部样式的小图，并且底部有「更多设置」入口。
     await lyricRow.getByRole('button', { name: '歌词样式', exact: true }).click();
@@ -128,8 +129,7 @@ test('steps lyric modes with the arrows and opens the full list from the name', 
     await expect(page.getByText('更多设置', { exact: true })).toBeVisible();
 
     await list.getByRole('radio', { name: '云阶' }).click();
-    await page.waitForTimeout(200);
-    expect(await readVisualizerMode(page)).toBe('partita');
+    await expect.poll(() => readVisualizerMode(page)).toBe('partita');
 });
 
 test('shows the word segmentation button only for the modes built from word splits', async ({ page }) => {
@@ -144,13 +144,12 @@ test('shows the word segmentation button only for the modes built from word spli
 
     // 步到 cadenza —— 它是逐 grapheme 的，分词结果对它没有影响，按钮必须消失。
     await lyricRow.getByRole('button', { name: '歌词样式 +' }).click();
-    await page.waitForTimeout(200);
-    expect(await readVisualizerMode(page)).toBe('cadenza');
+    await expect.poll(() => readVisualizerMode(page)).toBe('cadenza');
     await expect(segmentationButton).toBeHidden();
 
     // 回到 classic 再出现，确认它跟着模式走而不是一次性渲染。
     await lyricRow.getByRole('button', { name: '歌词样式 −' }).click();
-    await page.waitForTimeout(200);
+    await expect.poll(() => readVisualizerMode(page)).toBe('classic');
     await expect(segmentationButton).toBeVisible();
 
     // 点它打开命令面板里那条命令的 surface，而不是另开一个弹窗。
@@ -166,17 +165,15 @@ test('lifts the open right panel with the configured bottom bar baseline', async
 
     const panel = page.getByTestId('unified-panel-surface');
     await expect(panel).toBeVisible();
-    // 面板从手柄的圆心长出来，长完之前下边缘还在动。
-    await page.waitForTimeout(500);
-    const box = await panel.boundingBox();
+    // 面板从手柄的圆心长出来，等外框在连续帧上落定后再测。
+    const box = await waitForLocatorBoxStable(page, panel);
     const viewport = page.viewportSize();
-    expect(box).not.toBeNull();
     expect(viewport).not.toBeNull();
 
     // 面板整个在手柄上方：下边缘比基线高出手柄的 48px 加 12px 间距，基线和底栏共用同一个实时偏移。
-    expect(viewport!.height - box!.y - box!.height).toBeCloseTo(bottomBarOffset + 60, 0);
+    expect(viewport!.height - box.y - box.height).toBeCloseTo(bottomBarOffset + 60, 0);
     // 抬高时同步收缩滚动面板，不能把顶部推出视口。
-    expect(box!.y).toBeGreaterThanOrEqual(48);
+    expect(box.y).toBeGreaterThanOrEqual(48);
 });
 
 test('keeps the lyric offset reset clear of the open-panel close button', async ({ page }) => {
@@ -223,7 +220,7 @@ test('steps straight through sonnet without an interstitial dialog', async ({ pa
     await openControlsTab(page);
     // 停在商籁的相邻格。相邻是哪一个由注册表顺序决定，所以在页面里现算，
     // 不要写死模式名——重排 order 时这个用例应当继续有效。
-    const stepDirection = await page.evaluate(async () => {
+    const { stepDirection, adjacentMode } = await page.evaluate(async () => {
         const registryModulePath = '/src/components/visualizer/registry.tsx';
         const storeModulePath = '/src/stores/useVisualizerSettingsStore.ts';
         const { VISUALIZER_REGISTRY } = await import(registryModulePath);
@@ -232,16 +229,16 @@ test('steps straight through sonnet without an interstitial dialog', async ({ pa
         const sonnetIndex = modes.indexOf('sonnet');
         // 商籁排在首位时没有前一格，改成从后一格往回步进。
         const forward = sonnetIndex > 0;
-        useVisualizerSettingsStore.getState().handleSetVisualizerMode(modes[sonnetIndex + (forward ? -1 : 1)], { notify: false });
-        return forward ? '+' : '−';
+        const target = modes[sonnetIndex + (forward ? -1 : 1)];
+        useVisualizerSettingsStore.getState().handleSetVisualizerMode(target, { notify: false });
+        return { stepDirection: forward ? '+' : '−', adjacentMode: target };
     });
-    await page.waitForTimeout(300);
+    await expect.poll(() => readVisualizerMode(page)).toBe(adjacentMode);
 
     const lyricRow = page.locator('[data-ponder="lyric-style"]');
     await lyricRow.getByRole('button', { name: `歌词样式 ${stepDirection}` }).click();
-    await page.waitForTimeout(400);
-
-    expect(await readVisualizerMode(page)).toBe('sonnet');
+    await expect.poll(() => readVisualizerMode(page)).toBe('sonnet');
+    await waitForAnimationFrames(page, 2);
     await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 

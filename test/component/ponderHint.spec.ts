@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { waitForAnimationFrames, waitForStableValue } from '../helpers/deterministicWait';
 
 // test/component/ponderHint.spec.ts
 // 思索的进入链路。这里覆盖的全是只有真实浏览器才暴露的东西：600ms/400ms 两个时间门、
@@ -29,13 +30,16 @@ test.beforeEach(async ({ mount }) => {
 });
 
 test.describe('悬停提示', () => {
-    test('不到 600ms 不出胶囊，满了才出', async ({ page }) => {
+    test('不到 600ms 不出胶囊，满了才出', async ({ mount, page }) => {
+        await page.clock.install();
+        await (mount as unknown as Mount)('ponderHint');
         await hoverToggle(page);
 
-        await page.waitForTimeout(350);
+        await page.clock.runFor(350);
         await expect(page.locator(CAPSULE)).toHaveCount(0);
         expect(await hoveredOf(page)).toBe('');
 
+        await page.clock.runFor(300);
         await expect(page.locator(CAPSULE)).toBeVisible({ timeout: 2000 });
         expect(await hoveredOf(page)).toBe('panel-slide');
     });
@@ -61,11 +65,13 @@ test.describe('悬停提示', () => {
         await expect(page.locator(STATE)).toHaveAttribute('data-probe-clicks', '1');
     });
 
-    test('可见性设为关闭时连提示都不出', async ({ page }) => {
+    test('可见性设为关闭时连提示都不出', async ({ mount, page }) => {
+        await page.clock.install();
+        await (mount as unknown as Mount)('ponderHint');
         await page.locator('[data-probe-visibility="off"]').click();
         await hoverToggle(page);
 
-        await page.waitForTimeout(900);
+        await page.clock.runFor(900);
         await expect(page.locator(CAPSULE)).toHaveCount(0);
         expect(await hoveredOf(page)).toBe('');
     });
@@ -88,15 +94,18 @@ test.describe('悬停提示', () => {
 });
 
 test.describe('长按 G', () => {
-    test('不到 400ms 松手会取消', async ({ page }) => {
+    test('不到 400ms 松手会取消', async ({ mount, page }) => {
+        await page.clock.install();
+        await (mount as unknown as Mount)('ponderHint');
         await hoverToggle(page);
+        await page.clock.runFor(650);
         await expect(page.locator(CAPSULE)).toBeVisible({ timeout: 2000 });
 
         await page.keyboard.down('g');
-        await page.waitForTimeout(150);
+        await page.clock.runFor(150);
         await page.keyboard.up('g');
 
-        await page.waitForTimeout(500);
+        await page.clock.runFor(500);
         await expect(page.locator(STAGE)).toHaveCount(0);
         expect(await page.locator(STATE).getAttribute('data-probe-session')).toBe('');
     });
@@ -133,10 +142,12 @@ test.describe('长按 G', () => {
 
         // 触屏没有方向键：这对按钮是关键帧跳转唯一按得准的入口，跳完要停在那一拍上。
         await page.locator('[data-testid="ponder-next-keyframe"]').click();
-        await page.waitForTimeout(1200);
         const fill = page.locator('[data-testid="ponder-progress-fill"]');
-        const settled = await fill.getAttribute('style');
-        await page.waitForTimeout(800);
+        const settled = await waitForStableValue(page, () => fill.getAttribute('style'), {
+            consecutiveMatches: 4,
+            framesBetweenSamples: 3,
+        });
+        await waitForAnimationFrames(page, 10);
         expect(await fill.getAttribute('style')).toBe(settled);
         await expect(page.locator(`${STAGE} .lucide-play`)).toHaveCount(1);
 
@@ -144,11 +155,13 @@ test.describe('长按 G', () => {
         await expect(page.locator(STAGE)).toHaveCount(0);
     });
 
-    test('焦点在输入框时 G 只是打字，不开教程', async ({ page }) => {
+    test('焦点在输入框时 G 只是打字，不开教程', async ({ mount, page }) => {
+        await page.clock.install();
+        await (mount as unknown as Mount)('ponderHint');
         await page.locator('[data-probe-input]').click();
         await page.keyboard.type('g');
 
-        await page.waitForTimeout(600);
+        await page.clock.runFor(600);
         await expect(page.locator(STAGE)).toHaveCount(0);
         await expect(page.locator('[data-probe-input]')).toHaveValue('g');
     });
@@ -199,7 +212,7 @@ test.describe('触屏上的思索按钮', () => {
         await expect(page.locator(BULB)).toHaveCount(0);
         const viewport = page.viewportSize()!;
         await page.touchscreen.tap(viewport.width - 24, 24);
-        await page.waitForTimeout(300);
+        await waitForAnimationFrames(page, 6);
         await expect(page.locator(BULB)).toHaveCount(0);
     });
 
@@ -209,7 +222,7 @@ test.describe('触屏上的思索按钮', () => {
 
         const viewport = page.viewportSize()!;
         await page.touchscreen.tap(viewport.width / 2, viewport.height / 2);
-        await page.waitForTimeout(300);
+        await waitForAnimationFrames(page, 6);
         await expect(bulb).not.toHaveAttribute('data-ponder-touch-revealed', 'true');
     });
 });
