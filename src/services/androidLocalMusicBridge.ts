@@ -1297,8 +1297,11 @@ export const ensureAndroidLocalSongCoverAsset = async (song: LocalSong): Promise
     const request = (async (): Promise<LocalSong> => {
         const { prepared, definitivelyMissing } = await fetchAndPrepareAndroidEmbeddedCover(treeUri, documentUri);
         if (!prepared?.assetId) {
+            if (!definitivelyMissing) {
+                return song;
+            }
             embeddedCoverMissingCache.set(song.id, revision);
-            if (!definitivelyMissing || song.androidHasEmbeddedCover !== undefined) {
+            if (song.androidHasEmbeddedCover !== undefined) {
                 return song;
             }
             if (isExternalAudio) {

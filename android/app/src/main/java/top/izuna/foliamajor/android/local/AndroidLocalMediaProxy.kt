@@ -10,7 +10,14 @@ import top.izuna.foliamajor.android.LocalInterceptResponse
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "FoliaLocalMediaProxy"
 
@@ -26,6 +33,17 @@ data class OpenedLocalMediaStream(
     val extraCloseable: AutoCloseable? = null,
 )
 
+data class LocalMediaProxyCacheConfig(
+    val authorizedTreesTtlMs: Long = AndroidLocalMediaProxy.DEFAULT_AUTHORIZED_TREES_TTL_MS,
+    val fileMetaCacheMaxEntries: Int = AndroidLocalMediaProxy.DEFAULT_FILE_META_CACHE_MAX_ENTRIES,
+    val fileMetaTtlMs: Long = AndroidLocalMediaProxy.DEFAULT_FILE_META_TTL_MS,
+    val embeddedCoverPositiveMaxBytes: Long = AndroidLocalMediaProxy.DEFAULT_EMBEDDED_COVER_POSITIVE_MAX_BYTES,
+    val embeddedCoverNegativeMaxEntries: Int = AndroidLocalMediaProxy.DEFAULT_EMBEDDED_COVER_NEGATIVE_MAX_ENTRIES,
+    val embeddedCoverNegativeTtlMs: Long = AndroidLocalMediaProxy.DEFAULT_EMBEDDED_COVER_NEGATIVE_TTL_MS,
+    val embeddedCoverMaxConcurrency: Int = AndroidLocalMediaProxy.DEFAULT_EMBEDDED_COVER_MAX_CONCURRENCY,
+    val embeddedCoverAcquireTimeoutMs: Long = AndroidLocalMediaProxy.DEFAULT_EMBEDDED_COVER_ACQUIRE_TIMEOUT_MS,
+)
+
 /**
  * Abstraction over Android ContentResolver so [AndroidLocalMediaProxy] can be fully unit-tested
  * on the JVM without Android framework instrumentation.
@@ -37,6 +55,25 @@ interface LocalMediaDataSource {
     fun extractEmbeddedCover(documentUri: String): ByteArray?
 }
 
+private class MetaEvictingInputStream(
+    delegate: InputStream,
+    private val onReadFailure: () -> Unit,
+) : FilterInputStream(delegate) {
+    override fun read(): Int = try {
+        super.read()
+    } catch (err: IOException) {
+        onReadFailure()
+        throw err
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int = try {
+        super.read(b, off, len)
+    } catch (err: IOException) {
+        onReadFailure()
+        throw err
+    }
+}
+
 /**
  * Same-origin local media streaming proxy for `/__folia_local_media`.
  * Enforces SAF tree authorization, supports HTTP Range (206 Partial Content / 416),
@@ -45,11 +82,71 @@ interface LocalMediaDataSource {
 class AndroidLocalMediaProxy(
     private val dataSource: LocalMediaDataSource,
     private val externalAudioStagingStore: ExternalAudioStagingStore? = null,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val cacheConfig: LocalMediaProxyCacheConfig = LocalMediaProxyCacheConfig(),
 ) {
     internal var warnLogger: (String, String) -> Unit = { tag, message -> Log.w(tag, message) }
     internal var stagedFileStreamOpener: (File) -> FileInputStream = { file -> FileInputStream(file) }
 
+    private data class CachedAuthorizedTrees(
+        val trees: Set<String>,
+        val expiresAtMs: Long,
+        val globalEpoch: Long,
+    )
+
+    private data class CachedFileMeta(
+        val meta: LocalMediaFileMeta,
+        val expiresAtMs: Long,
+    )
+
+    private sealed class EmbeddedCoverOutcome {
+        data class Found(val bytes: ByteArray) : EmbeddedCoverOutcome()
+        object Missing : EmbeddedCoverOutcome()
+        object Busy : EmbeddedCoverOutcome()
+    }
+
+    private val authorizedTreesLock = Any()
+
+    @Volatile
+    private var cachedAuthorizedTrees: CachedAuthorizedTrees? = null
+
+    private val fileMetaCacheLock = Any()
+    private val fileMetaCache = object : LinkedHashMap<String, CachedFileMeta>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedFileMeta>?): Boolean =
+            size > cacheConfig.fileMetaCacheMaxEntries
+    }
+
+    private val embeddedCoverCacheLock = Any()
+    private val positiveEmbeddedCoverCache = LinkedHashMap<String, ByteArray>(32, 0.75f, true)
+    private var positiveEmbeddedCoverBytes: Long = 0L
+    private val negativeEmbeddedCoverCache = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+            size > cacheConfig.embeddedCoverNegativeMaxEntries
+    }
+    private val inFlightEmbeddedCovers = ConcurrentHashMap<String, CompletableFuture<EmbeddedCoverOutcome>>()
+    private val embeddedCoverSemaphore = Semaphore(cacheConfig.embeddedCoverMaxConcurrency.coerceAtLeast(1), true)
+
     companion object {
+        const val DEFAULT_AUTHORIZED_TREES_TTL_MS = 5_000L
+        const val DEFAULT_FILE_META_CACHE_MAX_ENTRIES = 256
+        const val DEFAULT_FILE_META_TTL_MS = 30_000L
+        const val DEFAULT_EMBEDDED_COVER_POSITIVE_MAX_BYTES = 8L * 1024L * 1024L
+        const val DEFAULT_EMBEDDED_COVER_NEGATIVE_MAX_ENTRIES = 512
+        const val DEFAULT_EMBEDDED_COVER_NEGATIVE_TTL_MS = 60_000L
+        const val DEFAULT_EMBEDDED_COVER_MAX_CONCURRENCY = 2
+        const val DEFAULT_EMBEDDED_COVER_ACQUIRE_TIMEOUT_MS = 1_500L
+        private const val EMBEDDED_COVER_BUSY_RETRY_AFTER_SECONDS = 1
+
+        private val authorizedTreesInvalidationEpoch = AtomicLong(0L)
+
+        /**
+         * Invalidates cached SAF authorized tree snapshots across all [AndroidLocalMediaProxy] instances
+         * when persisted directory permissions are granted or released.
+         */
+        fun invalidateAllAuthorizedTreesCaches() {
+            authorizedTreesInvalidationEpoch.incrementAndGet()
+        }
+
         fun create(
             context: Context,
             externalAudioStagingStore: ExternalAudioStagingStore = ExternalAudioStagingStore.create(context.applicationContext),
@@ -69,6 +166,271 @@ class AndroidLocalMediaProxy(
                 "https://localhost"
             }
         }
+    }
+
+    fun invalidateAuthorizedTreesCache() {
+        synchronized(authorizedTreesLock) {
+            cachedAuthorizedTrees = null
+        }
+    }
+
+    fun invalidateFileMeta(documentUri: String) {
+        synchronized(fileMetaCacheLock) {
+            fileMetaCache.remove(documentUri)
+        }
+    }
+
+    private fun isDocumentAuthorized(treeUri: String, docUri: String): Boolean {
+        val now = clockMs()
+        val currentEpoch = authorizedTreesInvalidationEpoch.get()
+        val snapshot = cachedAuthorizedTrees
+        val cacheValid = cacheConfig.authorizedTreesTtlMs > 0L &&
+            snapshot != null &&
+            snapshot.globalEpoch == currentEpoch &&
+            now < snapshot.expiresAtMs
+
+        if (cacheValid) {
+            if (AndroidLocalLibraryHelper.isDocumentUriWithinTree(treeUri, docUri, snapshot!!.trees)) {
+                return true
+            }
+            // If docUri is not structurally valid even when treeUri is authorized, reject without IPC.
+            if (!AndroidLocalLibraryHelper.isDocumentUriWithinTree(treeUri, docUri, setOf(treeUri))) {
+                return false
+            }
+        }
+
+        val freshTrees = refreshAuthorizedTreesSnapshot()
+        return AndroidLocalLibraryHelper.isDocumentUriWithinTree(treeUri, docUri, freshTrees)
+    }
+
+    private fun refreshAuthorizedTreesSnapshot(): Set<String> {
+        val epochBefore = authorizedTreesInvalidationEpoch.get()
+        val freshTrees = dataSource.getAuthorizedTreeUris()
+        if (cacheConfig.authorizedTreesTtlMs > 0L) {
+            val expiresAt = clockMs() + cacheConfig.authorizedTreesTtlMs
+            synchronized(authorizedTreesLock) {
+                if (authorizedTreesInvalidationEpoch.get() == epochBefore) {
+                    cachedAuthorizedTrees = CachedAuthorizedTrees(
+                        trees = freshTrees,
+                        expiresAtMs = expiresAt,
+                        globalEpoch = epochBefore,
+                    )
+                }
+            }
+        }
+        return freshTrees
+    }
+
+    private fun resolveFileMeta(documentUri: String): LocalMediaFileMeta? {
+        val cachingEnabled = cacheConfig.fileMetaCacheMaxEntries > 0 && cacheConfig.fileMetaTtlMs > 0L
+        if (cachingEnabled) {
+            val now = clockMs()
+            synchronized(fileMetaCacheLock) {
+                val entry = fileMetaCache[documentUri]
+                if (entry != null) {
+                    if (now < entry.expiresAtMs) {
+                        return entry.meta
+                    }
+                    fileMetaCache.remove(documentUri)
+                }
+            }
+        }
+        val fresh = dataSource.queryFileMeta(documentUri) ?: return null
+        if (cachingEnabled) {
+            val expiresAt = clockMs() + cacheConfig.fileMetaTtlMs
+            synchronized(fileMetaCacheLock) {
+                fileMetaCache[documentUri] = CachedFileMeta(meta = fresh, expiresAtMs = expiresAt)
+            }
+        }
+        return fresh
+    }
+
+    private fun lookupEmbeddedCoverCache(cacheKey: String): EmbeddedCoverOutcome? {
+        val now = clockMs()
+        synchronized(embeddedCoverCacheLock) {
+            val cachedBytes = positiveEmbeddedCoverCache[cacheKey]
+            if (cachedBytes != null) {
+                return EmbeddedCoverOutcome.Found(cachedBytes)
+            }
+            val negativeExpiresAt = negativeEmbeddedCoverCache[cacheKey]
+            if (negativeExpiresAt != null) {
+                if (now < negativeExpiresAt) {
+                    return EmbeddedCoverOutcome.Missing
+                }
+                negativeEmbeddedCoverCache.remove(cacheKey)
+            }
+        }
+        return null
+    }
+
+    private fun storePositiveEmbeddedCover(cacheKey: String, bytes: ByteArray) {
+        val maxBytes = cacheConfig.embeddedCoverPositiveMaxBytes
+        if (maxBytes <= 0L || bytes.size.toLong() > maxBytes) {
+            synchronized(embeddedCoverCacheLock) {
+                negativeEmbeddedCoverCache.remove(cacheKey)
+            }
+            return
+        }
+        synchronized(embeddedCoverCacheLock) {
+            negativeEmbeddedCoverCache.remove(cacheKey)
+            val previous = positiveEmbeddedCoverCache.remove(cacheKey)
+            if (previous != null) {
+                positiveEmbeddedCoverBytes -= previous.size.toLong()
+            }
+            positiveEmbeddedCoverCache[cacheKey] = bytes
+            positiveEmbeddedCoverBytes += bytes.size.toLong()
+            val iterator = positiveEmbeddedCoverCache.entries.iterator()
+            while (positiveEmbeddedCoverBytes > maxBytes && iterator.hasNext()) {
+                val eldest = iterator.next()
+                positiveEmbeddedCoverBytes -= eldest.value.size.toLong()
+                iterator.remove()
+            }
+        }
+    }
+
+    private fun storeNegativeEmbeddedCover(cacheKey: String) {
+        if (cacheConfig.embeddedCoverNegativeMaxEntries <= 0 || cacheConfig.embeddedCoverNegativeTtlMs <= 0L) {
+            return
+        }
+        val expiresAt = clockMs() + cacheConfig.embeddedCoverNegativeTtlMs
+        synchronized(embeddedCoverCacheLock) {
+            val previous = positiveEmbeddedCoverCache.remove(cacheKey)
+            if (previous != null) {
+                positiveEmbeddedCoverBytes -= previous.size.toLong()
+            }
+            negativeEmbeddedCoverCache[cacheKey] = expiresAt
+        }
+    }
+
+    private fun extractEmbeddedCoverWithProtection(
+        cacheKey: String,
+        extractor: () -> ByteArray?,
+    ): EmbeddedCoverOutcome {
+        lookupEmbeddedCoverCache(cacheKey)?.let { return it }
+
+        val leaderFuture = CompletableFuture<EmbeddedCoverOutcome>()
+        val existingFuture = inFlightEmbeddedCovers.putIfAbsent(cacheKey, leaderFuture)
+        if (existingFuture != null) {
+            return try {
+                existingFuture.get()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                EmbeddedCoverOutcome.Busy
+            } catch (_: Exception) {
+                EmbeddedCoverOutcome.Missing
+            }
+        }
+
+        var outcome: EmbeddedCoverOutcome = EmbeddedCoverOutcome.Missing
+        var permitAcquired = false
+        try {
+            // Re-check cache after winning leadership in case a previous leader just populated it.
+            lookupEmbeddedCoverCache(cacheKey)?.let { cached ->
+                outcome = cached
+                return cached
+            }
+            permitAcquired = try {
+                embeddedCoverSemaphore.tryAcquire(
+                    cacheConfig.embeddedCoverAcquireTimeoutMs.coerceAtLeast(0L),
+                    TimeUnit.MILLISECONDS,
+                )
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+            if (!permitAcquired) {
+                outcome = EmbeddedCoverOutcome.Busy
+                return outcome
+            }
+            val extracted = extractor()
+            outcome = if (extracted != null && extracted.isNotEmpty()) {
+                storePositiveEmbeddedCover(cacheKey, extracted)
+                EmbeddedCoverOutcome.Found(extracted)
+            } else {
+                storeNegativeEmbeddedCover(cacheKey)
+                EmbeddedCoverOutcome.Missing
+            }
+            return outcome
+        } catch (err: Exception) {
+            warnLogger(TAG, "[AndroidLocalMediaProxy] extractEmbeddedCover failed (${err.javaClass.simpleName})")
+            outcome = EmbeddedCoverOutcome.Missing
+            return outcome
+        } finally {
+            if (permitAcquired) {
+                embeddedCoverSemaphore.release()
+            }
+            leaderFuture.complete(outcome)
+            inFlightEmbeddedCovers.remove(cacheKey, leaderFuture)
+        }
+    }
+
+    private fun handleEmbeddedCoverRequest(
+        isHead: Boolean,
+        corsOrigin: String,
+        docUri: String,
+        stagedUri: String?,
+    ): LocalInterceptResponse {
+        val cacheKey = stagedUri ?: docUri
+        val outcome = extractEmbeddedCoverWithProtection(cacheKey) {
+            if (stagedUri != null) {
+                externalAudioStagingStore?.extractEmbeddedCover(stagedUri)
+            } else {
+                dataSource.extractEmbeddedCover(docUri)
+            }
+        }
+        return when (outcome) {
+            is EmbeddedCoverOutcome.Busy -> buildSimpleError(
+                statusCode = 503,
+                reasonPhrase = "Service Unavailable",
+                corsOrigin = corsOrigin,
+                retryAfterSeconds = EMBEDDED_COVER_BUSY_RETRY_AFTER_SECONDS,
+            )
+
+            is EmbeddedCoverOutcome.Missing -> buildSimpleError(404, "Not Found", corsOrigin)
+
+            is EmbeddedCoverOutcome.Found -> {
+                val coverBytes = outcome.bytes
+                val mime = AndroidLocalLibraryHelper.detectImageMimeType(coverBytes)
+                val headers = FoliaBridgeWebViewClient.buildMediaCorsHeaders(
+                    ok = true,
+                    isPlaylist = false,
+                    contentLength = coverBytes.size.toLong(),
+                    contentRange = null,
+                    acceptRanges = "bytes",
+                    cacheMaxAgeSeconds = 86400,
+                    contentType = mime,
+                    corsOrigin = corsOrigin,
+                )
+                LocalInterceptResponse(
+                    mimeType = mime,
+                    encoding = null,
+                    statusCode = 200,
+                    reasonPhrase = "OK",
+                    headers = headers,
+                    body = if (isHead) ByteArray(0) else coverBytes,
+                )
+            }
+        }
+    }
+
+    private fun openSafStreamWithEviction(docUri: String, startOffset: Long): OpenedLocalMediaStream? {
+        val opened = try {
+            dataSource.openStream(docUri, startOffset)
+        } catch (err: Exception) {
+            invalidateFileMeta(docUri)
+            warnLogger(
+                TAG,
+                "[AndroidLocalMediaProxy] openStream startOffset=$startOffset failed (${err.javaClass.simpleName})",
+            )
+            null
+        }
+        if (opened == null) {
+            invalidateFileMeta(docUri)
+            return null
+        }
+        return opened.copy(
+            stream = MetaEvictingInputStream(opened.stream) { invalidateFileMeta(docUri) },
+        )
     }
 
     /**
@@ -152,40 +514,16 @@ class AndroidLocalMediaProxy(
         } else {
             null
         }
-        if (!isExternalAudioRequest) {
-            val authorizedTrees = dataSource.getAuthorizedTreeUris()
-            if (!AndroidLocalLibraryHelper.isDocumentUriWithinTree(treeUri, docUri, authorizedTrees)) {
-                return buildSimpleError(403, "Forbidden", corsOrigin)
-            }
+        if (!isExternalAudioRequest && !isDocumentAuthorized(treeUri, docUri)) {
+            return buildSimpleError(403, "Forbidden", corsOrigin)
         }
 
         if (kind == "embeddedcover") {
-            val coverBytes = if (resolvedStagedExternalAudio != null) {
-                externalAudioStagingStore?.extractEmbeddedCover(resolvedStagedExternalAudio.entry.stagedUri)
-            } else {
-                dataSource.extractEmbeddedCover(docUri)
-            } ?: return buildSimpleError(404, "Not Found", corsOrigin)
-            if (coverBytes.isEmpty()) {
-                return buildSimpleError(404, "Not Found", corsOrigin)
-            }
-            val mime = AndroidLocalLibraryHelper.detectImageMimeType(coverBytes)
-            val headers = FoliaBridgeWebViewClient.buildMediaCorsHeaders(
-                ok = true,
-                isPlaylist = false,
-                contentLength = coverBytes.size.toLong(),
-                contentRange = null,
-                acceptRanges = "bytes",
-                cacheMaxAgeSeconds = 86400,
-                contentType = mime,
+            return handleEmbeddedCoverRequest(
+                isHead = isHead,
                 corsOrigin = corsOrigin,
-            )
-            return LocalInterceptResponse(
-                mimeType = mime,
-                encoding = null,
-                statusCode = 200,
-                reasonPhrase = "OK",
-                headers = headers,
-                body = if (isHead) ByteArray(0) else coverBytes,
+                docUri = docUri,
+                stagedUri = resolvedStagedExternalAudio?.entry?.stagedUri,
             )
         }
 
@@ -193,7 +531,7 @@ class AndroidLocalMediaProxy(
             if (resolvedStagedExternalAudio != null) {
                 return buildSimpleError(404, "Not Found", corsOrigin)
             }
-            val meta = dataSource.queryFileMeta(docUri)
+            val meta = resolveFileMeta(docUri)
                 ?: return buildSimpleError(404, "Not Found", corsOrigin)
             val maxBytes = if (meta.size >= 0L) {
                 minOf(meta.size, AndroidLocalLibraryHelper.MAX_LYRIC_FILE_BYTES)
@@ -220,7 +558,7 @@ class AndroidLocalMediaProxy(
                     stream = ByteArrayInputStream(ByteArray(0)),
                 )
             }
-            val opened = dataSource.openStream(docUri, 0L)
+            val opened = openSafStreamWithEviction(docUri, 0L)
                 ?: return buildSimpleError(404, "Not Found", corsOrigin)
             val bounded = RangedInputStream(
                 delegate = opened.stream,
@@ -247,7 +585,7 @@ class AndroidLocalMediaProxy(
                 displayName = resolvedStagedExternalAudio.entry.displayName,
             )
         } else {
-            dataSource.queryFileMeta(docUri)
+            resolveFileMeta(docUri)
         } ?: return buildSimpleError(404, "Not Found", corsOrigin)
         val resolvedMime = AndroidLocalLibraryHelper.guessMimeType(meta.displayName, meta.mimeType)
         val rangeHeader = findHeaderIgnoreCase(requestHeaders, "Range")
@@ -274,7 +612,7 @@ class AndroidLocalMediaProxy(
                     null
                 }
             }
-            return dataSource.openStream(docUri, startOffset)
+            return openSafStreamWithEviction(docUri, startOffset)
         }
 
         when (rangeResult) {
@@ -385,7 +723,12 @@ class AndroidLocalMediaProxy(
         }
     }
 
-    private fun buildSimpleError(statusCode: Int, reasonPhrase: String, corsOrigin: String): LocalInterceptResponse {
+    private fun buildSimpleError(
+        statusCode: Int,
+        reasonPhrase: String,
+        corsOrigin: String,
+        retryAfterSeconds: Int? = null,
+    ): LocalInterceptResponse {
         val headers = FoliaBridgeWebViewClient.buildMediaCorsHeaders(
             ok = false,
             isPlaylist = false,
@@ -395,6 +738,7 @@ class AndroidLocalMediaProxy(
             cacheMaxAgeSeconds = 0,
             contentType = "text/plain",
             corsOrigin = corsOrigin,
+            retryAfterSeconds = retryAfterSeconds,
         )
         return LocalInterceptResponse(
             mimeType = "text/plain",

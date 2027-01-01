@@ -8,6 +8,7 @@ import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
 import org.json.JSONObject
+import top.izuna.foliamajor.android.local.AndroidLocalMediaProxy
 import top.izuna.foliamajor.android.local.AndroidSafLocalLibrary
 import top.izuna.foliamajor.android.local.SafLocalLibraryClient
 import java.util.concurrent.CancellationException
@@ -16,6 +17,9 @@ import java.util.concurrent.CancellationException
 internal class PluginSafLibraryHandler(
     private val runtime: PluginBridgeRuntime,
     var safLocalLibraryOverride: SafLocalLibraryClient? = null,
+    private val onSafPermissionsChanged: () -> Unit = {
+        AndroidLocalMediaProxy.invalidateAllAuthorizedTreesCaches()
+    },
 ) {
     companion object {
         const val LOCAL_SCAN_PROGRESS_BROWSER_EVENT = "folia-android-local-scan-progress"
@@ -133,6 +137,7 @@ internal class PluginSafLibraryHandler(
                     }
                     return@submitIoTask
                 }
+                onSafPermissionsChanged()
                 val displayName = library.resolveTreeDisplayName(treeUri)
                 runtime.safeResolve(
                     call,
@@ -224,6 +229,7 @@ internal class PluginSafLibraryHandler(
         runtime.submitIoTask(call = call, rejectedMessage = "Plugin is destroyed") {
             try {
                 val released = resolveSafLocalLibrary().releaseTreePermission(treeUri)
+                onSafPermissionsChanged()
                 runtime.safeResolve(call, JSObject().apply { put("released", released) }, "releaseLocalDirectory")
             } catch (err: Exception) {
                 runtime.safeReject(call, "Failed to release local directory permission", err, "releaseLocalDirectory")

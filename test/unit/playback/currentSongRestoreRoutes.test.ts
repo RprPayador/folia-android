@@ -816,12 +816,12 @@ describe('the audio address a restore writes, per kind of song', () => {
         expect(log).toEqual([
             'cover=null key=local:l1',
             'wait local file l1 | song=L (remembered) key=local:l1',
-            'wait cover asset l1',
             'song=L key=local:l1',
             'revoke blob:before',
             'audio=blob:l1 key=local:l1 blobRef=blob:l1 fetchedAt=null',
             'lyrics=null | song=L key=local:l1',
             'cover=null key=local:l1',
+            'wait cover asset l1',
         ]);
         expect(restored).toBe('restored');
         expect(refs.blobUrlRef.current).toBe('blob:l1');

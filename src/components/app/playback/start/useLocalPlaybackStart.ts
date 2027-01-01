@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import { clearExternalMediaConflictBlock } from '../../../../services/androidAudioInterruption';
@@ -133,6 +133,20 @@ export function useLocalPlaybackStart({
     const { t } = useTranslation();
     const audioQuality = useAudioSettingsStore(state => state.audioQuality);
     const queueAddBehavior = useAudioSettingsStore(state => state.queueAddBehavior);
+    const prewarmTimeoutIdRef = useRef<number | null>(null);
+    const prewarmGenerationRef = useRef(0);
+
+    const cancelPendingPrewarm = useCallback(() => {
+        prewarmGenerationRef.current += 1;
+        if (prewarmTimeoutIdRef.current !== null) {
+            window.clearTimeout(prewarmTimeoutIdRef.current);
+            prewarmTimeoutIdRef.current = null;
+        }
+    }, []);
+
+    useEffect(() => () => {
+        cancelPendingPrewarm();
+    }, [cancelPendingPrewarm]);
 
     const handleLocalSongMatch = useCallback(async (localSong: LocalSong): Promise<{ updatedLocalSong: LocalSong; matchedSongResult: SongResult | null; }> => {
         let updatedLocalSong = localSong;
@@ -243,6 +257,7 @@ export function useLocalPlaybackStart({
     }, []);
 
     const prewarmNearbyLocalSongs = useCallback((currentLocalSong: LocalSong, queue: LocalSong[] = []) => {
+        cancelPendingPrewarm();
         if (queue.length === 0) {
             return;
         }
@@ -260,22 +275,37 @@ export function useLocalPlaybackStart({
             return;
         }
 
-        window.setTimeout(() => {
+        const generation = prewarmGenerationRef.current;
+        prewarmTimeoutIdRef.current = window.setTimeout(() => {
+            prewarmTimeoutIdRef.current = null;
+            if (prewarmGenerationRef.current !== generation) {
+                return;
+            }
             void (async () => {
                 const touchedSongIds: string[] = [];
                 for (const nearbySong of nearbySongs) {
+                    if (prewarmGenerationRef.current !== generation) {
+                        return;
+                    }
                     if (await prewarmLocalSongMetadata(nearbySong)) touchedSongIds.push(nearbySong.id);
+                }
+                if (prewarmGenerationRef.current !== generation || touchedSongIds.length === 0) {
+                    return;
                 }
                 // 预热结果必须回到 localSongs：队列与预热都从这里取记录，拿到旧快照就会重新提取封面、重新联网匹配。
                 // 等三首都做完才回写，此时才从库里读：每首做完就读的话，等后面几首联网匹配的这几秒里，
                 // 用户的改动或切到这首后的匹配写回会被这份更早的读覆盖回去。攒齐一次性回写，曲库视图只重算一次。
                 const records = await Promise.all(touchedSongIds.map(songId => getLocalSong(songId)));
+                if (prewarmGenerationRef.current !== generation) {
+                    return;
+                }
                 patchLocalSongsInState(records.filter((record): record is LocalSong => Boolean(record)));
             })();
         }, 1000);
-    }, [patchLocalSongsInState, prewarmLocalSongMetadata]);
+    }, [cancelPendingPrewarm, patchLocalSongsInState, prewarmLocalSongMetadata]);
 
     const onPlayLocalSong = useCallback(async (localSong: LocalSong, queue: LocalSong[] = [], options: PlaybackNavigationOptions = {}) => {
+        cancelPendingPrewarm();
         const stillWanted = startPlay();
         const transportIntentAtStart = captureTransportIntentMark();
         const providerDropsAtStart = providerDropsSoFar();
@@ -419,7 +449,21 @@ export function useLocalPlaybackStart({
             let prewarmBaseSong = preparedLocalSong;
 
             try {
-                const { updatedLocalSong, matchedSongResult } = await handleLocalSongMatch(preparedLocalSong);
+                let coverPreparedSong = preparedLocalSong;
+                if (!onHifi) {
+                    try {
+                        coverPreparedSong = await ensureLocalSongCoverAsset(preparedLocalSong);
+                    } catch (error) {
+                        console.warn('[LocalPlayback] Failed to ensure local cover asset:', error);
+                    }
+                    if (coverPreparedSong !== preparedLocalSong) {
+                        patchLocalSongsInState([coverPreparedSong]);
+                    }
+                    prewarmBaseSong = coverPreparedSong;
+                    if (overtaken()) return;
+                }
+
+                const { updatedLocalSong, matchedSongResult } = await handleLocalSongMatch(coverPreparedSong);
                 prewarmBaseSong = updatedLocalSong;
                 if (overtaken()) return;
 
@@ -463,11 +507,13 @@ export function useLocalPlaybackStart({
         audioQuality,
         autoPlaySourceRef,
         blobUrlRef,
+        cancelPendingPrewarm,
         clearSuppressedAutoplay,
         handleLocalSongMatch,
         interruptStagePlaybackForMainTransition,
         lastAudioRecoverySourceRef,
         navigateToPlaybackView,
+        patchLocalSongsInState,
         pendingResumeTimeRef,
         persistLastPlaybackCache,
         prewarmNearbyLocalSongs,
