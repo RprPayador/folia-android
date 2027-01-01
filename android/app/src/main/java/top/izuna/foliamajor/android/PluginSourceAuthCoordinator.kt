@@ -100,6 +100,7 @@ internal class PluginSourceAuthCoordinator(
     private var soundCloudOAuthLaunchedAtMs: Long = 0L
     private var oauthResumeCancelRunnable: Runnable? = null
     internal var loginDialogShower: (SourceWebViewLoginDialog) -> Unit = { it.show() }
+    internal var customTabsLauncher: (Activity, String) -> BrowserLaunchResult = CustomTabsLauncher::openUrlDetailed
 
     private fun resolveSourceSecretStore(): AndroidSourceSecretStore = sourceSecretStoreOverride ?: sourceSecretStore
     private fun resolveSourceHttpProxy(): AndroidSourceHttpProxy = sourceHttpProxyOverride ?: sourceHttpProxy
@@ -270,12 +271,12 @@ internal class PluginSourceAuthCoordinator(
         }
         prepareEmbeddedWebLogin(sourceId)
         val resolvedOnce = AtomicBoolean(false)
-        act.runOnUiThread {
+        runtime.runOnMainThread {
             if (act.isFinishing || act.isDestroyed) {
                 if (resolvedOnce.compareAndSet(false, true)) {
                     call.reject("Android activity is not available for WebView login")
                 }
-                return@runOnUiThread
+                return@runOnMainThread
             }
             SourceWebViewLoginDialog.dismissActive()
             val loginDialog = createSourceWebViewLoginDialog(
@@ -565,15 +566,15 @@ internal class PluginSourceAuthCoordinator(
                 }
                 return@submitSourceNetworkTask
             }
-            act.runOnUiThread {
-                if (runtime.isDestroyed.get()) return@runOnUiThread
+            runtime.runOnMainThread {
+                if (runtime.isDestroyed.get()) return@runOnMainThread
                 val stillActive = synchronized(oauthLock) { pendingSoundCloudOAuthCall === call }
                 if (!stillActive) {
                     val shouldClearOrphan = synchronized(oauthLock) { pendingSoundCloudOAuthCall == null }
                     if (shouldClearOrphan) {
                         runtime.submitIoTask(null) { oauthManager.clearPendingSession() }
                     }
-                    return@runOnUiThread
+                    return@runOnMainThread
                 }
                 if (act.isFinishing || act.isDestroyed) {
                     val failedCall = takePendingSoundCloudOAuthCallIfSame(call)
@@ -583,9 +584,9 @@ internal class PluginSourceAuthCoordinator(
                             resolveSoundCloudOAuthCall(it, status = "failed", errorCode = "oauth_failed")
                         }
                     }
-                    return@runOnUiThread
+                    return@runOnMainThread
                 }
-                val launchResult = CustomTabsLauncher.openUrlDetailed(act, authorizeUrl)
+                val launchResult = customTabsLauncher(act, authorizeUrl)
                 if (!launchResult.launched) {
                     val failedCall = takePendingSoundCloudOAuthCallIfSame(call)
                     failedCall?.let {
