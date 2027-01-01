@@ -69,6 +69,14 @@ import { resolveLibraryLayerPresentation } from '../core/suite/libraryStage';
 import { projectNavigationTrail, resolveCollectionPush } from '../core/collection/collectionNavigation';
 import { LIBRARY_HOME_SESSION_KEY } from './librarySuiteChoice';
 import LibrarySuiteStageSlot from './LibrarySuiteStageSlot';
+import {
+    buildLocalSongsById,
+    resolveCoverEditingSongs,
+    resolveEditingEntitySongs,
+    resolveMatchingSong,
+    resolveOrganizingFolderSongs,
+    resolveSameKindEntities,
+} from './gridViewOverlayDialogs';
 
 // src/library/app/GridViewOverlayHost.tsx
 // Hosts the GridView overlay outside Grid3D so it can be opened/restored independently.
@@ -786,23 +794,39 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
     const CollectionSurface = collectionSurface.component;
     const ArtistSurface = artistSurface.component;
 
-    const editingEntity = editingEntityId
-        ? localLibraryCatalog.entities.find(entity => entity.id === editingEntityId)
-        : undefined;
-    const editingEntityMemberIds = new Set(localLibraryCatalog.assignments
-        .filter(assignment => editingEntity?.kind === 'artist'
-            ? assignment.artistEntityIds.includes(editingEntity.id)
-            : assignment.albumEntityId === editingEntity?.id)
-        .map(assignment => assignment.songId));
-    const editingEntitySongs = surfaceProps.localSongs.filter(song => editingEntityMemberIds.has(song.id));
-    const organizingFolderSongs = organizingFolder
-        ? organizingFolder.songIds
-            .map(songId => surfaceProps.localSongs.find(song => song.id === songId))
-            .filter((song): song is LocalSong => Boolean(song))
-        : [];
-    const matchingSong = matchingSongId
-        ? surfaceProps.localSongs.find(song => song.id === matchingSongId)
-        : undefined;
+    // 封面对话框列的是集合此刻的歌（导航栈里的描述可能落后于曲库，取刷新过的那一份）。
+    const coverEditingTarget = coverEditingCollection && liveSelectedCollection
+        && isLocalGridViewCollection(liveSelectedCollection)
+        && collectionKey(liveSelectedCollection) === collectionKey(coverEditingCollection)
+        ? liveSelectedCollection
+        : coverEditingCollection;
+    const needsLocalSongsById = Boolean(organizingFolder || coverEditingTarget || matchingSongId);
+    const localSongsById = useMemo(
+        () => (needsLocalSongsById ? buildLocalSongsById(surfaceProps.localSongs) : null),
+        [needsLocalSongsById, surfaceProps.localSongs],
+    );
+    const editingEntity = useMemo(
+        () => (editingEntityId
+            ? localLibraryCatalog.entities.find(entity => entity.id === editingEntityId)
+            : undefined),
+        [editingEntityId, localLibraryCatalog.entities],
+    );
+    const editingEntitySameKindEntities = useMemo(
+        () => resolveSameKindEntities(editingEntity, localLibraryCatalog.entities),
+        [editingEntity, localLibraryCatalog.entities],
+    );
+    const editingEntitySongs = useMemo(
+        () => resolveEditingEntitySongs(editingEntity, localLibraryCatalog.assignments, surfaceProps.localSongs),
+        [editingEntity, localLibraryCatalog.assignments, surfaceProps.localSongs],
+    );
+    const organizingFolderSongs = useMemo(
+        () => resolveOrganizingFolderSongs(organizingFolder, localSongsById),
+        [localSongsById, organizingFolder],
+    );
+    const matchingSong = useMemo(
+        () => resolveMatchingSong(matchingSongId, localSongsById),
+        [localSongsById, matchingSongId],
+    );
     // 本地实体、歌曲信息、手动匹配这几个弹窗和首页层在同一个层叠上下文里，盖不过左边的速记簿：开着时让它藏起来。
     const isScratchpadCovered = Boolean(editingEntity || organizingFolder || matchingSong || orderingPlaylist);
     useEffect(() => {
@@ -810,37 +834,33 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
     }, [isScratchpadCovered]);
     useEffect(() => () => useScratchpadStore.getState().setCovered(false), []);
 
-    // 封面对话框列的是集合此刻的歌（导航栈里的描述可能落后于曲库，取刷新过的那一份）。
-    const coverEditingTarget = coverEditingCollection && liveSelectedCollection
-        && isLocalGridViewCollection(liveSelectedCollection)
-        && collectionKey(liveSelectedCollection) === collectionKey(coverEditingCollection)
-        ? liveSelectedCollection
-        : coverEditingCollection;
-    const coverEditingSongs = useMemo(() => {
-        if (!coverEditingTarget) return [];
-        const songsById = new Map(surfaceProps.localSongs.map(song => [song.id, song]));
-        return coverEditingTarget.songIds
-            .map(songId => songsById.get(songId))
-            .filter((song): song is LocalSong => Boolean(song));
-    }, [coverEditingTarget, surfaceProps.localSongs]);
+    const coverEditingSongs = useMemo(
+        () => resolveCoverEditingSongs(coverEditingTarget, localSongsById),
+        [coverEditingTarget, localSongsById],
+    );
     // Folia 聚合歌单的「用一首歌的封面」列全部条目（别的来源的歌用存着的快照里的封面），不只是其中的本地歌。
     const coverEditingCoverSongs = useMemo(() => {
         // 封面对话框是从打开着的歌单里开的：条目用那一份。
         const playlist = coverEditingTarget?.playlistId && openPlaylist?.id === coverEditingTarget.playlistId ? openPlaylist : undefined;
-        if (!playlist) return undefined;
-        const songsById = new Map(surfaceProps.localSongs.map(song => [song.id, song]));
+        if (!playlist || !localSongsById) return undefined;
         return buildFoliaPlaylistCoverSongs(
             playlist.entries,
-            entry => songsById.get(getFoliaEntryLocalSongId(entry) ?? ''),
+            entry => {
+                const songId = getFoliaEntryLocalSongId(entry);
+                return songId === null ? undefined : localSongsById.get(songId);
+            },
             entry => getFoliaEntryLocalSongId(entry) !== null,
             song => getSongCoverUrl(song),
             getLocalCoverAssetUrl,
             COVER_PICK_THUMBNAIL_SIZE,
         );
-    }, [coverEditingTarget, openPlaylist, surfaceProps.localSongs]);
-    const matchingSongAssignment = matchingSongId
-        ? localLibraryCatalog.assignments.find(assignment => assignment.songId === matchingSongId)
-        : undefined;
+    }, [coverEditingTarget, localSongsById, openPlaylist]);
+    const matchingSongAssignment = useMemo(
+        () => (matchingSongId
+            ? localLibraryCatalog.assignments.find(assignment => assignment.songId === matchingSongId)
+            : undefined),
+        [localLibraryCatalog.assignments, matchingSongId],
+    );
 
     return (
         <>
@@ -953,7 +973,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
             {editingEntity && (
                 <LocalLibraryEntityPanel
                     entity={editingEntity}
-                    sameKindEntities={localLibraryCatalog.entities.filter(entity => entity.kind === editingEntity.kind)}
+                    sameKindEntities={editingEntitySameKindEntities}
                     memberSongs={editingEntitySongs}
                     isDaylight={isDaylight}
                     onClose={() => setEditingEntityId(null)}

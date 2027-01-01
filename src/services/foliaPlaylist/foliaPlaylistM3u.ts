@@ -100,70 +100,140 @@ const getPathWithoutImportedRoot = (path: string): string => {
     return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
 };
 
-const addCandidate = (map: Map<string, LocalSong[]>, path: string, song: LocalSong): void => {
-    const key = path.toLocaleLowerCase();
-    const current = map.get(key) || [];
-    if (!current.some(candidate => candidate.id === song.id)) {
-        map.set(key, [...current, song]);
+const getFoldedFileName = (foldedPath: string): string => {
+    const separatorIndex = foldedPath.lastIndexOf('/');
+    return separatorIndex >= 0 ? foldedPath.slice(separatorIndex + 1) : foldedPath;
+};
+
+interface CandidateBucket {
+    songs: LocalSong[];
+    songIds: Set<string> | null;
+}
+
+interface FoldedSongEntry {
+    songId: string;
+    foldedFullPath: string;
+    prefixedFullPath: string;
+    prefixedRelativePath: string;
+}
+
+const addCandidate = (map: Map<string, CandidateBucket>, foldedKey: string, song: LocalSong): void => {
+    const current = map.get(foldedKey);
+    if (!current) {
+        map.set(foldedKey, { songs: [song], songIds: null });
+        return;
+    }
+    if (current.songIds === null) {
+        if (current.songs[0].id === song.id) return;
+        current.songIds = new Set([current.songs[0].id, song.id]);
+        current.songs.push(song);
+        return;
+    }
+    if (!current.songIds.has(song.id)) {
+        current.songIds.add(song.id);
+        current.songs.push(song);
     }
 };
 
 export const matchM3uPathsToLocalSongs = (
     paths: string[],
-    localSongs: LocalSong[],
+    localSongs: readonly LocalSong[],
 ): Omit<LocalPlaylistImportResult, 'playlist'> => {
-    const exactCandidates = new Map<string, LocalSong[]>();
-    const normalizedSongs = localSongs.flatMap(song => {
+    const exactCandidates = new Map<string, CandidateBucket>();
+    const byFileName = new Map<string, FoldedSongEntry[]>();
+
+    for (const song of localSongs) {
         const fullPath = normalizeM3uPath(song.filePath);
-        if (!fullPath) return [];
-        const relativePath = getPathWithoutImportedRoot(fullPath);
-        addCandidate(exactCandidates, fullPath, song);
-        addCandidate(exactCandidates, relativePath, song);
-        addCandidate(exactCandidates, fullPath.split('/').pop() || fullPath, song);
-        return [{ song, fullPath, relativePath }];
-    });
+        if (!fullPath) continue;
+        const foldedFullPath = fullPath.toLocaleLowerCase();
+        const foldedRelativePath = getPathWithoutImportedRoot(foldedFullPath);
+        const foldedFileName = getFoldedFileName(foldedFullPath);
+
+        addCandidate(exactCandidates, foldedFullPath, song);
+        addCandidate(exactCandidates, foldedRelativePath, song);
+        addCandidate(exactCandidates, foldedFileName, song);
+
+        const entry: FoldedSongEntry = {
+            songId: song.id,
+            foldedFullPath,
+            prefixedFullPath: `/${foldedFullPath}`,
+            prefixedRelativePath: `/${foldedRelativePath}`,
+        };
+        const fileNameBucket = byFileName.get(foldedFileName);
+        if (fileNameBucket) {
+            fileNameBucket.push(entry);
+        } else {
+            byFileName.set(foldedFileName, [entry]);
+        }
+    }
+
     const matchedSongIds: string[] = [];
     const matchedSongIdSet = new Set<string>();
     const unmatchedPaths: string[] = [];
     const ambiguousPaths: string[] = [];
 
-    paths.forEach(rawPath => {
+    for (const rawPath of paths) {
         const path = normalizeM3uPath(rawPath);
         if (!path) {
             unmatchedPaths.push(rawPath);
-            return;
+            continue;
         }
 
-        let candidates = exactCandidates.get(path.toLocaleLowerCase()) || [];
-        if (candidates.length === 0 && path.includes('/')) {
-            const foldedPath = path.toLocaleLowerCase();
-            candidates = normalizedSongs
-                .filter(({ fullPath, relativePath }) => {
-                    const foldedFullPath = fullPath.toLocaleLowerCase();
-                    const foldedRelativePath = relativePath.toLocaleLowerCase();
-                    return foldedFullPath.endsWith(`/${foldedPath}`)
-                        || foldedPath.endsWith(`/${foldedFullPath}`)
-                        || foldedPath.endsWith(`/${foldedRelativePath}`);
-                })
-                .map(({ song }) => song);
+        const foldedPath = path.toLocaleLowerCase();
+        const exactBucket = exactCandidates.get(foldedPath);
+        if (exactBucket) {
+            if (exactBucket.songs.length > 1) {
+                ambiguousPaths.push(rawPath);
+                continue;
+            }
+            const songId = exactBucket.songs[0].id;
+            if (!matchedSongIdSet.has(songId)) {
+                matchedSongIdSet.add(songId);
+                matchedSongIds.push(songId);
+            }
+            continue;
         }
 
-        const uniqueCandidates = Array.from(new Map(candidates.map(song => [song.id, song])).values());
-        if (uniqueCandidates.length === 0) {
+        if (!foldedPath.includes('/')) {
             unmatchedPaths.push(rawPath);
-            return;
-        }
-        if (uniqueCandidates.length > 1) {
-            ambiguousPaths.push(rawPath);
-            return;
+            continue;
         }
 
-        const songId = uniqueCandidates[0].id;
-        if (!matchedSongIdSet.has(songId)) {
-            matchedSongIdSet.add(songId);
-            matchedSongIds.push(songId);
+        const fileNameBucket = byFileName.get(getFoldedFileName(foldedPath));
+        if (!fileNameBucket) {
+            unmatchedPaths.push(rawPath);
+            continue;
         }
-    });
+
+        const prefixedQueryPath = `/${foldedPath}`;
+        let matchedSongId: string | null = null;
+        let isAmbiguous = false;
+        for (const entry of fileNameBucket) {
+            const matches = entry.foldedFullPath.endsWith(prefixedQueryPath)
+                || foldedPath.endsWith(entry.prefixedFullPath)
+                || foldedPath.endsWith(entry.prefixedRelativePath);
+            if (!matches) continue;
+            if (matchedSongId === null) {
+                matchedSongId = entry.songId;
+            } else if (matchedSongId !== entry.songId) {
+                isAmbiguous = true;
+                break;
+            }
+        }
+
+        if (isAmbiguous) {
+            ambiguousPaths.push(rawPath);
+            continue;
+        }
+        if (matchedSongId === null) {
+            unmatchedPaths.push(rawPath);
+            continue;
+        }
+        if (!matchedSongIdSet.has(matchedSongId)) {
+            matchedSongIdSet.add(matchedSongId);
+            matchedSongIds.push(matchedSongId);
+        }
+    }
 
     return { matchedSongIds, unmatchedPaths, ambiguousPaths };
 };
