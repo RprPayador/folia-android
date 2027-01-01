@@ -11,6 +11,16 @@ import android.webkit.WebView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.edit
 
+internal fun interface DocumentStartScriptRemover {
+    fun remove()
+}
+
+internal class WebViewThemeScriptSyncHost(
+    val isDocumentStartScriptSupported: () -> Boolean,
+    val registerDocumentStartScript: (script: String) -> DocumentStartScriptRemover?,
+    val evaluateScriptFallback: (script: String) -> Unit,
+)
+
 internal class MainActivityThemeHostDelegate(
     private val sharedPreferencesProvider: () -> SharedPreferences,
     private val activityUiModeProvider: () -> Int?,
@@ -77,8 +87,78 @@ internal class MainActivityThemeHostDelegate(
     }
 
     private var systemThemeTracker = SystemThemeStateTracker()
+    private var webViewThemeScriptSyncHost: WebViewThemeScriptSyncHost? = null
+    private var activeDocumentStartScriptRemover: DocumentStartScriptRemover? = null
 
     fun snapshot(): SystemThemeSnapshot = systemThemeTracker.snapshot()
+
+    /**
+     * 绑定 WebView 的 `document-start` 主题脚本宿主并在冷启动 `configureWebView` 阶段立即注册当前主题快照；
+     * 同时补发一次首屏脚本以覆盖文档开始加载的窗口期。
+     */
+    fun attachWebViewThemeSyncHost(host: WebViewThemeScriptSyncHost) {
+        webViewThemeScriptSyncHost = host
+        refreshDocumentStartThemeScriptImmediate(
+            snapshot = systemThemeTracker.snapshot(),
+            pushFallbackImmediately = true,
+        )
+    }
+
+    /** 在 Activity 销毁时移除已注册的 `document-start` 脚本句柄并清空宿主引用。 */
+    fun detachWebViewThemeSyncHost() {
+        removeActiveDocumentStartScript()
+        webViewThemeScriptSyncHost = null
+    }
+
+    /** 对不支持 `DOCUMENT_START_SCRIPT`（或注册失败）的旧版 WebView，在页面生命周期节点补发当前主题快照脚本。 */
+    fun pushSystemThemeFallbackIfNeeded() {
+        val host = webViewThemeScriptSyncHost ?: return
+        if (activeDocumentStartScriptRemover != null) return
+        val script = SystemThemeStateTracker.buildWebSyncScript(systemThemeTracker.snapshot())
+        runCatching {
+            host.evaluateScriptFallback(script)
+        }.onFailure { err ->
+            logDebug(TAG, "[pushSystemThemeFallbackIfNeeded] Failed to evaluate fallback system theme script", err)
+        }
+    }
+
+    private fun removeActiveDocumentStartScript() {
+        val existing = activeDocumentStartScriptRemover ?: return
+        activeDocumentStartScriptRemover = null
+        runCatching {
+            existing.remove()
+        }.onFailure { err ->
+            logDebug(TAG, "[removeActiveDocumentStartScript] Failed to remove previous document-start theme script", err)
+        }
+    }
+
+    private fun refreshDocumentStartThemeScriptImmediate(
+        snapshot: SystemThemeSnapshot,
+        pushFallbackImmediately: Boolean = false,
+    ) {
+        val host = webViewThemeScriptSyncHost ?: return
+        removeActiveDocumentStartScript()
+        val script = SystemThemeStateTracker.buildWebSyncScript(snapshot)
+        val supported = runCatching {
+            host.isDocumentStartScriptSupported()
+        }.onFailure { err ->
+            logDebug(TAG, "[refreshDocumentStartThemeScript] Failed to query DOCUMENT_START_SCRIPT support", err)
+        }.getOrDefault(false)
+        if (supported) {
+            activeDocumentStartScriptRemover = runCatching {
+                host.registerDocumentStartScript(script)
+            }.onFailure { err ->
+                logDebug(TAG, "[refreshDocumentStartThemeScript] Failed to register document-start theme script", err)
+            }.getOrNull()
+        }
+        if (pushFallbackImmediately || activeDocumentStartScriptRemover == null) {
+            runCatching {
+                host.evaluateScriptFallback(script)
+            }.onFailure { err ->
+                logDebug(TAG, "[refreshDocumentStartThemeScript] Failed to evaluate fallback system theme script", err)
+            }
+        }
+    }
 
     fun initializeOnCreate(): SystemThemeSnapshot {
         val initialThemeMode = readPersistedNativeThemeMode()
@@ -208,15 +288,16 @@ internal class MainActivityThemeHostDelegate(
             isAppNightModeOverridden = isAppNightModeOverridden,
         ) ?: return systemThemeTracker.snapshot()
         onLightSystemBarsChanged(next.effectiveIsDaylight)
-        if (applyWindowAppearance) {
-            runOnUiThread(
-                Runnable {
-                    if (!isHostDestroyedOrFinishing()) {
+        runOnUiThread(
+            Runnable {
+                if (!isHostDestroyedOrFinishing()) {
+                    if (applyWindowAppearance) {
                         onApplyWindowAppearance(next.effectiveIsDaylight)
                     }
-                },
-            )
-        }
+                    refreshDocumentStartThemeScriptImmediate(systemThemeTracker.snapshot())
+                }
+            },
+        )
         dispatchSystemThemeChanged(next)
         return next
     }
@@ -252,6 +333,9 @@ internal class MainActivityThemeHostDelegate(
                 onApplyWindowAppearance(snapshot.effectiveIsDaylight)
                 applyApplicationNightMode(mode)
                 onNotifyActiveLoginDialog()
+                if (changed != null && !isHostDestroyedOrFinishing()) {
+                    refreshDocumentStartThemeScriptImmediate(systemThemeTracker.snapshot())
+                }
             },
         )
         if (changed != null) {
