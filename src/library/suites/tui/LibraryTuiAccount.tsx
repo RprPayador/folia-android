@@ -1,7 +1,8 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { LibraryAccountSurfaceProps } from '../../core/account/account.contract';
 import { useLibraryAccountPendingSwitch, type LibraryProviderSwitchView } from '../../core/account/useLibraryAccount';
+import { useDialogA11y } from '../../../components/shared/useDialogA11y';
 import { useLibraryTuiAccountKeys } from './useLibraryTuiAccountKeys';
 
 // src/library/suites/tui/LibraryTuiAccount.tsx
@@ -23,12 +24,14 @@ const resolveTuiBoxBackground = (themeBackground: string | undefined) => (
 );
 
 const LibraryTuiAccountConfirm: React.FC<{
+    panelRef: React.RefObject<HTMLElement | null>;
     view: LibraryProviderSwitchView;
     accentColor: string;
     boxBackground: string;
     onConfirm: () => void;
     onCancel: () => void;
 }> = ({
+    panelRef,
     view,
     accentColor,
     boxBackground,
@@ -36,20 +39,25 @@ const LibraryTuiAccountConfirm: React.FC<{
     onCancel,
 }) => {
     const { t } = useTranslation();
+    const titleId = useId();
+    const descriptionId = useId();
     return (
         <section
+            ref={panelRef}
             role="alertdialog"
             aria-modal="true"
-            aria-label={view.title}
+            aria-labelledby={titleId}
+            aria-describedby={descriptionId}
+            tabIndex={-1}
             data-tui-account-confirm={view.request.to}
             data-tui-confirm-reason={view.request.reason}
-            className="relative w-full max-w-md border px-4 pb-3 pt-4 text-[13px]"
+            className="relative w-full max-w-md border px-4 pb-3 pt-4 text-[13px] outline-none"
             style={{ borderColor: accentColor, backgroundColor: boxBackground, color: 'var(--text-primary)' }}
         >
-            <h3 className="absolute -top-2.5 left-3 px-1 font-bold" style={{ color: accentColor, backgroundColor: boxBackground }}>
+            <h3 id={titleId} className="absolute -top-2.5 left-3 px-1 font-bold" style={{ color: accentColor, backgroundColor: boxBackground }}>
                 {view.title}
             </h3>
-            <p data-tui-confirm-message>{view.description}</p>
+            <p id={descriptionId} data-tui-confirm-message>{view.description}</p>
             <div className="mt-2 flex flex-wrap items-center gap-x-3">
                 <button type="button" data-tui-confirm-answer="confirm" onClick={onConfirm} className="hover:underline" style={{ color: accentColor }}>
                     {`[${t('libraryTui.confirm')}]`}
@@ -68,24 +76,29 @@ const LibraryTuiAccount: React.FC<LibraryAccountSurfaceProps> = ({ account, them
     const accentColor = theme.accentColor || 'currentColor';
     const boxBackground = resolveTuiBoxBackground(theme.backgroundColor);
     const containerRef = useRef<HTMLDivElement>(null);
+    const panelRef = useRef<HTMLElement>(null);
     const visible = Boolean(pendingSwitch);
 
-    // 显示出来时把焦点拿进层里：首页上开着的行内输入框不该继续接收按键。
-    useEffect(() => {
-        if (visible && isInteractive) containerRef.current?.focus({ preventScroll: true });
-    }, [visible, isInteractive, pendingSwitch?.request.id]);
+    useDialogA11y({
+        isOpen: visible && isInteractive,
+        panelRef,
+        onClose: () => {
+            if (pendingSwitch) account.cancelSwitch(pendingSwitch.request.id);
+        },
+    });
 
     useLibraryTuiAccountKeys({
         isActive: visible && isInteractive,
         containerRef,
+        passThroughEscape: true,
         onKey: (key) => {
             if (!pendingSwitch) return false;
-            const requestId = pendingSwitch.request.id;
             // 不 await：controller 同步清掉待确认请求，层随之收起；离开旧平台与读账号在后台走完。
-            if (key === 'Enter') void account.confirmSwitch(requestId);
-            else if (key === 'Escape') account.cancelSwitch(requestId);
-            else return false;
-            return true;
+            if (key === 'Enter') {
+                void account.confirmSwitch(pendingSwitch.request.id);
+                return true;
+            }
+            return false;
         },
     });
 
@@ -105,6 +118,7 @@ const LibraryTuiAccount: React.FC<LibraryAccountSurfaceProps> = ({ account, them
             }}
         >
             <LibraryTuiAccountConfirm
+                panelRef={panelRef}
                 view={pendingSwitch}
                 accentColor={accentColor}
                 boxBackground={boxBackground}

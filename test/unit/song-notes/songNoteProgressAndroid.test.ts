@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SongResult, Theme } from '../../../src/types';
 import { SettingsKitThemeContext } from '../../../src/components/modal/settings/kit/kitTheme';
+import { getOpenDialogCount } from '../../../src/components/shared/useDialogA11y';
 import { SongNoteMarks, SongNotePinHost } from '../../../src/components/song-notes/SongNoteProgress';
 import { closeSongNotePin, useSongNotePinStore } from '../../../src/components/song-notes/songNotePin';
 import type { SongNoteComment } from '../../../src/components/song-notes/songNotesModel';
@@ -205,7 +206,7 @@ describe('SongNotePinHost and SongNoteMarks on Android', () => {
             expect(document.body.querySelector<HTMLInputElement>('.song-note-pin-popover-input')?.value).toBe('Beautiful piano phrase');
 
             // Tapping backdrop while draft is non-empty must NOT silently discard.
-            const backdrop = document.body.querySelector<HTMLButtonElement>('[data-song-note-pin-backdrop]');
+            const backdrop = document.body.querySelector<HTMLElement>('[data-song-note-pin-backdrop]');
             await act(async () => {
                 backdrop?.click();
             });
@@ -249,7 +250,7 @@ describe('SongNotePinHost and SongNoteMarks on Android', () => {
             await act(async () => {
                 useSongNotePinStore.setState({ pending: { song: sampleSong, at: 130, anchor: sampleAnchor }, blurClosedAt: 0 });
             });
-            const emptyBackdrop = document.body.querySelector<HTMLButtonElement>('[data-song-note-pin-backdrop]');
+            const emptyBackdrop = document.body.querySelector<HTMLElement>('[data-song-note-pin-backdrop]');
             await act(async () => {
                 emptyBackdrop?.click();
             });
@@ -547,5 +548,91 @@ describe('SongNotePinHost and SongNoteMarks on Android', () => {
         expect(daylightNoteSupports).toContain('backdrop-filter: none;');
         expect(daylightNoteSupports).toContain('color-mix(in srgb, var(--android-paper) 96%, transparent)');
         expect(daylightNoteSupports).toContain('color: var(--android-ink);');
+    });
+
+    it('wires Android SongNotePinHost drawer to useDialogA11y with non-focusable backdrop, Tab trap, Escape behavior, and focus restore', async () => {
+        const opener = document.createElement('button');
+        opener.type = 'button';
+        opener.textContent = 'Pin now';
+        document.body.appendChild(opener);
+        opener.focus();
+        expect(document.activeElement).toBe(opener);
+
+        try {
+            root = createRoot(container as HTMLDivElement);
+            await act(async () => {
+                root?.render(React.createElement(SongNotePinHost));
+            });
+            expect(getOpenDialogCount()).toBe(0);
+
+            await act(async () => {
+                useSongNotePinStore.setState({ pending: { song: sampleSong, at: 88, anchor: sampleAnchor }, blurClosedAt: 0 });
+            });
+
+            expect(getOpenDialogCount()).toBe(1);
+            const backdrop = document.body.querySelector<HTMLElement>('[data-song-note-pin-backdrop]');
+            expect(backdrop?.tagName).toBe('DIV');
+            expect(backdrop?.getAttribute('aria-hidden')).toBe('true');
+            expect(backdrop?.getAttribute('tabindex')).toBeNull();
+
+            const drawer = document.body.querySelector<HTMLElement>('[data-song-note-pin-drawer]');
+            expect(drawer?.getAttribute('role')).toBe('dialog');
+            expect(drawer?.getAttribute('aria-modal')).toBe('true');
+
+            const closeBtn = drawer!.querySelector<HTMLButtonElement>('[data-song-note-pin-action="discard"]')!;
+            const input = drawer!.querySelector<HTMLInputElement>('.song-note-pin-popover-input')!;
+            const markBtn = drawer!.querySelector<HTMLButtonElement>('[data-song-note-pin-action="mark"]')!;
+            const saveBtn = drawer!.querySelector<HTMLButtonElement>('[data-song-note-pin-action="save"]')!;
+            const rectList = [{ width: 40, height: 20 }] as unknown as DOMRectList;
+            closeBtn.getClientRects = () => rectList;
+            input.getClientRects = () => rectList;
+            markBtn.getClientRects = () => rectList;
+            saveBtn.getClientRects = () => rectList;
+            expect(document.activeElement).toBe(input);
+
+            // Tab traps strictly inside the drawer: Save -> Close, Shift+Tab Close -> Save.
+            await act(async () => {
+                saveBtn.focus();
+            });
+            const tabForward = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+            await act(async () => {
+                saveBtn.dispatchEvent(tabForward);
+            });
+            expect(tabForward.defaultPrevented).toBe(true);
+            expect(document.activeElement).toBe(closeBtn);
+
+            const tabBackward = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+            await act(async () => {
+                closeBtn.dispatchEvent(tabBackward);
+            });
+            expect(tabBackward.defaultPrevented).toBe(true);
+            expect(document.activeElement).toBe(saveBtn);
+
+            // Escape on a drawer button closes via useDialogA11y (discard) and restores focus to opener.
+            await act(async () => {
+                saveBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            });
+            expect(useSongNotePinStore.getState().pending).toBeNull();
+            expect(writeSongCommentMock).not.toHaveBeenCalled();
+            expect(getOpenDialogCount()).toBe(0);
+            expect(document.activeElement).toBe(opener);
+
+            // Re-open and press Escape inside the input -> preserves "mark only" behavior without double-closing.
+            await act(async () => {
+                useSongNotePinStore.setState({ pending: { song: sampleSong, at: 102, anchor: sampleAnchor }, blurClosedAt: 0 });
+            });
+            const reopenedInput = document.body.querySelector<HTMLInputElement>('.song-note-pin-popover-input')!;
+            expect(document.activeElement).toBe(reopenedInput);
+            await act(async () => {
+                reopenedInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+            });
+            expect(useSongNotePinStore.getState().pending).toBeNull();
+            expect(writeSongCommentMock).toHaveBeenCalledTimes(1);
+            expect(writeSongCommentMock).toHaveBeenCalledWith(sampleSong, '', 102);
+            expect(getOpenDialogCount()).toBe(0);
+            expect(document.activeElement).toBe(opener);
+        } finally {
+            opener.remove();
+        }
     });
 });

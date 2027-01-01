@@ -23,7 +23,6 @@ export type LibraryTuiHomeRowProps = {
     rows: LibraryDirectoryRow<LibraryTuiDirectoryEntry>[];
     /** 筛选、隐藏视图之后的条目（树节点的选中状态按它算）。 */
     displayItems: LibraryTuiDirectoryEntry[];
-    optionIdPrefix: string;
     focusedRow: number;
     selectedIds: ReadonlySet<string>;
     hiddenIds: ReadonlySet<string>;
@@ -55,7 +54,7 @@ const selectionMark = (row: LibraryDirectoryRow<LibraryTuiDirectoryEntry>, props
 };
 
 const LibraryTuiHomeRow = (props: RowComponentProps<LibraryTuiHomeRowProps>): React.ReactElement | null => {
-    const { index, style, rows, optionIdPrefix, focusedRow, hiddenIds, accentBackground, accentColor, typeLabel, onFocusRow, onActivateRow, onToggleHidden } = props;
+    const { index, style, rows, focusedRow, hiddenIds, accentBackground, accentColor, typeLabel, onFocusRow, onActivateRow, onToggleHidden } = props;
     const row = rows[index];
     if (!row) return null;
 
@@ -74,6 +73,15 @@ const LibraryTuiHomeRow = (props: RowComponentProps<LibraryTuiHomeRowProps>): Re
 
     return (
         <div
+            role="listitem"
+            aria-current={isFocused ? 'true' : undefined}
+            aria-posinset={index + 1}
+            aria-setsize={rows.length}
+            data-tui-home-row={index}
+            data-tui-home-key={row.key}
+            data-tui-focused={isFocused ? 'true' : undefined}
+            data-library-entry={item ? String(item.id) : undefined}
+            data-tui-hidden={hidden || undefined}
             style={{
                 ...style,
                 backgroundColor: isFocused ? accentBackground : undefined,
@@ -82,13 +90,6 @@ const LibraryTuiHomeRow = (props: RowComponentProps<LibraryTuiHomeRowProps>): Re
             className={`grid cursor-default select-none ${LIBRARY_TUI_HOME_ROW_COLUMNS} items-center gap-x-3 px-4 text-[13px]`}
         >
             <div
-                id={`${optionIdPrefix}-${index}`}
-                role="option"
-                aria-selected={isFocused}
-                data-tui-home-row={index}
-                data-tui-home-key={row.key}
-                data-library-entry={item ? String(item.id) : undefined}
-                data-tui-hidden={hidden || undefined}
                 onClick={() => onFocusRow(index)}
                 onDoubleClick={() => onActivateRow(index)}
                 className={`grid min-w-0 ${LIBRARY_TUI_HOME_MAIN_COLUMNS} items-center gap-x-3`}

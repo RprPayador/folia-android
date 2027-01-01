@@ -207,15 +207,20 @@ const BravaisSeamFormView: React.FC<{ form: BravaisSeamForm }> = ({ form }) => {
                             </button>
                         )}
                     </BravaisSeamFlip>}
-                    <div className="bravais-form-list" role="listbox" aria-label={labels.title}>
-                        {(form.playlists ?? []).map(playlist => (
-                            <button key={playlist.id} type="button" role="option" aria-selected={false} className="bravais-form-row"
-                                data-bravais-form-playlist={playlist.id} disabled={pending} onClick={() => form.onPick?.(playlist.id)}>
-                                {playlist.name}
-                            </button>
-                        ))}
-                        {(form.playlists ?? []).length === 0 && labels.empty && <p className="bravais-form-message">{labels.empty}</p>}
-                    </div>
+                    {(form.playlists ?? []).length > 0 ? (
+                        <div className="bravais-form-list" role="listbox" aria-label={labels.title}>
+                            {(form.playlists ?? []).map(playlist => (
+                                <button key={playlist.id} type="button" role="option" aria-selected={false} className="bravais-form-row"
+                                    data-bravais-form-playlist={playlist.id} disabled={pending} onClick={() => form.onPick?.(playlist.id)}>
+                                    {playlist.name}
+                                </button>
+                            ))}
+                        </div>
+                    ) : labels.empty ? (
+                        <div className="bravais-form-list">
+                            <p className="bravais-form-message">{labels.empty}</p>
+                        </div>
+                    ) : null}
                     {!state.creating && (
                         <span className="bravais-form-buttons">
                             <button type="button" className="bravais-chrome-button" data-bravais-form-action="cancel" onClick={form.onCancel}>{labels.cancel}</button>
