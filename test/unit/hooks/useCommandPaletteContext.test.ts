@@ -4,8 +4,14 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { recommendationPreferencesCommand } from '@/components/command-palette/commands/recommendationPreferencesCommand';
+import * as commandRegistry from '@/components/command-palette/commandRegistry';
 import { useCommandPalette } from '@/components/command-palette/useCommandPalette';
-import { useCommandPaletteContext, type CommandPaletteContextDeps } from '@/hooks/useCommandPaletteContext';
+import {
+    buildCommandPaletteContextSnapshot,
+    useCommandPaletteContext,
+    type CommandPaletteContextDeps,
+} from '@/hooks/useCommandPaletteContext';
+import { useAudioSettingsStore } from '@/stores/useAudioSettingsStore';
 import { useOnlineProviderAccountStore } from '@/stores/useOnlineProviderAccountStore';
 import { usePersonalFmModeStore } from '@/stores/usePersonalFmModeStore';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
@@ -152,5 +158,51 @@ describe('recommendation preferences command visibility', () => {
         act(() => register(true));
         expect(palette.renderCount()).toBe(renders);
         expect(palette.isOffered()).toBe(true);
+    });
+});
+
+describe('closed command palette short-circuit and snapshot builder', () => {
+    it('builds pure context snapshots without subscribing hooks and skips command scans across 20 closed-state updates', () => {
+        const deps = { isPersonalFmModeSupported: true } as CommandPaletteContextDeps;
+        const actions = {} as LyricSegmentationActions;
+        const enabledSpy = vi.spyOn(commandRegistry, 'isCommandPaletteCommandEnabled');
+        let palette!: ReturnType<typeof useCommandPalette>;
+
+        const Probe = () => {
+            const context = useCommandPaletteContext(deps, actions);
+            palette = useCommandPalette({ context, isBlocked: false });
+            return null;
+        };
+
+        container = document.body.appendChild(document.createElement('div'));
+        root = createRoot(container);
+        act(() => root!.render(createElement(Probe)));
+
+        expect(palette.isOpen).toBe(false);
+        expect(palette.availableCommands).toEqual([]);
+        expect(palette.matches).toEqual([]);
+        expect(palette.pinnedCommands).toEqual([]);
+        expect(palette.activePreview).toBeNull();
+        expect(enabledSpy).toHaveBeenCalledTimes(0);
+
+        for (let i = 0; i < 20; i += 1) {
+            act(() => {
+                useAudioSettingsStore.getState().handleSetVolume(0.2 + i * 0.03);
+            });
+        }
+
+        // Closed palette must never run full command-enablement scans on store updates.
+        expect(enabledSpy).toHaveBeenCalledTimes(0);
+
+        // Pure snapshot builder reflects latest store state without mounting any hooks.
+        const snapshot = buildCommandPaletteContextSnapshot(deps, actions);
+        expect(snapshot.playback.volume).toBeCloseTo(0.2 + 19 * 0.03, 5);
+
+        // Opening the palette immediately evaluates commands as normal.
+        act(() => palette.open());
+        expect(palette.isOpen).toBe(true);
+        expect(enabledSpy.mock.calls.length).toBeGreaterThan(0);
+
+        enabledSpy.mockRestore();
     });
 });
