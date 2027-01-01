@@ -9,18 +9,21 @@
 
 'use strict';
 
-/*
+/**
  * `load(name)` is `require` by default; tests hand in their own to see which module is picked. The first
  * of `original-fs` and `fs` that loads is the answer.
+ * @param {(id: string) => unknown} [load]
+ * @returns {typeof import('node:fs')}
  */
 const pickRawFs = (load = require) => {
     try {
-        return load('original-fs');
+        return /** @type {typeof import('node:fs')} */ (load('original-fs'));
     } catch {
-        return load('fs');
+        return /** @type {typeof import('node:fs')} */ (load('fs'));
     }
 };
 
+/** @type {typeof import('node:fs')} */
 const rawFs = pickRawFs();
 
 module.exports = { rawFs, pickRawFs };

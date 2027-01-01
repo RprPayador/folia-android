@@ -40,6 +40,8 @@ type PopoverProps = {
     id?: string;
     role?: React.AriaRole;
     'aria-label'?: string;
+    'aria-labelledby'?: string;
+    'aria-describedby'?: string;
     /** For the layer itself: its padding, a larger radius. */
     className?: string;
     children: React.ReactNode;

@@ -6,6 +6,7 @@ import type {
     AndroidSleepTimerExpiredEvent,
 } from '../../../../src/utils/android/nativePlugin';
 import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY } from '../../../helpers/appState';
+import { waitForAnimationFrames } from '../../../helpers/deterministicWait';
 
 // test/ui/android/helpers/androidFixtures.ts
 // Shared offline fixtures, route stubs, mocked Capacitor native bridge, and interaction helpers
@@ -550,11 +551,39 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
         initialFold: AndroidFoldPostureState | null;
     }) => {
         const preservedLayout = sessionStorage.getItem('android_test_streaming_layout');
+        const preserveSnapshots = sessionStorage.getItem('android_test_preserve_snapshots') === '1';
+        const restoredFromSavedState = sessionStorage.getItem('android_test_restored_from_saved_state') === '1';
+        const launchContextMode = sessionStorage.getItem('android_test_launch_context_mode') || 'global';
+        const preservedUiSnapshot = preserveSnapshots
+            ? localStorage.getItem('android_ui_session_snapshot_v1')
+            : null;
+        const preservedNavSnapshot = preserveSnapshots
+            ? localStorage.getItem('android_nav_session_snapshot_v1')
+            : null;
+        const preservedLastAppView = preserveSnapshots
+            ? localStorage.getItem('last_app_view')
+            : null;
         localStorage.clear();
         sessionStorage.clear();
         if (preservedLayout) {
             sessionStorage.setItem('android_test_streaming_layout', preservedLayout);
             localStorage.setItem('android_streaming_multi_source_layout', preservedLayout);
+        }
+        if (preservedUiSnapshot !== null) {
+            localStorage.setItem('android_ui_session_snapshot_v1', preservedUiSnapshot);
+        }
+        if (preservedNavSnapshot !== null) {
+            localStorage.setItem('android_nav_session_snapshot_v1', preservedNavSnapshot);
+        }
+        if (preservedLastAppView !== null) {
+            localStorage.setItem('last_app_view', preservedLastAppView);
+        }
+        if (restoredFromSavedState && launchContextMode === 'global') {
+            (window as unknown as { __foliaAndroidLaunchContext?: unknown }).__foliaAndroidLaunchContext = {
+                restoredFromSavedState: true,
+                immersiveRequested: false,
+                lightSystemBarsRequested: payload.daylight,
+            };
         }
 
         localStorage.setItem('library_suite_prompt_seen', 'true');
@@ -644,6 +673,14 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
                         immersive: false,
                         statusBarVisible: true,
                         navigationBarVisible: true,
+                    });
+                },
+                getLaunchContext: () => {
+                    calls.push({ method: 'getLaunchContext', args: [] });
+                    return Promise.resolve({
+                        restoredFromSavedState,
+                        immersiveRequested: false,
+                        lightSystemBarsRequested: payload.daylight,
                     });
                 },
                 getImmersiveMode: () => {
@@ -1216,7 +1253,14 @@ export async function applySafeInsets(
             detail: { top: t, right: r, bottom: b, left: l, immersive: false, statusBarVisible: true, navigationBarVisible: true },
         }));
     }, [top, right, bottom, left] as const);
-    await page.waitForTimeout(60);
+    await expect.poll(async () => page.evaluate(([t, r, b, l]) => {
+        const root = document.documentElement;
+        return root.style.getPropertyValue('--android-safe-top') === `${t}px`
+            && root.style.getPropertyValue('--android-safe-right') === `${r}px`
+            && root.style.getPropertyValue('--android-safe-bottom') === `${b}px`
+            && root.style.getPropertyValue('--android-safe-left') === `${l}px`;
+    }, [top, right, bottom, left] as const), { timeout: 5_000 }).toBe(true);
+    await waitForAnimationFrames(page, 2);
 }
 
 /** Dispatches the Android hardware/gesture Back event (`folia-android-back`) on window. */
@@ -1250,7 +1294,15 @@ export async function applyFoldPosture(
             detail: fold,
         }));
     }, snapshot);
-    await page.waitForTimeout(60);
+    await expect.poll(async () => page.evaluate((fold: AndroidFoldPostureState) => {
+        const root = document.documentElement;
+        return root.getAttribute('data-android-fold-posture') === fold.posture
+            && root.getAttribute('data-android-fold-orientation') === fold.orientation
+            && root.getAttribute('data-android-fold-separating') === (fold.isSeparating ? 'true' : 'false')
+            && root.style.getPropertyValue('--android-fold-width') === `${fold.width}px`
+            && root.style.getPropertyValue('--android-fold-height') === `${fold.height}px`;
+    }, snapshot), { timeout: 5_000 }).toBe(true);
+    await waitForAnimationFrames(page, 2);
     return snapshot;
 }
 
@@ -1410,12 +1462,22 @@ export async function getNativeListenerCount(page: Page, eventName: string): Pro
     }, eventName);
 }
 
-/** Wakes the player HUD idle timer via a touch pointermove event. */
+/** Wakes the player HUD idle timer via a touch pointermove event and waits for interactive HUD readiness. */
 export async function wakePlayerHud(page: Page): Promise<void> {
-    await page.evaluate(() => {
+    await expect.poll(async () => page.evaluate(() => {
         window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'touch', clientX: 4, clientY: 4 }));
-    });
-    await page.waitForTimeout(350);
+        const backBtn = document.querySelector<HTMLElement>('[data-testid="android-player-back"]');
+        if (backBtn) {
+            const style = getComputedStyle(backBtn);
+            return !backBtn.hasAttribute('inert') && style.pointerEvents !== 'none' && Number(style.opacity) > 0.5;
+        }
+        const trackInfo = document.querySelector<HTMLElement>('[data-testid="android-fullscreen-track-info"]');
+        if (trackInfo) {
+            return trackInfo.getAttribute('data-hud-hidden') === 'false';
+        }
+        return true;
+    }), { timeout: 5_000 }).toBe(true);
+    await waitForAnimationFrames(page, 2);
 }
 
 /** Keeps the player HUD awake while waiting for pointer-events and performing a real click. */
@@ -1441,15 +1503,15 @@ export async function wakePlayerHudAndClick(page: Page, target: Locator, timeout
         while (Date.now() < deadline) {
             const remaining = Math.max(1000, deadline - Date.now());
             try {
-                const isClickable = await target.evaluate(element => getComputedStyle(element).pointerEvents !== 'none');
-                if (!isClickable) {
-                    await page.waitForTimeout(150);
-                    continue;
-                }
+                await expect.poll(
+                    async () => target.evaluate(element => getComputedStyle(element).pointerEvents !== 'none'),
+                    { timeout: Math.min(5_000, remaining) },
+                ).toBe(true);
                 await target.click({ timeout: Math.min(8_000, remaining) });
                 return;
             } catch (error) {
                 lastError = error;
+                await waitForAnimationFrames(page, 2);
             }
         }
         throw lastError instanceof Error ? lastError : new Error('Timed out waiting to click player HUD control');
@@ -1466,4 +1528,35 @@ export async function ensureAccordionExpanded(page: Page, providerId: string): P
         await header.click();
     }
     await expect(header).toHaveAttribute('aria-expanded', 'true');
+}
+
+/**
+ * Arms one-shot snapshot preservation and optional `savedInstanceState` recreation flags in
+ * `sessionStorage` so the immediately following `page.reload()` simulates Android Activity recreation
+ * (or a cold start that inspects stale snapshots).
+ */
+export async function armAndroidActivityRecreation(
+    page: Page,
+    options: {
+        restoredFromSavedState?: boolean;
+        preserveSnapshots?: boolean;
+        launchContextMode?: 'global' | 'plugin';
+    } = {},
+): Promise<void> {
+    const restored = options.restoredFromSavedState ?? true;
+    const preserve = options.preserveSnapshots ?? true;
+    const mode = options.launchContextMode ?? 'global';
+    await page.evaluate(([isRestored, shouldPreserve, contextMode]) => {
+        if (shouldPreserve) {
+            sessionStorage.setItem('android_test_preserve_snapshots', '1');
+        } else {
+            sessionStorage.removeItem('android_test_preserve_snapshots');
+        }
+        if (isRestored) {
+            sessionStorage.setItem('android_test_restored_from_saved_state', '1');
+        } else {
+            sessionStorage.removeItem('android_test_restored_from_saved_state');
+        }
+        sessionStorage.setItem('android_test_launch_context_mode', contextMode);
+    }, [restored, preserve, mode] as const);
 }

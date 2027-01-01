@@ -198,6 +198,43 @@ describe('buildObsAppearanceFromShortcode', () => {
         expect(a.lyricsFontFallbackFamilies).toBeUndefined();
         expect(a.subtitleFontFallbackFamilies).toBeUndefined();
     });
+
+    it('filters static OBS theme decorations according to atwc/atli and legacy atd flags', () => {
+        const decoratedTheme = {
+            light: {
+                ...sampleConfig.theme.light,
+                wordColors: [{ word: 'sun', color: '#f59e0b' }],
+                lyricsIcons: ['sun'],
+            },
+            dark: {
+                ...sampleConfig.theme.dark,
+                wordColors: [{ word: 'moon', color: '#38bdf8' }],
+                lyricsIcons: ['moon'],
+            },
+        };
+
+        const splitOff = compressConfig({
+            theme: decoratedTheme,
+            aiThemeWordColorsEnabled: false,
+            aiThemeLyricsIconsEnabled: true,
+        });
+        const splitAppearance = buildObsAppearanceFromShortcode(splitOff, { isDaylight: false, transparent: false });
+        expect(splitAppearance.aiThemeWordColorsEnabled).toBe(false);
+        expect(splitAppearance.aiThemeLyricsIconsEnabled).toBe(true);
+        expect(splitAppearance.theme?.wordColors).toEqual([]);
+        expect(splitAppearance.theme?.lyricsIcons).toEqual(['moon']);
+
+        const legacyOffWithWordOverride = compressConfig({
+            theme: decoratedTheme,
+            aiThemeDecorationsEnabled: false,
+            aiThemeWordColorsEnabled: true,
+        });
+        const legacyAppearance = buildObsAppearanceFromShortcode(legacyOffWithWordOverride, { isDaylight: true, transparent: false });
+        expect(legacyAppearance.aiThemeWordColorsEnabled).toBe(true);
+        expect(legacyAppearance.aiThemeLyricsIconsEnabled).toBe(false);
+        expect(legacyAppearance.theme?.wordColors).toEqual([{ word: 'sun', color: '#f59e0b' }]);
+        expect(legacyAppearance.theme?.lyricsIcons).toEqual([]);
+    });
 });
 
 describe('parseObsWebParams', () => {

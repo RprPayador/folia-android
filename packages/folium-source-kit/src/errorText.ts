@@ -11,7 +11,7 @@ export const errorMessage = (thrown: unknown): string => {
     if (thrown instanceof Error) {
         if (thrown.message) return thrown.message;
         const { errors, cause } = thrown as { errors?: unknown; cause?: unknown };
-        const inside = Array.isArray(errors) ? errors[0] : cause;
+        const inside: unknown = Array.isArray(errors) ? (errors as readonly unknown[])[0] : cause;
         return inside instanceof Error ? inside.message : '';
     }
     if (typeof thrown !== 'object' || thrown === null) return String(thrown);

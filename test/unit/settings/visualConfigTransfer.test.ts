@@ -85,6 +85,46 @@ describe('applyImportedConfig', () => {
         expect(useThemeSettingsStore.getState().followSystemTheme).toBe(false);
     });
 
+    it('exports and imports split AI theme decoration toggles and honors legacy aiThemeDecorationsEnabled with split precedence', () => {
+        const themeStore = useThemeSettingsStore.getState();
+        onTestFinished(() => {
+            themeStore.handleToggleAiThemeWordColors(true);
+            themeStore.handleToggleAiThemeLyricsIcons(true);
+        });
+
+        themeStore.handleToggleAiThemeWordColors(false);
+        themeStore.handleToggleAiThemeLyricsIcons(true);
+        const exported = buildCurrentConfig(controls(), 'none');
+        expect(exported.aiThemeWordColorsEnabled).toBe(false);
+        expect(exported.aiThemeLyricsIconsEnabled).toBe(true);
+
+        // Legacy combined flag sets both switches when split flags are absent.
+        applyImportedConfig({ aiThemeDecorationsEnabled: false }, ['aiThemeDecorationsEnabled'], controls());
+        expect(useThemeSettingsStore.getState().aiThemeWordColorsEnabled).toBe(false);
+        expect(useThemeSettingsStore.getState().aiThemeLyricsIconsEnabled).toBe(false);
+
+        // Split flags take precedence over the legacy combined flag.
+        applyImportedConfig(
+            { aiThemeDecorationsEnabled: false, aiThemeWordColorsEnabled: true },
+            ['aiThemeDecorationsEnabled', 'aiThemeWordColorsEnabled'],
+            controls(),
+        );
+        expect(useThemeSettingsStore.getState().aiThemeWordColorsEnabled).toBe(true);
+        expect(useThemeSettingsStore.getState().aiThemeLyricsIconsEnabled).toBe(false);
+
+        // Unselected split flag is left untouched.
+        applyImportedConfig({ aiThemeLyricsIconsEnabled: true }, [], controls());
+        expect(useThemeSettingsStore.getState().aiThemeLyricsIconsEnabled).toBe(false);
+
+        // Plan skips legacy aiThemeDecorationsEnabled when both split fields are present.
+        const { plan } = planConfigImport(
+            compressConfig({ aiThemeDecorationsEnabled: false, aiThemeWordColorsEnabled: true, aiThemeLyricsIconsEnabled: true }),
+            controls(),
+        );
+        expect(plan.changes.map(change => change.key)).toContain('aiThemeLyricsIconsEnabled');
+        expect(plan.changes.map(change => change.key)).not.toContain('aiThemeDecorationsEnabled');
+    });
+
     it('writes numbering only the playing song to the tile wall store, and only when picked', () => {
         onTestFinished(() => useLatticeSettingsStore.getState().handleToggleLatticeBadgeCurrentOnly(false));
         applyImportedConfig({ latticeBadgeCurrentOnly: true }, ['latticeBadgeCurrentOnly'], controls());

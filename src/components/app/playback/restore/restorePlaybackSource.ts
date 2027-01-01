@@ -1,7 +1,7 @@
 import i18n from '../../../../i18n/config';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { getCachedCoverUrl, loadCachedOrFetchCover } from '../../../../services/coverCache';
-import { getLocalSongs } from '../../../../services/db';
+import { getLocalSongResult, getLocalSongs } from '../../../../services/db';
 import { applyLocalLibraryEntityDisplay, buildUnifiedLocalSong } from '../../../../services/playbackAdapters';
 import { getLocalLibraryCatalogSnapshot } from '../../../../services/localLibraryEntityRepository';
 import { getNavidromeConfig } from '../../../../services/navidromeService';
@@ -275,22 +275,29 @@ const restoreSourceForSong = async (
                 notifyPlaybackFailed({ song, reason: null, phase: 'restore', willAutoSkip: false });
             }
         };
-        let songs: LocalSong[];
-        try {
-            songs = await getLocalSongs();
-        } catch (error) {
-            if (overtaken()) return 'stale';
-            console.error('[restorePlaybackSourceForSong] Failed to read local library while restoring local song', error);
-            tellLocalFailure('status.localLibraryReadFailed');
-            return 'failed';
-        }
-        if (overtaken()) return 'stale';
-
         if (localSongId) {
-            songToRestore = songs.find(candidate => candidate.id === localSongId);
+            const localSongResult = await getLocalSongResult(localSongId);
+            if (overtaken()) return 'stale';
+            if (!localSongResult.ok) {
+                console.error('[restorePlaybackSourceForSong] Failed to read local library while restoring local song', localSongResult.error);
+                tellLocalFailure('status.localLibraryReadFailed');
+                return 'failed';
+            }
+            songToRestore = localSongResult.song;
         }
 
         if (!songToRestore) {
+            let songs: LocalSong[];
+            try {
+                songs = await getLocalSongs();
+            } catch (error) {
+                if (overtaken()) return 'stale';
+                console.error('[restorePlaybackSourceForSong] Failed to read local library while restoring local song', error);
+                tellLocalFailure('status.localLibraryReadFailed');
+                return 'failed';
+            }
+            if (overtaken()) return 'stale';
+
             songToRestore = songs.find(candidate =>
                 (candidate.title || candidate.fileName) === song.name &&
                 Math.abs(candidate.duration - song.durationMs) < 1000,

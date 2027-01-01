@@ -137,17 +137,31 @@ export const isExplicitPlaybackStart = (options: PlaybackNavigationOptions): boo
     )
 );
 
-export const buildLocalDelegatedQueue = (queueContext: SongResult[], localSongs: LocalSong[]): LocalSong[] => (
-    queueContext
-        .map(queuedSong => {
-            const songId = (queuedSong as UnifiedSong).localRef?.songId;
-            if (!songId) return undefined;
-            return localSongs.find(localSong => localSong.id === songId)
-                ?? getExternalAudioSong(songId)
-                ?? undefined;
-        })
-        .filter((queuedSong): queuedSong is LocalSong => Boolean(queuedSong))
-);
+export const buildLocalDelegatedQueue = (queueContext: SongResult[], localSongs: LocalSong[]): LocalSong[] => {
+    if (queueContext.length === 0) return [];
+    let localSongsById: Map<string, LocalSong> | null = null;
+    const delegatedQueue: LocalSong[] = [];
+
+    for (const queuedSong of queueContext) {
+        const songId = (queuedSong as UnifiedSong).localRef?.songId;
+        if (!songId) continue;
+        if (localSongsById === null && localSongs.length > 0) {
+            localSongsById = new Map();
+            for (const localSong of localSongs) {
+                const { id } = localSong;
+                if (!localSongsById.has(id)) {
+                    localSongsById.set(id, localSong);
+                }
+            }
+        }
+        const matchedSong = localSongsById?.get(songId) ?? getExternalAudioSong(songId);
+        if (matchedSong) {
+            delegatedQueue.push(matchedSong);
+        }
+    }
+
+    return delegatedQueue;
+};
 
 export const buildNavidromeDelegatedQueue = (queueContext: SongResult[]): NavidromeSong[] => (
     queueContext

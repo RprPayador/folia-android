@@ -1,4 +1,5 @@
 import { expect, test } from './fixtures';
+import { waitForAnimationFrames, waitForLocatorBoxStable } from '../helpers/deterministicWait';
 // test/component/nowPlayingToastTransitionBorder.spec.ts
 
 // 探针页跑一次混音，确认卡片边框上的发光描边真的挂起来了、尺寸是绕着卡片算的。
@@ -6,6 +7,7 @@ import { expect, test } from './fixtures';
 // 就是随时间走的，钉基线只会得到一个每次都在抖的测试。
 
 test('混音进度描边挂在卡片周围', async ({ mount, page }) => {
+    await page.clock.install();
     await mount('nowPlayingToastTransitionBorder');
     const cue = page.locator('[data-probe-action="cue"]');
     await expect(cue).toBeVisible();
@@ -18,8 +20,8 @@ test('混音进度描边挂在卡片周围', async ({ mount, page }) => {
     await cue.click();
     const canvas = page.locator('canvas');
     await expect(canvas).toBeVisible({ timeout: 10_000 });
-    // 两个都有进场动画（卡片滑入、描边淡入），落定之后再量
-    await page.waitForTimeout(1200);
+    // 两个都有进场动画（卡片滑入、描边淡入），推进时钟让动画与 rAF 落定之后再量
+    await page.clock.runFor(1200);
 
     // 画布 = 卡片 + 两侧各 22px 的辉光留白，位置也相应外扩
     const cardBox = (await card.boundingBox())!;
@@ -30,12 +32,13 @@ test('混音进度描边挂在卡片周围', async ({ mount, page }) => {
     expect(canvasBox.y).toBeCloseTo(cardBox.y - 22, 0);
 
     // 描边在场就把卡片撑住：模式是限时 3 秒，早该淡出了
-    await page.waitForTimeout(3500);
+    await page.clock.runFor(3500);
     await expect(card).toBeVisible();
     await expect(canvas).toBeVisible();
 
     // 提前结束（切歌）时描边收掉，卡片留给它自己的计时
     await page.locator('[data-probe-action="end"]').click();
+    await page.clock.runFor(1000);
     await expect(canvas).toHaveCount(0, { timeout: 5_000 });
 });
 
@@ -99,14 +102,15 @@ test.describe('切歌交接', () => {
     // 本来是为了不硬切,结果换来一次抖动。
     test('换标签的中途歌名不上下跳', async ({ mount, page }) => {
         await mount('nowPlayingToastTransitionBorder');
+        const card = page.locator('[data-toast-card]');
         const title = page.locator('[data-toast-card] .truncate').first();
         await page.locator('[data-probe-action="next-up"]').click();
-        await page.waitForTimeout(700);
-        const before = (await title.boundingBox())!;
+        await expect(card).toContainText('Next playing');
+        const before = await waitForLocatorBoxStable(page, title);
 
         await page.locator('[data-probe-action="handover"]').click();
         // 淡出淡入之间，标签那一行没有字
-        await page.waitForTimeout(150);
+        await waitForAnimationFrames(page, 4);
         const during = (await title.boundingBox())!;
         expect(Math.abs(during.y - before.y)).toBeLessThan(1);
     });
@@ -121,14 +125,13 @@ test.describe('切歌交接', () => {
         await page.locator('[data-probe-action="skip"]').click();
         await page.locator('[data-probe-action="skip"]').click();
         await expect(card).toContainText('雨');
-        await page.waitForTimeout(700);
-        const short = (await card.boundingBox())!;
+        const short = await waitForLocatorBoxStable(page, card);
         await stamp(page);
 
         // 回到第一首的长标题
         await page.locator('[data-probe-action="skip"]').click();
-        await page.waitForTimeout(700);
-        const long = (await card.boundingBox())!;
+        await expect(card).not.toContainText('雨');
+        const long = await waitForLocatorBoxStable(page, card);
 
         expect(await card.getAttribute('data-probe-stamp')).toBe('kept');
         expect(long.width).toBeGreaterThan(short.width);
@@ -146,9 +149,7 @@ test('短标题也不会把卡片缩到 240px 以下', async ({ mount, page }) =
     await page.locator('[data-probe-action="skip"]').click();
     await page.locator('[data-probe-action="skip"]').click();
     await expect(card).toContainText('雨');
-    await page.waitForTimeout(600);
-
-    const box = (await card.boundingBox())!;
+    const box = await waitForLocatorBoxStable(page, card);
     expect(box.width).toBeGreaterThanOrEqual(240);
 });
 

@@ -8,9 +8,9 @@
 .song-note-mark {
     position: absolute;
     top: calc(100% + 1px);
-    width: 12px;
-    height: 10px;
-    margin-left: -6px;
+    width: 24px;
+    height: 24px;
+    margin-left: -12px;
     padding: 0;
     border: 0;
     background: transparent;
@@ -21,7 +21,7 @@
 .song-note-mark::before {
     position: absolute;
     top: 3px;
-    left: 4px;
+    left: 10px;
     width: 4px;
     height: 4px;
     border-radius: 999px;
@@ -32,10 +32,17 @@
 }
 
 .song-note-mark:disabled { cursor: default; pointer-events: none; }
+.song-note-mark:hover,
+.song-note-mark:focus-visible { z-index: 1; }
 .song-note-mark:hover::before,
 .song-note-mark:focus-visible::before,
 .song-note-mark.is-previewing::before { opacity: 1; transform: scale(1.5); }
-.song-note-mark:focus-visible { outline: none; }
+.song-note-mark:focus-visible {
+    border-radius: 999px;
+    outline: var(--focus-ring-width, 2px) solid var(--focus-ring-color, currentColor);
+    outline-offset: var(--focus-ring-offset, 2px);
+    box-shadow: 0 0 0 var(--focus-ring-offset, 2px) var(--focus-ring-halo, #09090b);
+}
 
 /* Android 触屏热区：视觉圆点仍保持 4px，透明点击区扩大到 28px × 24px 便于点中。 */
 .song-note-marks.is-android .song-note-mark {
@@ -63,7 +70,7 @@
     line-height: 1.45;
     text-align: left;
     transform: translateX(-50%);
-    pointer-events: none;
+    pointer-events: auto;
 }
 
 .song-note-mark-tip.is-interactive {

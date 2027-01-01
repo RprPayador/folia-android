@@ -100,6 +100,8 @@ type AppViewState = {
     commandFilter: CommandFilterHandle | null;
     /** True while the palette is standing in as that surface's filter box. */
     isCommandFilterOpen: boolean;
+    /** True while the command palette overlay or inline surface is open. */
+    isCommandPaletteOpen: boolean;
     /**
      * A surface asking the palette to do something, without knowing anything about it: put this
      * surface's filter box up, take it down, or open the ordinary command list. The counter is
@@ -120,6 +122,7 @@ type AppViewState = {
     /** Returns the unregister function. Registering replaces whoever held it. */
     registerCommandFilter: (handle: CommandFilterHandle) => () => void;
     setIsCommandFilterOpen: (isOpen: boolean) => void;
+    setIsCommandPaletteOpen: (isOpen: boolean) => void;
     requestCommandPalette: (kind: 'filter' | 'dismiss-filter' | 'root') => void;
     requestCommandPaletteCommand: (commandId: string) => void;
 };
@@ -140,6 +143,7 @@ export const useAppViewStore = create<AppViewState>((set, get) => ({
     isInitialNavigationRestoring: false,
     commandFilter: null,
     isCommandFilterOpen: false,
+    isCommandPaletteOpen: false,
     commandPaletteRequest: { seq: 0, kind: 'filter' },
 
     // A page is in the home view. In the player, or with a wall up, no wall is being left for one.
@@ -162,6 +166,7 @@ export const useAppViewStore = create<AppViewState>((set, get) => ({
         };
     },
     setIsCommandFilterOpen: (isOpen) => set({ isCommandFilterOpen: isOpen }),
+    setIsCommandPaletteOpen: (isOpen) => set({ isCommandPaletteOpen: isOpen }),
     requestCommandPalette: (kind) => set({ commandPaletteRequest: { seq: get().commandPaletteRequest.seq + 1, kind } }),
     requestCommandPaletteCommand: (commandId) => set({
         commandPaletteRequest: { seq: get().commandPaletteRequest.seq + 1, kind: 'command', commandId },
@@ -174,6 +179,7 @@ export const setIsPanelOpen: AppViewState['setIsPanelOpen'] = (next) => useAppVi
 export const setPanelTab: AppViewState['setPanelTab'] = (next) => useAppViewStore.getState().setPanelTab(next);
 export const registerCommandFilter: AppViewState['registerCommandFilter'] = (handle) => useAppViewStore.getState().registerCommandFilter(handle);
 export const setIsCommandFilterOpen: AppViewState['setIsCommandFilterOpen'] = (isOpen) => useAppViewStore.getState().setIsCommandFilterOpen(isOpen);
+export const setIsCommandPaletteOpen: AppViewState['setIsCommandPaletteOpen'] = (isOpen) => useAppViewStore.getState().setIsCommandPaletteOpen(isOpen);
 /** Put this surface's filter box back up — it is already filtered, or a button asked for it. */
 export const openCommandFilter = () => useAppViewStore.getState().requestCommandPalette('filter');
 /** Take it down again, for the clicks that used to dismiss a grid's own box. */

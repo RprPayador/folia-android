@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { waitForAnimationFrames, waitForTransformRest } from '../helpers/deterministicWait';
 
 // test/component/collectionGrid.spec.ts
 // 歌单页（GridView）。一，歌曲分批到达时不挪动视图：在线歌单一页一页读，YouTube Music 一页
@@ -9,25 +10,8 @@ import { expect, test } from './fixtures';
 // 三，“回到开始播放的歌单”（播放器封面上的按钮做的事）：换到队列开始的那一张去找。那一页的歌是它
 // 自己一页一页读的，读到之前不说“没有”。
 
-// Where the grid has been moved to: the offset of the layer that holds the cards.
-const place = (page: Page) => page.evaluate(() => {
-    const layer = document.querySelector('[data-grid-canvas]');
-    if (!layer) return null;
-    const matrix = new DOMMatrix(getComputedStyle(layer).transform);
-    return [Math.round(matrix.m41), Math.round(matrix.m42)];
-});
 // The grid has come to rest (its springs, and the focus that follows them).
-const rest = async (page: Page) => {
-    let before = await place(page);
-    await expect.poll(async () => {
-        await page.waitForTimeout(350);
-        const now = await place(page);
-        const still = JSON.stringify(now) === JSON.stringify(before);
-        before = now;
-        return still;
-    }).toBe(true);
-    return before!;
-};
+const rest = (page: Page) => waitForTransformRest(page, '[data-grid-canvas]');
 // The title of the card nearest the middle of the grid.
 const centred = (page: Page) => page.evaluate(() => {
     const frame = document.querySelector('[data-grid-canvas]')?.parentElement?.getBoundingClientRect();
@@ -124,7 +108,7 @@ test('the locate button brings the card of the playing song to the middle, and s
     await component.locator('[data-probe-add-page]').click();
     await component.locator('[data-probe-add-page]').click();
     await expect(locate).toHaveAttribute('data-grid-locate', 'here');
-    await page.waitForTimeout(400);
+    await rest(page);
     expect(await centred(page)).toBe('Track 030');
     await locate.click();
     await expect.poll(() => centred(page)).toBe('Track 060');
@@ -133,8 +117,8 @@ test('the locate button brings the card of the playing song to the middle, and s
 
     // A question put to the page of another collection is not this page's to answer.
     await component.locator('[data-probe-ask-another]').click();
-    await page.waitForTimeout(400);
     await expect(component.locator('[data-probe-request="asked"]')).toHaveCount(1);
+    await rest(page);
     expect(await centred(page)).toBe('Track 060');
 });
 
@@ -216,14 +200,14 @@ const said = (component: Locator) => component.locator('[data-probe-said]').getA
 const read = async (component: Locator) => Number(await component.locator('[data-probe-read]').getAttribute('data-probe-read'));
 // Lets the page reads that are held go, round after round, until `done`; `each` looks after every round.
 const releaseUntil = async (page: Page, component: Locator, done: () => Promise<boolean>, each: () => Promise<void> = async () => {}) => {
-    for (let round = 0; round < 80; round += 1) {
-        if (await done()) return;
+    await expect.poll(async () => {
+        if (await done()) return true;
         const button = component.locator('[data-probe-release]');
         if (await button.isEnabled()) await button.click();
-        await page.waitForTimeout(200);
+        await waitForAnimationFrames(page, 2);
         await each();
-    }
-    throw new Error('the reads never brought it');
+        return done();
+    }, { timeout: 20_000, intervals: [50, 100, 200] }).toBe(true);
 };
 
 test('a page opened to show the playing song waits for its tracks before it says the song is not there', async ({ mount, page }) => {
@@ -236,7 +220,7 @@ test('a page opened to show the playing song waits for its tracks before it says
     await expect(locate).toHaveAttribute('data-grid-locate', 'elsewhere');
     await goToSource(component);
     await expect(component.locator('[data-probe-open="loaded"]')).toHaveCount(1);
-    await page.waitForTimeout(400);
+    await waitForAnimationFrames(page, 4);
     await expect(component.locator('[data-probe-request="asked"]')).toHaveCount(1);
     expect(await said(component)).toBe('');
 
@@ -244,7 +228,7 @@ test('a page opened to show the playing song waits for its tracks before it says
     const wordless = async () => expect(await said(component)).toBe('');
     await releaseUntil(page, component, async () => await read(component) >= 15, wordless);
     await expect(page.locator('[data-folia-grid-item-id]').first()).toBeVisible();
-    await page.waitForTimeout(300);
+    await waitForAnimationFrames(page, 4);
     expect(await read(component)).toBeLessThan(70);
     await expect(component.locator('[data-probe-request="asked"]')).toHaveCount(1);
     await expect(locate).toHaveAttribute('data-grid-locate-seeking', 'yes');
@@ -280,7 +264,7 @@ test('the button of a page does not lead to the collection the queue is of', asy
     await page.locator('[data-grid-locate]').click();
     await expect(component.locator(`[data-probe-status="${NOT_HERE}"]`)).toHaveCount(1);
     await expect(component.locator('[data-probe-request="none"]')).toHaveCount(1);
-    await page.waitForTimeout(400);
+    await waitForAnimationFrames(page, 4);
     await expect(component.locator('[data-probe-open="given"]')).toHaveCount(1);
     expect(await said(component)).toBe(NOT_HERE);
 });
@@ -349,9 +333,9 @@ test('a list that was read to its end is still whole after reading it anew has f
     await expect(page.locator('[data-folia-grid-item-id]').first()).toBeVisible();
     await expect.poll(async () => {
         await locate.click();
-        await page.waitForTimeout(150);
+        await waitForAnimationFrames(page, 2);
         return component.locator('[data-probe-status]').getAttribute('data-probe-status');
-    }).toBe(NOT_HERE);
+    }, { intervals: [150, 200] }).toBe(NOT_HERE);
 
     // Not so when the list is read anew because its collection changed (it has more tracks now):
     // the cards on screen are then known to be out of date, and after the read has failed the
@@ -362,10 +346,10 @@ test('a list that was read to its end is still whole after reading it anew has f
     await expect(page.locator('[data-folia-grid-item-id]').first()).toBeVisible();
     await expect.poll(async () => {
         await locate.click();
-        await page.waitForTimeout(150);
+        await waitForAnimationFrames(page, 2);
         return component.locator('[data-probe-status]').getAttribute('data-probe-status');
-    }).toBe(NOT_WHOLE);
-    await page.waitForTimeout(1500);
+    }, { intervals: [150, 200] }).toBe(NOT_WHOLE);
+    await waitForAnimationFrames(page, 6);
     await locate.click();
     await expect(component.locator(`[data-probe-status="${NOT_WHOLE}"]`)).toHaveCount(1);
 });

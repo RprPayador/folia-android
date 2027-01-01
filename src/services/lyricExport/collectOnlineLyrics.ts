@@ -2,7 +2,7 @@ import type { LyricData, OnlineLyricsState } from '../../types';
 import { resolveOnlineLyrics, resolveOnlineLyricsPureMusic } from '../../utils/onlineLyricsState';
 import { migrateLyricDataRenderHints } from '../../utils/lyrics/renderHints';
 import { judgeLyricsForExport } from '../../utils/lyrics/exportableLyrics';
-import { readCacheEntriesByKey } from '../repositories/cacheRepository';
+import { readCacheEntriesByPrefix } from '../repositories/cacheRepository';
 import { LYRIC_CACHE_META_SUFFIX, type LyricCacheSongMetadata } from './lyricCacheMetadata';
 import type { ExportableLyric, LyricCollectionResult, SkippedLyric } from './types';
 
@@ -52,7 +52,7 @@ const isLyricData = (value: unknown): value is LyricData => (
 );
 
 export const collectOnlineLyrics = async (): Promise<LyricCollectionResult> => {
-    const entries = await readCacheEntriesByKey<unknown>(key => key.startsWith(LYRIC_PREFIX), ['metadata_cache', 'api_cache']);
+    const entries = await readCacheEntriesByPrefix<unknown>(LYRIC_PREFIX, ['metadata_cache', 'api_cache']);
     const groups = new Map<string, CacheGroup>();
 
     for (const entry of entries) {

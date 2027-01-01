@@ -177,4 +177,62 @@ describe('foliaPlaylistM3u', () => {
         expect(exported.content).toContain('Album/01.mp3');
         expect(exported.content).not.toContain('Online');
     });
+
+    it('matches mixed-case paths, single-segment local paths, multi-level suffixes, and deduplicates duplicate song ids', () => {
+        const dupSong = createSong('dup', 'RootLib/Disc1/AlbumA/Track01.FLAC');
+        const songs = [
+            dupSong,
+            { ...dupSong },
+            createSong('single', 'LooseTrack.mp3'),
+            createSong('deep', 'Library/Artist/Disc2/AlbumB/Deep.flac'),
+            createSong('amb1', 'RootA/Shared/01.flac'),
+            createSong('amb2', 'RootB/Shared/01.flac'),
+            createSong('amb3', 'RootC/Shared/01.flac'),
+        ];
+
+        const result = matchM3uPathsToLocalSongs([
+            'E:\\Export\\Disc1\\AlbumA\\track01.flac',
+            'External/Folder/LOOSETRACK.MP3',
+            'disc2/albumb/deep.flac',
+            'External/Shared/01.flac',
+        ], songs);
+
+        expect(result.matchedSongIds).toEqual(['dup', 'single', 'deep']);
+        expect(result.ambiguousPaths).toEqual(['External/Shared/01.flac']);
+        expect(result.unmatchedPaths).toEqual([]);
+    });
+
+    it('handles N=10,000 cross-directory fallback queries and 2,000 same-filename songs without quadratic blowup', () => {
+        const librarySongs = Array.from({ length: 10_000 }, (_, index) => createSong(
+            `song-${index}`,
+            `RootLib/Artist${index % 100}/Album${index % 500}/Track-${index}.flac`,
+        ));
+        const fallbackPaths = Array.from({ length: 1_000 }, (_, index) => {
+            const target = index * 9;
+            return index % 2 === 0
+                ? `D:\\Exported\\Artist${target % 100}\\Album${target % 500}\\Track-${target}.flac`
+                : `D:\\Exported\\WrongAlbum\\Track-${target}.flac`;
+        });
+
+        const fallbackStart = performance.now();
+        const fallbackResult = matchM3uPathsToLocalSongs(fallbackPaths, librarySongs);
+        const fallbackElapsedMs = performance.now() - fallbackStart;
+
+        expect(fallbackResult.matchedSongIds).toHaveLength(500);
+        expect(fallbackResult.unmatchedPaths).toHaveLength(500);
+        expect(fallbackResult.ambiguousPaths).toEqual([]);
+        expect(fallbackElapsedMs).toBeLessThan(300);
+
+        const sameNameSongs = Array.from({ length: 2_000 }, (_, index) => createSong(
+            `dup-${index}`,
+            `RootLib/Album${index}/01.flac`,
+        ));
+        const indexStart = performance.now();
+        const indexResult = matchM3uPathsToLocalSongs(['01.flac', 'External/Album42/01.flac'], sameNameSongs);
+        const indexElapsedMs = performance.now() - indexStart;
+
+        expect(indexResult.matchedSongIds).toEqual(['dup-42']);
+        expect(indexResult.ambiguousPaths).toEqual(['01.flac']);
+        expect(indexElapsedMs).toBeLessThan(200);
+    });
 });

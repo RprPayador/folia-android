@@ -272,3 +272,27 @@ test('a song change does not re-render every poster on the wall', async ({ page 
     expect(counts.App ?? 0, 'App re-rendered more than the song change itself explains')
         .toBeLessThan(5);
 });
+
+test('closed command palette does not wake App on palette-only store writes', async ({ page }) => {
+    await openApp(page, 'player');
+
+    const latticeSettingWrites = await measureWrites(
+        page,
+        'player (palette closed): 10x palette-only lattice setting write',
+        '/src/stores/useLatticeSettingsStore.ts',
+        'store.useLatticeSettingsStore.getState().handleSetLatticePosterTintIntensity(0.2 + i * 0.05);',
+    );
+    for (const name of ['App', 'Home', 'PlayerPanel', 'AppOverlays', 'AppDialogs']) {
+        expect(latticeSettingWrites[name] ?? 0, `${name} re-rendered for a palette-only lattice setting write while closed`).toBe(0);
+    }
+
+    const interactionSettingWrites = await measureWrites(
+        page,
+        'player (palette closed): 10x palette-only interaction setting write',
+        '/src/stores/useInteractionSettingsStore.ts',
+        'store.useInteractionSettingsStore.getState().setQueuePaletteKeepOpen(i % 2 === 0);',
+    );
+    for (const name of ['App', 'Home', 'PlayerPanel', 'AppOverlays', 'AppDialogs']) {
+        expect(interactionSettingWrites[name] ?? 0, `${name} re-rendered for a palette-only interaction setting write while closed`).toBe(0);
+    }
+});

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installBaseState, mockNeteaseApi, openApp } from './helpers/appFixtures';
+import { waitForAnimationFrames, waitForStableValue } from '../helpers/deterministicWait';
 
 // test/ui/settingsKeepsLibrary.spec.ts
 // 设置弹窗盖在资料库首页上时资料库原地留着（2026-10-09，用户要求）：
@@ -99,7 +100,7 @@ test('the grid home stays mounted and visible under the settings dialog and come
     // 换到第二张卡：关掉设置后应该还停在这张。
     await page.locator('[data-grid3d-index="1"]').click();
     await expect(focusedTitle(page)).not.toHaveText('Daily Mix');
-    await page.waitForTimeout(500);
+    await waitForAnimationFrames(page, 4);
     const title = (await focusedTitle(page).textContent()) ?? '';
     const requests = countHomeRequests(page);
     await startSampling(page, '[data-grid3d-slider]');
@@ -107,21 +108,21 @@ test('the grid home stays mounted and visible under the settings dialog and come
     await setSettingsOpen(page, true);
     await expect(settingsDialog(page)).toBeVisible();
     // 遮罩下面照常显示，只是不接指针。
-    await page.waitForTimeout(600);
-    expect(await homeLayerState(page)).toEqual({ visibility: 'visible', display: 'block', pointerEvents: 'none', opacity: 1 });
+    await expect.poll(() => homeLayerState(page)).toEqual({ visibility: 'visible', display: 'block', pointerEvents: 'none', opacity: 1 });
+    await waitForAnimationFrames(page, 4);
     await expect(page.locator('[data-grid3d-slider]')).toBeVisible();
     // 键盘让给设置：方向键不换卡。
     await page.keyboard.press('ArrowRight');
-    await page.waitForTimeout(300);
+    await waitForAnimationFrames(page, 4);
     await expect(focusedTitle(page)).toHaveText(title);
 
     await setSettingsOpen(page, false);
     await expect(settingsDialog(page)).toHaveCount(0);
-    await page.waitForTimeout(600);
+    await expect.poll(() => homeLayerState(page)).toEqual({ visibility: 'visible', display: 'block', pointerEvents: 'auto', opacity: 1 });
+    await waitForAnimationFrames(page, 4);
     const samples = await stopSampling(page);
     expect(samples.detached).toBe(false);
     expect(samples.minOpacity).toBe(1);
-    expect(await homeLayerState(page)).toEqual({ visibility: 'visible', display: 'block', pointerEvents: 'auto', opacity: 1 });
     await expect(focusedTitle(page)).toHaveText(title);
     expect(requests).toEqual([]);
 });
@@ -145,10 +146,9 @@ test('the bravais wall stays mounted under the settings dialog: no re-entry, sam
         return page.locator('.bravais-tile[data-bravais-focused]').count();
     }).toBe(1);
     await expect(stage(page)).not.toHaveAttribute('data-bravais-settling', /.*/, { timeout: 15_000 });
-    await page.waitForTimeout(800);
     const camera = () => page.locator('[data-bravais-half="left"]').evaluate(node => (node as HTMLElement).style.transform);
     const focusedSlot = () => page.locator('.bravais-tile[data-bravais-focused]').getAttribute('data-bravais-slot');
-    const cameraBefore = await camera();
+    const cameraBefore = await waitForStableValue(page, camera, { consecutiveMatches: 4, framesBetweenSamples: 2 });
     const slotBefore = await focusedSlot();
     expect(slotBefore).not.toBeNull();
     const requests = countHomeRequests(page);
@@ -156,8 +156,8 @@ test('the bravais wall stays mounted under the settings dialog: no re-entry, sam
 
     await setSettingsOpen(page, true);
     await expect(settingsDialog(page)).toBeVisible();
-    await page.waitForTimeout(600);
-    expect(await homeLayerState(page)).toEqual({ visibility: 'visible', display: 'block', pointerEvents: 'none', opacity: 1 });
+    await expect.poll(() => homeLayerState(page)).toEqual({ visibility: 'visible', display: 'block', pointerEvents: 'none', opacity: 1 });
+    await waitForAnimationFrames(page, 4);
     await expect(stage(page)).toBeVisible();
     // 不可交互：stage 不再是 active，墙的按键让给设置。
     await expect(stage(page)).not.toHaveAttribute('data-bravais-active', /.*/);
@@ -167,7 +167,7 @@ test('the bravais wall stays mounted under the settings dialog: no re-entry, sam
     await setSettingsOpen(page, false);
     await expect(settingsDialog(page)).toHaveCount(0);
     await expect(stage(page)).toHaveAttribute('data-bravais-active', 'true');
-    await page.waitForTimeout(800);
+    await waitForAnimationFrames(page, 6);
     const samples = await stopSampling(page);
     expect(samples).toEqual({ minOpacity: 1, settling: false, visualizer: false, detached: false });
     expect(await camera()).toBe(cameraBefore);

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { List, useListRef } from 'react-window';
+import { List, useListRef, type RowComponentProps } from 'react-window';
 import type { UnifiedSong } from '../../../types';
 import type { MediaId } from '../../../types/onlineMusic';
 import type { SearchCollectionResult } from '../../../stores/useSearchNavigationStore';
@@ -39,12 +39,12 @@ type SearchResultsListProps = SongHandlers & {
 type SongRowProps = SongHandlers & { tracks: UnifiedSong[] };
 type CollectionRowProps = { collections: SearchCollectionResult[]; onOpenCollection: (collection: SearchCollectionResult) => void };
 
-const SongRow = ({ index, style, tracks, ...handlers }: { index: number; style: React.CSSProperties } & SongRowProps) => (
-    <SearchResultRow track={tracks[index]} index={index} style={style} {...handlers} />
+const SongRow = ({ index, style, ariaAttributes, tracks, ...handlers }: RowComponentProps<SongRowProps>) => (
+    <SearchResultRow track={tracks[index]} index={index} style={style} ariaAttributes={ariaAttributes} {...handlers} />
 );
 
-const CollectionRow = ({ index, style, collections, onOpenCollection }: { index: number; style: React.CSSProperties } & CollectionRowProps) => (
-    <SearchCollectionRow collection={collections[index]} index={index} style={style} onOpenCollection={onOpenCollection} />
+const CollectionRow = ({ index, style, ariaAttributes, collections, onOpenCollection }: RowComponentProps<CollectionRowProps>) => (
+    <SearchCollectionRow collection={collections[index]} index={index} style={style} ariaAttributes={ariaAttributes} onOpenCollection={onOpenCollection} />
 );
 
 const SearchResultsList: React.FC<SearchResultsListProps> = ({
@@ -128,7 +128,7 @@ const SearchResultsList: React.FC<SearchResultsListProps> = ({
                     listRef={listRef}
                     rowCount={rowCount}
                     rowHeight={84}
-                    rowComponent={CollectionRow as any}
+                    rowComponent={CollectionRow}
                     rowProps={collectionRowProps}
                     overscanCount={6}
                     className="search-list-scroll custom-scrollbar"
@@ -141,7 +141,7 @@ const SearchResultsList: React.FC<SearchResultsListProps> = ({
                     listRef={listRef}
                     rowCount={rowCount}
                     rowHeight={76}
-                    rowComponent={SongRow as any}
+                    rowComponent={SongRow}
                     rowProps={songRowProps}
                     overscanCount={6}
                     className="search-list-scroll custom-scrollbar"

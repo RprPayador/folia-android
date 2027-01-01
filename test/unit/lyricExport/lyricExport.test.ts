@@ -21,6 +21,7 @@ vi.mock('@/services/db', () => ({
 
 vi.mock('@/services/repositories/cacheRepository', () => ({
     readCacheEntriesByKey: cacheEntriesMock,
+    readCacheEntriesByPrefix: cacheEntriesMock,
 }));
 
 vi.mock('@/services/onlineMusic/omni', () => ({
@@ -44,10 +45,12 @@ const lyrics = (text: string, extra: Partial<LyricData> = {}): LyricData => ({
 type Entry = { key: string; data: unknown; timestamp: number };
 const entry = (key: string, data: unknown): Entry => ({ key, data, timestamp: 0 });
 
-/** Serves the fake cache through the same key predicate the real scan uses. */
+/** Serves the fake cache through the same key predicate / prefix scan the real scan uses. */
 const serveCache = (entries: Entry[]) => {
-    cacheEntriesMock.mockImplementation(async (predicate: (key: string) => boolean) => (
-        entries.filter(item => predicate(item.key))
+    cacheEntriesMock.mockImplementation(async (matcher: string | ((key: string) => boolean)) => (
+        typeof matcher === 'string'
+            ? entries.filter(item => item.key.startsWith(matcher))
+            : entries.filter(item => matcher(item.key))
     ));
 };
 

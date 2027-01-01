@@ -1,9 +1,21 @@
 import type { FoliumSourceCollection, FoliumSourceLibrary } from '@folia/folium';
-import { asRecord, readText } from '@folia/folium-source-kit';
+import { asRecord, fetchPagesConcurrently, readText } from '@folia/folium-source-kit';
 import { asBodianCursor, bodianPage, bodianRecord, normalizeBodianCollection } from './bodianNormalize';
 import { bodianError, requestBodian } from './bodianTransport';
 
 // sources/bodian/client/bodianLibrary.ts
+
+const BODIAN_LIKED_PAGE_SIZE = 100;
+const BODIAN_LIKED_FETCH_CONCURRENCY = 4;
+
+const appendBodianLikedIds = (ids: Set<string>, list: unknown[]): boolean => {
+    const previousCount = ids.size;
+    for (const item of list) {
+        const entry = asRecord(item);
+        if (entry?.id != null) ids.add(readText(entry.id));
+    }
+    return ids.size > previousCount;
+};
 
 const playlistPages = new Map<string, { at: number; items: FoliumSourceCollection[] }>();
 export const clearBodianLibraryCache = () => playlistPages.clear();
@@ -59,22 +71,67 @@ export const bodianLibrary: FoliumSourceLibrary = {
         return bodianPage(items, data.total, offset, limit, asBodianCursor(data.bodianPagination));
     },
     async getLikedSongIds() {
-        const ids = new Set<string>();
-        let offset = 0;
-        let whole = false;
-        while (true) {
-            const data = bodianRecord(await requestBodian('liked_songs', { limit: 100, offset }));
+        const fetchPage = async (pageOffset: number) => {
+            const data = bodianRecord(await requestBodian('liked_songs', { limit: BODIAN_LIKED_PAGE_SIZE, offset: pageOffset }));
             if (!Array.isArray(data.list)) throw bodianError('invalid-response', 'Bodian liked songs are missing');
-            const previousCount = ids.size;
-            for (const item of data.list) {
-                const entry = asRecord(item);
-                if (entry?.id != null) ids.add(readText(entry.id));
+            const page = bodianPage(data.list, data.total, pageOffset, BODIAN_LIKED_PAGE_SIZE, asBodianCursor(data.bodianPagination));
+            return { list: data.list, page };
+        };
+
+        const ids = new Set<string>();
+        const first = await fetchPage(0);
+        const firstAdded = appendBodianLikedIds(ids, first.list);
+        // Whole where the list ends and is not short of Bodian's own count of it. Where the
+        // reading stops for another reason, songs past that point may be liked too.
+        let whole = !first.page.hasMore && (first.page.total === undefined || first.page.nextOffset >= first.page.total);
+        if (!first.page.hasMore || first.page.nextOffset <= 0 || !firstAdded) {
+            return { ids: [...ids], whole };
+        }
+
+        let offset = first.page.nextOffset;
+        let finished = false;
+
+        if (first.page.total !== undefined && first.page.nextOffset === BODIAN_LIKED_PAGE_SIZE) {
+            const remainingOffsets: number[] = [];
+            for (let next = BODIAN_LIKED_PAGE_SIZE; next < first.page.total; next += BODIAN_LIKED_PAGE_SIZE) {
+                remainingOffsets.push(next);
             }
-            const page = bodianPage(data.list, data.total, offset, 100, asBodianCursor(data.bodianPagination));
-            // Whole where the list ends and is not short of Bodian's own count of it. Where the
-            // reading stops for another reason, songs past that point may be liked too.
+            if (remainingOffsets.length > 0) {
+                const fetched = await fetchPagesConcurrently(
+                    remainingOffsets,
+                    pageOffset => fetchPage(pageOffset),
+                    {
+                        concurrency: BODIAN_LIKED_FETCH_CONCURRENCY,
+                        shouldStop: ({ list, page }, pageOffset) => (
+                            list.length === 0
+                            || !page.hasMore
+                            || page.nextOffset <= pageOffset
+                            || page.nextOffset !== pageOffset + BODIAN_LIKED_PAGE_SIZE
+                        ),
+                    },
+                );
+                for (let i = 0; i < fetched.pages.length; i += 1) {
+                    const pageOffset = remainingOffsets[i];
+                    const { list, page } = fetched.pages[i];
+                    const added = appendBodianLikedIds(ids, list);
+                    whole = !page.hasMore && (page.total === undefined || page.nextOffset >= page.total);
+                    if (!page.hasMore || page.nextOffset <= pageOffset || !added) {
+                        finished = true;
+                        break;
+                    }
+                    offset = page.nextOffset;
+                    if (page.nextOffset !== pageOffset + BODIAN_LIKED_PAGE_SIZE) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        while (!finished) {
+            const { list, page } = await fetchPage(offset);
+            const added = appendBodianLikedIds(ids, list);
             whole = !page.hasMore && (page.total === undefined || page.nextOffset >= page.total);
-            if (!page.hasMore || page.nextOffset <= offset || ids.size === previousCount) break;
+            if (!page.hasMore || page.nextOffset <= offset || !added) break;
             offset = page.nextOffset;
         }
         return { ids: [...ids], whole };

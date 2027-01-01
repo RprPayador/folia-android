@@ -65,6 +65,32 @@ describe('buildHomeSurfacePresentation', () => {
         });
     });
 
+    it('keeps Home mounted and visible, but not interactive, while the search overlay is open', () => {
+        expect(buildHomeSurfacePresentation({
+            currentView: 'home',
+            isSettingsModalOpen: false,
+            isPanelOpen: false,
+            isSearchOpen: true,
+        })).toEqual({
+            shouldKeepHomeMounted: true,
+            shouldShowHomeSurface: false,
+            shouldRevealHomeSurface: true,
+        });
+    });
+
+    it('does not remount Home behind the search overlay opened from the player view', () => {
+        expect(buildHomeSurfacePresentation({
+            currentView: 'player',
+            isSettingsModalOpen: false,
+            isPanelOpen: false,
+            isSearchOpen: true,
+        })).toEqual({
+            shouldKeepHomeMounted: false,
+            shouldShowHomeSurface: false,
+            shouldRevealHomeSurface: false,
+        });
+    });
+
     it('hides Home while the player panel covers it', () => {
         for (const isSettingsModalOpen of [false, true]) {
             expect(buildHomeSurfacePresentation({

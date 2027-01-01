@@ -1517,6 +1517,72 @@ describe('qqProvider', () => {
         await expect(qqProvider.library!.getLikedSongIds!(123)).resolves.toEqual({ ids: ['003rJSwm3TechU'], whole: true });
     });
 
+    it('fetches remaining liked song pages concurrently when the first page reports total, preserving order', async () => {
+        const makeSongs = (offset: number, count: number) => Array.from({ length: count }, (_, idx) => ({
+            ...SEARCH_ITEM,
+            id: offset + idx + 1,
+            mid: `qq-mid-${offset + idx}`,
+        }));
+        let inFlight = 0;
+        let maxInFlight = 0;
+        requestMock.mockImplementation(async (operation: string, params: { offset?: number; limit?: number }) => {
+            if (operation !== 'user_liked_songs') return {};
+            const offset = params.offset ?? 0;
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise(resolve => setTimeout(resolve, offset === 0 ? 5 : (600 - offset) / 20));
+            inFlight -= 1;
+            return {
+                code: 200,
+                songs: makeSongs(offset, Math.min(100, 600 - offset)),
+                total: 600,
+                more: offset + 100 < 600,
+            };
+        });
+
+        const result = await qqProvider.library!.getLikedSongIds!(123);
+        expect(maxInFlight).toBeGreaterThan(1);
+        expect(maxInFlight).toBeLessThanOrEqual(4);
+        expect(result.whole).toBe(true);
+        expect(result.ids).toEqual(Array.from({ length: 600 }, (_, idx) => `qq-mid-${idx}`));
+    });
+
+    it('falls back to serial pagination when QQ omits total and fails loudly on a middle page error', async () => {
+        const makeSongs = (offset: number, count: number) => Array.from({ length: count }, (_, idx) => ({
+            ...SEARCH_ITEM,
+            id: offset + idx + 1,
+            mid: `qq-serial-${offset + idx}`,
+        }));
+        let inFlight = 0;
+        let maxInFlight = 0;
+        requestMock.mockImplementation(async (operation: string, params: { offset?: number }) => {
+            if (operation !== 'user_liked_songs') return {};
+            const offset = params.offset ?? 0;
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise(resolve => setTimeout(resolve, 5));
+            inFlight -= 1;
+            if (offset === 0) return { code: 200, songs: makeSongs(0, 100), more: true };
+            if (offset === 100) return { code: 200, songs: makeSongs(100, 25), more: false };
+            return { code: 200, songs: [], more: false };
+        });
+
+        const serialResult = await qqProvider.library!.getLikedSongIds!(123);
+        expect(maxInFlight).toBe(1);
+        expect(serialResult.whole).toBe(true);
+        expect(serialResult.ids).toEqual(Array.from({ length: 125 }, (_, idx) => `qq-serial-${idx}`));
+
+        // Middle page invalid-response must reject instead of returning partial IDs.
+        requestMock.mockReset();
+        requestMock.mockImplementation(async (operation: string, params: { offset?: number }) => {
+            if (operation !== 'user_liked_songs') return {};
+            const offset = params.offset ?? 0;
+            if (offset === 200) return { code: 200 };
+            return { code: 200, songs: makeSongs(offset, 100), total: 600, more: offset + 100 < 600 };
+        });
+        await expect(qqProvider.library!.getLikedSongIds!(123)).rejects.toMatchObject({ code: 'invalid-response' });
+    });
+
     it('counts the liked songs by the count the first page of the list gives, and gives none where QQ names none', async () => {
         requestMock.mockResolvedValueOnce({ code: 200, songs: [SEARCH_ITEM], total: 37, more: false });
         await expect(qqProvider.library!.getLikedSongCount!(123)).resolves.toBe(37);

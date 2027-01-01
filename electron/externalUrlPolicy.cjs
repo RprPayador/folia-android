@@ -14,43 +14,50 @@ const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:']);
 /**
  * 校验一个外部链接：只接受 http(s)，返回规范化后的 URL；任何其它情况返回 null。
  * 返回 null 的三种情形都按「拒绝」处理：不是非空字符串、解析不了、协议不在白名单。
+ * @param {unknown} url
+ * @returns {string | null}
  */
 const resolveExternalUrl = (url) => {
-  if (typeof url !== 'string' || !url.trim()) {
-    return null;
-  }
+    if (typeof url !== 'string' || !url.trim()) {
+        return null;
+    }
 
-  let parsed;
-  try {
-    parsed = new URL(url.trim());
-  } catch {
-    return null;
-  }
-  if (!ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
-    return null;
-  }
-  return parsed.toString();
+    let parsed;
+    try {
+        parsed = new URL(url.trim());
+    } catch {
+        return null;
+    }
+    if (!ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
+        return null;
+    }
+    return parsed.toString();
 };
 
 /**
  * 造一个 openExternalUrl：`openExternal` 由调用方注入（生产环境是 shell.openExternal，
  * 测试里是个 spy，这样「非法协议没有真的去开东西」这件事能被直接断言）。
  * 返回 true 表示已交给系统，false 表示被拒绝。
+ * @param {{
+ *   openExternal: (url: string) => Promise<void> | void,
+ *   onBlocked?: (url: unknown) => void,
+ * }} options
+ * @returns {(url: unknown) => Promise<boolean>}
  */
 const createExternalUrlOpener = ({ openExternal, onBlocked }) => async (url) => {
-  const resolved = resolveExternalUrl(url);
-  if (resolved === null) {
-    if (typeof onBlocked === 'function') {
-      onBlocked(url);
+    const resolved = resolveExternalUrl(url);
+    if (resolved === null) {
+        if (typeof onBlocked === 'function') {
+            onBlocked(url);
+        }
+        return false;
     }
-    return false;
-  }
-  await openExternal(resolved);
-  return true;
+    await openExternal(resolved);
+    return true;
 };
 
 module.exports = {
-  ALLOWED_EXTERNAL_PROTOCOLS,
-  resolveExternalUrl,
-  createExternalUrlOpener,
+    ALLOWED_EXTERNAL_PROTOCOLS,
+    resolveExternalUrl,
+    createExternalUrlOpener,
 };

@@ -121,6 +121,9 @@ export interface AppearanceConfig {
     songThemeAutoGenerateEnabled?: boolean;
     themeGenerationSource?: 'ai' | 'cover';
     followSystemTheme?: boolean;
+    aiThemeDecorationsEnabled?: boolean;
+    aiThemeWordColorsEnabled?: boolean;
+    aiThemeLyricsIconsEnabled?: boolean;
     stageTrackPillMode?: 'auto' | 'always' | 'never';
     stageTrackPillTimeoutSec?: number;
     stageTrackPillOnHome?: boolean;
@@ -881,6 +884,9 @@ interface MinifiedAppearanceConfig {
     stag?: boolean;
     tgs?: 'ai' | 'cover';
     fst?: boolean;
+    atd?: boolean;
+    atwc?: boolean;
+    atli?: boolean;
     stp?: 'auto' | 'always' | 'never';
     stpt?: number;
     stph?: boolean;
@@ -966,6 +972,9 @@ export const compressConfig = (config: AppearanceConfigInput): string => {
     if (config.songThemeAutoGenerateEnabled !== undefined) minified.stag = config.songThemeAutoGenerateEnabled;
     if (config.themeGenerationSource !== undefined) minified.tgs = config.themeGenerationSource;
     if (config.followSystemTheme !== undefined) minified.fst = config.followSystemTheme;
+    if (config.aiThemeDecorationsEnabled !== undefined) minified.atd = config.aiThemeDecorationsEnabled;
+    if (config.aiThemeWordColorsEnabled !== undefined) minified.atwc = config.aiThemeWordColorsEnabled;
+    if (config.aiThemeLyricsIconsEnabled !== undefined) minified.atli = config.aiThemeLyricsIconsEnabled;
     if (config.stageTrackPillMode !== undefined) minified.stp = config.stageTrackPillMode;
     if (config.stageTrackPillTimeoutSec !== undefined) minified.stpt = config.stageTrackPillTimeoutSec;
     if (config.stageTrackPillOnHome !== undefined) minified.stph = config.stageTrackPillOnHome;
@@ -1038,6 +1047,9 @@ export const decompressConfig = (str: string): AppearanceConfig => {
         || raw.snt !== undefined
         || raw.smb !== undefined
         || raw.fst !== undefined
+        || raw.atd !== undefined
+        || raw.atwc !== undefined
+        || raw.atli !== undefined
         // The now playing card's three keys. Listed like the rest so a hand-written JSON that only
         // carries the card is still recognised as the minified shape rather than falling through to
         // the long-name branch, where none of them is a valid key.
@@ -1126,6 +1138,9 @@ export const decompressConfig = (str: string): AppearanceConfig => {
         if (raw.stag !== undefined) decompressed.songThemeAutoGenerateEnabled = raw.stag;
         if (raw.tgs !== undefined) decompressed.themeGenerationSource = raw.tgs;
         if (raw.fst !== undefined) decompressed.followSystemTheme = raw.fst;
+        if (raw.atd !== undefined) decompressed.aiThemeDecorationsEnabled = raw.atd;
+        if (raw.atwc !== undefined) decompressed.aiThemeWordColorsEnabled = raw.atwc;
+        if (raw.atli !== undefined) decompressed.aiThemeLyricsIconsEnabled = raw.atli;
         if (raw.stp !== undefined) decompressed.stageTrackPillMode = raw.stp;
         if (raw.stpt !== undefined) decompressed.stageTrackPillTimeoutSec = raw.stpt;
         if (raw.stph !== undefined) decompressed.stageTrackPillOnHome = raw.stph;
@@ -1159,6 +1174,7 @@ export const decompressConfig = (str: string): AppearanceConfig => {
             'pendoloTuning', 'sonnetTuning', 'smartBeat', 'temperaTuning', 'lumiereTuning', 'foliumParams',
             'urlBackgroundList', 'urlBackgroundSelectedId',
             'songThemeAutoSwitchEnabled', 'songThemeAutoGenerateEnabled', 'themeGenerationSource', 'followSystemTheme',
+            'aiThemeDecorationsEnabled', 'aiThemeWordColorsEnabled', 'aiThemeLyricsIconsEnabled',
             'stageTrackPillMode', 'stageTrackPillTimeoutSec', 'stageTrackPillOnHome', 'stageTrackPillPosition',
             'stageTrackPillInObs',
             'libraryWallStackEdges',

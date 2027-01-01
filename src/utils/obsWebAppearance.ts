@@ -14,6 +14,7 @@ import type { VisualizerBackgroundConfig } from '../components/visualizer/backgr
 // OBS 覆盖层不加载 mods（initModVisualizers 需要 Electron 桥接，web 上是 no-op），
 // 所以短码里的模式只可能是内建的。
 import { DEFAULT_VISUALIZER_MODE, isBuiltinVisualizerMode } from '../types/visualizerModes';
+import { applyAiThemeDecorationPreference } from './aiThemeDecorations';
 import { decompressConfig, type AppearanceConfig } from './appearanceCodec';
 import { parseSubtitleOverlayLayout } from './lyrics/subtitleOverlayLayout';
 import { normalizeLyricRenderQuality } from './lyricRenderQuality';
@@ -60,6 +61,8 @@ export interface ObsWebAppearance {
   subtitleFontScale?: number;
   lyricsFontWeight?: number | null;
   staticMode?: boolean;
+  aiThemeWordColorsEnabled?: boolean;
+  aiThemeLyricsIconsEnabled?: boolean;
   hideTranslationSubtitle?: boolean;
   showSubtitleTranslation?: boolean;
   subtitleContentMode?: SubtitleContentMode;
@@ -148,13 +151,30 @@ export function buildObsAppearanceFromShortcode(
     ? visualizerOverride
     : (decoded?.visualizerMode && isBuiltinVisualizerMode(decoded.visualizerMode) ? decoded.visualizerMode : DEFAULT_VISUALIZER_MODE);
 
+  const legacyDecorations = typeof decoded?.aiThemeDecorationsEnabled === 'boolean'
+    ? decoded.aiThemeDecorationsEnabled
+    : undefined;
+  const aiThemeWordColorsEnabled = typeof decoded?.aiThemeWordColorsEnabled === 'boolean'
+    ? decoded.aiThemeWordColorsEnabled
+    : legacyDecorations;
+  const aiThemeLyricsIconsEnabled = typeof decoded?.aiThemeLyricsIconsEnabled === 'boolean'
+    ? decoded.aiThemeLyricsIconsEnabled
+    : legacyDecorations;
+
   // The stated mode wins over the payload: the dynamic modes resolve a theme per song in the shell,
   // so a cfg theme (a hand-edited link, or one whose mode was switched in place) must not freeze
   // them. With no mode stated the link predates the marker, so fall back to inferring it from the
   // payload — a baked theme meant static, none meant dynamic.
   const isDynamicMode = themeMode === 'builtin' || themeMode === 'ai';
-  const theme: Theme | null = decoded?.theme && !isDynamicMode
+  const rawTheme: Theme | null = decoded?.theme && !isDynamicMode
     ? (isDaylight ? decoded.theme.light : decoded.theme.dark)
+    : null;
+  const theme: Theme | null = rawTheme
+    ? applyAiThemeDecorationPreference(
+      rawTheme,
+      aiThemeWordColorsEnabled ?? true,
+      aiThemeLyricsIconsEnabled ?? true,
+    )
     : null;
 
   // Guard urlBackgroundList: an untrusted cfg may carry a non-array value, and the URL
@@ -192,6 +212,8 @@ export function buildObsAppearanceFromShortcode(
     subtitleFontScale: decoded?.subtitleFontScale,
     lyricsFontWeight: decoded?.lyricsFontWeight,
     staticMode: decoded?.staticMode,
+    aiThemeWordColorsEnabled,
+    aiThemeLyricsIconsEnabled,
     hideTranslationSubtitle: decoded?.hidePlayerTranslationSubtitle,
     showSubtitleTranslation: decoded?.showSubtitleTranslation,
     subtitleContentMode: decoded?.subtitleContentMode,

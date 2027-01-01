@@ -11,6 +11,17 @@
 
 'use strict';
 
+/**
+ * @typedef {{
+ *   readonly keyId: string,
+ *   readonly label?: string | null,
+ *   readonly channel?: string,
+ *   readonly publicKey: import('node:crypto').JsonWebKeyInput['key'],
+ *   readonly revoked?: boolean,
+ * }} TrustedSigningKey
+ */
+
+/** @type {readonly TrustedSigningKey[]} */
 const TRUSTED_SIGNING_KEYS = Object.freeze([
     Object.freeze({
         keyId: 'folium-2026-1',
@@ -37,6 +48,7 @@ const TRUSTED_SIGNING_KEYS = Object.freeze([
 ]);
 
 // Signed digests (see modSignature.cjs) of mods that must no longer show as verified or beta.
+/** @type {readonly string[]} */
 const REVOKED_MOD_DIGESTS = Object.freeze([]);
 
 module.exports = { TRUSTED_SIGNING_KEYS, REVOKED_MOD_DIGESTS };

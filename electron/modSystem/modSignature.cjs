@@ -41,18 +41,50 @@ const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const KEY_ID_PATTERN = /^[a-z0-9][a-z0-9.-]{0,63}$/;
 const MOD_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 
+/**
+ * @typedef {import('./trustedKeys.cjs').TrustedSigningKey} TrustedSigningKey
+ * @typedef {{ relative: string, absolute: string }} SignedFileEntry
+ * @typedef {{
+ *   modId: string,
+ *   modVersion: string,
+ *   digest: string,
+ *   keyId: string,
+ *   signedAt: string,
+ *   signature: string,
+ * }} SignatureRecord
+ * @typedef {{
+ *   status: 'verified' | 'beta' | 'unsigned' | 'invalid',
+ *   reason?: string,
+ *   keyId?: string,
+ *   keyLabel?: string | null,
+ *   signedAt?: string,
+ * }} SignatureVerificationResult
+ */
+
+/**
+ * @param {string} left
+ * @param {string} right
+ * @returns {number}
+ */
 const compareCodeUnits = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 
-/*
+/**
  * Every file the signature covers, as `{ relative, absolute }` sorted by
  * relative path. Throws on anything that cannot be hashed the same way on
  * every machine: symlinks, special files, two names that normalize to one,
  * or a tree past the digest limits.
+ * @param {string} rootDir
+ * @returns {SignedFileEntry[]}
  */
 const collectSignedFiles = (rootDir) => {
+    /** @type {SignedFileEntry[]} */
     const files = [];
     let totalBytes = 0;
 
+    /**
+     * @param {string} currentDir
+     * @param {string} prefix
+     */
     const walk = (currentDir, prefix) => {
         for (const entry of fs.readdirSync(currentDir, { withFileTypes: true })) {
             const name = entry.name.normalize('NFC');
@@ -89,10 +121,12 @@ const collectSignedFiles = (rootDir) => {
     return files;
 };
 
-/*
+/**
  * Signed digest v1: sha256 over the lines `<sha256 hex of file> <relative path>\n`
  * (UTF-8, sorted as above), as `sha256:<hex>`. The line list is exactly what
  * `sha256sum` prints, so a reviewer can reproduce it by hand.
+ * @param {string} dirPath
+ * @returns {{ digest: string, lines: string[] }}
  */
 const computeSignedDigestDetailed = (dirPath) => {
     const files = collectSignedFiles(dirPath);
@@ -104,7 +138,11 @@ const computeSignedDigestDetailed = (dirPath) => {
     return { digest: `sha256:${digest}`, lines };
 };
 
-/** The signed digest of a mod directory, or null when it cannot be computed. */
+/**
+ * The signed digest of a mod directory, or null when it cannot be computed.
+ * @param {string} dirPath
+ * @returns {string | null}
+ */
 const computeSignedDigest = (dirPath) => {
     try {
         return computeSignedDigestDetailed(dirPath).digest;
@@ -113,13 +151,20 @@ const computeSignedDigest = (dirPath) => {
     }
 };
 
+/**
+ * @param {unknown} value
+ * @param {number} maxLength
+ * @returns {value is string}
+ */
 const isSingleLine = (value, maxLength) => (
     typeof value === 'string' && value.length > 0 && value.length <= maxLength && !/[\r\n]/.test(value)
 );
 
-/*
+/**
  * The exact bytes that get signed. A fixed line format rather than JSON, so
  * the signer and the verifier cannot disagree about key order or escaping.
+ * @param {Pick<SignatureRecord, 'modId' | 'modVersion' | 'digest' | 'keyId' | 'signedAt'>} fields
+ * @returns {Buffer}
  */
 const buildSignedMessage = ({ modId, modVersion, digest, keyId, signedAt }) => Buffer.from([
     `${SIGNATURE_FORMAT}/${SIGNATURE_VERSION}`,
@@ -131,10 +176,15 @@ const buildSignedMessage = ({ modId, modVersion, digest, keyId, signedAt }) => B
     '',
 ].join('\n'), 'utf8');
 
-/** Checks the signature file's shape; returns the record or null. */
+/**
+ * Checks the signature file's shape; returns the record or null.
+ * @param {unknown} raw
+ * @returns {SignatureRecord | null}
+ */
 const parseSignatureRecord = (raw) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const { format, version, modId, modVersion, digest, keyId, signedAt, signature } = raw;
+    const obj = /** @type {Record<string, unknown>} */ (raw);
+    const { format, version, modId, modVersion, digest, keyId, signedAt, signature } = obj;
     if (format !== SIGNATURE_FORMAT || version !== SIGNATURE_VERSION) return null;
     if (!isSingleLine(modId, 64) || !MOD_ID_PATTERN.test(modId)) return null;
     if (!isSingleLine(modVersion, 64)) return null;
@@ -146,8 +196,13 @@ const parseSignatureRecord = (raw) => {
 };
 
 // Keyed by the key entry itself, so a different entry reusing a key id never gets a stale key.
+/** @type {WeakMap<TrustedSigningKey, crypto.KeyObject>} */
 const publicKeyCache = new WeakMap();
 
+/**
+ * @param {TrustedSigningKey} key
+ * @returns {crypto.KeyObject}
+ */
 const publicKeyFor = (key) => {
     let publicKey = publicKeyCache.get(key);
     if (!publicKey) {
@@ -157,19 +212,37 @@ const publicKeyFor = (key) => {
     return publicKey;
 };
 
+/**
+ * @param {string} reason
+ * @param {Partial<Omit<SignatureVerificationResult, 'status' | 'reason'>>} [extra]
+ * @returns {SignatureVerificationResult}
+ */
 const invalid = (reason, extra = {}) => ({ status: 'invalid', reason, ...extra });
 
 // The status a valid signature reports, by the signing key's `channel`. A key
 // without one is a release key. Any other channel is not one this host knows,
 // so its signatures show as invalid (`unknown-key`) instead of falling back to
 // officially verified.
-const CHANNEL_STATUS = Object.freeze({ release: 'verified', beta: 'beta' });
+const CHANNEL_STATUS = Object.freeze({
+    /** @type {'verified'} */ release: 'verified',
+    /** @type {'beta'} */ beta: 'beta',
+});
 
-/*
+/**
+ * @param {unknown} channel
+ * @returns {channel is keyof typeof CHANNEL_STATUS}
+ */
+const isKnownChannel = (channel) => typeof channel === 'string' && Object.hasOwn(CHANNEL_STATUS, channel);
+
+/**
  * Verifies a mod directory's signature against the host's trusted keys.
  * `manifest` is the validated manifest; the signature must name the same id
  * and version. Returns `{ status, reason?, keyId?, keyLabel?, signedAt? }`.
  * `options` overrides the key list and revocations (tests only).
+ * @param {string} dirPath
+ * @param {{ id?: unknown, version?: unknown } | null | undefined} manifest
+ * @param {{ keys?: readonly TrustedSigningKey[], revokedDigests?: readonly string[] }} [options]
+ * @returns {SignatureVerificationResult}
  */
 const verifyModSignature = (dirPath, manifest, options = {}) => {
     const keys = options.keys ?? TRUSTED_SIGNING_KEYS;
@@ -183,10 +256,11 @@ const verifyModSignature = (dirPath, manifest, options = {}) => {
         if (stat.size > SIGNATURE_FILE_MAX_BYTES) return invalid('malformed');
         rawText = fs.readFileSync(signaturePath, 'utf8');
     } catch (error) {
-        return error && error.code === 'ENOENT' ? { status: 'unsigned' } : invalid('malformed');
+        const errCode = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+        return errCode === 'ENOENT' ? { status: 'unsigned' } : invalid('malformed');
     }
 
-    let record;
+    let record = null;
     try {
         record = parseSignatureRecord(JSON.parse(rawText));
     } catch {
@@ -199,14 +273,14 @@ const verifyModSignature = (dirPath, manifest, options = {}) => {
     if (!key) return invalid('unknown-key', base);
     // Only an absent channel means release; null, '' or anything unlisted is unknown.
     const channel = key.channel === undefined ? 'release' : key.channel;
-    if (!Object.hasOwn(CHANNEL_STATUS, channel)) return invalid('unknown-key', base);
+    if (!isKnownChannel(channel)) return invalid('unknown-key', base);
     const withKey = { ...base, keyLabel: key.label ?? null };
     if (key.revoked) return invalid('revoked-key', withKey);
-    if (record.modId !== manifest?.id || record.modVersion !== manifest?.version) {
+    if (record.modId !== manifest?.id || record.modVersion !== manifest.version) {
         return invalid('mod-mismatch', withKey);
     }
 
-    let signatureValid = false;
+    let signatureValid;
     try {
         signatureValid = crypto.verify(
             null,

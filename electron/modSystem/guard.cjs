@@ -9,25 +9,44 @@
 
 'use strict';
 
+/**
+ * @typedef {{
+ *   calls: number,
+ *   totalMs: number,
+ *   longestMs: number,
+ *   failures: number,
+ * }} ModCallStats
+ */
+
 // Reading `then` is itself a read of a mod's object, so it may not throw into the host either.
+/**
+ * @param {unknown} value
+ * @returns {value is PromiseLike<unknown>}
+ */
 const isThenable = (value) => {
     if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
         return false;
     }
     try {
-        return typeof value.then === 'function';
+        return typeof /** @type {{ then?: unknown }} */ (value).then === 'function';
     } catch {
         return false;
     }
 };
 
-/*
+/**
  * `report(modId, where, error)` is called for a failure the gate caught.
  * Returns { call, getStats }.
+ * @param {(modId: string, where: string, error: unknown) => void} report
  */
 const createModGuard = (report) => {
+    /** @type {Map<string, ModCallStats>} */
     const statsByMod = new Map();
 
+    /**
+     * @param {string} modId
+     * @returns {ModCallStats}
+     */
     const statsOf = (modId) => {
         let stats = statsByMod.get(modId);
         if (!stats) {
@@ -37,14 +56,22 @@ const createModGuard = (report) => {
         return stats;
     };
 
-    /*
+    /**
      * One call into mod code. With `rethrow` the failure is the caller's: it is
      * counted, then thrown again, and a rejecting promise is handed back as it
      * is. Without it the failure is reported and the call yields undefined.
+     * @template T
+     * @param {string} modId
+     * @param {string} where
+     * @param {() => T} fn
+     * @param {{ rethrow?: boolean }} [options]
+     * @returns {T | Promise<Awaited<T>> | undefined}
      */
     const call = (modId, where, fn, { rethrow = false } = {}) => {
         const stats = statsOf(modId);
+        /** @type {T | undefined} */
         let result;
+        /** @type {unknown} */
         let failure;
         let failed = false;
         const started = performance.now();
@@ -71,8 +98,8 @@ const createModGuard = (report) => {
         if (isThenable(result)) {
             // Adopted once: a thenable that can be consumed only once is asked for its then() a
             // single time, and the caller awaits the adopted promise (a native promise is itself).
-            const followed = Promise.resolve(result);
-            followed.then(undefined, (error) => {
+            const followed = Promise.resolve(/** @type {PromiseLike<Awaited<T>>} */ (result));
+            followed.then(undefined, (/** @type {unknown} */ error) => {
                 stats.failures += 1;
                 if (!rethrow) {
                     report(modId, where, error);
@@ -83,7 +110,11 @@ const createModGuard = (report) => {
         return result;
     };
 
-    /** A copy of one mod's counters; null while the host never called into it. The mod's row in Settings shows them. */
+    /**
+     * A copy of one mod's counters; null while the host never called into it. The mod's row in Settings shows them.
+     * @param {string} modId
+     * @returns {ModCallStats | null}
+     */
     const getStats = (modId) => {
         const stats = statsByMod.get(modId);
         return stats ? { ...stats } : null;

@@ -10,6 +10,7 @@ import type { DualTheme, Line, MonetPortraitImage, Theme } from '../../types';
 import type { VisualizerBackgroundConfig } from '../visualizer/backgrounds/definition';
 import { findLatestActiveLineIndex } from '../../utils/appPlaybackHelpers';
 import { buildBuiltinDualTheme } from '../../hooks/themeControllerState';
+import { applyAiThemeDecorationPreference } from '../../utils/aiThemeDecorations';
 import { extractColors } from '../../utils/colorExtractor';
 import { readObsCustomCssAssets, type ObsCustomCssAssets } from '../../services/obs/obsCustomCss';
 import type { WebLyricSource } from '../../types/webLyricSource';
@@ -163,7 +164,12 @@ const ObsWebSourceApp: React.FC<ObsWebSourceAppProps> = ({ source, appearance, l
         return () => { cancelled = true; };
     }, [coverUrl, cfgTheme, aiTheme]);
 
-    const theme: Theme = aiTheme ?? cfgTheme ?? (isDaylight ? builtinDualTheme.light : builtinDualTheme.dark);
+    const rawTheme: Theme = aiTheme ?? cfgTheme ?? (isDaylight ? builtinDualTheme.light : builtinDualTheme.dark);
+    const theme: Theme = applyAiThemeDecorationPreference(
+        rawTheme,
+        appearance.aiThemeWordColorsEnabled ?? true,
+        appearance.aiThemeLyricsIconsEnabled ?? true,
+    );
 
     // Clock + current line index: extrapolated by source.getCurrentTimeSec.
     useEffect(() => {

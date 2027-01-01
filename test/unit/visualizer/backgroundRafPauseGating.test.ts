@@ -16,26 +16,43 @@ const hoisted = vi.hoisted(() => {
     });
     const ditheringSetSpeed = vi.fn();
     const meshSetSpeed = vi.fn();
+    const ditheringSetUniforms = vi.fn();
+    const meshSetUniforms = vi.fn();
+    const ditheringSetUniformValues = vi.fn();
+    const meshSetUniformValues = vi.fn();
     const chosenSceneRef: { current: unknown } = { current: null };
     return {
         ditheringSetSpeed,
         meshSetSpeed,
+        ditheringSetUniforms,
+        meshSetUniforms,
+        ditheringSetUniformValues,
+        meshSetUniformValues,
         chosenSceneRef,
     };
 });
 
 vi.mock('@paper-design/shaders-react', async () => {
     const ReactMod = await import('react');
-    const makeMount = (setSpeed: ReturnType<typeof vi.fn>) => ({
+    const makeMount = (
+        setSpeed: ReturnType<typeof vi.fn>,
+        setUniforms: ReturnType<typeof vi.fn>,
+        setUniformValues: ReturnType<typeof vi.fn>,
+    ) => ({
         setSpeed,
-        setUniforms: vi.fn(),
+        setUniforms,
+        setUniformValues,
         dispose: vi.fn(),
         render: vi.fn(),
     });
     const Dithering = ReactMod.forwardRef<HTMLDivElement, Record<string, unknown>>((_props, ref) => {
         const innerRef = ReactMod.useCallback((el: HTMLDivElement | null) => {
             if (el) {
-                (el as HTMLDivElement & { paperShaderMount?: unknown }).paperShaderMount = makeMount(hoisted.ditheringSetSpeed);
+                (el as HTMLDivElement & { paperShaderMount?: unknown }).paperShaderMount = makeMount(
+                    hoisted.ditheringSetSpeed,
+                    hoisted.ditheringSetUniforms,
+                    hoisted.ditheringSetUniformValues,
+                );
             }
             if (typeof ref === 'function') ref(el);
             else if (ref) ref.current = el;
@@ -45,7 +62,11 @@ vi.mock('@paper-design/shaders-react', async () => {
     const MeshGradient = ReactMod.forwardRef<HTMLDivElement, Record<string, unknown>>((_props, ref) => {
         const innerRef = ReactMod.useCallback((el: HTMLDivElement | null) => {
             if (el) {
-                (el as HTMLDivElement & { paperShaderMount?: unknown }).paperShaderMount = makeMount(hoisted.meshSetSpeed);
+                (el as HTMLDivElement & { paperShaderMount?: unknown }).paperShaderMount = makeMount(
+                    hoisted.meshSetSpeed,
+                    hoisted.meshSetUniforms,
+                    hoisted.meshSetUniformValues,
+                );
             }
             if (typeof ref === 'function') ref(el);
             else if (ref) ref.current = el;
@@ -238,6 +259,10 @@ const origGetBoundingClientRect = Element.prototype.getBoundingClientRect;
 beforeEach(() => {
     hoisted.ditheringSetSpeed.mockClear();
     hoisted.meshSetSpeed.mockClear();
+    hoisted.ditheringSetUniforms.mockClear();
+    hoisted.meshSetUniforms.mockClear();
+    hoisted.ditheringSetUniformValues.mockClear();
+    hoisted.meshSetUniformValues.mockClear();
     hoisted.chosenSceneRef.current = null;
     useBackgroundLyricHoldStore.setState({ held: false });
     usePlaybackStore.setState({ playerState: PlayerState.PLAYING });
@@ -335,7 +360,7 @@ describe('useVisualizerRendererModel backgroundStaticMode', () => {
 });
 
 describe('LatentBackground background freeze and foreground pause', () => {
-    it('freezes both shaders to speed 0 and stops rAF in staticMode while preserving foreground pause breathing', () => {
+    it('freezes both shaders to speed 0 and stops rAF in staticMode while smoothly sleeping after foreground pause convergence', () => {
         const audioPower = motionValue(120);
         const audioBands = createAudioBands();
         const tuning = {
@@ -360,8 +385,9 @@ describe('LatentBackground background freeze and foreground pause', () => {
         raf.flushOne(100);
         expect(hoisted.ditheringSetSpeed).toHaveBeenCalled();
         expect(hoisted.meshSetSpeed).toHaveBeenCalled();
+        const playingMeshSpeed = hoisted.meshSetSpeed.mock.calls.at(-1)?.[0] as number;
 
-        // Foreground manual pause keeps rAF running and eases toward PAUSED_SPEED_SCALE (0.12) > 0.
+        // Foreground manual pause eases smoothly over PAUSE_EASE_MS before sleeping at speed 0.
         act(() => {
             root.render(React.createElement(LatentBackground, {
                 theme: BASE_THEME,
@@ -374,9 +400,11 @@ describe('LatentBackground background freeze and foreground pause', () => {
             }));
         });
         expect(raf.pending.size).toBe(1);
-        raf.flushOne(2000);
-        const lastForegroundPauseMeshSpeed = hoisted.meshSetSpeed.mock.calls.at(-1)?.[0] as number;
-        expect(lastForegroundPauseMeshSpeed).toBeGreaterThan(0);
+        raf.flushOne(250);
+        const midEaseMeshSpeed = hoisted.meshSetSpeed.mock.calls.at(-1)?.[0] as number;
+        expect(midEaseMeshSpeed).toBeGreaterThan(0);
+        expect(midEaseMeshSpeed).toBeLessThan(playingMeshSpeed);
+        expect(raf.pending.size).toBe(1);
 
         // Background static freeze immediately sets both shaders to speed 0 and stops rAF.
         hoisted.ditheringSetSpeed.mockClear();
@@ -396,7 +424,7 @@ describe('LatentBackground background freeze and foreground pause', () => {
         expect(hoisted.meshSetSpeed).toHaveBeenCalledWith(0);
         expect(raf.pending.size).toBe(0);
 
-        // Resuming to foreground restarts rAF cleanly without jumping on the first frame.
+        // Resuming to foreground restarts rAF cleanly without jumping back to full playing speed on the first frame.
         hoisted.meshSetSpeed.mockClear();
         act(() => {
             root.render(React.createElement(LatentBackground, {
@@ -412,7 +440,226 @@ describe('LatentBackground background freeze and foreground pause', () => {
         expect(raf.pending.size).toBe(1);
         raf.flushOne(10000);
         const firstResumeMeshSpeed = hoisted.meshSetSpeed.mock.calls.at(-1)?.[0] as number;
-        expect(firstResumeMeshSpeed).toBeCloseTo(lastForegroundPauseMeshSpeed, 1);
+        expect(firstResumeMeshSpeed).toBeGreaterThan(0);
+        expect(firstResumeMeshSpeed).toBeLessThan(playingMeshSpeed);
+    });
+
+    it('puts rAF and both shader mounts to sleep after pause convergence with 0 idle calls over 8.5s at 120Hz', () => {
+        const audioPower = motionValue(140);
+        const audioBands = createAudioBands();
+        const tuning = {
+            ...DEFAULT_LATENT_BACKGROUND_TUNING,
+            displayMode: 'both' as const,
+            ditheringSpeed: 0.5,
+            meshSpeed: 0.4,
+        };
+
+        act(() => {
+            root.render(React.createElement(LatentBackground, {
+                theme: BASE_THEME,
+                coverUrl: null,
+                audioPower,
+                audioBands,
+                staticMode: false,
+                paused: false,
+                tuning,
+            }));
+        });
+
+        let now = 0;
+        const stepMs = 1000 / 120;
+        for (let i = 0; i < 12; i += 1) {
+            now += stepMs;
+            raf.flushOne(now);
+        }
+
+        act(() => {
+            root.render(React.createElement(LatentBackground, {
+                theme: BASE_THEME,
+                coverUrl: null,
+                audioPower,
+                audioBands,
+                staticMode: false,
+                paused: true,
+                tuning,
+            }));
+        });
+
+        // Advance at 120Hz until pause easing converges and rAF sleeps.
+        let convergeFrames = 0;
+        while (raf.pending.size > 0 && convergeFrames < 400) {
+            now += stepMs;
+            raf.flushOne(now);
+            convergeFrames += 1;
+        }
+
+        expect(raf.pending.size).toBe(0);
+        expect(convergeFrames).toBeGreaterThan(0);
+        expect(convergeFrames).toBeLessThan(400);
+        expect(hoisted.ditheringSetSpeed.mock.calls.at(-1)?.[0]).toBe(0);
+        expect(hoisted.meshSetSpeed.mock.calls.at(-1)?.[0]).toBe(0);
+
+        // Over an 8.5s (1020-frame at 120Hz) steady-state paused window, 0 rAF / setSpeed / setUniforms calls occur.
+        const reqCallsBefore = raf.requestCalls;
+        hoisted.ditheringSetSpeed.mockClear();
+        hoisted.meshSetSpeed.mockClear();
+        hoisted.ditheringSetUniforms.mockClear();
+        hoisted.meshSetUniforms.mockClear();
+        hoisted.ditheringSetUniformValues.mockClear();
+        hoisted.meshSetUniformValues.mockClear();
+
+        for (let i = 0; i < 1020; i += 1) {
+            now += stepMs;
+            raf.flushOne(now);
+        }
+
+        expect(raf.requestCalls - reqCallsBefore).toBe(0);
+        expect(hoisted.ditheringSetSpeed).not.toHaveBeenCalled();
+        expect(hoisted.meshSetSpeed).not.toHaveBeenCalled();
+        expect(hoisted.ditheringSetUniforms).not.toHaveBeenCalled();
+        expect(hoisted.meshSetUniforms).not.toHaveBeenCalled();
+        expect(hoisted.ditheringSetUniformValues).not.toHaveBeenCalled();
+        expect(hoisted.meshSetUniformValues).not.toHaveBeenCalled();
+    });
+
+    it('avoids setUniforms and setUniformValues calls after pause convergence when ditheringSpeed and meshSpeed are 0', () => {
+        const audioPower = motionValue(0);
+        const audioBands: AudioBands = {
+            bass: motionValue(0),
+            lowMid: motionValue(0),
+            mid: motionValue(0),
+            vocal: motionValue(0),
+            treble: motionValue(0),
+            spectrum: motionValue(new Uint8Array(0)),
+        };
+        const tuning = {
+            ...DEFAULT_LATENT_BACKGROUND_TUNING,
+            displayMode: 'both' as const,
+            ditheringSpeed: 0,
+            meshSpeed: 0,
+        };
+
+        act(() => {
+            root.render(React.createElement(LatentBackground, {
+                theme: BASE_THEME,
+                coverUrl: null,
+                audioPower,
+                audioBands,
+                staticMode: false,
+                paused: true,
+                tuning,
+            }));
+        });
+
+        let now = 16;
+        while (raf.pending.size > 0 && now < 5000) {
+            raf.flushOne(now);
+            now += 16;
+        }
+        expect(raf.pending.size).toBe(0);
+
+        hoisted.ditheringSetUniforms.mockClear();
+        hoisted.meshSetUniforms.mockClear();
+        hoisted.ditheringSetUniformValues.mockClear();
+        hoisted.meshSetUniformValues.mockClear();
+
+        for (let i = 0; i < 120; i += 1) {
+            now += 16;
+            raf.flushOne(now);
+        }
+
+        expect(hoisted.ditheringSetUniforms).not.toHaveBeenCalled();
+        expect(hoisted.meshSetUniforms).not.toHaveBeenCalled();
+        expect(hoisted.ditheringSetUniformValues).not.toHaveBeenCalled();
+        expect(hoisted.meshSetUniformValues).not.toHaveBeenCalled();
+    });
+
+    it('wakes from sleep for paused color blends, returns to sleep after blend finishes, and resumes smoothly without speed jump', () => {
+        const audioPower = motionValue(100);
+        const audioBands = createAudioBands();
+        const tuning = {
+            ...DEFAULT_LATENT_BACKGROUND_TUNING,
+            displayMode: 'both' as const,
+            ditheringSpeed: 0.5,
+            meshSpeed: 0.4,
+        };
+
+        act(() => {
+            root.render(React.createElement(LatentBackground, {
+                theme: BASE_THEME,
+                coverUrl: null,
+                audioPower,
+                audioBands,
+                staticMode: false,
+                paused: true,
+                tuning,
+                blendMs: 300,
+            }));
+        });
+
+        // Initial paused mount converges and sleeps immediately on first frame.
+        raf.flushOne(100);
+        expect(raf.pending.size).toBe(0);
+
+        // Changing theme while paused with blendMs > 0 wakes the loop for the blend.
+        const nextTheme: Theme = {
+            ...BASE_THEME,
+            backgroundColor: '#221433',
+            primaryColor: '#ffaa44',
+            secondaryColor: '#55ccff',
+            accentColor: '#ff55aa',
+        };
+        hoisted.meshSetUniforms.mockClear();
+        act(() => {
+            root.render(React.createElement(LatentBackground, {
+                theme: nextTheme,
+                coverUrl: null,
+                audioPower,
+                audioBands,
+                staticMode: false,
+                paused: true,
+                tuning,
+                blendMs: 300,
+            }));
+        });
+        expect(raf.pending.size).toBe(1);
+
+        // Advance frames past blend duration: colors apply and loop returns to sleep.
+        const blendStart = performance.now();
+        let steps = 0;
+        while (raf.pending.size > 0 && steps < 40) {
+            steps += 1;
+            raf.flushOne(blendStart + steps * 25);
+        }
+        expect(raf.pending.size).toBe(0);
+        expect(hoisted.meshSetUniforms).toHaveBeenCalled();
+
+        // Resuming playback wakes rAF and starts from speed 0 on the first frame (no jump).
+        hoisted.meshSetSpeed.mockClear();
+        hoisted.ditheringSetSpeed.mockClear();
+        act(() => {
+            root.render(React.createElement(LatentBackground, {
+                theme: nextTheme,
+                coverUrl: null,
+                audioPower,
+                audioBands,
+                staticMode: false,
+                paused: false,
+                tuning,
+                blendMs: 300,
+            }));
+        });
+        expect(raf.pending.size).toBe(1);
+        raf.flushOne(blendStart + 5000);
+        // First woken frame has pauseStep = 0 so playingRef stays 0 (no jump).
+        expect(hoisted.meshSetSpeed).not.toHaveBeenCalled();
+        expect(raf.pending.size).toBe(1);
+
+        // Subsequent frame accelerates smoothly above 0.
+        raf.flushOne(blendStart + 5100);
+        const acceleratedMeshSpeed = hoisted.meshSetSpeed.mock.calls.at(-1)?.[0] as number;
+        expect(acceleratedMeshSpeed).toBeGreaterThan(0);
+        expect(acceleratedMeshSpeed).toBeLessThan(tuning.meshAudioSpeed);
     });
 });
 

@@ -42,6 +42,9 @@ const syncNativeThemePreference = (
 };
 
 export const FOLLOW_SYSTEM_THEME_STORAGE_KEY = 'follow_system_theme';
+export const AI_THEME_DECORATIONS_ENABLED_STORAGE_KEY = 'ai_theme_decorations_enabled';
+export const AI_THEME_WORD_COLORS_ENABLED_STORAGE_KEY = 'ai_theme_word_colors_enabled';
+export const AI_THEME_LYRICS_ICONS_ENABLED_STORAGE_KEY = 'ai_theme_lyrics_icons_enabled';
 
 type WindowWithNativeSystemTheme = Window & {
     __foliaSystemTheme?: Partial<AndroidSystemThemeState> | null;
@@ -142,15 +145,33 @@ const readStoredDisableHomeDynamicBackground = (): boolean => {
     return false;
 };
 
+const readStoredAiThemeDecorationFlag = (storageKey: string): boolean => {
+    const saved = getStoredString(storageKey, '');
+    if (saved !== '') {
+        return saved !== 'false';
+    }
+
+    const legacySaved = getStoredString(AI_THEME_DECORATIONS_ENABLED_STORAGE_KEY, '');
+    if (legacySaved !== '') {
+        return legacySaved !== 'false';
+    }
+
+    return true;
+};
+
 export type ThemeSettingsState = {
     useCoverColorBg: boolean;
     staticMode: boolean;
     disableHomeDynamicBackground: boolean;
     isDaylight: boolean;
     followSystemTheme: boolean;
+    aiThemeWordColorsEnabled: boolean;
+    aiThemeLyricsIconsEnabled: boolean;
     handleToggleCoverColorBg: (enable: boolean) => void;
     handleToggleStaticMode: (enable: boolean) => void;
     handleToggleDisableHomeDynamicBackground: (disable: boolean) => void;
+    handleToggleAiThemeWordColors: (enable: boolean) => void;
+    handleToggleAiThemeLyricsIcons: (enable: boolean) => void;
     setDaylightPreference: (isDaylight: boolean) => void;
     setDaylightPreferenceFromSystem: (isDaylight: boolean) => void;
     setFollowSystemTheme: (enabled: boolean) => void;
@@ -162,6 +183,8 @@ export const useThemeSettingsStore = create<ThemeSettingsState>((set, get) => ({
     disableHomeDynamicBackground: readStoredDisableHomeDynamicBackground(),
     followSystemTheme: initialFollowSystemTheme,
     isDaylight: initialDaylight,
+    aiThemeWordColorsEnabled: readStoredAiThemeDecorationFlag(AI_THEME_WORD_COLORS_ENABLED_STORAGE_KEY),
+    aiThemeLyricsIconsEnabled: readStoredAiThemeDecorationFlag(AI_THEME_LYRICS_ICONS_ENABLED_STORAGE_KEY),
     handleToggleCoverColorBg: (enable) => {
         setStoredBoolean('use_cover_color_bg', enable);
         set({ useCoverColorBg: enable });
@@ -185,6 +208,14 @@ export const useThemeSettingsStore = create<ThemeSettingsState>((set, get) => ({
             type: 'info',
             text: i18n.t('notifications.' + (disable ? 'homeBgDisabled' : 'homeBgEnabled')),
         });
+    },
+    handleToggleAiThemeWordColors: (enable) => {
+        setStoredBoolean(AI_THEME_WORD_COLORS_ENABLED_STORAGE_KEY, enable);
+        set({ aiThemeWordColorsEnabled: enable });
+    },
+    handleToggleAiThemeLyricsIcons: (enable) => {
+        setStoredBoolean(AI_THEME_LYRICS_ICONS_ENABLED_STORAGE_KEY, enable);
+        set({ aiThemeLyricsIconsEnabled: enable });
     },
     // System updates are kept separate from the manual setter so a user click can disable auto-follow.
     setDaylightPreferenceFromSystem: (enabled) => {
@@ -282,12 +313,16 @@ export const selectThemeSettingsSnapshot = (state: ThemeSettingsState) => ({
     useCoverColorBg: state.useCoverColorBg,
     staticMode: state.staticMode,
     disableHomeDynamicBackground: state.disableHomeDynamicBackground,
+    aiThemeWordColorsEnabled: state.aiThemeWordColorsEnabled,
+    aiThemeLyricsIconsEnabled: state.aiThemeLyricsIconsEnabled,
     setDaylightPreference: state.setDaylightPreference,
     setDaylightPreferenceFromSystem: state.setDaylightPreferenceFromSystem,
     setFollowSystemTheme: state.setFollowSystemTheme,
     handleToggleCoverColorBg: state.handleToggleCoverColorBg,
     handleToggleStaticMode: state.handleToggleStaticMode,
     handleToggleDisableHomeDynamicBackground: state.handleToggleDisableHomeDynamicBackground,
+    handleToggleAiThemeWordColors: state.handleToggleAiThemeWordColors,
+    handleToggleAiThemeLyricsIcons: state.handleToggleAiThemeLyricsIcons,
 });
 
 // Seed Electron / Android native theme from the stored preference at startup. Lives here rather than in

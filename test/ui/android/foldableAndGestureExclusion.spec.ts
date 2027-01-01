@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { waitForAnimationFrames } from '../../helpers/deterministicWait';
 import {
     ANDROID_FOLD_PRESETS,
     ANDROID_VIEWPORTS,
@@ -402,7 +403,7 @@ test.describe('android-touch: foldable postures, gesture exclusion & touch panel
             window.dispatchEvent(new Event('resize'));
             window.dispatchEvent(new Event('resize'));
         });
-        await page.waitForTimeout(260);
+        await waitForAnimationFrames(page, 8);
         expect(await getGestureExclusionRectCalls(page)).toHaveLength(0);
 
         // 5. Forced resync: dispatching `folia-android-gesture-exclusion-resync` immediately re-reports scrubber rects.

@@ -78,6 +78,9 @@ export const APPEARANCE_DESTINATIONS = {
     'stage_track_pill_timeout_sec': { config: 'stageTrackPillTimeoutSec' },
     'web_obs_theme_mode': { config: null, why: 'OBS 链接的主题方式另有链接参数 obsTheme（用户 2026-11-08 定：配置码也用于 web 版 OBS 链接，只加 OBS 页面看得到的）' },
     // src/stores/useThemeSettingsStore.ts
+    'ai_theme_decorations_enabled': { config: null, why: '旧键：仅作为 ai_theme_word_colors_enabled 与 ai_theme_lyrics_icons_enabled 的只读初始回退值，新配置导出两个独立开关' },
+    'ai_theme_lyrics_icons_enabled': { config: 'aiThemeLyricsIconsEnabled' },
+    'ai_theme_word_colors_enabled': { config: 'aiThemeWordColorsEnabled' },
     'default_theme_daylight': { config: null, why: '明暗模式，OBS 链接另有参数（isDaylight）（用户 2026-11-08 定：配置码也用于 web 版 OBS 链接，只加 OBS 页面看得到的）' },
     'disable_home_dynamic_background': { config: null, why: '首页动态背景，OBS 页面没有首页（用户 2026-11-08 定：配置码也用于 web 版 OBS 链接，只加 OBS 页面看得到的）' },
     'enable_home_dynamic_background': { config: null, why: '旧键：只在迁移成 disable_home_dynamic_background 时读一次（用户 2026-11-08 定：配置码也用于 web 版 OBS 链接，只加 OBS 页面看得到的）' },

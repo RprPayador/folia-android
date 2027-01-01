@@ -1,5 +1,5 @@
 import { DualTheme, Theme } from '../types';
-import { applyStoredAnimationIntensityToDualTheme } from '../services/themePreferences';
+import { applyStoredAnimationIntensityToDualTheme, applyStoredAnimationIntensityToTheme } from '../services/themePreferences';
 import { FALLBACK_AI_DUAL_THEME } from '../services/themeSanitizer';
 import { generateBuiltinDualTheme } from '../utils/builtinTheme/generateBuiltinDualTheme';
 
@@ -152,6 +152,30 @@ export const resolveBgModeTheme = ({
         wordColors: previousTheme.wordColors,
         lyricsIcons: previousTheme.lyricsIcons
     };
+};
+
+/** Applies an animationIntensity update while preserving hidden wordColors/lyricsIcons from the unfiltered previous theme. */
+export const applyAnimationIntensityChange = ({
+    previousTheme,
+    nextTheme,
+    wordColorsEnabled = true,
+    lyricsIconsEnabled = true,
+}: {
+    previousTheme: Theme;
+    nextTheme: Theme;
+    wordColorsEnabled?: boolean;
+    lyricsIconsEnabled?: boolean;
+}): Theme => {
+    const preservedTheme: Theme = {
+        ...nextTheme,
+        ...(!wordColorsEnabled && !nextTheme.wordColors?.length && previousTheme.wordColors?.length
+            ? { wordColors: previousTheme.wordColors }
+            : {}),
+        ...(!lyricsIconsEnabled && !nextTheme.lyricsIcons?.length && previousTheme.lyricsIcons?.length
+            ? { lyricsIcons: previousTheme.lyricsIcons }
+            : {}),
+    };
+    return applyStoredAnimationIntensityToTheme(preservedTheme);
 };
 
 // Cover-derived fallback theme used when no AI API key is configured; the color/name work lives

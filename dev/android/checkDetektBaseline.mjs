@@ -15,6 +15,9 @@ export const HIGH_RISK_RULES = Object.freeze([
     'ThrowingExceptionFromFinally',
     'ImplicitDefaultLocale',
     'UnsafeCallOnNullableType',
+    'TooGenericExceptionCaught',
+    'EmptyFunctionBlock',
+    'TooGenericExceptionThrown',
 ]);
 
 export const HIGH_RISK_RULE_CEILINGS = Object.freeze({
@@ -22,6 +25,9 @@ export const HIGH_RISK_RULE_CEILINGS = Object.freeze({
     ThrowingExceptionFromFinally: 1,
     ImplicitDefaultLocale: 1,
     UnsafeCallOnNullableType: 0,
+    TooGenericExceptionCaught: 55,
+    EmptyFunctionBlock: 15,
+    TooGenericExceptionThrown: 14,
 });
 
 /**

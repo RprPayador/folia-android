@@ -207,6 +207,7 @@ export const ConsoleLogPanel: React.FC<ConsoleLogPanelProps> = ({
     listMaxHeightClass = 'max-h-[26rem]',
 }) => {
     const entries = useSyncExternalStore(subscribeToConsoleLog, getConsoleLogEntries);
+    const searchInputId = useId();
     // Its own subscription, not a plain read: switching capture back ON changes nothing about
     // `entries`, so a derived read left this panel showing the off state after the switch was on.
     const capturing = useSyncExternalStore(subscribeToConsoleLog, isConsoleCaptureEnabled);
@@ -354,7 +355,11 @@ export const ConsoleLogPanel: React.FC<ConsoleLogPanelProps> = ({
             </div>
 
             <div className="flex flex-col gap-2 px-3 pt-2">
+                <label htmlFor={searchInputId} className="sr-only">
+                    Search this session&apos;s log
+                </label>
                 <input
+                    id={searchInputId}
                     type="search"
                     value={query}
                     onChange={event => setQuery(event.target.value)}
@@ -438,7 +443,7 @@ export const ConsoleLogPanel: React.FC<ConsoleLogPanelProps> = ({
                             type="button"
                             aria-pressed={selected.has(entry.id)}
                             onClick={event => handleRowClick(entry, event)}
-                            className={`flex w-full cursor-pointer gap-2 rounded border-0 bg-transparent px-2 py-[3px] text-left text-[10px] leading-4 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-current/60 ${levelClass(entry.level)} ${selected.has(entry.id) ? selectedClass : ''}`}
+                            className={`flex min-h-[24px] w-full cursor-pointer gap-2 rounded border-0 bg-transparent px-2 py-1 text-left text-[10px] leading-4 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-current/60 ${levelClass(entry.level)} ${selected.has(entry.id) ? selectedClass : ''}`}
                         >
                             <span className="shrink-0 tabular-nums opacity-50">
                                 {new Date(entry.at).toLocaleTimeString()}
