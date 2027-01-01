@@ -8,6 +8,7 @@ import { groupScratchpadEntries, useScratchpadStore, type ScratchpadEntry, type 
 import { usePlaybackStore } from '../../../stores/usePlaybackStore';
 import { useScratchpadSettingsStore } from '../../../stores/useScratchpadSettingsStore';
 import { PRIMARY_MODIFIER_LABEL } from '../../../utils/platform';
+import { effectiveKeyCode, isTextEntryTarget } from '../../../utils/keyboardTargets';
 import { useReducedMotionFor } from '../../../hooks/useReducedMotionFor';
 import { openAddSongsToPlaylist } from '../../../stores/useAddToPlaylistStore';
 import { canAddScratchpadSongToPlaylist, scratchpadSourceLabel, scratchpadTips, type ScratchpadAction } from './scratchpadModel';
@@ -90,10 +91,17 @@ const DRAWER_KEYS = new Set([
     'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' ', 'Home', 'End', 'PageUp', 'PageDown', 'Delete', 'Backspace',
 ]);
 
-/** 抽屉里换页签的键：Tab 往后、Shift + Tab 往前（带 Ctrl / Alt / ⌘ 的留给系统和应用）。 */
-const isTabCycleKey = (event: KeyboardEvent | React.KeyboardEvent) => (
-    event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey
-);
+/** 抽屉里换页签的键：Alt + ] 往后、Alt + [ 往前；无修饰键 Tab / Shift + Tab 留给原生顺序焦点导航。 */
+const getTabCycleDirection = (event: KeyboardEvent | React.KeyboardEvent): 1 | -1 | null => {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return null;
+    }
+    const nativeEvent = 'nativeEvent' in event ? event.nativeEvent : event;
+    const code = effectiveKeyCode(nativeEvent);
+    if (code === 'BracketLeft') return -1;
+    if (code === 'BracketRight') return 1;
+    return null;
+};
 
 /**
  * 墙上不算空白的地方：点它们照旧是它们的事，左缘面板不收（见「点空白处收起」）。海报与 Bravais 的瓷砖是 article；
@@ -300,7 +308,7 @@ const ScratchpadHost: React.FC<ScratchpadHostProps> = ({ isDaylight, playback, q
         requestAnimationFrame(() => toggleCanvasRef.current?.focus());
     }, [setExpanded]);
     /**
-     * Tab / Shift + Tab 换到下一页 / 上一页（首尾相接）。左缘面板里焦点落到这一页上（#scratchpad-panel，读屏念出页名）：
+     * Alt + ] / Alt + [ 换到下一页 / 上一页（首尾相接）。左缘面板里焦点落到这一页上（#scratchpad-panel，读屏念出页名）：
      * 原来那页的按钮卸掉以后焦点不至于掉到 body。展开整页里新挂上的画布自己接焦点；三行总览开着时不换（总览里三页都在，换了也看不出来）。
      */
     const showOverviewRef = useRef(false);
@@ -311,29 +319,23 @@ const ScratchpadHost: React.FC<ScratchpadHostProps> = ({ isDaylight, playback, q
         setTab(next);
         if (!expanded) requestAnimationFrame(() => document.getElementById('scratchpad-panel')?.focus({ preventScroll: true }));
     }, [setTab]);
-    // 抽屉开着、焦点不在任何地方（刚用把手或 Ctrl / ⌘ + J 打开，把手一卸掉焦点就落在 body）时，Tab 也归抽屉换页；
-    // 焦点在别处（资料库、输入框）时 Tab 照常走焦点。
-    useEffect(() => {
-        if (!isOpen || isCovered) return;
-        const onKeyDown = (event: KeyboardEvent) => {
-            if (event.defaultPrevented || !isTabCycleKey(event)) return;
-            const active = document.activeElement;
-            if (active && active !== document.body) return;
-            event.preventDefault();
-            cycleTab(event.shiftKey ? -1 : 1);
-        };
-        window.addEventListener('keydown', onKeyDown);
-        return () => window.removeEventListener('keydown', onKeyDown);
-    }, [cycleTab, isCovered, isOpen]);
     // 展开整页盖住了墙：点的那颗按钮跟着浮动板、跟着删空的那一页一起卸掉，焦点落到 body 时，按键也归速记簿——
     // Esc 收回侧栏，其余抽屉键把焦点交还给这一页（画布、总览或整页本身），不让它们落到墙上（墙的键盘在 window 上听，
-    // 所以这里在捕获阶段先接住）。Tab 交给上面那个换页。
+    // 所以这里在捕获阶段先接住）。无修饰键 Tab 留给原生顺序焦点导航与对话框焦点管理。
     const drawerRef = useRef<HTMLElement>(null);
     useEffect(() => {
         if (!isOpen || !isExpanded || isCovered) return;
         const onKeyDown = (event: KeyboardEvent) => {
             const active = document.activeElement;
-            if ((active && active !== document.body) || isTabCycleKey(event)) return;
+            if (active && active !== document.body) return;
+            const tabDirection = getTabCycleDirection(event);
+            if (tabDirection) {
+                if (event.repeat) return;
+                event.preventDefault();
+                event.stopPropagation();
+                cycleTab(tabDirection);
+                return;
+            }
             if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
@@ -347,7 +349,7 @@ const ScratchpadHost: React.FC<ScratchpadHostProps> = ({ isDaylight, playback, q
         };
         window.addEventListener('keydown', onKeyDown, true);
         return () => window.removeEventListener('keydown', onKeyDown, true);
-    }, [collapseCanvas, isCovered, isExpanded, isOpen]);
+    }, [collapseCanvas, cycleTab, isCovered, isExpanded, isOpen]);
     // 左缘面板浮在墙上（用户要的，2026-11-06）：Esc 先收起它，点墙上的空白处也收起它。
     // Esc：焦点在面板里由 handleKeyDown 管（收起后焦点交还把手）；这里管焦点在面板外的时候——刚用把手或 Ctrl / ⌘ + J 打开
     // （焦点落在 body）、点过墙上别处。焦点在输入框、弹窗、菜单里，或有模态弹窗开着时，Esc 是它们的。捕获阶段先接住，墙不再收到这一下。
@@ -388,12 +390,37 @@ const ScratchpadHost: React.FC<ScratchpadHostProps> = ({ isDaylight, playback, q
     }, [isCovered, isExpanded, isOpen, setOpen]);
 
     const handleKeyDown = (event: React.KeyboardEvent) => {
-        // 抽屉里 Tab 不走焦点，换页签（用户定，2026-11-05）；按钮之间用方向键和鼠标。
-        if (isTabCycleKey(event)) {
+        // 抽屉内用 Alt+[ / Alt+] 快速换页，无修饰键 Tab / Shift+Tab 走浏览器原生顺序焦点导航。
+        const tabDirection = getTabCycleDirection(event);
+        if (tabDirection && !isTextEntryTarget(event.target)) {
+            if (event.repeat) return;
             event.preventDefault();
             event.stopPropagation();
-            cycleTab(event.shiftKey ? -1 : 1);
+            cycleTab(tabDirection);
             return;
+        }
+        // 焦点位于底部细纸带切页按钮上时，支持方向键与 Home / End 在各页按钮间移动焦点。
+        if (
+            !event.altKey
+            && !event.ctrlKey
+            && !event.metaKey
+            && event.target instanceof HTMLElement
+            && event.target.matches('[data-scratchpad-slim]')
+            && (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'Home' || event.key === 'End')
+        ) {
+            const slimButtons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-scratchpad-slim]'));
+            const currentIndex = slimButtons.indexOf(event.target as HTMLButtonElement);
+            if (currentIndex >= 0 && slimButtons.length > 0) {
+                const nextIndex = event.key === 'Home'
+                    ? 0
+                    : event.key === 'End'
+                        ? slimButtons.length - 1
+                        : (currentIndex + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + slimButtons.length) % slimButtons.length;
+                event.preventDefault();
+                event.stopPropagation();
+                slimButtons[nextIndex]?.focus();
+                return;
+            }
         }
         if (DRAWER_KEYS.has(event.key)) {
             event.stopPropagation();

@@ -92,12 +92,84 @@ export const effectiveKeyCode = (event: KeyboardEvent): string => {
                 return 'BracketLeft';
             case ']':
                 return 'BracketRight';
+            case ';':
+            case ':':
+                return 'Semicolon';
             default:
                 return '';
         }
     }
     // 命名键（Escape / ArrowLeft / Tab / Enter 等）的 key 与 code token 同名，直接用。
     return key;
+};
+
+/** 单字符快捷键的全局策略：直接启用、需要按住 Alt 修饰键、或完全关闭。 */
+export type CharacterKeyShortcutMode = 'enabled' | 'require-modifier' | 'disabled';
+
+const INTERACTIVE_ACTIVATION_SELECTOR = [
+    'button',
+    'a[href]',
+    'summary',
+    'input[type="button"]',
+    'input[type="submit"]',
+    'input[type="reset"]',
+    'input[type="checkbox"]',
+    'input[type="radio"]',
+    '[role="button"]',
+    '[role="link"]',
+    '[role="tab"]',
+    '[role="checkbox"]',
+    '[role="switch"]',
+    '[role="menuitem"]',
+    '[role="menuitemcheckbox"]',
+    '[role="menuitemradio"]',
+    '[role="radio"]',
+    '[role="option"]',
+].join(', ');
+
+/**
+ * 事件目标是不是可用 Space / Enter 原生激活的交互控件。
+ * 焦点停在这些控件上时，全局 Space（播放/暂停、思索暂停）必须让路，保证键盘用户能正常激活聚焦控件。
+ */
+export const isInteractiveActivationTarget = (target: EventTarget | null): boolean => (
+    target instanceof Element && target.closest(INTERACTIVE_ACTIVATION_SELECTOR) !== null
+);
+
+export type CharacterShortcutMatchOptions = {
+    /** 允许按住 Shift（用于 `:` 等本身需要 Shift 的标点键）。 */
+    allowShift?: boolean;
+    /** 是否同时检查 hasBlockingWindow()，默认 true。 */
+    checkBlockingWindow?: boolean;
+};
+
+/**
+ * 统一判定当前键盘事件是否满足单字符快捷键策略：
+ * - `disabled`：始终拒绝；
+ * - `require-modifier`：要求按住 Alt 且未按 Ctrl/Meta（跨平台由调用方配合 effectiveKeyCode 匹配）；
+ * - `enabled`：要求未按 Ctrl/Alt/Meta。
+ * 同时排除 IME 组合输入、文本输入目标与阻塞窗口（可按需关闭阻塞窗口检查）。
+ */
+export const matchesCharacterShortcut = (
+    event: Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey' | 'isComposing' | 'target'>,
+    mode: CharacterKeyShortcutMode,
+    options?: CharacterShortcutMatchOptions,
+): boolean => {
+    if (mode === 'disabled' || event.isComposing) {
+        return false;
+    }
+    if (isTextEntryTarget(event.target)) {
+        return false;
+    }
+    if (options?.checkBlockingWindow !== false && hasBlockingWindow()) {
+        return false;
+    }
+    if (!options?.allowShift && event.shiftKey) {
+        return false;
+    }
+    if (mode === 'require-modifier') {
+        return event.altKey && !event.ctrlKey && !event.metaKey;
+    }
+    return !event.ctrlKey && !event.altKey && !event.metaKey;
 };
 
 /**

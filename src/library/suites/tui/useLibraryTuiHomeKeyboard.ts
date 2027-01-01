@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useEffect, useRef } from 'react';
-import { hasBlockingWindow, shouldYieldTabToSkipLink } from '../../../utils/keyboardTargets';
+import { effectiveKeyCode, hasBlockingWindow } from '../../../utils/keyboardTargets';
 
 // src/library/suites/tui/useLibraryTuiHomeKeyboard.ts
 // TUI 首页的按键。与集合视图同一套守卫（useLibraryTuiKeyboard）：只用不可打印键——可打印键归命令面板
@@ -31,9 +31,9 @@ const claimsKey = (event: KeyboardEvent) => !isEditableTarget(event.target) && !
 
 type LibraryTuiHomePageKeys = {
     isActive: boolean;
-    /** 行内提示开着：Tab / F6 都不抢。 */
+    /** 行内提示开着：Alt+[/] / F6 都不抢。 */
     isPromptOpen: boolean;
-    /** Tab / Shift+Tab：下一个 / 上一个分区（在线来源的分区就是三个在线页签）。 */
+    /** Alt+] / Alt+[：下一个 / 上一个分区（在线来源的分区就是三个在线页签）。 */
     onCycleSection: (delta: 1 | -1) => void;
     /** F6 / Shift+F6：下一个 / 上一个来源（在线、本地、Navidrome，跳过不可用的）。 */
     onCycleSource: (delta: 1 | -1) => void;
@@ -50,10 +50,11 @@ export const useLibraryTuiHomePageKeys = (handlers: LibraryTuiHomePageKeys) => {
         const handleKeyDown = (event: KeyboardEvent) => {
             const current = latest.current;
             if (!claimsKey(event) || current.isPromptOpen) return;
-            if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
-                if (shouldYieldTabToSkipLink(event)) return;
+            const code = effectiveKeyCode(event);
+            if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && (code === 'BracketLeft' || code === 'BracketRight')) {
+                if (event.repeat) return;
                 event.preventDefault();
-                current.onCycleSection(event.shiftKey ? -1 : 1);
+                current.onCycleSection(code === 'BracketLeft' ? -1 : 1);
             } else if (event.key === 'F6') {
                 event.preventDefault();
                 current.onCycleSource(event.shiftKey ? -1 : 1);

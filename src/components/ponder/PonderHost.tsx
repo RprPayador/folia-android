@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useRef } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { countRender } from '../../dev/renderCount';
+import { useInteractionSettingsStore } from '../../stores/useInteractionSettingsStore';
 import { usePonderStore } from '../../stores/usePonderStore';
 import { usePonderHoverProbe } from '../../hooks/usePonderHoverProbe';
 import { usePonderHoldToEnter } from './hold/usePonderHoldToEnter';
@@ -31,6 +32,7 @@ const PonderHost: React.FC<PonderHostProps> = ({ theme, isDaylight }) => {
     const { t } = useTranslation();
     const hoveredTargetId = usePonderStore(state => state.hoveredTargetId);
     const hasSession = usePonderStore(state => state.session !== null);
+    const characterKeyShortcutMode = useInteractionSettingsStore(state => state.characterKeyShortcutMode);
 
     // 长按进度往这四个节点上写。节点由胶囊自己交上来（见 PonderHintCapsule）：换胶囊时页面里
     // 会有两个，这里指着的是在场的那一个的，退场的那个卸载时不会把它清掉。
@@ -63,6 +65,7 @@ const PonderHost: React.FC<PonderHostProps> = ({ theme, isDaylight }) => {
                         label={isPageHolding ? t('ponder.hintCapsulePage') : t('ponder.title')}
                         targetName={namedTarget ? t(namedTarget.titleKey) : undefined}
                         placement={isPageHolding ? 'page' : 'cursor'}
+                        cursorKeyCombo={characterKeyShortcutMode === 'require-modifier' ? 'Alt G' : 'G'}
                         theme={theme}
                         isDaylight={isDaylight}
                         wipeRef={wipeRef}

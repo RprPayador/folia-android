@@ -41,6 +41,8 @@ type PonderHintCapsuleProps = {
      * 跟随会把胶囊丢在视口左上角。
      */
     placement?: 'cursor' | 'page';
+    /** 光标提示胶囊展示的键帽组合，默认 `'G'`；需要修饰键模式下为 `'Alt G'`。 */
+    cursorKeyCombo?: string;
     theme?: Theme;
     isDaylight: boolean;
     wipeRef: React.RefObject<HTMLDivElement | null>;
@@ -54,6 +56,7 @@ const PonderHintCapsule: React.FC<PonderHintCapsuleProps> = ({
     label,
     targetName,
     placement = 'cursor',
+    cursorKeyCombo = 'G',
     theme,
     isDaylight,
     wipeRef,
@@ -167,7 +170,7 @@ const PonderHintCapsule: React.FC<PonderHintCapsuleProps> = ({
                     style={{ transform: 'scaleX(0)' }}
                 />
                 <span className="relative flex">
-                    <PonderKeyCombo combo={isPinned ? 'Mod G' : 'G'} {...PONDER_QUIET_CAP} />
+                    <PonderKeyCombo combo={isPinned ? 'Mod G' : cursorKeyCombo} {...PONDER_QUIET_CAP} />
                 </span>
                 {/* 两段文案叠在同一格里交替；这一格平时是「思索」那么宽。两段都靠右：
                     「进入思索」的后两个字正好压在「思索」上，变宽时露出来的只是前面的「进入」。 */}

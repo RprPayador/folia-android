@@ -7,7 +7,7 @@ import { PlayerState } from '../../../../types';
 import type { ReplayGainMode, SongResult, StageLoopMode, StatusMessage } from '../../../../types';
 import { getReplayGainModeLabel } from '../../../../utils/appPlaybackHelpers';
 import { isMacPlatform as isMac } from '../../../../utils/platform';
-import { effectiveKeyCode, hasBlockingWindow, hasOpenSheet, isSliderKey, isTextEntryTarget } from '../../../../utils/keyboardTargets';
+import { effectiveKeyCode, hasBlockingWindow, hasOpenSheet, isInteractiveActivationTarget, isSliderKey, isTextEntryTarget, matchesCharacterShortcut } from '../../../../utils/keyboardTargets';
 import { setStatusMessage as setStatusMsg } from '../../../../stores/useStatusMessageStore';
 import { setReplayGainMode } from '../../../../stores/usePlaybackStore';
 import { useStableActionSurface } from '../../../../hooks/useStableCallbacks';
@@ -15,6 +15,7 @@ import { selectDisplayDuration, usePlaybackStore } from '../../../../stores/useP
 import { setIsPanelOpen, useAppViewStore } from '../../../../stores/useAppViewStore';
 import { setIsDevDebugOverlayVisible, setIsMemoryMonitorVisible } from '../../../../stores/useAppChromeStore';
 import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
+import { useInteractionSettingsStore } from '../../../../stores/useInteractionSettingsStore';
 import { currentTime } from '../../../../stores/motionSignals';
 import { errorFields } from '../../../../utils/errorText';
 import { hifiTransport, isHifiRoute } from '../../../../services/hifi/hifiPlayback';
@@ -284,6 +285,9 @@ export function usePlaybackInteractionBridge({
                     break;
                 }
                 case 'Space':
+                    if (event.ctrlKey || event.altKey || event.metaKey || isInteractiveActivationTarget(event.target)) {
+                        return;
+                    }
                     // On the HiFi route `audioSrc` is null: mpv has the song. The external player
                     // is the same: no source, but it does sound the song.
                     if (currentSong && (audioSrc || isHifiRoute() || isExternalRoute() || isNowPlayingStageActive || (activePlaybackContext === 'stage' && stageActiveEntryKind === 'lyrics'))) {
@@ -365,18 +369,24 @@ export function usePlaybackInteractionBridge({
                         }
                     }
                     break;
-                case 'KeyH':
-                    if (currentView !== 'player' || isPanelOpen || hasBlockingWindow()) return;
-                    if (event.ctrlKey || event.altKey || event.metaKey) return;
+                case 'KeyH': {
+                    if (currentView !== 'player' || isPanelOpen || event.defaultPrevented) return;
+                    const { characterKeyShortcutMode, customShortcutLetter, customShortcutCommandId } = useInteractionSettingsStore.getState();
+                    if (characterKeyShortcutMode === 'require-modifier' && customShortcutLetter === 'h' && customShortcutCommandId) return;
+                    if (!matchesCharacterShortcut(event, characterKeyShortcutMode)) return;
                     event.preventDefault();
                     cyclePlayerChromeVisibilityMode();
                     break;
-                case 'KeyP':
-                    if (currentView !== 'player' || hasBlockingWindow()) return;
-                    if (event.ctrlKey || event.altKey || event.metaKey) return;
+                }
+                case 'KeyP': {
+                    if (currentView !== 'player' || event.defaultPrevented) return;
+                    const { characterKeyShortcutMode, customShortcutLetter, customShortcutCommandId } = useInteractionSettingsStore.getState();
+                    if (characterKeyShortcutMode === 'require-modifier' && customShortcutLetter === 'p' && customShortcutCommandId) return;
+                    if (!matchesCharacterShortcut(event, characterKeyShortcutMode)) return;
                     event.preventDefault();
                     setIsPanelOpen(prev => !prev);
                     break;
+                }
             }
         };
 
