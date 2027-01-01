@@ -155,7 +155,7 @@ describe('the daily recommendations entry in the grid', () => {
 
 describe('the daily recommendations entry in the Bravais seam', () => {
     const daily = {
-        label: 'today', ariaLabel: 'date', disabled: false, refreshLabel: 'refresh',
+        label: 'today', ariaLabel: 'date', previousLabel: 'Previous day', nextLabel: 'Next day', disabled: false, refreshLabel: 'refresh',
     };
 
     it('draws the entry the seam is given and opens it', async () => {

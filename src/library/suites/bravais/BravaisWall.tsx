@@ -29,6 +29,8 @@ type BravaisWallProps = {
     linkedKey?: string | null;
     /** 首页处于「管理隐藏」视图时才挂载磁贴右上角的眼睛按钮。 */
     managingHidden?: boolean;
+    /** 仅显示正在播放的歌曲序号（#930）。 */
+    badgeCurrentOnly?: boolean;
     pixelScale: number;
     reducedMotion: boolean;
     didDragRef: RefObject<boolean>;
@@ -49,6 +51,7 @@ const BravaisWall: React.FC<BravaisWallProps> = ({
     focusedSlotKey,
     linkedKey = null,
     managingHidden = false,
+    badgeCurrentOnly = false,
     pixelScale,
     reducedMotion,
     didDragRef,
@@ -87,6 +90,7 @@ const BravaisWall: React.FC<BravaisWallProps> = ({
                 queued={expanded && Boolean(item && display?.layer.queuedKeys.has(item.key))}
                 linked={Boolean(item && linkedKey !== null && item.key === linkedKey)}
                 managingHidden={managingHidden}
+                badgeCurrentOnly={badgeCurrentOnly}
                 pixelScale={pixelScale}
                 reducedMotion={reducedMotion}
                 entrance={display?.entrance ?? null}

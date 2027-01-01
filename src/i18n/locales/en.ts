@@ -2544,6 +2544,8 @@ export default {
     "showHiddenPlaylistsOnly": "Show hidden playlists only",
     "showAllPlaylists": "Show all playlists",
     "recommendationDate": "Recommendation date",
+    "previousRecommendationDay": "Previous day",
+    "nextRecommendationDay": "Next day",
     "todayRecommendations": "Today",
     "refreshRecommendations": "Refresh today's recommendations",
     "noMoreDailyRecommendations": "No more recommendations are available today",

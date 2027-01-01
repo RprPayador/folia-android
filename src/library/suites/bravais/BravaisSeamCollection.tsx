@@ -144,12 +144,12 @@ export const BravaisSeamCollectionMeta: React.FC<{ collection: BravaisSeamCollec
             {daily && !daily.style && (
                 <div className="bravais-seam-daily" role="group" aria-label={daily.ariaLabel} data-bravais-daily>
                     <button type="button" className="bravais-seam-icon" data-bravais-seam-action="daily-previous" disabled={daily.disabled || !daily.onPrevious}
-                        onClick={daily.onPrevious} aria-label="‹">
+                        onClick={daily.onPrevious} aria-label={daily.previousLabel} title={daily.previousLabel}>
                         <ChevronLeft aria-hidden />
                     </button>
                     <BravaisSeamFlipText flipKey={daily.label} className="bravais-seam-daily-label" data-bravais-daily-date>{daily.label}</BravaisSeamFlipText>
                     <button type="button" className="bravais-seam-icon" data-bravais-seam-action="daily-next" disabled={daily.disabled || !daily.onNext}
-                        onClick={daily.onNext} aria-label="›">
+                        onClick={daily.onNext} aria-label={daily.nextLabel} title={daily.nextLabel}>
                         <ChevronRight aria-hidden />
                     </button>
                     {daily.onRefresh && (

@@ -84,16 +84,16 @@ const PerfCheckResults: React.FC<PerfCheckResultsProps> = ({ report, current, on
     };
     const separation = (step: PerfCheckStepResult) => {
         const { realtime } = step.inference;
-        if (realtime === null) return <span className="text-white/40">—</span>;
+        if (realtime === null) return <span className="text-white/65">—</span>;
         return realtime >= 1
-            ? <span>{t('perfCheck.keepsUp')}<span className="ml-1 text-xs text-white/45">{t('perfCheck.speed', { times: realtime >= 10 ? Math.round(realtime) : realtime.toFixed(1) })}</span></span>
+            ? <span>{t('perfCheck.keepsUp')}<span className="ml-1 text-xs text-white/65">{t('perfCheck.speed', { times: realtime >= 10 ? Math.round(realtime) : realtime.toFixed(1) })}</span></span>
             : <span className="text-rose-300">{t('perfCheck.fallsBehind')}</span>;
     };
     const framesCell = (frames: PerfCheckFrames) => (
         <div>
             <span className="text-base font-medium tabular-nums">{fps(frames)}</span>
-            <span className="ml-1 text-xs text-white/45">{t('perfCheck.fpsUnit')}</span>
-            {details && <div className="text-xs text-white/40 tabular-nums">{t('perfCheck.lowFps', { low: Math.round(frames.lowFps) })}</div>}
+            <span className="ml-1 text-xs text-white/65">{t('perfCheck.fpsUnit')}</span>
+            {details && <div className="text-xs text-white/65 tabular-nums">{t('perfCheck.lowFps', { low: Math.round(frames.lowFps) })}</div>}
         </div>
     );
 
@@ -133,10 +133,10 @@ const PerfCheckResults: React.FC<PerfCheckResultsProps> = ({ report, current, on
                 </div>
 
                 <h2 className="mt-6 text-sm font-medium text-white/80">{t('perfCheck.compareTitle')}</h2>
-                <p className="mt-0.5 text-xs text-white/50">{t('perfCheck.compareHint')}</p>
+                <p className="mt-0.5 text-xs text-white/65">{t('perfCheck.compareHint')}</p>
                 <div className="mt-3 overflow-x-auto">
                     <table className="w-full text-left text-sm">
-                        <thead className="text-xs text-white/50">
+                        <thead className="text-xs text-white/65">
                             <tr>
                                 <th className="pb-2 pr-3 font-normal">{t('perfCheck.columnSettings')}</th>
                                 <th className="pb-2 pr-3 font-normal">{t('perfCheck.columnPicture')}</th>
@@ -166,7 +166,7 @@ const PerfCheckResults: React.FC<PerfCheckResultsProps> = ({ report, current, on
                                                     </span>
                                                 ))}
                                             </div>
-                                            <div className="mt-1 text-xs text-white/50">
+                                            <div className="mt-1 text-xs text-white/65">
                                                 {isCurrent ? t('perfCheck.yours') : index === report.recommended ? t('perfCheck.recommended') : null}
                                             </div>
                                         </td>

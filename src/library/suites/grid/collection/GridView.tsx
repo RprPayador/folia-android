@@ -1469,7 +1469,7 @@ export const GridView: React.FC<GridViewProps> = ({
                     {hasCutInPanel && <GridPanelToggleIndicator isOpen={showCutInPanel} />}
                 </h2>
                 {(infoCollection?.description || subtitle) && (
-                    <p className="mt-0.5 max-w-[min(40rem,calc(100vw-8rem))] text-xs leading-relaxed opacity-50 line-clamp-2 whitespace-normal break-words">
+                    <p className="mt-0.5 max-w-[min(40rem,calc(100vw-8rem))] text-xs leading-relaxed text-[color:var(--text-tertiary)] line-clamp-2 whitespace-normal break-words">
                         {infoCollection?.description || subtitle}
                     </p>
                 )}
@@ -1510,13 +1510,13 @@ export const GridView: React.FC<GridViewProps> = ({
                 {showLoading ? (
                     // (The stand-in says it where it shows: both stand at the middle.)
                     !standIn && (
-                        <div className="flex flex-col items-center gap-4 opacity-50">
+                        <div className="flex flex-col items-center gap-4 text-[color:var(--text-tertiary)]">
                             <Loader2 className="animate-spin" size={32} />
                             <span className="text-sm font-semibold font-sans">{t('playlist.loading')}</span>
                         </div>
                     )
                 ) : gridItems.length === 0 ? (
-                    <div className="max-w-md px-6 text-center text-sm font-sans opacity-40">
+                    <div className="max-w-md px-6 text-center text-sm font-sans text-[color:var(--text-tertiary)]">
                         {loadFailureSaid
                             ? (
                                 <>
@@ -1703,7 +1703,7 @@ export const GridView: React.FC<GridViewProps> = ({
                                             <span className="font-semibold">{infoCollection.creator.nickname}</span>
                                         </div>
                                     )}
-                                    <div className="text-[10px] opacity-40 mt-1.5">
+                                    <div className="text-[10px] text-[color:var(--text-tertiary)] mt-1.5">
                                         {(isDailyRecommendationsCollection || infoCollection?.trackCount !== undefined) && (
                                             <span>{isDailyRecommendationsCollection ? displayTracks.length : infoCollection?.trackCount} {t('home.songs')}</span>
                                         )}
@@ -1721,7 +1721,7 @@ export const GridView: React.FC<GridViewProps> = ({
                                         />
                                     )}
                                     {isAlbumCollection && (
-                                        <div className="mt-3 space-y-1.5 text-xs opacity-60" style={{ color: 'var(--text-secondary)' }}>
+                                        <div className="mt-3 space-y-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
                                             {albumAlias && (
                                                 <div className="font-medium opacity-80">{albumAlias}</div>
                                             )}

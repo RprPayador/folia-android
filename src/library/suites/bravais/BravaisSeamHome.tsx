@@ -228,28 +228,34 @@ export const HomeSeamShortcuts: React.FC<{
             {rule && <span className="bravais-seam-shortcuts-rule" aria-hidden />}
             <div className="bravais-seam-shortcuts" role={measure ? undefined : 'group'} aria-label={measure ? undefined : label}
                 data-bravais-shortcuts={measure ? undefined : ''}>
-                {shortcuts.map(shortcut => (measure ? (
-                    <span key={shortcut.special} className="bravais-seam-shortcut"><span className="is-label">{name(shortcut)}</span></span>
-                ) : (
-                    <button
-                        key={shortcut.special}
-                        type="button"
-                        className="bravais-seam-shortcut"
-                        data-bravais-seam-action={`shortcut-${shortcut.special}`}
-                        data-bravais-shortcut={shortcut.special}
-                        aria-label={shortcut.label}
-                        title={shortcut.label}
-                        onClick={() => (onOpen ? onOpen(shortcut) : shortcut.open())}
-                    >
-                        <span className="is-label" aria-hidden>{name(shortcut)}</span>
-                    </button>
-                )))}
+                {shortcuts.map(shortcut => {
+                    const visibleName = name(shortcut);
+                    const fullName = shortcut.label;
+                    const hasDistinctFullName = Boolean(fullName.trim())
+                        && fullName.trim().toLowerCase() !== visibleName.trim().toLowerCase();
+                    return measure ? (
+                        <span key={shortcut.special} className="bravais-seam-shortcut"><span className="is-label">{visibleName}</span></span>
+                    ) : (
+                        <button
+                            key={shortcut.special}
+                            type="button"
+                            className="bravais-seam-shortcut"
+                            data-bravais-seam-action={`shortcut-${shortcut.special}`}
+                            data-bravais-shortcut={shortcut.special}
+                            title={fullName}
+                            onClick={() => (onOpen ? onOpen(shortcut) : shortcut.open())}
+                        >
+                            <span className="is-label">{visibleName}</span>
+                            {hasDistinctFullName && <span className="sr-only"> · {fullName}</span>}
+                        </button>
+                    );
+                })}
                 {entries?.map(entry => (measure ? (
                     <span key={entry.id} className="bravais-seam-shortcut"><span className="is-label">{entry.label}</span></span>
                 ) : (
                     <button key={entry.id} type="button" className="bravais-seam-shortcut" data-bravais-seam-action={entry.id}
-                        aria-label={entry.label} title={entry.label} onClick={entry.run}>
-                        <span className="is-label" aria-hidden>{entry.label}</span>
+                        title={entry.label} onClick={entry.run}>
+                        <span className="is-label">{entry.label}</span>
                     </button>
                 )))}
             </div>

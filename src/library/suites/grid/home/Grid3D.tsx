@@ -596,9 +596,9 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                                     aria-expanded={isCompactTabsOpen}
                                     aria-haspopup="true"
                                     data-testid="home-tabs-menu-toggle"
-                                    className={`relative flex shrink-0 items-center justify-center rounded-full p-2 transition-all ${isCompactTabsOpen ? 'bg-white/10 opacity-100' : 'opacity-40 hover:bg-white/10 hover:opacity-100'}`}
+                                    className={`relative flex shrink-0 items-center justify-center rounded-full p-2 transition-all ${isCompactTabsOpen ? 'bg-white/10 text-[color:var(--text-primary)]' : 'text-[color:var(--text-tertiary)] hover:bg-white/10 hover:text-[color:var(--text-primary)]'}`}
                                 >
-                                    <Menu size={20} style={{ color: 'var(--text-primary)' }} />
+                                    <Menu size={20} />
                                 </button>
                                 <AnimatePresence>
                                     {isCompactTabsOpen && (
@@ -682,12 +682,12 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                         <button
                             onClick={() => onOpenSettings?.('help')}
                             className={`relative flex items-center gap-1.5 p-2 rounded-full hover:bg-white/10 transition-all ${isCompact ? '' : 'ml-4'} ${showUpdateIndicator
-                                    ? 'opacity-90 hover:opacity-100'
-                                    : 'opacity-40 hover:opacity-100'
+                                    ? 'text-[color:var(--text-primary)] opacity-90 hover:opacity-100'
+                                    : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)]'
                                 }`}
                             title={t('ui.options')}
                         >
-                            <Settings size={20} style={{ color: 'var(--text-primary)' }} />
+                            <Settings size={20} />
                             {showUpdateIndicator && (
                                 <span className="text-[10px] font-medium text-zinc-800 dark:text-zinc-200 opacity-80 whitespace-nowrap bg-zinc-200/50 dark:bg-white/10 px-2 py-0.5 rounded-md">
                                     {t('options.updateAvailable')}
@@ -839,11 +839,11 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                                 aria-label={t('home.searchButton')}
                                 aria-expanded={isCompactSearchOpen}
                                 data-testid="home-search-toggle"
-                                className={`relative flex shrink-0 items-center justify-center p-2 rounded-full hover:bg-white/10 transition-all ${isSearchingActive ? 'opacity-90' : 'opacity-40 hover:opacity-100'}`}
+                                className={`relative flex shrink-0 items-center justify-center p-2 rounded-full hover:bg-white/10 transition-all ${isSearchingActive ? 'text-[color:var(--text-primary)] opacity-90' : 'text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)]'}`}
                             >
                                 {isSearchingActive
-                                    ? <Loader2 size={20} className="animate-spin" style={{ color: 'var(--text-primary)' }} />
-                                    : <Search size={20} style={{ color: 'var(--text-primary)' }} />}
+                                    ? <Loader2 size={20} className="animate-spin" />
+                                    : <Search size={20} />}
                             </button>
                         ) : (
                         <form
@@ -858,13 +858,13 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                             }}
                         >
                             {isSearchingActive ? (
-                                <Loader2 className="absolute left-3 top-1/2 w-4 h-4 animate-spin opacity-40 -mt-2" aria-hidden="true" />
+                                <Loader2 className="absolute left-3 top-1/2 w-4 h-4 animate-spin text-[color:var(--text-tertiary)] -mt-2" aria-hidden="true" />
                             ) : (
                                 <button
                                     type="submit"
                                     aria-label={t('home.searchButton')}
                                     title={t('home.searchButton')}
-                                    className="absolute left-1.5 top-1/2 flex h-7 w-7 min-h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full opacity-40 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-accent,currentColor)] cursor-pointer"
+                                    className="absolute left-1.5 top-1/2 flex h-7 w-7 min-h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full text-[color:var(--text-tertiary)] transition-colors hover:text-[color:var(--text-primary)] focus-visible:text-[color:var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-accent,currentColor)] cursor-pointer"
                                 >
                                     <Search size={16} aria-hidden="true" />
                                 </button>
@@ -885,7 +885,7 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                                 }}
                                 onKeyDown={event => handleSearchInputKeyDown(event, false)}
                                 {...searchCombobox.inputProps}
-                                className={`w-full ${inputBg} border border-white/10 rounded-full py-2 pl-10 pr-4 text-sm focus:border-white/20 transition-all placeholder:text-current placeholder:opacity-40 select-text`}
+                                className={`w-full ${inputBg} border border-white/10 rounded-full py-2 pl-10 pr-4 text-sm focus:border-white/20 transition-all placeholder:text-[color:var(--text-tertiary)] select-text`}
                                 style={{ color: 'var(--text-primary)' }}
                             />
                             <AnimatePresence>
@@ -938,13 +938,13 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                             className={`relative h-10 w-full rounded-full ${inputBg} border border-white/10`}
                         >
                             {isSearchingActive ? (
-                                <Loader2 className="absolute left-3 top-1/2 w-4 h-4 animate-spin opacity-40 -mt-2" aria-hidden="true" />
+                                <Loader2 className="absolute left-3 top-1/2 w-4 h-4 animate-spin text-[color:var(--text-tertiary)] -mt-2" aria-hidden="true" />
                             ) : (
                                 <button
                                     type="submit"
                                     aria-label={t('home.searchButton')}
                                     title={t('home.searchButton')}
-                                    className="absolute left-1.5 top-1/2 flex h-7 w-7 min-h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full opacity-40 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-accent,currentColor)] cursor-pointer"
+                                    className="absolute left-1.5 top-1/2 flex h-7 w-7 min-h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full text-[color:var(--text-tertiary)] transition-colors hover:text-[color:var(--text-primary)] focus-visible:text-[color:var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-accent,currentColor)] cursor-pointer"
                                 >
                                     <Search size={16} aria-hidden="true" />
                                 </button>
@@ -965,7 +965,7 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                                 }}
                                 onKeyDown={event => handleSearchInputKeyDown(event, true)}
                                 {...searchCombobox.inputProps}
-                                className="h-10 w-full rounded-full py-2 pl-10 pr-10 text-sm transition-all placeholder:text-current placeholder:opacity-40 select-text"
+                                className="h-10 w-full rounded-full py-2 pl-10 pr-10 text-sm transition-all placeholder:text-[color:var(--text-tertiary)] select-text"
                                 style={{ color: 'var(--text-primary)' }}
                             />
                             {/* 收起：打完字（或改到一半）不想搜了就按这个，输入框跟着滑回右边。 */}

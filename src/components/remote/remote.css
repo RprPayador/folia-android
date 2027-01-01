@@ -16,6 +16,11 @@
   --remote-second: rgba(var(--remote-ink), 0.64);
   --remote-next: rgba(var(--remote-ink), 0.3);
   --remote-upcoming: rgba(var(--remote-ink), 0.5);
+  --remote-ink-muted: rgba(var(--remote-ink), 0.60);
+  --remote-ink-switch-off: rgba(var(--remote-ink), 0.64);
+  --remote-error: #ff5d73;
+  --remote-track-off-bg: rgba(var(--remote-ink), 0.12);
+  --remote-track-off-border: rgba(var(--remote-ink), 0.44);
   --transition-glow-color: rgba(var(--remote-ink), 0.8);
   --remote-settle: cubic-bezier(0.32, 0.72, 0, 1);
   --remote-snap: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -42,6 +47,11 @@
 .remote-window[data-theme='light'] {
   --remote-ink: 17, 17, 22;
   --remote-paper: #fff;
+  --remote-ink-muted: rgba(var(--remote-ink), 0.62);
+  --remote-ink-switch-off: rgba(var(--remote-ink), 0.64);
+  --remote-error: #be123c;
+  --remote-track-off-bg: rgba(var(--remote-ink), 0.12);
+  --remote-track-off-border: rgba(var(--remote-ink), 0.52);
   --transition-glow-color: rgba(var(--remote-ink), 0.45);
 }
 
@@ -50,6 +60,11 @@
 .remote-window[data-bg='transparent'] {
   --remote-ink: 255, 255, 255;
   --remote-paper: #111114;
+  --remote-ink-muted: rgba(var(--remote-ink), 0.60);
+  --remote-ink-switch-off: rgba(var(--remote-ink), 0.64);
+  --remote-error: #ff5d73;
+  --remote-track-off-bg: rgba(var(--remote-ink), 0.12);
+  --remote-track-off-border: rgba(var(--remote-ink), 0.44);
   --transition-glow-color: rgba(var(--remote-ink), 0.8);
 }
 

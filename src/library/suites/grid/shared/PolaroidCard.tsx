@@ -350,7 +350,7 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
                         </div>
                         {/* Clickable Artists */}
                         {item.description && (
-                            <div className="text-[10px] opacity-55 max-w-full font-medium line-clamp-3 whitespace-normal break-words">
+                            <div className="text-[10px] text-[color:var(--text-tertiary)] max-w-full font-medium line-clamp-3 whitespace-normal break-words">
                                 <PolaroidCardArtists
                                     item={item}
                                     mode={mode}
@@ -370,16 +370,16 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
                                         <button
                                             type="button"
                                             onClick={openAlbum}
-                                            className="relative z-10 inline-flex min-h-6 min-w-6 items-center border-0 bg-transparent py-0.5 text-left text-[9px] leading-tight opacity-35 font-mono max-w-full hover:underline hover:opacity-85 cursor-pointer focus-visible:outline-none focus-visible:underline"
+                                            className="relative z-10 inline-flex min-h-6 min-w-6 items-center border-0 bg-transparent py-0.5 text-left text-[9px] leading-tight text-[color:var(--text-tertiary)] font-mono max-w-full hover:underline hover:text-[color:var(--text-primary)] cursor-pointer focus-visible:outline-none focus-visible:underline"
                                         >
                                             <span className="line-clamp-2 whitespace-normal break-words">{item.rawTrack.album.name || ''}</span>
                                         </button>
                                     ) : (
-                                        <span className="text-[9px] opacity-35 font-mono line-clamp-2 whitespace-normal break-words max-w-full">
+                                        <span className="text-[9px] text-[color:var(--text-tertiary)] font-mono line-clamp-2 whitespace-normal break-words max-w-full">
                                             {item.rawTrack.album.name || ''}
                                         </span>
                                     )}
-                                    <span className="text-[9px] opacity-35 font-mono">
+                                    <span className="text-[9px] text-[color:var(--text-tertiary)] font-mono">
                                         {formatCardDuration(item.rawTrack.durationMs)}{item.rawTrack.isVideo && !isUnavailable && ` · ${t('status.songVideoTag')}`}{listenCountText}{sourceTag}
                                     </span>
                                 </>

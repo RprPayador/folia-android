@@ -2544,6 +2544,8 @@ export default {
     "showHiddenPlaylistsOnly": "Tampilkan hanya playlist tersembunyi",
     "showAllPlaylists": "Tampilkan semua playlist",
     "recommendationDate": "Tanggal rekomendasi",
+    "previousRecommendationDay": "Hari sebelumnya",
+    "nextRecommendationDay": "Hari berikutnya",
     "todayRecommendations": "Hari Ini",
     "refreshRecommendations": "Segarkan rekomendasi hari ini",
     "noMoreDailyRecommendations": "Tidak ada rekomendasi lagi hari ini",

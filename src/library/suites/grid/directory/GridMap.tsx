@@ -254,19 +254,19 @@ const MapCard = React.memo<{
                         </div>
                         {item.description && (
                             <div
-                                className={`text-[10px] opacity-55 max-w-full font-medium whitespace-normal break-words ${folderLabel ? 'line-clamp-2' : 'line-clamp-1'}`}
+                                className={`text-[10px] text-[color:var(--text-tertiary)] max-w-full font-medium whitespace-normal break-words ${folderLabel ? 'line-clamp-2' : 'line-clamp-1'}`}
                                 title={folderLabel ? item.description : undefined}
                             >
                                 {item.description}
                             </div>
                         )}
                         {compactDescription(item.summary) && (
-                            <div className="text-[10px] leading-snug opacity-45 max-w-full font-medium line-clamp-2 whitespace-normal break-words">
+                            <div className="text-[10px] leading-snug text-[color:var(--text-tertiary)] max-w-full font-medium line-clamp-2 whitespace-normal break-words">
                                 {compactDescription(item.summary)}
                             </div>
                         )}
                         {folderLabel && typeof item.trackCount === 'number' && item.trackCount > 0 && (
-                            <div className="text-[10px] leading-snug opacity-45 max-w-full font-medium">
+                            <div className="text-[10px] leading-snug text-[color:var(--text-tertiary)] max-w-full font-medium">
                                 {t('home.gridFolderDirectTrackCount', { count: item.trackCount })}
                             </div>
                         )}
@@ -765,7 +765,7 @@ export const GridMap: React.FC<GridMapProps> = ({
                         {title}
                         {hasCutInPanel && <GridPanelToggleIndicator isOpen={showCutInPanel} />}
                     </h2>
-                    {subtitle && <p className="text-xs opacity-50 mt-0.5">{subtitle}</p>}
+                    {subtitle && <p className="text-xs text-[color:var(--text-tertiary)] mt-0.5">{subtitle}</p>}
                 </button>
 
                 <div className="w-10 h-10" />
@@ -798,7 +798,7 @@ export const GridMap: React.FC<GridMapProps> = ({
             >
 
                 {displayItems.length === 0 ? (
-                    <div className="opacity-40 text-sm font-sans">
+                    <div className="text-[color:var(--text-tertiary)] text-sm font-sans">
                         {deferredSearchQuery.trim().length > 0 
                             ? (t('home.gridSearchNoResults') || 'No matching cards') 
                             : (t('home.loadingLibrary') || 'No items found')}
@@ -880,7 +880,7 @@ export const GridMap: React.FC<GridMapProps> = ({
                                 </div>
                                 <div className="min-w-0">
                                     <h3 className="line-clamp-2 text-xl font-bold leading-snug">{title}</h3>
-                                    <p className="mt-1.5 text-[10px] opacity-40">{t('home.playlists')}</p>
+                                    <p className="mt-1.5 text-[10px] text-[color:var(--text-tertiary)]">{t('home.playlists')}</p>
                                 </div>
                                 <div
                                     className="mt-auto space-y-2 border-t pt-4"

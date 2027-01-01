@@ -2544,6 +2544,8 @@ export default {
     "showHiddenPlaylistsOnly": "仅显示已隐藏歌单",
     "showAllPlaylists": "显示全部歌单",
     "recommendationDate": "日推日期",
+    "previousRecommendationDay": "上一日",
+    "nextRecommendationDay": "下一日",
     "todayRecommendations": "今天",
     "refreshRecommendations": "刷新今日日推",
     "noMoreDailyRecommendations": "今日暂无更多推荐",

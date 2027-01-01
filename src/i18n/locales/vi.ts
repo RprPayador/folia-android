@@ -2544,6 +2544,8 @@ export default {
     "showHiddenPlaylistsOnly": "Chỉ hiện danh sách đã ẩn",
     "showAllPlaylists": "Hiện tất cả danh sách",
     "recommendationDate": "Ngày gợi ý",
+    "previousRecommendationDay": "Ngày trước",
+    "nextRecommendationDay": "Ngày tiếp theo",
     "todayRecommendations": "Hôm nay",
     "refreshRecommendations": "Làm mới gợi ý hôm nay",
     "noMoreDailyRecommendations": "Hôm nay không còn gợi ý nào khác",

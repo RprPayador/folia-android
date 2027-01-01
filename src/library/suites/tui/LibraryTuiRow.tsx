@@ -104,7 +104,7 @@ const LibraryTuiRow = ({
             className={`grid cursor-default select-none ${LIBRARY_TUI_COLUMNS} items-center gap-x-3 px-4 text-[13px]`}
         >
             <span className="relative z-[1] pointer-events-none" style={{ color: isFocused ? accentColor : undefined }}>{isPending ? '~' : isFocused ? '>' : ' '}</span>
-            <span className="relative z-[1] pointer-events-none tabular-nums opacity-50">{String(displayIndex + 1).padStart(4, '0')}</span>
+            <span className="relative z-[1] pointer-events-none tabular-nums text-[color:var(--text-tertiary)]">{String(displayIndex + 1).padStart(4, '0')}</span>
             <span className={`${cell} relative z-[1] pointer-events-none`}>
                 {track.name}
                 {tag ? <span className="opacity-70">{`  (${tag})`}</span> : null}
@@ -129,7 +129,7 @@ const LibraryTuiRow = ({
                     </React.Fragment>
                 )) : artistLabel}
             </span>
-            <span className={`${cell} relative z-10 opacity-55`}>
+            <span className={`${cell} relative z-10 text-[color:var(--text-tertiary)]`}>
                 {canOpenAlbum ? (
                     <button
                         type="button"
@@ -144,7 +144,7 @@ const LibraryTuiRow = ({
                     </button>
                 ) : albumName}
             </span>
-            <span className="relative z-[1] pointer-events-none tabular-nums opacity-55">{formatTime((track.durationMs || 0) / 1000)}</span>
+            <span className="relative z-[1] pointer-events-none tabular-nums text-[color:var(--text-tertiary)]">{formatTime((track.durationMs || 0) / 1000)}</span>
             <span className="relative z-10 flex gap-x-1">
                 {canMatch ? (
                     <button
@@ -156,7 +156,7 @@ const LibraryTuiRow = ({
                             event.stopPropagation();
                             onMatchRow?.(index);
                         }}
-                        className="opacity-50 hover:opacity-100"
+                        className="text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)]"
                     >
                         [i]
                     </button>
@@ -169,7 +169,7 @@ const LibraryTuiRow = ({
                         event.stopPropagation();
                         onEnqueueRow(index);
                     }}
-                    className="opacity-50 hover:opacity-100 disabled:opacity-20"
+                    className="text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)] disabled:opacity-20"
                     disabled={unavailable}
                 >
                     [+]

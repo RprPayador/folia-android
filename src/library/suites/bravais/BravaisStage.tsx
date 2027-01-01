@@ -832,6 +832,7 @@ const BravaisStage: React.FC<LibrarySuiteStageProps> = ({
                         focusedSlotKey={focus.focusedSlotKey}
                         linkedKey={panelFor !== null && panelFor === display?.layer.key ? linkedKey : null}
                         managingHidden={Boolean(display?.layer.seam.home?.manage)}
+                        badgeCurrentOnly={badgeCurrentOnly}
                         pixelScale={(view?.scale ?? 1) * devicePixelRatio}
                         reducedMotion={reducedTransitions}
                         didDragRef={camera.pointer.didDragRef}
