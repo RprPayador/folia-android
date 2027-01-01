@@ -1,4 +1,5 @@
 import React from 'react';
+import type { RowComponentProps } from 'react-window';
 import { Disc, NotebookPen, Play, Plus, Star } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { UnifiedSong } from '../../../types';
@@ -15,6 +16,7 @@ type SearchResultRowProps = {
     track: UnifiedSong;
     index: number;
     style: React.CSSProperties;
+    ariaAttributes?: RowComponentProps['ariaAttributes'];
     onPlayTrack: (track: UnifiedSong) => void;
     onAddTrackToQueue: (track: UnifiedSong) => void;
     /** 加入速记簿；不给就没有那颗。 */
@@ -42,6 +44,7 @@ const SearchResultRow: React.FC<SearchResultRowProps> = ({
     track,
     index,
     style,
+    ariaAttributes,
     onPlayTrack,
     onAddTrackToQueue,
     onCollectTrack,
@@ -65,7 +68,7 @@ const SearchResultRow: React.FC<SearchResultRowProps> = ({
     ));
 
     return (
-        <div style={style}>
+        <div style={style} {...ariaAttributes}>
             <div
                 className={`search-row ${isUnavailable ? 'is-unavailable' : ''}`}
                 style={{ '--search-row-order': index } as React.CSSProperties}

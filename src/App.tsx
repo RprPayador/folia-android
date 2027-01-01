@@ -235,10 +235,12 @@ export default function App() {
         [activeProviderId],
     );
 
+    const isSearchOpen = useSearchNavigationStore(state => state.isSearchOpen);
     const surface = useAppSurfaceOrchestrator({
         t,
         currentView,
         isSettingsModalOpen: lifecycle.isSettingsModalOpen,
+        isSearchOpen,
         isAndroidRuntime,
         isElectronWindow,
         mountDesktopElectronHost,

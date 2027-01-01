@@ -165,4 +165,55 @@ describe('useDialogA11y', () => {
             window.removeEventListener('keydown', handleWindowKeyDown);
         }
     });
+
+    it('restores focus to opener inside a background layer after inert is removed on close', () => {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        const onClose = vi.fn();
+        const LayeredHarness: React.FC<{ open: boolean }> = ({ open }) => (
+            React.createElement(
+                React.Fragment,
+                null,
+                React.createElement(
+                    'div',
+                    {
+                        'data-wall-handoff-layer': 'home',
+                        'aria-hidden': open || undefined,
+                        inert: open || undefined,
+                    },
+                    React.createElement('button', { type: 'button', 'data-testid': 'home-search-trigger' }, 'Search'),
+                ),
+                React.createElement(DialogHarness, { open, onClose, label: 'search' }),
+            )
+        );
+
+        act(() => {
+            root?.render(React.createElement(LayeredHarness, { open: false }));
+        });
+
+        const trigger = container.querySelector<HTMLButtonElement>('[data-testid="home-search-trigger"]');
+        expect(trigger).not.toBeNull();
+        trigger?.focus();
+        expect(document.activeElement).toBe(trigger);
+
+        act(() => {
+            root?.render(React.createElement(LayeredHarness, { open: true }));
+        });
+
+        const homeLayer = container.querySelector<HTMLElement>('[data-wall-handoff-layer="home"]');
+        const firstDialogBtn = container.querySelector<HTMLButtonElement>('[data-testid="search-first"]');
+        expect(homeLayer?.hasAttribute('inert')).toBe(true);
+        expect(homeLayer?.getAttribute('aria-hidden')).toBe('true');
+        expect(document.activeElement).toBe(firstDialogBtn);
+
+        act(() => {
+            root?.render(React.createElement(LayeredHarness, { open: false }));
+        });
+
+        expect(homeLayer?.hasAttribute('inert')).toBe(false);
+        expect(homeLayer?.getAttribute('aria-hidden')).toBeNull();
+        expect(document.activeElement).toBe(trigger);
+    });
 });
