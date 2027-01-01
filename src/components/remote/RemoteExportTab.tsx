@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Square } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { VideoExportState } from '../../types/videoExport';
+import type { TFunction } from 'i18next';
+import type { VideoExportState, VideoExportStatus } from '../../types/videoExport';
 import { isAlphaVideoFormatId } from '../../types/videoExport';
 import { useVideoExportFfmpegStatus } from '../../hooks/useVideoExportFfmpegStatus';
+import { LiveStatus } from '../shared/LiveStatus';
 import { REMOTE_NO_DRAG_STYLE, sendRemoteCommand } from './remoteWindowBridge';
 import { RemoteSeg } from './RemoteSheetControls';
 import { formatRemoteSize, RemoteSizeSeg } from './RemoteSizeRows';
@@ -30,6 +32,29 @@ export const isRemoteExportBusy = (status: VideoExportState['status']) => (
     || status === 'finalizing'
 );
 
+// Maps discrete export status transitions to polite live-region copy (errors use the visible role="alert").
+const resolveRemoteExportAnnouncement = (
+    t: TFunction,
+    status: VideoExportStatus,
+    isAlpha: boolean,
+): string | null => {
+    switch (status) {
+        case 'preparing':
+            return t('remote.preparing');
+        case 'countdown':
+            return t('remote.startingSoon');
+        case 'recording':
+            return t(isAlpha ? 'remote.rendering' : 'remote.recording');
+        case 'finalizing':
+            return t('remote.saving');
+        case 'done':
+            return t('remote.saved');
+        case 'idle':
+        case 'error':
+            return null;
+    }
+};
+
 type RemoteExportTabProps = {
     exportState: VideoExportState;
     choices: RemoteExportChoices;
@@ -49,6 +74,22 @@ const RemoteExportTab: React.FC<RemoteExportTabProps> = ({ exportState, choices,
     const alphaFormat = alphaFormats.includes(choices.alphaFormat) ? choices.alphaFormat : alphaFormats[0];
     const isAlpha = exportState.kind === 'alpha';
 
+    const phaseKey = `${status}:${isAlpha ? 'alpha' : 'window'}`;
+    // Capture the initial phase so opening the tab on an idle or previously finished export does not re-announce.
+    const [initialPhaseKey] = useState(phaseKey);
+    const [hasChangedSinceMount, setHasChangedSinceMount] = useState(false);
+
+    if (!hasChangedSinceMount && phaseKey !== initialPhaseKey) {
+        setHasChangedSinceMount(true);
+    }
+
+    const shouldAnnounce = hasChangedSinceMount || phaseKey !== initialPhaseKey;
+    const liveAnnouncement = shouldAnnounce
+        ? resolveRemoteExportAnnouncement(t, status, isAlpha)
+        : null;
+
+    let content: React.ReactNode;
+
     if (isRemoteExportBusy(status)) {
         const preset = choices.presets.find(item => item.id === exportState.presetId) ?? choices.selectedPreset;
         const sizeText = `${t(preset.orientation === 'portrait' ? 'remote.portrait' : 'remote.landscape')} ${formatRemoteSize(preset.width, preset.height)}`;
@@ -61,9 +102,9 @@ const RemoteExportTab: React.FC<RemoteExportTabProps> = ({ exportState, choices,
             ? t(isAlpha ? 'remote.rendering' : 'remote.recording')
             : status === 'countdown' ? t('remote.startingSoon') : '';
 
-        return (
+        content = (
             <>
-                <div className="remote-sheet__status" aria-live="polite">
+                <div className="remote-sheet__status">
                     <div className="remote-sheet__hero">
                         <span className="remote-sheet__dot" data-tone={status === 'recording' ? 'live' : 'wait'} />
                         {headline}
@@ -93,10 +134,8 @@ const RemoteExportTab: React.FC<RemoteExportTabProps> = ({ exportState, choices,
                 </div>
             </>
         );
-    }
-
-    return (
-        <>
+    } else {
+        content = (
             <div className="remote-rows">
                 <div className="remote-row">
                     <span className="remote-row__label">{t('remote.rowRange')}</span>
@@ -164,6 +203,20 @@ const RemoteExportTab: React.FC<RemoteExportTabProps> = ({ exportState, choices,
                     )}
                 </div>
             </div>
+        );
+    }
+
+    return (
+        <>
+            {content}
+            <LiveStatus
+                politeness="polite"
+                visuallyHidden
+                announceKey={liveAnnouncement ? phaseKey : undefined}
+                data-testid="remote-export-live-status"
+            >
+                {liveAnnouncement}
+            </LiveStatus>
         </>
     );
 };

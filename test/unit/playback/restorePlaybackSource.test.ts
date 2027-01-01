@@ -52,6 +52,7 @@ vi.mock('@/services/coverCache', () => ({
     loadCachedOrFetchCover: vi.fn(async () => null),
 }));
 vi.mock('@/services/db', () => ({
+    getLocalSongResult: vi.fn(async () => ({ ok: true, song: undefined })),
     getLocalSongs: vi.fn(async () => []),
     removeFromCache: vi.fn(async () => undefined),
     removeFromCacheResult: vi.fn(async () => ({ ok: true })),
@@ -82,7 +83,7 @@ import { askForSong, dropPlaysOfProvider, startRestore } from '@/components/app/
 import { onlineFailureOf } from '@/services/onlineMusic/failure/onlineFailureCase';
 import type { OnlineFailureCaseId, OnlineFailureDetail } from '@/types/onlineMusic';
 import { installPlaybackFailedListener } from '@/services/hostExtensionHooks';
-import { getLocalSongs, removeFromCacheResult } from '@/services/db';
+import { getLocalSongResult, getLocalSongs, removeFromCacheResult } from '@/services/db';
 import { ensureLocalSongCoverAsset, getAudioFromLocalSong } from '@/services/localMusicService';
 import { getLocalLibraryCatalogSnapshot } from '@/services/localLibraryEntityRepository';
 import { getNavidromeConfig } from '@/services/navidromeService';
@@ -627,6 +628,7 @@ describe('restorePlaybackSourceForSong after a whole-queue write', () => {
         const saved = (persist: ReturnType<typeof vi.fn>) => persist.mock.calls[0]?.[1] as SongResult[];
 
         beforeEach(() => {
+            vi.mocked(getLocalSongResult).mockResolvedValue({ ok: true, song: localRecord });
             vi.mocked(getLocalSongs).mockResolvedValue([localRecord]);
             vi.mocked(getAudioFromLocalSong).mockResolvedValue('blob:folia/local');
             vi.mocked(ensureLocalSongCoverAsset).mockResolvedValue(localRecord);
@@ -713,9 +715,9 @@ describe('restorePlaybackSourceForSong while another platform is signed out of',
         playbackState.currentSong = localSong;
         playbackState.playQueue = [localSong, qqSong];
         askForSong(localSong);
-        vi.mocked(getLocalSongs).mockImplementationOnce(async () => {
+        vi.mocked(getLocalSongResult).mockImplementationOnce(async () => {
             signOutOfQq([localSong]);
-            return [localRecord];
+            return { ok: true, song: localRecord };
         });
         vi.mocked(getAudioFromLocalSong).mockResolvedValue('blob:folia/local');
         vi.mocked(ensureLocalSongCoverAsset).mockResolvedValue(localRecord);
@@ -727,20 +729,73 @@ describe('restorePlaybackSourceForSong while another platform is signed out of',
         const { result, persistLastPlaybackCache } = restoreOf(localSong, undefined, [localSong, qqSong]);
         await expect(result).resolves.toBe('restored');
 
+        expect(getLocalSongResult).toHaveBeenCalledWith('local-1');
+        expect(getLocalSongs).not.toHaveBeenCalled();
         expect(persistLastPlaybackCache).toHaveBeenCalledWith(localSong, [localSong]);
     });
 
-    it('a local file: reports status.localLibraryReadFailed instead of status.localSongNotInLibrary when getLocalSongs throws', async () => {
+    it('a local file: falls back to getLocalSongs by title and duration only when primary-key lookup misses', async () => {
+        const reimportedRecord = { id: 'local-reimported-2', title: 'Song', fileName: 'song.mp3', duration: 1000 } as unknown as LocalSong;
+        const rebuiltSong = { ...localSong, id: 'local-reimported-2', localRef: { songId: 'local-reimported-2' } } as unknown as SongResult;
+        playbackState.currentSong = localSong;
+        playbackState.playQueue = [localSong];
+        askForSong(localSong);
+        vi.mocked(getLocalSongResult).mockResolvedValueOnce({ ok: true, song: undefined });
+        vi.mocked(getLocalSongs).mockResolvedValueOnce([reimportedRecord]);
+        vi.mocked(getAudioFromLocalSong).mockResolvedValue('blob:folia/local');
+        vi.mocked(ensureLocalSongCoverAsset).mockResolvedValue(reimportedRecord);
+        vi.mocked(getLocalLibraryCatalogSnapshot).mockResolvedValue({} as never);
+        vi.mocked(buildUnifiedLocalSong).mockReturnValue(rebuiltSong as never);
+        vi.mocked(applyLocalLibraryEntityDisplay).mockImplementation(entry => entry as never);
+        vi.mocked(resolveLocalSongLyrics).mockResolvedValue({ lyrics: null, source: null } as never);
+
+        const { result } = restoreOf(localSong, undefined, [localSong]);
+        await expect(result).resolves.toBe('restored');
+
+        expect(getLocalSongResult).toHaveBeenCalledWith('local-1');
+        expect(getLocalSongs).toHaveBeenCalledTimes(1);
+    });
+
+    it('a local file: reports status.localLibraryReadFailed instead of status.localSongNotInLibrary when getLocalSongResult fails', async () => {
         const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
         const dbFailure = new Error('IndexedDB transaction aborted');
         playbackState.currentSong = localSong;
         playbackState.playQueue = [localSong];
         askForSong(localSong);
+        vi.mocked(getLocalSongResult).mockResolvedValueOnce({ ok: false, error: dbFailure });
+
+        const { result } = restoreOf(localSong, undefined, [localSong]);
+        await expect(result).resolves.toBe('failed');
+
+        expect(getLocalSongs).not.toHaveBeenCalled();
+        expect(errorSpy).toHaveBeenCalledWith(
+            '[restorePlaybackSourceForSong] Failed to read local library while restoring local song',
+            dbFailure,
+        );
+        expect(setStatusMsgMock).toHaveBeenCalledWith({
+            type: 'info',
+            text: 'status.localLibraryReadFailed',
+        });
+        expect(setStatusMsgMock).not.toHaveBeenCalledWith({
+            type: 'info',
+            text: 'status.localSongNotInLibrary',
+        });
+    });
+
+    it('a local file: reports status.localLibraryReadFailed when fallback getLocalSongs throws after primary-key miss', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const dbFailure = new Error('IndexedDB fallback transaction aborted');
+        playbackState.currentSong = localSong;
+        playbackState.playQueue = [localSong];
+        askForSong(localSong);
+        vi.mocked(getLocalSongResult).mockResolvedValueOnce({ ok: true, song: undefined });
         vi.mocked(getLocalSongs).mockRejectedValueOnce(dbFailure);
 
         const { result } = restoreOf(localSong, undefined, [localSong]);
         await expect(result).resolves.toBe('failed');
 
+        expect(getLocalSongResult).toHaveBeenCalledWith('local-1');
+        expect(getLocalSongs).toHaveBeenCalledTimes(1);
         expect(errorSpy).toHaveBeenCalledWith(
             '[restorePlaybackSourceForSong] Failed to read local library while restoring local song',
             dbFailure,

@@ -5449,6 +5449,7 @@ export default {
     "noArtistsFound": "Tidak ada artis ditemukan",
     "noPlaylistsFound": "Belum ada playlist",
     "editPlaylist": "Edit Playlist",
+    "renameCollectionTitle": "Ganti nama playlist atau koleksi",
     "finishEditing": "Selesai Mengedit",
     "deletePlaylist": "Hapus Playlist",
     "deletePlaylistMessage": "Hanya playlist ini yang dihapus; lagu-lagunya tidak terpengaruh. Tindakan ini tidak dapat dibatalkan.",

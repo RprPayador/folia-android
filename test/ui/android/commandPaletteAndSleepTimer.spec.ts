@@ -482,4 +482,39 @@ test.describe('android-touch: command palette Android mode, safe-area dvh & nati
             await expect(panel).toHaveCount(0);
         });
     }
+
+    test('debounced command-palette-live-status announces match counts and empty state without moving focus', async ({ page }) => {
+        await page.setViewportSize(ANDROID_VIEWPORTS.phonePortrait);
+        await setupAndroidSession(page, {
+            language: 'zh-CN',
+            nativeBridge: { safeTop: 44, safeBottom: 24, immersiveCutoutTop: 34 },
+        });
+        await waitForAndroidHome(page);
+
+        await openCommandPalette(page);
+        const input = page.locator('[data-testid="command-palette-panel"] input').first();
+        const liveStatus = page.getByTestId('command-palette-live-status');
+        await expect(liveStatus).toHaveAttribute('role', 'status');
+        await expect(liveStatus).toHaveAttribute('aria-live', 'polite');
+
+        // Focus input before typing; matching query announces result count after debounce while keeping focus inside the input.
+        await input.click();
+        await expect(input).toBeFocused();
+        await input.fill('睡眠定时');
+        await expect(liveStatus).not.toHaveText('');
+        await expect(liveStatus).toContainText(/\d+/);
+        await expect(input).toBeFocused();
+
+        // Zero-match query announces empty state after debounce without moving focus.
+        await input.fill('zzz-no-such-command-android-regression');
+        await expect(page.locator('[data-testid="command-palette-body"] [role="option"]')).toHaveCount(0);
+        await expect(liveStatus).not.toHaveText('');
+        await expect(liveStatus).not.toContainText(/\d+/);
+        await expect(input).toBeFocused();
+
+        // Clearing query resets the live region text to empty while focus remains on the input.
+        await input.fill('');
+        await expect(liveStatus).toHaveText('');
+        await expect(input).toBeFocused();
+    });
 });

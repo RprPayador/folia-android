@@ -495,11 +495,71 @@ describe('Spotify likes and saves', () => {
         expect(endless.ids).toHaveLength(20000);
 
         // A request that brings no rows before the count is reached ends the read, not whole.
-        const empty = await reads(offset => (offset < 1000 ? 500 : 0), 3000);
+        // With bounded concurrency (4 workers after page 0), early stop halts dispatch once the empty page settles.
+        const empty = await reads(offset => (offset < 1000 ? 500 : 0), 5000);
         expect(empty).toMatchObject({ whole: false });
         expect(empty.ids).toHaveLength(1000);
-        expect(sent('fetchLibraryTracks')).toHaveLength(3);
+        expect(sent('fetchLibraryTracks').length).toBeLessThan(10);
         warn.mockRestore();
+    });
+
+    it('fetches remaining Spotify liked pages concurrently when totalCount is known, requesting only remaining rows on the last page', async () => {
+        const rows = (offset: number, count: number) => Array.from({ length: count }, (_, at) => ({
+            track: { _uri: `spotify:track:${String(offset + at).padStart(22, '0')}` },
+        }));
+        let inFlight = 0;
+        let maxInFlight = 0;
+        request.mockImplementation(async (operation: string, params: { name?: string; variables?: { offset: number; limit: number } }) => {
+            if (operation !== 'query' || params.name !== 'fetchLibraryTracks') throw new Error(`unexpected ${operation}`);
+            const { offset, limit } = params.variables!;
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise(resolve => setTimeout(resolve, offset === 0 ? 5 : (3500 - offset) / 100));
+            inFlight -= 1;
+            return { me: { library: { tracks: { totalCount: 3200, items: rows(offset, Math.min(limit, 3200 - offset)) } } } };
+        });
+
+        const result = await spotifyProvider.library!.getLikedSongIds!('me');
+        expect(maxInFlight).toBeGreaterThan(1);
+        expect(maxInFlight).toBeLessThanOrEqual(4);
+        expect(result.whole).toBe(true);
+        expect(result.ids).toEqual(Array.from({ length: 3200 }, (_, at) => String(at).padStart(22, '0')));
+        const lastCall = sent('fetchLibraryTracks').find(variables => variables.offset === 3000);
+        expect(lastCall).toEqual({ offset: 3000, limit: 200 });
+    });
+
+    it('falls back to serial pagination when Spotify omits totalCount and fails loudly on a middle page error', async () => {
+        const rows = (offset: number, count: number) => Array.from({ length: count }, (_, at) => ({
+            track: { _uri: `spotify:track:${String(offset + at).padStart(22, '0')}` },
+        }));
+        let inFlight = 0;
+        let maxInFlight = 0;
+        request.mockImplementation(async (operation: string, params: { name?: string; variables?: { offset: number; limit: number } }) => {
+            if (operation !== 'query' || params.name !== 'fetchLibraryTracks') throw new Error(`unexpected ${operation}`);
+            const { offset } = params.variables!;
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise(resolve => setTimeout(resolve, 5));
+            inFlight -= 1;
+            if (offset < 1000) return { me: { library: { tracks: { items: rows(offset, 500) } } } };
+            return { me: { library: { tracks: { items: [] } } } };
+        });
+
+        const serialResult = await spotifyProvider.library!.getLikedSongIds!('me');
+        expect(maxInFlight).toBe(1);
+        expect(serialResult.whole).toBe(true);
+        expect(serialResult.ids).toHaveLength(1000);
+
+        // Middle page missing items must reject with invalid-response.
+        request.mockReset();
+        answerQueries({
+            fetchLibraryTracks: ({ offset, limit }) => (
+                offset === 1000
+                    ? { me: {} }
+                    : { me: { library: { tracks: { totalCount: 3000, items: rows(offset, limit) } } } }
+            ),
+        });
+        await expect(spotifyProvider.library!.getLikedSongIds!('me')).rejects.toMatchObject({ code: 'invalid-response' });
     });
 
     it('asks whether songs are liked in one request for all of them, by the answer row of each', async () => {

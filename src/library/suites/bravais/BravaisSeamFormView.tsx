@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import React, { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Check, Loader2, Plus } from 'lucide-react';
 import type { DailyStyleSelection } from '../../../types/onlineMusic';
 import { toggleDailyStyleTag } from '../../core/collection/dailyStyle';
@@ -19,13 +19,16 @@ import { useRovingTablist } from '../../../hooks/useRovingTablist';
 const FormInput: React.FC<{
     initial: string;
     placeholder?: string;
+    ariaLabel?: string;
+    ariaLabelledBy?: string;
+    errorId?: string;
     submitLabel: string;
     cancelLabel: string;
     pending: boolean;
     onSubmit: (value: string) => void;
     onCancel: () => void;
     name: string;
-}> = ({ initial, placeholder, submitLabel, cancelLabel, pending, onSubmit, onCancel, name }) => {
+}> = ({ initial, placeholder, ariaLabel, ariaLabelledBy, errorId, submitLabel, cancelLabel, pending, onSubmit, onCancel, name }) => {
     const inputRef = useRef<HTMLInputElement>(null);
     useEffect(() => {
         const input = inputRef.current;
@@ -45,7 +48,19 @@ const FormInput: React.FC<{
     };
     return (
         <form className="bravais-form-input" onSubmit={submit}>
-            <input ref={inputRef} name={name} defaultValue={initial} placeholder={placeholder} autoComplete="off" spellCheck={false} onKeyDown={onKeyDown} />
+            <input
+                ref={inputRef}
+                name={name}
+                defaultValue={initial}
+                placeholder={placeholder}
+                aria-label={ariaLabel}
+                aria-labelledby={ariaLabel ? undefined : ariaLabelledBy}
+                aria-invalid={errorId ? true : undefined}
+                aria-describedby={errorId}
+                autoComplete="off"
+                spellCheck={false}
+                onKeyDown={onKeyDown}
+            />
             <span className="bravais-form-buttons">
                 <button type="submit" className="bravais-chrome-button is-primary" data-bravais-form-action="submit" disabled={pending}>
                     {pending && <Loader2 aria-hidden className="animate-spin" />}{submitLabel}
@@ -134,6 +149,9 @@ const DailyStylePicker: React.FC<{ form: BravaisSeamForm }> = ({ form }) => {
 
 const BravaisSeamFormView: React.FC<{ form: BravaisSeamForm }> = ({ form }) => {
     const { state, labels, pending } = form;
+    const titleId = useId();
+    const errorId = useId();
+    const activeErrorId = state.error ? errorId : undefined;
     const confirmRef = useRef<HTMLButtonElement>(null);
     useEffect(() => {
         if (state.kind === 'confirm-delete') confirmRef.current?.focus({ preventScroll: true });
@@ -141,13 +159,15 @@ const BravaisSeamFormView: React.FC<{ form: BravaisSeamForm }> = ({ form }) => {
 
     return (
         <div className="bravais-seam-form" data-bravais-form={state.kind} data-bravais-form-id={form.formId} role="group" aria-label={labels.title}>
-            <h2 className="bravais-form-title">{labels.title}</h2>
+            <h2 id={titleId} className="bravais-form-title">{labels.title}</h2>
             {labels.message && <p className="bravais-form-message">{labels.message}</p>}
             {state.kind === 'rename' && (
                 <FormInput
                     name="bravais-rename"
                     initial={state.initial}
                     placeholder={labels.placeholder}
+                    ariaLabelledBy={titleId}
+                    errorId={activeErrorId}
                     submitLabel={labels.submit}
                     cancelLabel={labels.cancel}
                     pending={pending}
@@ -172,6 +192,9 @@ const BravaisSeamFormView: React.FC<{ form: BravaisSeamForm }> = ({ form }) => {
                                 name="bravais-create-playlist"
                                 initial=""
                                 placeholder={labels.placeholder}
+                                ariaLabel={labels.placeholder || labels.createLabel}
+                                ariaLabelledBy={titleId}
+                                errorId={activeErrorId}
                                 submitLabel={labels.submit}
                                 cancelLabel={labels.cancel}
                                 pending={pending}
@@ -201,7 +224,7 @@ const BravaisSeamFormView: React.FC<{ form: BravaisSeamForm }> = ({ form }) => {
                 </>
             )}
             {state.kind === 'pick-daily-style' && <DailyStylePicker form={form} />}
-            {state.error && <p className="bravais-form-error" role="alert" data-bravais-form-error>{state.error}</p>}
+            {state.error && <p id={errorId} className="bravais-form-error" role="alert" data-bravais-form-error>{state.error}</p>}
         </div>
     );
 };

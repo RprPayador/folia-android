@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LyricData, SongResult } from '@/types';
+import type { LocalSong, LyricData, SongResult } from '@/types';
 
 // test/unit/lyricExport/currentSongExport.test.ts
 // Single-song export reads the song's raw lyric source, not the lyrics the display setter produced.
@@ -7,6 +7,8 @@ import type { LyricData, SongResult } from '@/types';
 const loadStateMock = vi.hoisted(() => vi.fn());
 const songCacheMock = vi.hoisted(() => vi.fn());
 const segmentationMock = vi.hoisted(() => vi.fn());
+const getLocalSongResultMock = vi.hoisted(() => vi.fn());
+const getLocalSongsMock = vi.hoisted(() => vi.fn(async () => []));
 
 vi.mock('@/utils/onlineLyricsState', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/utils/onlineLyricsState')>()),
@@ -14,7 +16,11 @@ vi.mock('@/utils/onlineLyricsState', async (importOriginal) => ({
 }));
 vi.mock('@/services/onlineMusic/resourceCache', () => ({ getSongCacheWithLegacyMigration: songCacheMock }));
 vi.mock('@/services/lyricSegmentation', () => ({ loadSegmentationBySongKey: segmentationMock }));
-vi.mock('@/services/db', () => ({ getLocalSongs: vi.fn(async () => []), saveToCache: vi.fn() }));
+vi.mock('@/services/db', () => ({
+    getLocalSongResult: getLocalSongResultMock,
+    getLocalSongs: getLocalSongsMock,
+    saveToCache: vi.fn(),
+}));
 
 const { buildCurrentSongExportEntry } = await import('@/services/lyricExport/currentSongExport');
 
@@ -29,6 +35,8 @@ beforeEach(() => {
     loadStateMock.mockReset();
     songCacheMock.mockReset();
     segmentationMock.mockReset().mockResolvedValue(null);
+    getLocalSongResultMock.mockReset().mockResolvedValue({ ok: true, song: undefined });
+    getLocalSongsMock.mockReset().mockResolvedValue([]);
 });
 
 describe('buildCurrentSongExportEntry', () => {
@@ -73,5 +81,68 @@ describe('buildCurrentSongExportEntry', () => {
         const entry = await buildCurrentSongExportEntry({ song, onScreenLyrics: lines('on screen'), activeLocalLyricsSource: null, localLyricsPriority: 'local' });
 
         expect(entry?.lyrics.lines[0].fullText).toBe('on screen');
+    });
+
+    it('reads a local song by primary key via getLocalSongResult without calling getLocalSongs', async () => {
+        const localSong = {
+            id: 'local-export-1',
+            name: 'Local Track',
+            artists: [{ id: 0, name: 'Local Artist' }],
+            album: { id: 0, name: 'Local Album' },
+            durationMs: 180000,
+            isLocal: true,
+            sourceRef: { kind: 'local', mediaId: 'local-export-1' },
+            localRef: { songId: 'local-export-1' },
+        } as unknown as SongResult;
+        const storedLocalSong = {
+            id: 'local-export-1',
+            title: 'Local Track',
+            artist: 'Local Artist',
+            album: 'Local Album',
+            duration: 180000,
+            fileName: 'local-track.flac',
+            filePath: 'Library/local-track.flac',
+            lyricsSource: 'online',
+            matchedLyrics: lines('first local lyric line'),
+        } as unknown as LocalSong;
+
+        getLocalSongResultMock.mockResolvedValueOnce({ ok: true, song: storedLocalSong });
+
+        const entry = await buildCurrentSongExportEntry({
+            song: localSong,
+            onScreenLyrics: lines('screen fallback'),
+            activeLocalLyricsSource: 'online',
+            localLyricsPriority: 'online',
+        });
+
+        expect(getLocalSongResultMock).toHaveBeenCalledTimes(1);
+        expect(getLocalSongResultMock).toHaveBeenCalledWith('local-export-1');
+        expect(getLocalSongsMock).not.toHaveBeenCalled();
+        expect(entry?.source).toBe('online');
+        expect(entry?.lyrics.lines[0].fullText).toBe('first local lyric line');
+        expect(entry?.localPath).toBe('Library/local-track');
+    });
+
+    it('propagates read errors from getLocalSongResult when exporting a local song', async () => {
+        const localSong = {
+            id: 'local-export-err',
+            name: 'Broken Local Track',
+            artists: [{ id: 0, name: 'Local Artist' }],
+            album: { id: 0, name: 'Local Album' },
+            durationMs: 180000,
+            isLocal: true,
+            sourceRef: { kind: 'local', mediaId: 'local-export-err' },
+            localRef: { songId: 'local-export-err' },
+        } as unknown as SongResult;
+        const dbError = new Error('local_music get failed');
+        getLocalSongResultMock.mockResolvedValueOnce({ ok: false, error: dbError });
+
+        await expect(buildCurrentSongExportEntry({
+            song: localSong,
+            onScreenLyrics: lines('screen fallback'),
+            activeLocalLyricsSource: 'local',
+            localLyricsPriority: 'local',
+        })).rejects.toBe(dbError);
+        expect(getLocalSongsMock).not.toHaveBeenCalled();
     });
 });

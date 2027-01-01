@@ -12,7 +12,7 @@ import type {
     FoliumSourceUser,
     FoliumText,
 } from '@folia/folium';
-import { asRecord, errorFields, readText } from '@folia/folium-source-kit';
+import { asRecord, errorFields, fetchPagesConcurrently, readText } from '@folia/folium-source-kit';
 import { sizedKugouCover, kugouCovers } from './kugouCovers';
 import type { KugouErrorFactory, KugouTransport } from './kugouTransport';
 import { describeKugouLoginFailure, kugouCheckFailure } from './kugouLoginFailure';
@@ -1129,6 +1129,8 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
         return items.find(isKugouLikedPlaylist) ?? null;
     };
 
+    const KUGOU_LIKED_TRACK_FETCH_CONCURRENCY = 4;
+
     // KuGou's playlist entry `fileid` is local to one playlist, unlike the global audio hash. The
     // liked-song mutations must therefore look up the row id inside the liked playlist itself.
     const getKugouPlaylistTrackSongs = async (
@@ -1140,32 +1142,75 @@ export const createKugouSource = (env: KugouSourceTexts, transport: KugouTranspo
             return cached.songs;
         }
 
-        const songs: FoliumSourceSong[] = [];
-        let completed = false;
-        for (let page = 1; page <= KUGOU_LIKED_TRACK_MAX_PAGES; page += 1) {
+        const fetchPage = async (page: number) => {
             const response = await requestKugou('playlist_track_all', {
                 id: globalCollectionId,
                 page,
                 pagesize: KUGOU_MAX_PAGE_SIZE,
             });
             const rawItems = listOf(response);
-            songs.push(...rawItems.map(normalizeKugouSong));
             // 字段顺序和 pageOf 保持一致。只有明显大于一页时才当总数用：有的响应里 count 是本页条数，
             // 拿它当总数会在第一页就判定读完，又变回只读 100 首的老问题。
             const total = Number(valueOf(dataOf(response), 'total', 'total_count', 'count') ?? Number.NaN);
             const countsWholeList = Number.isFinite(total) && total > KUGOU_MAX_PAGE_SIZE;
-            if (rawItems.length === 0 || rawItems.length < KUGOU_MAX_PAGE_SIZE) {
+            return { rawItems, total, countsWholeList };
+        };
+
+        const songs: FoliumSourceSong[] = [];
+        const appendAndCheck = (page: { rawItems: unknown[]; total: number; countsWholeList: boolean }): boolean => {
+            songs.push(...page.rawItems.map(normalizeKugouSong));
+            if (page.rawItems.length === 0 || page.rawItems.length < KUGOU_MAX_PAGE_SIZE) {
                 // 短页当作末尾。读到的比响应自己报的总数少时记一行：没有抓到过这种响应，
                 // 真实账号的日志才能说明是列表里有读不出来的歌，还是中途断了。
-                if (countsWholeList && songs.length < total) {
-                    console.warn(`[KuGou] A playlist ended on a short page: ${songs.length} songs read, its answer counts ${total}`);
+                if (page.countsWholeList && songs.length < page.total) {
+                    console.warn(`[KuGou] A playlist ended on a short page: ${songs.length} songs read, its answer counts ${page.total}`);
                 }
-                completed = true;
-                break;
+                return true;
             }
-            if (countsWholeList && songs.length >= total) {
-                completed = true;
-                break;
+            if (page.countsWholeList && songs.length >= page.total) {
+                return true;
+            }
+            return false;
+        };
+
+        const firstPage = await fetchPage(1);
+        let completed = appendAndCheck(firstPage);
+        let nextPage = 2;
+        if (!completed) {
+            if (firstPage.countsWholeList && firstPage.rawItems.length === KUGOU_MAX_PAGE_SIZE) {
+                const lastPlannedPage = Math.min(
+                    Math.ceil(firstPage.total / KUGOU_MAX_PAGE_SIZE),
+                    KUGOU_LIKED_TRACK_MAX_PAGES,
+                );
+                const pageNumbers: number[] = [];
+                for (let page = 2; page <= lastPlannedPage; page += 1) {
+                    pageNumbers.push(page);
+                }
+                if (pageNumbers.length > 0) {
+                    const fetched = await fetchPagesConcurrently(
+                        pageNumbers,
+                        page => fetchPage(page),
+                        {
+                            concurrency: KUGOU_LIKED_TRACK_FETCH_CONCURRENCY,
+                            shouldStop: page => page.rawItems.length === 0 || page.rawItems.length < KUGOU_MAX_PAGE_SIZE,
+                        },
+                    );
+                    for (const page of fetched.pages) {
+                        nextPage += 1;
+                        if (appendAndCheck(page)) {
+                            completed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            for (let page = nextPage; !completed && page <= KUGOU_LIKED_TRACK_MAX_PAGES; page += 1) {
+                const pageData = await fetchPage(page);
+                if (appendAndCheck(pageData)) {
+                    completed = true;
+                    break;
+                }
             }
         }
 

@@ -1730,6 +1730,84 @@ describe('kugouProvider', () => {
         });
     });
 
+    it('fetches remaining KuGou liked pages concurrently when page 1 reports total > 100, preserving order', async () => {
+        const makeSongs = (page: number, count: number) => Array.from({ length: count }, (_, idx) => {
+            const serial = (page - 1) * 100 + idx;
+            return { hash: `kg-hash-${serial}`, name: `Song ${serial}`, fileid: serial + 1 };
+        });
+        let inFlight = 0;
+        let maxInFlight = 0;
+        requestMock.mockImplementation(async (endpoint: string, params?: { page?: number }) => {
+            if (endpoint === 'user_playlist') {
+                return { data: { info: [{ type: 0, source: 1, listid: 2, name: '我喜欢', global_collection_id: 'collection_3_concurrent' }] } };
+            }
+            if (endpoint === 'playlist_track_all') {
+                const page = params?.page ?? 1;
+                inFlight += 1;
+                maxInFlight = Math.max(maxInFlight, inFlight);
+                await new Promise(resolve => setTimeout(resolve, page === 1 ? 5 : (7 - page) * 5));
+                inFlight -= 1;
+                return { data: { count: 600, songs: makeSongs(page, 100) } };
+            }
+            return {};
+        });
+
+        const liked = await kugouProvider.library?.getLikedSongIds?.('user');
+        expect(maxInFlight).toBeGreaterThan(1);
+        expect(maxInFlight).toBeLessThanOrEqual(4);
+        expect(liked?.whole).toBe(true);
+        expect(liked?.ids).toEqual(Array.from({ length: 600 }, (_, idx) => `KG-HASH-${idx}`));
+    });
+
+    it('falls back to serial pagination when KuGou reports ambiguous count <= 100, and fails on middle page error', async () => {
+        const makeSongs = (page: number, count: number) => Array.from({ length: count }, (_, idx) => {
+            const serial = (page - 1) * 100 + idx;
+            return { hash: `kg-ambig-${serial}`, name: `Song ${serial}` };
+        });
+        let inFlight = 0;
+        let maxInFlight = 0;
+        requestMock.mockImplementation(async (endpoint: string, params?: { page?: number }) => {
+            if (endpoint === 'user_playlist') {
+                return { data: { info: [{ type: 0, source: 1, listid: 2, name: '我喜欢', global_collection_id: 'collection_3_ambiguous' }] } };
+            }
+            if (endpoint === 'playlist_track_all') {
+                const page = params?.page ?? 1;
+                inFlight += 1;
+                maxInFlight = Math.max(maxInFlight, inFlight);
+                await new Promise(resolve => setTimeout(resolve, 5));
+                inFlight -= 1;
+                if (page === 1) return { data: { count: 100, songs: makeSongs(1, 100) } };
+                if (page === 2) return { data: { count: 30, songs: makeSongs(2, 30) } };
+                return { data: { count: 0, songs: [] } };
+            }
+            return {};
+        });
+
+        const liked = await kugouProvider.library?.getLikedSongIds?.('user');
+        expect(maxInFlight).toBe(1);
+        expect(liked?.whole).toBe(true);
+        expect(liked?.ids).toEqual(Array.from({ length: 130 }, (_, idx) => `KG-AMBIG-${idx}`));
+
+        // Middle page failure rejects with the original error.
+        const pageError = new Error('kugou-page-3-failed');
+        requestMock.mockReset();
+        requestMock.mockImplementation(async (endpoint: string, params?: { page?: number }) => {
+            if (endpoint === 'user_playlist') {
+                return { data: { info: [{ type: 0, source: 1, listid: 2, name: '我喜欢', global_collection_id: 'collection_3_fail' }] } };
+            }
+            if (endpoint === 'playlist_track_all') {
+                const page = params?.page ?? 1;
+                if (page === 3) throw pageError;
+                return { data: { count: 600, songs: makeSongs(page, 100) } };
+            }
+            return {};
+        });
+        await expect(kugouProvider.library?.getLikedSongIds?.('user')).rejects.toMatchObject({
+            code: 'network',
+            message: expect.stringContaining('kugou-page-3-failed'),
+        });
+    });
+
     // What the liked list and its rows answer in the tests below: one liked playlist, one song in it.
     const likedAnswers = (listid: number, collectionId: string, fileid: number) => async (endpoint: string) => (
         endpoint === 'user_playlist'

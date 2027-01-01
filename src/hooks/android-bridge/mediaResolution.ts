@@ -2,7 +2,7 @@ import type { SongResult, UnifiedSong } from '../../types';
 import type { NavidromeSong } from '../../types/navidrome';
 import { omni } from '../../services/onlineMusic/omni';
 import { getNavidromeConfig, navidromeApi } from '../../services/navidromeService';
-import { getFromCache, getLocalSongs } from '../../services/db';
+import { getFromCache, getLocalSongResult } from '../../services/db';
 import { getLocalLibraryCatalogSnapshot } from '../../services/localLibraryEntityRepository';
 import { buildLocalQueue } from '../../services/playbackAdapters';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl, getSongDurationMs } from '../../services/onlineMusic/songMetadata';
@@ -447,13 +447,14 @@ export const resolveSongByMediaId = async (
         const localId = targetId.slice('local:'.length).trim();
         if (localId) {
             try {
-                const [localSongs, catalog] = await Promise.all([
-                    getLocalSongs(),
-                    getLocalLibraryCatalogSnapshot(),
-                ]);
-                const matchedLocal = localSongs.find(song => song.id === localId);
-                if (matchedLocal) {
-                    return buildLocalQueue([matchedLocal], undefined, catalog)[0] ?? null;
+                const result = await getLocalSongResult(localId);
+                if (!result.ok) {
+                    warnAndroidBridge('resolveSongByMediaId.localLibrary', result.error, { mediaId: targetId });
+                    return null;
+                }
+                if (result.song) {
+                    const catalog = await getLocalLibraryCatalogSnapshot();
+                    return buildLocalQueue([result.song], undefined, catalog)[0] ?? null;
                 }
             } catch (error: unknown) {
                 warnAndroidBridge('resolveSongByMediaId.localLibrary', error, { mediaId: targetId });

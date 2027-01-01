@@ -93,8 +93,8 @@
 
 .scratchpad-comments-tag button {
     display: grid;
-    width: 20px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
     place-items: center;
     padding: 0;
     border: 0;
@@ -138,8 +138,9 @@
     color: var(--scratchpad-text);
     font: inherit;
     font-size: 12px;
-    outline: none;
 }
+
+.scratchpad-comments-tag-input:focus-visible { outline: 2px solid var(--scratchpad-mark-wall); outline-offset: 1px; }
 
 /* 小时间轴：一道细线，点缀色的刻痕是挂着时刻的评论，菱形是正在播的位置（只写 transform）。 */
 .scratchpad-comments-timeline { position: relative; height: 18px; margin: 2px 0 0; }
@@ -315,8 +316,10 @@ button.scratchpad-comment-at:focus-visible { outline: 2px solid var(--scratchpad
     font-size: 13px;
     line-height: 1.5;
     resize: none;
-    outline: none;
 }
+
+.scratchpad-comment-edit:focus-visible,
+.scratchpad-composer-input:focus-visible { outline: 2px solid var(--scratchpad-mark-wall); outline-offset: 1px; }
 
 .scratchpad-comment-divider {
     margin: 6px 14px 2px 18px;

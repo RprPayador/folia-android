@@ -1,4 +1,5 @@
 import React from 'react';
+import type { RowComponentProps } from 'react-window';
 import { ArrowUpRight, Disc, ListMusic } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { SearchCollectionResult } from '../../../stores/useSearchNavigationStore';
@@ -11,6 +12,7 @@ type SearchCollectionRowProps = {
     collection: SearchCollectionResult;
     index: number;
     style: React.CSSProperties;
+    ariaAttributes?: RowComponentProps['ariaAttributes'];
     onOpenCollection: (collection: SearchCollectionResult) => void;
 };
 
@@ -20,7 +22,7 @@ const yearOf = (publishedAt?: number) => {
     return year > 1900 ? String(year) : null;
 };
 
-const SearchCollectionRow: React.FC<SearchCollectionRowProps> = ({ collection, index, style, onOpenCollection }) => {
+const SearchCollectionRow: React.FC<SearchCollectionRowProps> = ({ collection, index, style, ariaAttributes, onOpenCollection }) => {
     const { t, i18n } = useTranslation();
     const isAlbum = collection.type === 'album';
     const coverUrl = getSizedCoverUrl(collection.coverUrl, 140);
@@ -38,7 +40,7 @@ const SearchCollectionRow: React.FC<SearchCollectionRowProps> = ({ collection, i
     const trackCount = typeof collection.trackCount === 'number' && collection.trackCount > 0 ? collection.trackCount : null;
 
     return (
-        <div style={style}>
+        <div style={style} {...ariaAttributes}>
             <button
                 type="button"
                 onClick={() => onOpenCollection(collection)}

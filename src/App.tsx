@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 import VisualizerHost from './components/visualizer/VisualizerHost';
-import CommandPalette from './components/command-palette/CommandPalette';
+import CommandPaletteHost from './components/app/CommandPaletteHost';
 import AddToPlaylistHost from './components/app/AddToPlaylistHost';
 import { SongNotePinHost } from './components/song-notes/SongNoteProgress';
 import { useScratchpadPlayback, useScratchpadQueuePort } from './components/app/scratchpad/useScratchpadPlayback';
@@ -26,7 +26,9 @@ import {
 import { useAppLifecycleOrchestrator } from './components/app/bootstrap/useAppLifecycleOrchestrator';
 import { useAppPlaybackOrchestrator } from './components/app/playback/useAppPlaybackOrchestrator';
 import { useAppSurfaceOrchestrator } from './components/app/presentation/useAppSurfaceOrchestrator';
-import { useAppCommandPaletteOrchestrator } from './components/app/command-palette-context/useAppCommandPaletteOrchestrator';
+import { useAppCommandPaletteBridge } from './components/app/command-palette-context/useAppCommandPaletteBridge';
+import type { CommandPaletteHostOptions } from './components/app/command-palette-context/buildAppCommandPaletteContextDeps';
+import { useAppWallToolsHost } from './components/app/wall-tools/useAppWallToolsHost';
 import { wallExitCompleted, WALL_LAYER } from './components/app/lattice/wallLayer';
 import ReleaseNotesDialog from './components/modal/ReleaseNotesDialog';
 import { LocalFolderAccessPrompt } from './components/local-folder-access/LocalFolderAccessPrompt';
@@ -43,6 +45,7 @@ import { usePlayerPanelModel } from './components/app/player-panel/usePlayerPane
 import { PlayerState, type LocalSong, type SongResult } from './types';
 import type { OmniCollection } from './types/onlineMusic';
 import { omni } from './services/onlineMusic/omni';
+import { refreshPrefetchAfterQueueEdit } from './services/prefetchService';
 import { registerExternalAudioSongs } from './services/externalAudioRegistry';
 import { canShuffleQueue } from './utils/playbackNeighbors';
 import { useAppNavigation } from './hooks/useAppNavigation';
@@ -71,7 +74,9 @@ import { useThemeController } from './hooks/useThemeController';
 import { useOnlineSongMetadataHydration } from './hooks/useOnlineSongMetadataHydration';
 import { useSearchNavigationStore } from './stores/useSearchNavigationStore';
 import { useOnlineProviderAccountStore } from './stores/useOnlineProviderAccountStore';
-import { isLocalPlaybackSong } from './utils/appPlaybackGuards';
+import { openCommandPalette } from './stores/useAppViewStore';
+import { getOnlineProviderIdForSong, isLocalPlaybackSong } from './utils/appPlaybackGuards';
+import { resolveSongLiked } from './utils/resolveSongLiked';
 import { DAYLIGHT_THEME, DEFAULT_THEME } from './services/baseThemes';
 import type { PlayerChromeVisibilityMode } from './types/remoteControl';
 import { setStatusMessage as setStatusMsg } from './stores/useStatusMessageStore';
@@ -81,7 +86,7 @@ import { useAudioSettingsStore } from './stores/useAudioSettingsStore';
 import { useSettingsModalStore } from './stores/useSettingsModalStore';
 import { currentTime, lyricCurrentTime } from './stores/motionSignals';
 import { useAppChromeStore } from './stores/useAppChromeStore';
-import { usePlaybackStore } from './stores/usePlaybackStore';
+import { selectDisplayLyrics, usePlaybackStore } from './stores/usePlaybackStore';
 import { visualizerBackdropStyle } from './components/app/presentation/playerVisualizerBackdrop';
 import { countRender } from './dev/renderCount';
 import StageSessionEmptyState from './components/app/stage/StageSessionEmptyState';
@@ -89,6 +94,7 @@ import { useThemeQuickEditorContext } from './hooks/useThemeQuickEditorContext';
 import { PlayerBottomBarLayoutContext } from './components/floating-player/PlayerBottomBarLayoutContext';
 import { isModsBridgeAvailable } from './mods/ipc';
 import { shouldMountFoliumMainWindowHost } from './mods/runtime/foliumHostGate';
+import type { FoliumAppActions } from './mods/runtime/hostActions';
 import { FoliumStageLayerSlot } from './mods/folium/registries/stageLayers';
 
 const DesktopElectronHost = lazy(() => import('./components/app/desktop/DesktopElectronHost'));
@@ -224,8 +230,22 @@ export default function App() {
         () => resolveActiveProviderSummary(onlineProviders, activeProviderId),
         [activeProviderId, onlineProviders],
     );
-    // 保留 App 对整张账户表的订阅（底栏与命令面板的收藏心形经 getState 读各平台 likedSongIds）。
-    useOnlineProviderAccountStore(state => state.accounts);
+    // 仅订阅当前展示歌曲的布尔收藏状态，避免任意账户表字段变化触发 App 整树重渲染。
+    const displaySongOnlineProviderId = getOnlineProviderIdForSong(playback.displaySong);
+    useOnlineProviderAccountStore(state => {
+        if (!playback.displaySong || !displaySongOnlineProviderId) {
+            return false;
+        }
+        const account = Object.prototype.hasOwnProperty.call(state.accounts, displaySongOnlineProviderId)
+            ? state.accounts[displaySongOnlineProviderId]
+            : null;
+        return account ? omni.isSongLiked(playback.displaySong) : false;
+    });
+    const isDisplaySongLiked = resolveSongLiked(playback.displaySong, {
+        isFoliaSongLiked: playback.libraryPlayback.isFoliaSongLiked,
+        starredNavidromeSongIds: lifecycle.starredNavidromeSongIds,
+    });
+    const displayLyrics = usePlaybackStore(selectDisplayLyrics);
     const isProviderSyncing = useLibraryAccountSelector(accountController, selectAccountSyncPending);
     const handleActiveProviderSyncData = useCallback(() => {
         void syncAccountData(accountController, activeProviderId, t);
@@ -235,10 +255,12 @@ export default function App() {
         [activeProviderId],
     );
 
+    const isSearchOpen = useSearchNavigationStore(state => state.isSearchOpen);
     const surface = useAppSurfaceOrchestrator({
         t,
         currentView,
         isSettingsModalOpen: lifecycle.isSettingsModalOpen,
+        isSearchOpen,
         isAndroidRuntime,
         isElectronWindow,
         mountDesktopElectronHost,
@@ -356,34 +378,36 @@ export default function App() {
         },
     });
 
-    const palette = useAppCommandPaletteOrchestrator({
+    const canGenerateAITheme = Boolean((playback.lyrics?.lines.length ?? 0) > 0 || playback.currentSong?.isPureMusic);
+    const generateCurrentSongTheme = useCallback(() => {
+        void generateAITheme(playback.lyrics, playback.currentSong);
+    }, [generateAITheme, playback.currentSong, playback.lyrics]);
+    const { handleToggleDaylight } = themeController;
+    const toggleDaylightMode = useCallback(() => {
+        handleToggleDaylight(!isDaylight);
+    }, [handleToggleDaylight, isDaylight]);
+
+    const commandPaletteHostOptions: CommandPaletteHostOptions = {
         currentView,
         isSettingsModalOpen: lifecycle.isSettingsModalOpen,
         isLyricMatchOpen: playback.libraryPlayback.isLyricMatchOpen,
         hasPendingUnavailableReplacement: Boolean(playback.queueController.pendingUnavailableReplacement),
         isElectronWindow,
-        mountFoliumMainWindowHost,
         theme,
         isDaylight,
         transparentPlayerBackground: surface.transparentPlayerBackground,
         activeProviderId,
-        audioQuality: playback.audioQuality,
         localSongs: playback.libraryPlayback.localSongs,
         localLibraryCatalog: playback.localLibraryCatalog,
         currentSong: playback.currentSong,
-        displaySong: playback.displaySong,
-        lyrics: playback.lyrics,
-        playQueue: playback.playQueue,
-        isLyricsLoading: playback.isLyricsLoading,
-        isNowPlayingControlDisabled: playback.isNowPlayingControlDisabled,
-        isFoliaSongLiked: playback.libraryPlayback.isFoliaSongLiked,
-        starredNavidromeSongIds: lifecycle.starredNavidromeSongIds,
+        isDisplaySongLiked,
         isPersonalFmModeSupported: playback.isPersonalFmModeSupported,
         setPersonalFmSelection: playback.setPersonalFmSelection,
+        canGenerateAITheme,
         isGeneratingTheme,
+        generateCurrentSongTheme,
+        toggleDaylightMode,
         themeGenerationSource: themeController.themeGenerationSource,
-        handleToggleDaylight: themeController.handleToggleDaylight,
-        generateAITheme,
         handleThemeGenerationSourceChange: themeController.handleThemeGenerationSourceChange,
         handleSaveLyricFilterPattern: playback.handleSaveLyricFilterPattern,
         toggleTransparentModeWithHandoff: surface.toggleTransparentModeWithHandoff,
@@ -392,35 +416,104 @@ export default function App() {
         navigateToPlayer,
         navigateToLattice,
         navigateToSearch,
-        navigateBackFromPlayer,
-        navigateBackFromLattice,
-        backCollection: navigation.backCollection,
-        closeSearchView: navigation.closeSearchView,
         handlePreviewVolume: playback.handlePreviewVolume,
-        resumePlayback: playback.resumePlayback,
-        pausePlayback: playback.pausePlayback,
         togglePlay: playback.interactionBridge.togglePlay,
         toggleLoop: playback.interactionBridge.toggleLoop,
-        seekMainAudio: playback.seekMainAudio,
-        handleMonetLyricLineSeek: playback.handleMonetLyricLineSeek,
         handleNextTrack: playback.queueController.handleNextTrack,
         handlePrevTrack: playback.queueController.handlePrevTrack,
         playSong: playback.queueController.playSong,
-        addOnlineSongToQueue: playback.queueController.addOnlineSongToQueue,
         shuffleQueue: playback.queueController.shuffleQueue,
         clearQueue: playback.queueController.clearQueue,
         applyQueueBatchOperation: playback.queueMutations.applyQueueBatchOperation,
         removeQueueSong: playback.queueMutations.removeQueueSong,
         moveQueueSongToNext: playback.queueMutations.moveQueueSongToNext,
         moveQueueSongToEnd: playback.queueMutations.moveQueueSongToEnd,
-        moveQueueSong: playback.queueMutations.moveQueueSong,
-        saveCurrentQueueAsPlaylist: playback.libraryPlayback.saveCurrentQueueAsPlaylist,
-        persistLastPlaybackCache: playback.persistLastPlaybackCache,
         handleChangeReplayGainMode: playback.interactionBridge.handleChangeReplayGainMode,
         handleAutoMatchBestLyricForCurrentSong: playback.libraryPlayback.handleAutoMatchBestLyricForCurrentSong,
         handleToggleCurrentSongPureMusicMark: playback.libraryPlayback.handleToggleCurrentSongPureMusicMark,
         handleLike: playback.libraryPlayback.handleLike,
+    };
+
+    const commandPaletteBridge = useAppCommandPaletteBridge(commandPaletteHostOptions);
+
+    const wallToolsHost = useAppWallToolsHost({
+        invokeCommandById: commandPaletteBridge.invokeCommandById,
+        canInvokeCommandById: commandPaletteBridge.canInvokeCommandById,
+        isGeneratingTheme,
+        previewVolume: playback.handlePreviewVolume,
+        navigateToPlayer,
+        playQueue: playback.playQueue,
+        playSong: playback.queueController.playSong,
+        moveQueueSongToNext: playback.queueMutations.moveQueueSongToNext,
+        moveQueueSongToEnd: playback.queueMutations.moveQueueSongToEnd,
+        removeQueueSong: playback.queueMutations.removeQueueSong,
+        moveQueueSong: playback.queueMutations.moveQueueSong,
+        clearQueue: playback.queueController.clearQueue,
+        saveCurrentQueueAsPlaylist: playback.libraryPlayback.saveCurrentQueueAsPlaylist,
     });
+
+    const { invokeCommandById } = commandPaletteBridge;
+    const {
+        resumePlayback,
+        pausePlayback,
+        interactionBridge,
+        seekMainAudio,
+        handleMonetLyricLineSeek,
+        queueController,
+        libraryPlayback,
+        isNowPlayingControlDisabled,
+        isLyricsLoading,
+        persistLastPlaybackCache,
+        audioQuality,
+    } = playback;
+    const foliumHostActions: FoliumAppActions | null = useMemo(() => (mountFoliumMainWindowHost ? {
+        play: () => { void resumePlayback(); },
+        pause: pausePlayback,
+        toggle: () => interactionBridge.togglePlay(),
+        seek: seekMainAudio,
+        seekToLyricTime: handleMonetLyricLineSeek,
+        next: appCallbacks.handleNextTrack,
+        previous: queueController.handlePrevTrack,
+        playSong: song => queueController.playSong(song),
+        playQueueSong: (song, queue, isFm) => queueController.playSong(song, queue, isFm),
+        enqueue: queueController.addOnlineSongToQueue,
+        navigateToPlayer,
+        navigateToHome,
+        navigateBackFromPlayer,
+        navigateBackFromLattice,
+        backCollection: navigation.backCollection,
+        closeSearchView: navigation.closeSearchView,
+        shuffleQueue: queueController.shuffleQueue,
+        toggleLike: libraryPlayback.handleLike,
+        openVolume: () => invokeCommandById('playback-volume'),
+        isLiked: isDisplaySongLiked,
+        controlsDisabled: isNowPlayingControlDisabled,
+        isLyricsLoading,
+        persistQueue: persistLastPlaybackCache,
+        refreshQueuePrefetch: (song, previous, next) => refreshPrefetchAfterQueueEdit(song, previous, next, audioQuality),
+    } : null), [
+        appCallbacks.handleNextTrack,
+        audioQuality,
+        handleMonetLyricLineSeek,
+        interactionBridge,
+        invokeCommandById,
+        isDisplaySongLiked,
+        isLyricsLoading,
+        isNowPlayingControlDisabled,
+        libraryPlayback.handleLike,
+        mountFoliumMainWindowHost,
+        navigateBackFromLattice,
+        navigateBackFromPlayer,
+        navigateToHome,
+        navigateToPlayer,
+        navigation.backCollection,
+        navigation.closeSearchView,
+        pausePlayback,
+        persistLastPlaybackCache,
+        queueController,
+        resumePlayback,
+        seekMainAudio,
+    ]);
 
     const [obsBridgeState, setObsBridgeState] = useState<DesktopObsBridgeState>(() => ({ status: createEmptyObsBrowserSourceStatus(), isRendering: false }));
     const refreshObsBrowserSourceStatusRef = useRef<() => Promise<ObsBrowserSourceStatus>>(() => Promise.resolve(createEmptyObsBrowserSourceStatus()));
@@ -487,9 +580,9 @@ export default function App() {
         effectiveLoopMode: playback.effectiveLoopMode,
         toggleLoop: playback.interactionBridge.toggleLoop,
         handleLike: appCallbacks.handleLike,
-        generateAITheme: palette.generateCurrentSongTheme,
+        generateAITheme: generateCurrentSongTheme,
         isGeneratingTheme,
-        canGenerateAITheme: palette.canGenerateAITheme,
+        canGenerateAITheme,
         theme,
         setTheme: themeController.setTheme,
         handleBgModeChange: themeController.handleBgModeChange,
@@ -507,15 +600,14 @@ export default function App() {
         handleLyricTimelineOffsetChange: playback.handleLyricTimelineOffsetChange,
         handleChangeReplayGainMode: playback.interactionBridge.handleChangeReplayGainMode,
         fmModeLabel: playback.personalFmSelectionLabel,
-        handleOpenFmModePicker: palette.handleOpenFmModePicker,
+        handleOpenFmModePicker: commandPaletteBridge.handleOpenFmModePicker,
         handleFmTrash: appCallbacks.handleFmTrash,
         handleNextTrack: appCallbacks.handleNextTrack,
         handlePrevTrack: playback.queueController.handlePrevTrack,
         togglePlay: playback.interactionBridge.togglePlay,
         handlePreviewVolume: playback.handlePreviewVolume,
         isNowPlayingControlDisabled: playback.isNowPlayingControlDisabled,
-        openCommandPalette: palette.commandPalette.open,
-        isCommandPaletteOpen: palette.commandPalette.isOpen,
+        openCommandPalette,
         playQueue: surface.playerDisplayQueue,
         playSong: appCallbacks.panelPlaySong,
         queueScrollRef,
@@ -527,7 +619,7 @@ export default function App() {
         accountController,
         handleSyncData: handleActiveProviderSyncData,
         isSyncing: isProviderSyncing,
-        handleToggleDaylight: palette.toggleDaylightMode,
+        handleToggleDaylight: toggleDaylightMode,
         isFoliaSongLiked: playback.libraryPlayback.isFoliaSongLiked,
         shouldHidePlayerRightPanelButton: surface.shouldHidePlayerRightPanelButton,
         localSongs: playback.libraryPlayback.localSongs,
@@ -566,9 +658,9 @@ export default function App() {
         handleNextTrack: appCallbacks.handleNextTrack,
         shuffleQueue: playback.queueController.shuffleQueue,
         handleLike: appCallbacks.handleLike,
-        isDisplaySongLiked: palette.isDisplaySongLiked,
-        invokeCommandById: palette.commandPalette.invokeCommandById,
-        canInvokeCommandById: palette.commandPalette.canInvokeCommandById,
+        isDisplaySongLiked,
+        invokeCommandById: commandPaletteBridge.invokeCommandById,
+        canInvokeCommandById: commandPaletteBridge.canInvokeCommandById,
         stageNextUp: playback.stageNextUp,
         stageIsNextUp: playback.stageIsNextUp,
         stageTrackPillOnScreen: surface.stageTrackPillOnScreen,
@@ -614,19 +706,37 @@ export default function App() {
         settingsDialog,
     });
 
+    const latticePlayback = useMemo(() => ({
+        prev: playback.queueController.handlePrevTrack,
+        next: appCallbacks.handleNextTrack,
+        toggleLoop: playback.interactionBridge.toggleLoop,
+        shuffleQueue: playback.queueController.shuffleQueue,
+        toggleSongLike: playback.libraryPlayback.handleLike,
+        isSongLiked: isDisplaySongLiked,
+        isFmMode: playback.isFmMode,
+    }), [
+        playback.queueController.handlePrevTrack,
+        appCallbacks.handleNextTrack,
+        playback.interactionBridge.toggleLoop,
+        playback.queueController.shuffleQueue,
+        playback.libraryPlayback.handleLike,
+        isDisplaySongLiked,
+        playback.isFmMode,
+    ]);
+
     const latticeControls = useMemo(() => ({
-        playback: palette.commandPaletteContext.playback,
+        playback: latticePlayback,
         loopMode: playback.effectiveLoopMode,
-        invokeCommandById: palette.commandPalette.invokeCommandById,
-        canInvokeCommandById: palette.commandPalette.canInvokeCommandById,
+        invokeCommandById: commandPaletteBridge.invokeCommandById,
+        canInvokeCommandById: commandPaletteBridge.canInvokeCommandById,
         fmDislike: appCallbacks.handleFmTrash,
         isStageActive: playback.stageController.isNowPlayingStageActive,
         disabled: playback.isNowPlayingControlDisabled,
     }), [
-        palette.commandPaletteContext.playback,
+        latticePlayback,
         playback.effectiveLoopMode,
-        palette.commandPalette.invokeCommandById,
-        palette.commandPalette.canInvokeCommandById,
+        commandPaletteBridge.invokeCommandById,
+        commandPaletteBridge.canInvokeCommandById,
         appCallbacks.handleFmTrash,
         playback.stageController.isNowPlayingStageActive,
         playback.isNowPlayingControlDisabled,
@@ -673,7 +783,7 @@ export default function App() {
                 onShuffleQueue={playback.queueController.shuffleQueue}
             />
             {/* 首页层、Lattice 与两面墙共用的右下角工具按钮（WallToolsDock：交接时按钮节点不重建）。 */}
-            <WallToolsDockHost host={palette.wallToolsHost}>
+            <WallToolsDockHost host={wallToolsHost}>
                 {/* Home Mount Point */}
                 <div
                     className="absolute inset-0 z-10"
@@ -733,7 +843,7 @@ export default function App() {
                             <Suspense fallback={wallHandoff.active ? null : <div className="absolute inset-0 bg-[#070707]" />}>
                                 <Lattice
                                     controls={latticeControls}
-                                    lyrics={palette.commandPaletteContext.shared.lyrics}
+                                    lyrics={displayLyrics}
                                     lyricTheme={surface.visualizerTheme}
                                     lyricSubtitleTheme={surface.visualizerSubtitleTheme}
                                     hideTranslationSubtitle={surface.shouldHidePlayerTranslationSubtitle}
@@ -822,13 +932,13 @@ export default function App() {
             )}
 
             {/* Folium 模组宿主桥接（快照推送、动画强度与宿主动作），仅在非 Android 且存在模组桥接时挂载。 */}
-            {mountFoliumMainWindowHost && palette.foliumHostActions && (
+            {mountFoliumMainWindowHost && foliumHostActions && (
                 <Suspense fallback={null}>
                     <FoliumMainWindowHost
                         theme={theme}
                         isDaylight={isDaylight}
                         setTheme={themeController.setTheme}
-                        actions={palette.foliumHostActions}
+                        actions={foliumHostActions}
                     />
                 </Suspense>
             )}
@@ -894,9 +1004,9 @@ export default function App() {
                         onRemoteCycleLoopMode={playback.cycleLoopModeFromRemote}
                         onRemoteTransitionSeek={playback.seekDuringTransition}
                         isTrackTransitionAudible={playback.automix.isTransitionAudible}
-                        isLiked={palette.isDisplaySongLiked}
+                        isLiked={isDisplaySongLiked}
                         onLike={appCallbacks.handleLike}
-                        remoteQueueActions={palette.wallToolsHost}
+                        remoteQueueActions={wallToolsHost}
                         playQueue={playback.playQueue}
                         displayCoverUrl={playback.displayCoverUrl}
                         visualizerTheme={surface.visualizerTheme}
@@ -976,7 +1086,7 @@ export default function App() {
                                 hasCustomTheme={themeController.hasCustomTheme}
                                 isGeneratingTheme={isGeneratingTheme}
                                 onSelectThemeMode={themeController.handleBgModeChange}
-                                onGenerateTheme={palette.generateCurrentSongTheme}
+                                onGenerateTheme={generateCurrentSongTheme}
                                 onOpenThemePark={surface.handleOpenThemePark}
                                 onOpenAiSettings={surface.handleOpenAiSettings}
                             />
@@ -1011,7 +1121,10 @@ export default function App() {
             {/* 胶囊槽位「记下这个时刻」弹出的小框：全局一份，钉在点下的那个按钮上方。 */}
             <SongNotePinHost />
 
-            <CommandPalette {...palette.commandPaletteProps} />
+            <CommandPaletteHost
+                options={commandPaletteHostOptions}
+                bridgeRef={commandPaletteBridge.bridgeRef}
+            />
 
             <AppDialogs model={appDialogsModel} />
             {/* 登录窗口挂在最外层：每个资料库界面（网格、Bravais、文本）都用 openLoginWindow 打开同一个窗口。 */}

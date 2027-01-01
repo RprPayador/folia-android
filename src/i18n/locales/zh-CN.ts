@@ -5449,6 +5449,7 @@ export default {
     "noArtistsFound": "未找到艺术家",
     "noPlaylistsFound": "还没有歌单",
     "editPlaylist": "编辑歌单",
+    "renameCollectionTitle": "重命名歌单或合集",
     "finishEditing": "完成编辑",
     "deletePlaylist": "删除歌单",
     "deletePlaylistMessage": "只删这张歌单，里面的歌不受影响。删除后不能恢复。",

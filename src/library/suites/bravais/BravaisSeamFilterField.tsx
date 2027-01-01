@@ -84,7 +84,7 @@ const BravaisSeamFilterField: React.FC<{ filter: BravaisSeamFilter; variant?: 's
             data-bravais-seam-filter-variant={variant}
             data-bravais-input-kind="filter"
         >
-            <label className="bravais-seam-filter-line">
+            <div className="bravais-seam-filter-line">
                 <ListFilter aria-hidden className="bravais-seam-filter-icon" />
                 <input
                     ref={inputRef}
@@ -129,7 +129,7 @@ const BravaisSeamFilterField: React.FC<{ filter: BravaisSeamFilter; variant?: 's
                         <X aria-hidden />
                     </button>
                 )}
-            </label>
+            </div>
             <AnimatePresence initial={false}>
                 {variant === 'home' && value && (
                     <motion.div key="count" className="bravais-seam-filter-count-line" {...reveal}>

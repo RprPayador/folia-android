@@ -101,13 +101,14 @@ const FoliumParamField: React.FC<{
     // A switch and a colour swatch are small: two of them share a row.
     const fullRow = param.type !== 'boolean' && param.type !== 'color';
     /*
-     * A select row is a <div>, not a <label>: a label around the trigger button
-     * forwards clicks on its text to the button (with the menu open, the
-     * mousedown closes it and the click reopens it) and folds the text into the
-     * button's accessible name. The trigger is named by aria-labelledby instead:
-     * this row's label span (labelId) followed by the value the trigger shows.
+     * Select and boolean rows are <div>, not <label>: for select, a label around
+     * the trigger button forwards clicks on its text to the button (with the menu
+     * open, mousedown closes it and click reopens it) and folds the text into the
+     * button's accessible name. For boolean, the switch button is named by
+     * aria-labelledby pointing at labelId so assistive tech reads the parameter
+     * label with role="switch" and aria-checked without duplicating on/off text.
      */
-    const Row = param.type === 'select' ? 'div' : 'label';
+    const Row = param.type === 'select' || param.type === 'boolean' ? 'div' : 'label';
     return (
         <Row className={`flex flex-col gap-1 min-w-0 ${fullRow ? 'col-span-2' : ''}`} title={title}>
             {param.type === 'number' ? (
@@ -118,7 +119,7 @@ const FoliumParamField: React.FC<{
                     </span>
                 </div>
             ) : (
-                <span id={param.type === 'select' ? labelId : undefined} className={token.label}>{label}</span>
+                <span id={param.type === 'select' || param.type === 'boolean' ? labelId : undefined} className={token.label}>{label}</span>
             )}
 
             {param.type === 'number' ? (
@@ -148,6 +149,9 @@ const FoliumParamField: React.FC<{
             {param.type === 'boolean' ? (
                 <button
                     type="button"
+                    role="switch"
+                    aria-checked={Boolean(value)}
+                    aria-labelledby={labelId}
                     disabled={disabled}
                     onClick={() => onChange(param, !value)}
                     className={`flex items-center gap-2 w-fit px-2.5 py-1 rounded-lg text-xs transition-colors ${
@@ -156,10 +160,11 @@ const FoliumParamField: React.FC<{
                     style={value ? token.toggleOnStyle : token.toggleOffStyle}
                 >
                     <span
+                        aria-hidden="true"
                         className={`w-1.5 h-1.5 rounded-full ${value ? token.dotOn : token.dotOff}`}
                         style={value ? token.dotOnStyle : token.dotOffStyle}
                     />
-                    {value ? onLabel : offLabel}
+                    <span aria-hidden="true">{value ? onLabel : offLabel}</span>
                 </button>
             ) : null}
             {param.type === 'select' ? (

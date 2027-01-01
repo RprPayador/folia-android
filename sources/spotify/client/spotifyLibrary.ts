@@ -1,4 +1,5 @@
 import type { FoliumSourceCollection, FoliumSourceLibrary } from '@folia/folium';
+import { fetchPagesConcurrently } from '@folia/folium-source-kit';
 import { SPOTIFY_LIKED_ID, present, spotifyAlbumOf, spotifyId, spotifyPage, spotifyPlaylistOf, spotifySongOf, spotifyUri } from './spotifyNormalize';
 import type { SpotifyAlbum, SpotifyPlaylist, SpotifyTrack } from './spotifyNormalize';
 import { querySpotify, spotifyError } from './spotifyTransport';
@@ -21,6 +22,7 @@ export interface SpotifyLikedAnswer {
 // asks only for the rows left.
 const LIKED_ROWS = 500;
 const LIKED_MAX_ROWS = 20_000;
+const LIKED_FETCH_CONCURRENCY = 4;
 
 // Folders are opened out into the playlists they hold; a folder itself is a row that is no playlist.
 const libraryVariables = (kind: 'Playlists' | 'Albums', limit: number, offset: number) => ({
@@ -69,21 +71,59 @@ export const createSpotifyLibrary = (likedName: () => string): FoliumSourceLibra
     },
     // The id of every liked song, which is what shows a song's heart as full.
     async getLikedSongIds() {
-        const ids: string[] = [];
-        let offset = 0;
-        let total: number | undefined;
-        let whole = false;
-        let empty = false;
-        while (offset < LIKED_MAX_ROWS) {
-            const tracks = (await querySpotify<SpotifyLikedAnswer>('fetchLibraryTracks', { offset, limit: Math.min(LIKED_ROWS, LIKED_MAX_ROWS - offset) })).me?.library?.tracks;
+        const fetchPage = async (pageOffset: number, limit: number) => {
+            const tracks = (await querySpotify<SpotifyLikedAnswer>('fetchLibraryTracks', { offset: pageOffset, limit })).me?.library?.tracks;
             // An answer without the list is no empty list: the read fails.
             if (!Array.isArray(tracks?.items)) throw spotifyError('invalid-response', 'Spotify liked songs are missing');
-            const rows = tracks.items;
-            ids.push(...rows.map(row => spotifyId(row.track?._uri, 'track')).filter(Boolean));
-            offset += rows.length;
-            total = tracks.totalCount;
-            empty = rows.length === 0;
-            // Without Spotify's count of the list, the reading goes on until a request brings nothing.
+            return { rows: tracks.items, totalCount: tracks.totalCount };
+        };
+
+        const ids: string[] = [];
+        const firstPage = await fetchPage(0, LIKED_ROWS);
+        ids.push(...firstPage.rows.map(row => spotifyId(row.track?._uri, 'track')).filter(Boolean));
+        let offset = firstPage.rows.length;
+        let total = firstPage.totalCount;
+        let empty = firstPage.rows.length === 0;
+        // Without Spotify's count of the list, the reading goes on until a request brings nothing.
+        let whole = total === undefined ? empty : offset >= total;
+
+        if (!whole && !empty && total !== undefined && Number.isFinite(total) && total > offset && firstPage.rows.length === LIKED_ROWS) {
+            const targetRows = Math.min(total, LIKED_MAX_ROWS);
+            const remainingPages: Array<{ offset: number; limit: number }> = [];
+            for (let pageOffset = LIKED_ROWS; pageOffset < targetRows; pageOffset += LIKED_ROWS) {
+                remainingPages.push({
+                    offset: pageOffset,
+                    limit: Math.min(LIKED_ROWS, targetRows - pageOffset),
+                });
+            }
+            if (remainingPages.length > 0) {
+                const fetched = await fetchPagesConcurrently(
+                    remainingPages,
+                    descriptor => fetchPage(descriptor.offset, descriptor.limit),
+                    {
+                        concurrency: LIKED_FETCH_CONCURRENCY,
+                        shouldStop: (page, descriptor) => page.rows.length === 0 || page.rows.length < descriptor.limit,
+                    },
+                );
+                for (let i = 0; i < fetched.pages.length; i += 1) {
+                    const descriptor = remainingPages[i];
+                    const page = fetched.pages[i];
+                    ids.push(...page.rows.map(row => spotifyId(row.track?._uri, 'track')).filter(Boolean));
+                    offset += page.rows.length;
+                    total = page.totalCount;
+                    empty = page.rows.length === 0;
+                    whole = total === undefined ? empty : offset >= total;
+                    if (whole || empty || page.rows.length < descriptor.limit) break;
+                }
+            }
+        }
+
+        while (!whole && !empty && offset < LIKED_MAX_ROWS) {
+            const page = await fetchPage(offset, Math.min(LIKED_ROWS, LIKED_MAX_ROWS - offset));
+            ids.push(...page.rows.map(row => spotifyId(row.track?._uri, 'track')).filter(Boolean));
+            offset += page.rows.length;
+            total = page.totalCount;
+            empty = page.rows.length === 0;
             whole = total === undefined ? empty : offset >= total;
             if (whole || empty) break;
         }
