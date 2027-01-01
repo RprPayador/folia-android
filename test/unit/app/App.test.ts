@@ -8,14 +8,14 @@ import { PlayerState } from '@/types';
 import type { AppView } from '@/stores/useAppViewStore';
 
 // test/unit/app/App.test.ts
-// 验证瘦身后的 src/App.tsx 默认导出签名、四层编排 Hook 组合契约以及核心外壳/视图层挂载结构。
+// 验证瘦身后的 src/App.tsx 默认导出签名、顶层编排 Hook 组合契约以及核心外壳/独立宿主层挂载结构。
 
 const mocks = vi.hoisted(() => ({
     currentView: 'home' as AppView,
     lifecycleOrchestrator: vi.fn(),
     playbackOrchestrator: vi.fn(),
     surfaceOrchestrator: vi.fn(),
-    commandPaletteOrchestrator: vi.fn(),
+    commandPaletteHost: vi.fn(),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -53,8 +53,11 @@ vi.mock('@/components/app/presentation/useAppSurfaceOrchestrator', () => ({
     useAppSurfaceOrchestrator: (...args: unknown[]) => mocks.surfaceOrchestrator(...args),
 }));
 
-vi.mock('@/components/app/command-palette-context/useAppCommandPaletteOrchestrator', () => ({
-    useAppCommandPaletteOrchestrator: (...args: unknown[]) => mocks.commandPaletteOrchestrator(...args),
+vi.mock('@/components/app/CommandPaletteHost', () => ({
+    default: (props: unknown) => {
+        mocks.commandPaletteHost(props);
+        return createElement('div', { 'data-testid': 'mock-command-palette-host' });
+    },
 }));
 
 vi.mock('@/hooks/useThemeController', () => ({
@@ -185,9 +188,6 @@ vi.mock('@/components/app/AddToPlaylistHost', () => ({
 }));
 vi.mock('@/components/song-notes/SongNoteProgress', () => ({
     SongNotePinHost: () => null,
-}));
-vi.mock('@/components/command-palette/CommandPalette', () => ({
-    default: () => createElement('div', { 'data-testid': 'mock-command-palette' }),
 }));
 vi.mock('@/components/app/dialogs/AppDialogs', () => ({
     default: () => createElement('div', { 'data-testid': 'mock-app-dialogs' }),
@@ -444,24 +444,7 @@ describe('App entry orchestration', () => {
             resolveSearchResultDisplay: vi.fn((track: unknown) => track),
             devDebugOverlayDeps: {},
         }));
-        mocks.commandPaletteOrchestrator.mockReset().mockReturnValue({
-            canUseTransitionPerformance: () => false,
-            canGenerateAITheme: false,
-            generateCurrentSongTheme: vi.fn(),
-            toggleDaylightMode: vi.fn(),
-            commandPaletteContext: { playback: {}, shared: { lyrics: null } },
-            commandPalette: {
-                open: vi.fn(),
-                isOpen: false,
-                invokeCommandById: vi.fn(),
-                canInvokeCommandById: vi.fn(() => true),
-            },
-            commandPaletteProps: {},
-            handleOpenFmModePicker: undefined,
-            wallToolsHost: {},
-            foliumHostActions: null,
-            isDisplaySongLiked: false,
-        });
+        mocks.commandPaletteHost.mockReset();
 
         container = document.createElement('div');
         document.body.appendChild(container);
@@ -475,7 +458,7 @@ describe('App entry orchestration', () => {
         container.remove();
     });
 
-    it('preserves default export function signature and composes all four orchestrators on mount', () => {
+    it('preserves default export function signature, composes top-level orchestrators, and mounts CommandPaletteHost', () => {
         expect(typeof App).toBe('function');
 
         act(() => {
@@ -485,7 +468,7 @@ describe('App entry orchestration', () => {
         expect(mocks.lifecycleOrchestrator).toHaveBeenCalledTimes(1);
         expect(mocks.playbackOrchestrator).toHaveBeenCalledTimes(1);
         expect(mocks.surfaceOrchestrator).toHaveBeenCalledTimes(1);
-        expect(mocks.commandPaletteOrchestrator).toHaveBeenCalledTimes(1);
+        expect(mocks.commandPaletteHost).toHaveBeenCalledTimes(1);
 
         expect(container.querySelector('[data-testid="mock-app-shell"]')).not.toBeNull();
         expect(container.querySelector('audio[data-playback-deck="A"]')).not.toBeNull();
@@ -496,7 +479,7 @@ describe('App entry orchestration', () => {
         expect(container.querySelector('[data-testid="mock-visualizer-host"]')).not.toBeNull();
         expect(container.querySelector('[data-testid="mock-app-overlays"]')).not.toBeNull();
         expect(container.querySelector('[data-testid="mock-app-dialogs"]')).not.toBeNull();
-        expect(container.querySelector('[data-testid="mock-command-palette"]')).not.toBeNull();
+        expect(container.querySelector('[data-testid="mock-command-palette-host"]')).not.toBeNull();
         expect(container.querySelector('[data-testid="mock-local-folder-prompt"]')).not.toBeNull();
     });
 

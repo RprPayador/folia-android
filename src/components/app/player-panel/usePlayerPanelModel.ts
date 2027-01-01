@@ -53,6 +53,7 @@ export const usePlayerPanelModel = ({
 }: PlayerPanelModelInputs): PlayerPanelViewModel => {
     const { t } = useTranslation();
     const isPanelOpen = useAppViewStore(state => state.isPanelOpen);
+    const storeCommandPaletteOpen = useAppViewStore(state => state.isCommandPaletteOpen);
     const isPlayerChromeHidden = useAppChromeStore(state => state.isPlayerChromeHidden);
     const isPanelGuideHotspotActive = useAppChromeStore(state => state.isPlayerPanelGuideHotspotActive);
     const starredNavidromeSongIds = useLibraryStore(state => state.starredNavidromeSongIds);
@@ -105,6 +106,7 @@ export const usePlayerPanelModel = ({
 
     return useMemo(() => buildPlayerPanelModel({
         ...deps,
+        isCommandPaletteOpen: deps.isCommandPaletteOpen ?? storeCommandPaletteOpen,
         ...collectionEntries,
         isPanelOpen,
         coverUrl: displayCoverUrl,
@@ -134,6 +136,7 @@ export const usePlayerPanelModel = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }), [
         ...Object.values(deps),
+        storeCommandPaletteOpen,
         collectionEntries,
         isPanelOpen,
         displayCoverUrl,

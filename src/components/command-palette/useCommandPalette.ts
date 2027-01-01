@@ -29,34 +29,24 @@ export { isTextEntryTarget };
 
 type UseCommandPaletteParams = {
     isBlocked: boolean;
-    context: CommandPaletteContext;
+    context?: CommandPaletteContext;
+    getContext?: () => CommandPaletteContext;
 };
+
+const EMPTY_COMMANDS: CommandPaletteCommand[] = [];
+const EMPTY_PINNED_COMMANDS: Array<CommandPaletteCommand | null> = [];
+const EMPTY_MATCHES: CommandPaletteMatch[] = [];
 
 export const useCommandPalette = ({
     isBlocked,
     context,
+    getContext,
 }: UseCommandPaletteParams) => {
-    // The palette used to refuse to open anywhere but the player. That gate is gone: a command
-    // decides for itself whether it applies, through `isAvailable` and `context.scope`.
-    //
-    // Modifier-free keys are the one thing still contended, and the contender is not the view —
-    // it is whether something on screen reads typed characters as input. Nothing does on the
-    // player, and nothing does on the home shelf either, so bare `s` opens the palette on both.
-    // Inside a grid the filter owns them, or one press would fire two things at once.
-    const ownsBareKeys = !context.scope.filter;
-
     // The search index carries the active locale's title and description alongside English
     // and the generated pinyin, so it is bucketed per language. Only the language tag is read
     // here — displayed text still goes through getCommandTitle / getCommandDescription.
     const { i18n } = useTranslation();
     const locale = i18n.language;
-    // Memoized because this hook lives in App: without it the registry was scanned on every
-    // single App render, not just when a filter appeared or went away.
-    const filterCommand = useMemo(() => (
-        context.scope.filter
-            ? COMMAND_PALETTE_COMMANDS.find(command => command.id === FILTER_VIEW_COMMAND_ID) ?? null
-            : null
-    ), [context.scope.filter]);
     // Opt-in: `s` normally goes to the filter like any other letter, and the listener who wants it
     // back for the command list has to say so.
     const paletteHotkeyOnFilteringSurface = useInteractionSettingsStore(state => state.gridCommandPaletteHotkey);
@@ -90,43 +80,51 @@ export const useCommandPalette = ({
         setIsExecuting(false);
     }, [slotSuggestionTracker]);
     const pinnedCommandIds = useSettingsModalStore(state => state.pinnedCommandIds);
+    // Event handlers read the live context from here, so their identities do not follow every
+    // context tick. While closed, `context` is omitted and `getContext` builds a fresh snapshot on demand.
+    const contextRef = useRef<CommandPaletteContext | undefined>(context);
+    contextRef.current = context;
+    const getContextRef = useRef<(() => CommandPaletteContext) | undefined>(getContext);
+    getContextRef.current = getContext;
+    const getLiveContext = useCallback((): CommandPaletteContext => {
+        if (contextRef.current) {
+            return contextRef.current;
+        }
+        if (getContextRef.current) {
+            return getContextRef.current();
+        }
+        throw new Error('[CommandPalette] Either context or getContext must be provided');
+    }, []);
+    // Only resolve a render-time context while the palette is open; closed renders stay snapshot-free.
+    const resolvedContext = isOpen ? (context ?? getContext?.()) : context;
     /**
      * The available set, with a stable identity.
      *
-     * The filter itself is re-run on every context change and on every open — the latter because
-     * some `isAvailable` predicates are getters whose answer moves without anything re-rendering
-     * (a finished model download, say), and the registry's contract is that opening the palette
-     * asks them again. But the *result* is usually identical across those runs, and returning a
-     * fresh array each time was enough to re-rank all 125 commands on every playback tick.
-     *
-     * So: recompute eagerly, hand back the previous array when nothing actually changed. That is
-     * what lets `defaultMatches` below leave `context` out of its dependencies.
-     *
-     * The stable set keeps hidden commands, because `canInvokeCommandById` gates on it and has
-     * always let a UI surface reach a hidden command; the palette's own list drops them.
+     * Short-circuited while the palette is closed so background state changes never scan all ~125
+     * commands. While open, re-runs on every context change and open to honour getter-backed
+     * `isAvailable` predicates, returning the previous array when the enabled set is unchanged.
      */
-    const enabledCommandsRef = useRef<CommandPaletteCommand[]>([]);
+    const enabledCommandsRef = useRef<CommandPaletteCommand[]>(EMPTY_COMMANDS);
     const enabledCommands = useMemo(() => {
-        const next = COMMAND_PALETTE_COMMANDS.filter(command => isCommandPaletteCommandEnabled(command, context));
+        if (!isOpen || !resolvedContext) {
+            enabledCommandsRef.current = EMPTY_COMMANDS;
+            return EMPTY_COMMANDS;
+        }
+        const next = COMMAND_PALETTE_COMMANDS.filter(command => isCommandPaletteCommandEnabled(command, resolvedContext));
         const previous = enabledCommandsRef.current;
         if (next.length === previous.length && next.every((command, index) => command === previous[index])) {
             return previous;
         }
         enabledCommandsRef.current = next;
         return next;
-    }, [context, isOpen]);
+    }, [resolvedContext, isOpen]);
     const availableCommands = useMemo(
-        () => enabledCommands.filter(command => !command.hidden),
-        [enabledCommands],
+        () => (isOpen ? enabledCommands.filter(command => !command.hidden) : EMPTY_COMMANDS),
+        [enabledCommands, isOpen],
     );
-    // Event handlers read the live context from here, so their identities do not follow every
-    // context tick. `invokeCommandById` and `canInvokeCommandById` reach App's overlay model, and
-    // a volume write re-rendering every overlay is what renderCounts.probe.ts guards against.
-    const contextRef = useRef(context);
-    contextRef.current = context;
     const pinnedCommands = useMemo(
-        () => resolvePinnedCommandSlots(pinnedCommandIds, availableCommands),
-        [availableCommands, pinnedCommandIds],
+        () => (isOpen ? resolvePinnedCommandSlots(pinnedCommandIds, availableCommands) : EMPTY_PINNED_COMMANDS),
+        [availableCommands, isOpen, pinnedCommandIds],
     );
     const surface = activeCommand?.surface ?? null;
     // Surfaces drive the input themselves, so they may need the raw value and a way to write
@@ -138,25 +136,21 @@ export const useCommandPalette = ({
     }, []);
 
     // The three ways a match list gets produced, split apart so that only the one that genuinely
-    // needs the live context depends on it.
-    //
-    // They used to be one memo with `context` in its dependency array, which meant a volume tick
-    // or a track change re-ranked all 125 commands even though the query had not moved. Two of
-    // the three branches never read `context` at all; the third (a surface building its own list)
-    // does, and keeps it. `availableCommands` is identity-stable across ticks that do not change
-    // availability, which is what makes dropping `context` here sound rather than stale.
+    // needs the live context depends on it, and all three short-circuit when the palette is closed.
     const defaultMatches = useMemo(() => (
-        activeCommand
+        !isOpen || activeCommand
             ? null
             : rankCommands(matchQuery, availableCommands, recentCommandIds, locale, frequencyState.counts)
-    ), [activeCommand, matchQuery, availableCommands, recentCommandIds, locale, frequencyState]);
+    ), [isOpen, activeCommand, matchQuery, availableCommands, recentCommandIds, locale, frequencyState]);
 
     const surfaceMatches = useMemo(() => (
-        activeCommand && surface?.buildMatches ? surface.buildMatches({ context, query }) : null
-    ), [activeCommand, surface, context, query]);
+        isOpen && resolvedContext && activeCommand && surface?.buildMatches
+            ? surface.buildMatches({ context: resolvedContext, query })
+            : null
+    ), [isOpen, activeCommand, surface, resolvedContext, query]);
 
     const inputModeMatches = useMemo(() => {
-        if (!activeCommand || surface?.buildMatches) {
+        if (!isOpen || !activeCommand || surface?.buildMatches) {
             return null;
         }
         const activeInput = surface?.useLiveQuery ? query : matchQuery;
@@ -178,28 +172,34 @@ export const useCommandPalette = ({
                 input: activeInput,
             }));
         return [activeMatch, ...otherMatches];
-    }, [activeCommand, surface, query, matchQuery]);
+    }, [isOpen, activeCommand, surface, query, matchQuery]);
 
     // The preview pass is the only part that has to see the live context, and it is bounded by
-    // MAX_COMMAND_MATCHES — so a context tick now costs a map over at most ten entries.
+    // MAX_COMMAND_MATCHES — short-circuited to a stable empty array while closed.
     const matches = useMemo(() => {
+        if (!isOpen || !resolvedContext) {
+            return EMPTY_MATCHES;
+        }
         const list = defaultMatches ?? surfaceMatches ?? inputModeMatches ?? [];
         return list.map(match => {
             let previewText: string | null = null;
             if (match.command.getPreview && (!match.command.requiresInput || match.input)) {
-                previewText = match.command.getPreview(match.input, context);
+                previewText = match.command.getPreview(match.input, resolvedContext);
             }
             return {
                 ...match,
                 previewText,
             };
         });
-    }, [defaultMatches, surfaceMatches, inputModeMatches, context]);
+    }, [isOpen, defaultMatches, surfaceMatches, inputModeMatches, resolvedContext]);
 
     const activePreview = useMemo(() => {
+        if (!isOpen) {
+            return null;
+        }
         const match = matches[activeIndex];
         return match?.previewText || null;
-    }, [activeIndex, matches]);
+    }, [isOpen, activeIndex, matches]);
 
     const open = useCallback(() => {
         if (isBlocked) {
@@ -226,13 +226,13 @@ export const useCommandPalette = ({
     }, [frequencyState, isOpen, slotSuggestionTracker]);
 
     const activateInputCommand = useCallback((command: CommandPaletteCommand) => {
-        const initialInput = command.getInitialInput?.(contextRef.current) ?? '';
+        const initialInput = command.getInitialInput?.(getLiveContext()) ?? '';
         recordRecentCommand(command);
         setActiveCommand(command);
         setQuery(initialInput);
         setMatchQuery(initialInput);
         setActiveIndex(0);
-    }, [recordRecentCommand]);
+    }, [getLiveContext, recordRecentCommand]);
 
     // Opens the palette straight into one command, used by the per-command openHotkey entries.
     // `source` says who asked: a button outside the palette opening its surface is 'external'.
@@ -258,18 +258,18 @@ export const useCommandPalette = ({
 
     /** Uses the palette's platform, scope and availability gates for buttons outside the palette. */
     const canInvokeCommandById = useCallback((commandId: string) => {
-        const command = enabledCommands.find(entry => entry.id === commandId);
-        if (!command) {
+        const command = COMMAND_PALETTE_COMMANDS.find(entry => entry.id === commandId);
+        if (!command || !isCommandPaletteCommandEnabled(command, getLiveContext())) {
             return false;
         }
         return command.surface ? !isBlocked && !isExecuting : true;
-    }, [enabledCommands, isBlocked, isExecuting]);
+    }, [getLiveContext, isBlocked, isExecuting]);
 
     /** Opens surface commands in the palette and directly executes commands without a surface. */
     // Re-asks availability against the live context at click time; `openCommand` applies the
     // blocked / executing gate for surface commands.
     const invokeCommandById = useCallback((commandId: string) => {
-        const liveContext = contextRef.current;
+        const liveContext = getLiveContext();
         const command = COMMAND_PALETTE_COMMANDS.find(entry => entry.id === commandId);
         if (!command || !isCommandPaletteCommandEnabled(command, liveContext)) {
             return;
@@ -282,15 +282,15 @@ export const useCommandPalette = ({
 
         recordRecentCommand(command);
         void command.execute('', liveContext);
-    }, [openCommand, recordRecentCommand]);
+    }, [getLiveContext, openCommand, recordRecentCommand]);
 
     // The desktop app's system-wide playback shortcuts. Asked against the live context like a pinned
     // command, but not recorded: volume and next track pressed dozens of times a day would push
     // everything else out of the palette's recent list and its ranking.
     // Mod commands bound there run through their palette entry like the host's (runGlobalShortcutCommand).
     const runGlobalShortcut = useCallback((commandId: string) => {
-        runGlobalShortcutCommand(commandId, contextRef.current);
-    }, []);
+        runGlobalShortcutCommand(commandId, getLiveContext());
+    }, [getLiveContext]);
     useGlobalShortcuts(runGlobalShortcut);
 
     const executeMatch = useCallback(async (index: number) => {
@@ -317,7 +317,7 @@ export const useCommandPalette = ({
 
         setIsExecuting(true);
         try {
-            const didExecute = await match.command.execute(input, context);
+            const didExecute = await match.command.execute(input, getLiveContext());
             if (didExecute) {
                 recordRecentCommand(resolveRecentCommandToRecord(match.command, activeCommand));
                 if (match.command.closeAfterExecute !== false) {
@@ -328,7 +328,7 @@ export const useCommandPalette = ({
         } finally {
             setIsExecuting(false);
         }
-    }, [activateInputCommand, close, context, activeCommand, matches, isExecuting, recordRecentCommand]);
+    }, [activateInputCommand, close, getLiveContext, activeCommand, matches, isExecuting, recordRecentCommand]);
 
     const executeCommand = useCallback(async (command: CommandPaletteCommand) => {
         if (isExecuting) {
@@ -341,7 +341,7 @@ export const useCommandPalette = ({
 
         setIsExecuting(true);
         try {
-            const didExecute = await command.execute('', context);
+            const didExecute = await command.execute('', getLiveContext());
             if (didExecute) {
                 recordRecentCommand(command);
                 if (command.closeAfterExecute !== false) {
@@ -352,7 +352,7 @@ export const useCommandPalette = ({
         } finally {
             setIsExecuting(false);
         }
-    }, [activateInputCommand, close, context, isExecuting, recordRecentCommand]);
+    }, [activateInputCommand, close, getLiveContext, isExecuting, recordRecentCommand]);
 
     /**
      * Runs one command from outside the palette. A command that takes input or draws its own panel
@@ -369,7 +369,7 @@ export const useCommandPalette = ({
 
     const executeActive = useCallback(async () => {
         const handled = await surface?.onSubmit?.({
-            context,
+            context: getLiveContext(),
             query,
             setQuery: commitQuery,
             matches,
@@ -384,7 +384,7 @@ export const useCommandPalette = ({
             return handled;
         }
         return executeMatch(activeIndex);
-    }, [activeIndex, close, commitQuery, context, executeCommand, executeMatch, isExecuting, matches, query, surface]);
+    }, [activeIndex, close, commitQuery, executeCommand, executeMatch, getLiveContext, isExecuting, matches, query, surface]);
     // Surface match lists use live input, so their selection must reset with that same query.
     const selectionQuery = surface?.buildMatches || surface?.useLiveQuery ? query : matchQuery;
     useEffect(() => {
@@ -409,14 +409,18 @@ export const useCommandPalette = ({
             return;
         }
         if (paletteRequest.kind === 'filter') {
+            const liveFilter = getLiveContext().scope.filter;
             // A surface with its own input (the bravais seam) puts that up instead of the palette's inline box.
-            const ownInput = context.scope.filter?.ownInput;
+            const ownInput = liveFilter?.ownInput;
             if (ownInput) {
                 ownInput.open();
                 return;
             }
-            if (filterCommand) {
-                openCommand(filterCommand);
+            const liveFilterCommand = liveFilter
+                ? COMMAND_PALETTE_COMMANDS.find(command => command.id === FILTER_VIEW_COMMAND_ID) ?? null
+                : null;
+            if (liveFilterCommand) {
+                openCommand(liveFilterCommand);
             }
             return;
         }
@@ -432,21 +436,22 @@ export const useCommandPalette = ({
     // that something goes away — a card played from a grid takes the app to the player, and the grid
     // unmounts under the box — there is nothing left to filter, and the palette would otherwise fall
     // back to the full overlay carrying a filter pill that now points at nothing.
+    const resolvedScopeFilter = resolvedContext?.scope.filter ?? null;
     useEffect(() => {
-        if (!isOpen || context.scope.filter) {
+        if (!isOpen || resolvedScopeFilter) {
             return;
         }
         if (activeCommand?.surface?.presentation !== 'inline') {
             return;
         }
         close();
-    }, [activeCommand, close, context.scope.filter, isOpen]);
+    }, [activeCommand, close, resolvedScopeFilter, isOpen]);
 
     // Execute mode fires as soon as the buffer is unambiguous, so the surface gets a chance to
     // act on every keystroke. The ref keeps one buffer from being judged twice.
     const handledQueryRef = useRef<string | null>(null);
     useEffect(() => {
-        if (!surface?.onQueryChange) {
+        if (!isOpen || !resolvedContext || !surface?.onQueryChange) {
             handledQueryRef.current = null;
             return;
         }
@@ -455,7 +460,7 @@ export const useCommandPalette = ({
         }
         handledQueryRef.current = query;
         void surface.onQueryChange({
-            context,
+            context: resolvedContext,
             query,
             setQuery: commitQuery,
             matches,
@@ -466,11 +471,11 @@ export const useCommandPalette = ({
             executeCommand,
             close,
         });
-    }, [activeIndex, close, commitQuery, context, executeCommand, executeMatch, isExecuting, matches, query, surface]);
+    }, [activeIndex, close, commitQuery, executeCommand, executeMatch, isExecuting, isOpen, matches, query, resolvedContext, surface]);
 
     // Space-to-pill conversion for commands requiring input
     useEffect(() => {
-        if (!isOpen || isComposing || activeCommand) {
+        if (!isOpen || !resolvedContext || isComposing || activeCommand) {
             return;
         }
 
@@ -482,13 +487,13 @@ export const useCommandPalette = ({
                 // means the terms that turn into a pill are exactly the terms the `input` tier
                 // matches on; the old keyword scan and the ranker could disagree.
                 const matchedCmd = findCommandsByTrigger(availableCommands, trimmed, locale)
-                    .find(cmd => cmd.requiresInput && isCommandPaletteCommandEnabled(cmd, context));
+                    .find(cmd => cmd.requiresInput && isCommandPaletteCommandEnabled(cmd, resolvedContext));
                 if (matchedCmd) {
                     activateInputCommand(matchedCmd);
                 }
             }
         }
-    }, [activateInputCommand, availableCommands, context, locale, query, isComposing, isOpen, activeCommand]);
+    }, [activateInputCommand, availableCommands, resolvedContext, locale, query, isComposing, isOpen, activeCommand]);
 
     useEffect(() => {
         if (!isOpen || isComposing) {
@@ -517,6 +522,14 @@ export const useCommandPalette = ({
                 return;
             }
 
+            let snapshot: CommandPaletteContext | null = null;
+            const readContext = () => {
+                if (!snapshot) {
+                    snapshot = getLiveContext();
+                }
+                return snapshot;
+            };
+
             // Ordered by who has the stronger claim on the keystroke, not by how the palette is
             // built. A modifier shortcut can never be mistaken for input, so it goes first; a
             // surface that reads bare characters outranks every modifier-free palette key, or the
@@ -531,7 +544,7 @@ export const useCommandPalette = ({
                 && !isSecondaryModifierPressed(event)
                 && !event.shiftKey
                 && event.key.toLowerCase() === customShortcutLetter
-                && isCommandPaletteCommandEnabled(customShortcutCommand, context)
+                && isCommandPaletteCommandEnabled(customShortcutCommand, readContext())
             ) {
                 if (isBlocked) {
                     return;
@@ -554,13 +567,20 @@ export const useCommandPalette = ({
                 return;
             }
 
+            // Read the active filter owner lazily; only needed for bare-key and filter dispatch.
+            const liveFilter = (contextRef.current ? contextRef.current.scope.filter : useAppViewStore.getState().commandFilter);
+            const liveOwnsBareKeys = !liveFilter;
+            const liveFilterCommand = liveFilter
+                ? COMMAND_PALETTE_COMMANDS.find(command => command.id === FILTER_VIEW_COMMAND_ID) ?? null
+                : null;
+
             // A surface that reads typed characters gets them, whatever they are. This is the home
             // grids' type-to-filter, except that the palette now holds the input — which is what
             // lets one command, one box and one keyword list serve all three of them.
-            if (filterCommand && !isOpen && !event.ctrlKey && !event.altKey && !event.metaKey && !isTextEntryTarget(event.target)) {
+            if (liveFilterCommand && !isOpen && !event.ctrlKey && !event.altKey && !event.metaKey && !isTextEntryTarget(event.target)) {
                 // A surface that draws its own input (the bravais seam) takes the typing itself; the palette only
                 // keeps the keys it owns outright (`:` and the opt-in `s`, below).
-                const ownInput = context.scope.filter?.ownInput;
+                const ownInput = liveFilter?.ownInput;
                 // An IME announces itself with 'Process' before it has any text; open and let the
                 // composition land in the box.
                 if (event.key === 'Process' || event.key === 'Unidentified') {
@@ -568,7 +588,7 @@ export const useCommandPalette = ({
                         ownInput.takeKey(event);
                         return;
                     }
-                    openCommand(filterCommand);
+                    openCommand(liveFilterCommand);
                     return;
                 }
                 if (event.key.length === 1) {
@@ -578,7 +598,7 @@ export const useCommandPalette = ({
                     // than left to the dispatch below, which refuses bare keys wherever a filter
                     // owns them.
                     const bareHotkeyCommand = OPEN_HOTKEY_INDEX.get(openHotkeyStroke({ key: event.key }));
-                    if (bareHotkeyCommand && isCommandPaletteCommandEnabled(bareHotkeyCommand, context)) {
+                    if (bareHotkeyCommand && isCommandPaletteCommandEnabled(bareHotkeyCommand, readContext())) {
                         event.preventDefault();
                         invokeCommand(bareHotkeyCommand);
                         return;
@@ -603,7 +623,7 @@ export const useCommandPalette = ({
                         open();
                         return;
                     }
-                    openCommand(filterCommand);
+                    openCommand(liveFilterCommand);
                     return;
                 }
             }
@@ -613,23 +633,18 @@ export const useCommandPalette = ({
             // Ctrl+P on Windows/Linux and Cmd+P on macOS. Availability is honoured here too, or a
             // hotkey would still reach a command the current state has withdrawn — the queue's
             // ctrl+p during Personal FM, say.
-            //
-            // This handler is attached to `window`, so it saw every keystroke in the entire app
-            // and used to answer them by scanning all 125 commands and calling
-            // isCommandPaletteCommandEnabled on each. The declared strokes are fixed at module
-            // load; only availability is dynamic, so look the stroke up and check that one.
             const stroke = openHotkeyStroke({
                 key: event.key,
                 ctrl: isPrimaryModifierPressed(event),
                 alt: event.altKey,
             });
             const strokeCommand = isSecondaryModifierPressed(event) ? undefined : OPEN_HOTKEY_INDEX.get(stroke);
-            const hotkeyCommand = strokeCommand && isCommandPaletteCommandEnabled(strokeCommand, context)
+            const hotkeyCommand = strokeCommand && isCommandPaletteCommandEnabled(strokeCommand, readContext())
                 ? strokeCommand
                 : undefined;
             if (hotkeyCommand) {
                 const needsIdleFocus = !hotkeyCommand.openHotkey?.ctrl;
-                if (isBlocked || (needsIdleFocus && !ownsBareKeys) || (needsIdleFocus && isTextEntryTarget(event.target))) {
+                if (isBlocked || (needsIdleFocus && !liveOwnsBareKeys) || (needsIdleFocus && isTextEntryTarget(event.target))) {
                     return;
                 }
 
@@ -647,7 +662,7 @@ export const useCommandPalette = ({
             if (isTextEntryTarget(event.target)) {
                 return;
             }
-            if (!ownsBareKeys || isBlocked) {
+            if (!liveOwnsBareKeys || isBlocked) {
                 return;
             }
 
@@ -657,7 +672,7 @@ export const useCommandPalette = ({
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [context, customShortcutCommand, customShortcutLetter, filterCommand, invokeCommand, isBlocked, isOpen, open, openCommand, ownsBareKeys, paletteHotkeyOnFilteringSurface]);
+    }, [customShortcutCommand, customShortcutLetter, getLiveContext, invokeCommand, isBlocked, isOpen, open, openCommand, paletteHotkeyOnFilteringSurface]);
 
     return {
         activeIndex,

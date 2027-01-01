@@ -1,5 +1,6 @@
-import { useMemo, useRef, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
+import i18n from '../i18n/config';
 import { selectDisplayLyrics, selectDisplayPlayerState, usePlaybackStore } from '../stores/usePlaybackStore';
 import { setIsPanelOpen, setPanelTab, useAppViewStore } from '../stores/useAppViewStore';
 import { useGridSurfaceStore } from '../stores/useGridSurfaceStore';
@@ -43,14 +44,12 @@ import { omni } from '../services/onlineMusic/omni';
 // src/hooks/useCommandPaletteContext.ts
 // Assembles the command palette's namespaced context.
 //
-// This replaces a 218-line useMemo in App.tsx that took 106 hand-written parameters. The
-// namespaces whose state lives in a store now read it here; only what genuinely still lives in
-// App.tsx is passed in.
-//
-// The store *values* are subscribed to (not just read via getState) so the context is rebuilt when
-// one of them changes — commands' `isAvailable` reads a snapshot, so a stale context would grey the
-// wrong entries. The subscriptions are deliberately narrow: only fields the palette actually shows
-// or gates on, not whole stores.
+// Split into two entry points:
+// - `buildCommandPaletteContextSnapshot`: pure, hook-free snapshot builder reading Zustand stores
+//   via `.getState()`, used on demand while the palette is closed (hotkeys, external button gates).
+// - `useCommandPaletteContext` / `CommandPaletteContextSubscriber`: mounted only while the palette
+//   is open so narrow store subscriptions refresh availability and previews live without re-rendering
+//   the closed host or root App.
 
 /** What this hook fills in from stores, i18n and the display selectors. */
 const AMBIENT_KEYS = [
@@ -60,6 +59,10 @@ const AMBIENT_KEYS = [
 ] as const;
 
 type AmbientKey = (typeof AMBIENT_KEYS)[number];
+
+type CommandPaletteTranslator = (key: string, fallback?: string) => string;
+
+const defaultTranslate: CommandPaletteTranslator = (key, fallback) => i18n.t(key, fallback ?? '');
 
 // The palette's filtered list only needs to change when the answer changes.
 const subscribeRecommendationPreferencesAvailability = (onChange: () => void) => {
@@ -80,6 +83,50 @@ export type CommandPaletteContextDeps = Omit<
     & SettingsCommandContextDeps,
     AmbientKey
 >;
+
+/**
+ * Builds a fresh 8-namespace CommandPaletteContext snapshot on demand via Zustand `.getState()`.
+ * Contains no React hooks so closed-state hotkeys and external command bridges incur zero subscriptions.
+ */
+export const buildCommandPaletteContextSnapshot = (
+    deps: CommandPaletteContextDeps,
+    lyricSegmentationActions: LyricSegmentationActions,
+    translate: CommandPaletteTranslator = defaultTranslate,
+): CommandPaletteContext => {
+    const playback = usePlaybackStore.getState();
+    const appView = useAppViewStore.getState();
+    const ambient = {
+        t: translate,
+        currentSong: playback.currentSong,
+        lyrics: selectDisplayLyrics(playback),
+        playerState: selectDisplayPlayerState(playback),
+        queue: playback.playQueue,
+        isFmMode: playback.isFmMode,
+        isRecommendationPreferencesOffered,
+        // 首页 surface 不在时选原生页签：写 homeViewTab，并关掉开着的模组首页页面（见 foliumHomePageDismissal）。
+        selectHomeViewTab: selectNativeHomeTabWithoutSurface,
+        setPanelTab,
+        setIsPanelOpen,
+    };
+    const fullDeps = { ...deps, ...ambient } as CommandPaletteContextDeps & typeof ambient;
+    return {
+        shared: buildSharedCommandContext(fullDeps),
+        scope: {
+            view: appView.view,
+            filter: appView.commandFilter,
+            grid: useGridSurfaceStore.getState().gridSurface,
+            directory: useLibraryDirectorySurfaceStore.getState().directorySurface,
+            artist: useLibraryArtistSurfaceStore.getState().artistSurface,
+            chrome: useLibrarySuiteChromeStore.getState().chrome,
+        },
+        search: buildSearchCommandContext(fullDeps),
+        playback: buildPlaybackCommandContext(fullDeps),
+        navigation: buildNavigationCommandContext(fullDeps),
+        panel: buildPanelCommandContext(fullDeps),
+        settings: buildSettingsCommandContext(fullDeps),
+        visualizer: buildVisualizerCommandContext(lyricSegmentationActions),
+    };
+};
 
 export const useCommandPaletteContext = (
     deps: CommandPaletteContextDeps,
@@ -104,19 +151,10 @@ export const useCommandPaletteContext = (
         subscribeRecommendationPreferencesAvailability,
         isRecommendationPreferencesOffered,
     );
-    const ambient = useMemo(() => ({
-        t: (key: string, fallback?: string) => t(key, fallback ?? ''),
-        currentSong,
-        lyrics,
-        playerState,
-        queue,
-        isFmMode,
-        isRecommendationPreferencesOffered,
-        // 首页 surface 不在时选原生页签：写 homeViewTab，并关掉开着的模组首页页面（见 foliumHomePageDismissal）。
-        selectHomeViewTab: selectNativeHomeTabWithoutSurface,
-        setPanelTab,
-        setIsPanelOpen,
-    }), [t, currentSong, lyrics, playerState, queue, isFmMode]);
+    const translate = useMemo<CommandPaletteTranslator>(
+        () => (key: string, fallback?: string) => t(key, fallback ?? ''),
+        [t],
+    );
 
     // Narrow subscriptions: these are the store fields the palette displays or gates on.
     const settingsSignals = useTypographySettingsStore(useShallow(state => ({
@@ -189,11 +227,8 @@ export const useCommandPaletteContext = (
     // whether the current song has a saved split, so the context has to be rebuilt when it changes.
     const lyricSegmentationRecord = useLyricSegmentationStore(state => state.record);
 
-    // App.tsx recreates several of these callbacks on every render (handleSaveLyricFilterPattern
-    // is not memoised, and the toggles close over it), so keying the memo on `deps` identity would
-    // rebuild the context every render — and with it useCommandPalette's 120-command availability
-    // filter. Callbacks are therefore reached through a latest-ref, which is safe because commands
-    // invoke them at execute time, never during render; only the *values* drive re-memoisation.
+    // Callbacks are reached through a latest-ref because commands invoke them at execute time,
+    // never during render; only the *values* drive re-memoisation.
     const depsRef = useRef(deps);
     depsRef.current = deps;
 
@@ -214,23 +249,17 @@ export const useCommandPaletteContext = (
         .map(([, value]) => value);
 
     return useMemo(() => {
-        // `ambient` is what this hook reads for itself; `deps` is what only App.tsx can supply.
-        const stableDeps = { ...deps, ...stableCallbacks, ...ambient } as CommandPaletteContextDeps
-            & typeof ambient;
-        return {
-            shared: buildSharedCommandContext(stableDeps),
-            scope: { view, filter: commandFilter, grid: gridSurface, directory: directorySurface, artist: artistSurface, chrome: suiteChrome },
-            search: buildSearchCommandContext(stableDeps),
-            playback: buildPlaybackCommandContext(stableDeps),
-            navigation: buildNavigationCommandContext(stableDeps),
-            panel: buildPanelCommandContext(stableDeps),
-            settings: buildSettingsCommandContext(stableDeps),
-            visualizer: buildVisualizerCommandContext(lyricSegmentationActions),
-        };
+        const stableDeps = { ...deps, ...stableCallbacks };
+        return buildCommandPaletteContextSnapshot(stableDeps, lyricSegmentationActions, translate);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- value list is derived, shape is fixed
     }, [
         ...valueDeps,
-        ambient,
+        translate,
+        currentSong,
+        lyrics,
+        playerState,
+        queue,
+        isFmMode,
         queuePaletteKeepOpen,
         visualizerPickerKeepOpen,
         settingsSignals, chromeSignals, desktopSignals, automixSignals,
@@ -239,4 +268,29 @@ export const useCommandPaletteContext = (
         recommendationPreferencesOffered,
         lyricSegmentationRecord, lyricSegmentationActions,
     ]);
+};
+
+type CommandPaletteContextSubscriberProps = {
+    deps: CommandPaletteContextDeps;
+    lyricSegmentationActions: LyricSegmentationActions;
+    onContextChange: (context: CommandPaletteContext | null) => void;
+};
+
+/**
+ * Open-only subscription shell: mounts only while the command palette is open and releases
+ * every palette-exclusive Zustand subscription as soon as the palette closes.
+ */
+export const CommandPaletteContextSubscriber = ({
+    deps,
+    lyricSegmentationActions,
+    onContextChange,
+}: CommandPaletteContextSubscriberProps) => {
+    const context = useCommandPaletteContext(deps, lyricSegmentationActions);
+    useLayoutEffect(() => {
+        onContextChange(context);
+    }, [context, onContextChange]);
+    useLayoutEffect(() => () => {
+        onContextChange(null);
+    }, [onContextChange]);
+    return null;
 };
