@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { List, useListRef } from 'react-window';
 import { useTranslation } from 'react-i18next';
 import type {
@@ -97,6 +97,7 @@ const LibraryTuiDirectory: React.FC<LibraryTuiDirectoryProps> = ({
     onPromptChange,
 }) => {
     const { t } = useTranslation();
+    const optionIdPrefix = `${useId()}-option`;
     const listRegionRef = useRef<HTMLDivElement>(null);
     const listRef = useListRef(null);
 
@@ -337,6 +338,7 @@ const LibraryTuiDirectory: React.FC<LibraryTuiDirectoryProps> = ({
         isPromptOpen: prompt !== null,
         rowCount: rows.length,
         pageSize: Math.max(1, Math.floor(listHeight / LIBRARY_TUI_HOME_ROW_HEIGHT) - 1),
+        listboxRef: listRegionRef,
         moveFocus,
         onCollapse: collapseFocused,
         onExpand: expandFocused,
@@ -375,6 +377,7 @@ const LibraryTuiDirectory: React.FC<LibraryTuiDirectoryProps> = ({
     const rowProps = useMemo<LibraryTuiHomeRowProps>(() => ({
         rows,
         displayItems,
+        optionIdPrefix,
         focusedRow,
         selectedIds,
         hiddenIds,
@@ -391,7 +394,7 @@ const LibraryTuiDirectory: React.FC<LibraryTuiDirectoryProps> = ({
         onToggleHidden: hasHideableItems ? toggleHidden : undefined,
     // openRow 每次渲染都是新函数，但它只读当前的 rows 与回调。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }), [accentColor, batchConfig, displayItems, focusRow, focusedRow, hasHideableItems, hiddenIds, isDaylight, rows, selectedIds, t, toggleHidden, typeLabel]);
+    }), [accentColor, batchConfig, displayItems, focusRow, focusedRow, hasHideableItems, hiddenIds, isDaylight, optionIdPrefix, rows, selectedIds, t, toggleHidden, typeLabel]);
 
     const pending = capabilities?.pending ?? null;
     const isManaging = visibilityMode !== 'browse';
@@ -439,7 +442,14 @@ const LibraryTuiDirectory: React.FC<LibraryTuiDirectoryProps> = ({
                 <span>{t('libraryTui.columnDescription')}</span>
                 <span />
             </div>
-            <div ref={listRegionRef} role="listbox" aria-label={directoryKey} className="relative min-h-0 flex-1">
+            <div
+                ref={listRegionRef}
+                role="listbox"
+                tabIndex={0}
+                aria-activedescendant={focusedRow >= 0 ? `${optionIdPrefix}-${focusedRow}` : undefined}
+                aria-label={directoryKey}
+                className="relative min-h-0 flex-1"
+            >
                 {rows.length === 0 ? (
                     <div className="px-4 py-6 text-[13px] opacity-50" data-tui-empty>{emptyText}</div>
                 ) : (

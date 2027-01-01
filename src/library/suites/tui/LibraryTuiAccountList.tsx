@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ProviderAccountSummary } from '../../../types/onlineMusic';
 import type { LibraryAccountController } from '../../core/account/account.contract';
@@ -39,6 +39,7 @@ const statusOf = (provider: ProviderAccountSummary, t: ReturnType<typeof useTran
 
 const LibraryTuiAccountList: React.FC<LibraryTuiAccountListProps> = ({ account, isInteractive, accentColor, isDaylight, heading, onClose }) => {
     const { t } = useTranslation();
+    const optionIdPrefix = `${useId()}-option`;
     const { providers, activeProviderId } = useLibraryAccountProviders(account);
     const logout = useLibraryAccountSelector(account, snapshot => snapshot.logout);
     const logoutPending = logout.status === 'pending';
@@ -71,6 +72,7 @@ const LibraryTuiAccountList: React.FC<LibraryTuiAccountListProps> = ({ account, 
     useLibraryTuiAccountListKeys({
         isActive: isInteractive,
         rowCount: providers.length,
+        listboxRef: listRef,
         moveFocus: resolve => {
             if (providers.length === 0) return;
             const next = Math.max(0, Math.min(resolve(focusedIndex), providers.length - 1));
@@ -87,7 +89,14 @@ const LibraryTuiAccountList: React.FC<LibraryTuiAccountListProps> = ({ account, 
     return (
         <div className="flex min-h-0 flex-1 flex-col" data-tui-accounts={onClose ? 'panel' : 'guest'}>
             <div className="flex shrink-0 flex-col gap-1 border-b border-current/10 px-4 py-2 text-[13px]">{heading}</div>
-            <div ref={listRef} role="listbox" aria-label={t('libraryTui.accountsTitle')} className="min-h-0 flex-1 overflow-y-auto py-1 text-[13px]">
+            <div
+                ref={listRef}
+                role="listbox"
+                tabIndex={0}
+                aria-activedescendant={providers.length > 0 ? `${optionIdPrefix}-${focusedIndex}` : undefined}
+                aria-label={t('libraryTui.accountsTitle')}
+                className="min-h-0 flex-1 overflow-y-auto py-1 text-[13px]"
+            >
                 {providers.map((provider, index) => {
                     const active = provider.providerId === activeProviderId;
                     const isFocused = index === focusedIndex;
@@ -99,24 +108,29 @@ const LibraryTuiAccountList: React.FC<LibraryTuiAccountListProps> = ({ account, 
                     return (
                         <div
                             key={provider.providerId}
-                            role="option"
-                            aria-selected={isFocused}
-                            aria-disabled={!configured || undefined}
                             data-tui-account-provider={provider.providerId}
                             data-focused={isFocused ? 'true' : undefined}
                             data-current={active ? 'true' : undefined}
                             data-direct={canSwitchToProviderDirectly(provider) ? 'true' : undefined}
-                            onClick={() => setFocusedId(provider.providerId)}
-                            onDoubleClick={() => select(provider)}
-                            className={`grid cursor-default grid-cols-[2ch_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)_10ch] items-center gap-x-3 px-4 py-0.5 ${configured ? '' : 'line-through opacity-40'}`}
+                            className={`grid cursor-default grid-cols-[minmax(0,1fr)_10ch] items-center gap-x-3 px-4 py-0.5 ${configured ? '' : 'line-through opacity-40'}`}
                             style={isFocused ? { backgroundColor: accentBackground } : undefined}
                         >
-                            <span style={active ? { color: accentColor } : undefined}>{active ? '*' : ' '}</span>
-                            <span className={`truncate ${active ? 'font-bold' : ''}`} style={active ? { color: accentColor } : undefined}>
-                                {providerDisplayName(t, provider)}
-                            </span>
-                            <span className="truncate opacity-70" data-tui-account-status>{statusOf(provider, t)}</span>
-                            <span className="truncate text-[12px] opacity-50">{actionLabel}</span>
+                            <div
+                                id={`${optionIdPrefix}-${index}`}
+                                role="option"
+                                aria-selected={isFocused}
+                                aria-disabled={!configured || undefined}
+                                onClick={() => setFocusedId(provider.providerId)}
+                                onDoubleClick={() => select(provider)}
+                                className="grid min-w-0 grid-cols-[2ch_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] items-center gap-x-3"
+                            >
+                                <span style={active ? { color: accentColor } : undefined}>{active ? '*' : ' '}</span>
+                                <span className={`truncate ${active ? 'font-bold' : ''}`} style={active ? { color: accentColor } : undefined}>
+                                    {providerDisplayName(t, provider)}
+                                </span>
+                                <span className="truncate opacity-70" data-tui-account-status>{statusOf(provider, t)}</span>
+                                <span className="truncate text-[12px] opacity-50">{actionLabel}</span>
+                            </div>
                             <span className="text-right">
                                 {showLogout ? (
                                     <button

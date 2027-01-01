@@ -96,7 +96,7 @@ const PreviewLine: React.FC<PreviewLineProps> = ({ row, railed, picked, ruleLabe
                 text={tag ?? t('lyricFilter.hoverAction')}
                 mid={midRemoved}
                 title={tag ?? undefined}
-                className={`st-t-move mt-px transition-[opacity,transform] ${tag ? '' : 'translate-x-1 opacity-0 group-hover:translate-x-0 group-hover:opacity-100'}`}
+                className={`st-t-move mt-px transition-[opacity,transform] ${tag ? '' : 'translate-x-1 opacity-0 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100'}`}
             />
         </button>
     );
