@@ -666,6 +666,10 @@ export const PLUGIN_METHOD_MANIFEST: readonly PluginMethodContractEntry[] = [
         ],
     },
     {
+        name: 'neteaseApiRequest',
+        returnKind: 'object',
+    },
+    {
         name: 'getSourceAuthStatus',
         returnKind: 'object',
         includeMethodBodyPuts: false,

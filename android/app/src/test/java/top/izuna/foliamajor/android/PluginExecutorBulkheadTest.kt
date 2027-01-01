@@ -2,13 +2,28 @@ package top.izuna.foliamajor.android
 
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
+import top.izuna.foliamajor.android.local.AndroidLocalMediaProxy
+import top.izuna.foliamajor.android.local.LocalMediaDataSource
+import top.izuna.foliamajor.android.local.LocalMediaFileMeta
+import top.izuna.foliamajor.android.local.OpenedLocalMediaStream
+import top.izuna.foliamajor.android.netease.NeteaseBridge
+import java.io.ByteArrayInputStream
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -19,12 +34,29 @@ import kotlin.math.ceil
 // 原生插件线程池弹性扩容、网络/I/O 舱壁隔离、生命周期销毁拒绝与并发基准回归测试。
 class PluginExecutorBulkheadTest {
 
-    private class CapturingCall(methodName: String) : PluginCall(null, "FoliaAndroid", "cb-$methodName", methodName, JSObject()) {
+    private class CapturingCall(
+        methodName: String,
+        data: JSObject = JSObject(),
+    ) : PluginCall(null, "FoliaAndroid", "cb-$methodName", methodName, data) {
+        val resolvedLatch = CountDownLatch(1)
+        val resolveCount = AtomicInteger(0)
+        val resolvedData = AtomicReference<JSObject?>()
+        val resolvedThreadName = AtomicReference<String?>()
         val rejectCount = AtomicInteger(0)
         val rejectedMessage = AtomicReference<String?>()
 
-        override fun resolve() = Unit
-        override fun resolve(data: JSObject?) = Unit
+        override fun resolve() {
+            resolveCount.incrementAndGet()
+            resolvedThreadName.set(Thread.currentThread().name)
+            resolvedLatch.countDown()
+        }
+
+        override fun resolve(data: JSObject?) {
+            resolveCount.incrementAndGet()
+            resolvedData.set(data)
+            resolvedThreadName.set(Thread.currentThread().name)
+            resolvedLatch.countDown()
+        }
 
         override fun reject(msg: String?) {
             rejectCount.incrementAndGet()
@@ -77,6 +109,7 @@ class PluginExecutorBulkheadTest {
         try {
             assertExecutorScalesImmediatelyToMax("aiExecutor", plugin.aiExecutor, 4, 64)
             assertExecutorScalesImmediatelyToMax("sourceNetworkExecutor", plugin.sourceNetworkExecutor, 4, 64)
+            assertExecutorScalesImmediatelyToMax("neteaseApiExecutor", plugin.neteaseApiExecutor, 6, 64)
             assertExecutorScalesImmediatelyToMax("pluginIoExecutor", plugin.pluginIoExecutor, 4, 64)
             assertExecutorScalesImmediatelyToMax("heavyIoExecutor", plugin.heavyIoExecutor, 2, 32)
         } finally {
@@ -235,6 +268,7 @@ class PluginExecutorBulkheadTest {
 
         assertTrue(plugin.aiExecutor.isShutdown)
         assertTrue(plugin.sourceNetworkExecutor.isShutdown)
+        assertTrue(plugin.neteaseApiExecutor.isShutdown)
         assertTrue(plugin.pluginIoExecutor.isShutdown)
         assertTrue(plugin.heavyIoExecutor.isShutdown)
         assertTrue(plugin.stagedExportExecutor.isShutdown)
@@ -248,6 +282,11 @@ class PluginExecutorBulkheadTest {
         assertFalse(plugin.submitSourceNetworkTask(sourceCall, "Source destroyed") {})
         assertEquals(1, sourceCall.rejectCount.get())
         assertEquals("Source destroyed", sourceCall.rejectedMessage.get())
+
+        val neteaseCall = CapturingCall("neteaseApiRequest")
+        assertFalse(plugin.submitNeteaseApiTask(neteaseCall, "NetEase destroyed") {})
+        assertEquals(1, neteaseCall.rejectCount.get())
+        assertEquals("NetEase destroyed", neteaseCall.rejectedMessage.get())
 
         val ioCall = CapturingCall("getAppInfo")
         assertFalse(plugin.submitIoTask(ioCall, "IO destroyed") {})
@@ -363,6 +402,214 @@ class PluginExecutorBulkheadTest {
             assertTrue(heavyDone.await(5, TimeUnit.SECONDS))
         } finally {
             plugin.handleOnDestroy()
+        }
+    }
+
+    private fun createLocalMediaProxyFixture(treeUri: String, docUri: String): AndroidLocalMediaProxy {
+        val audioBytes = "local-audio-stream-payload".toByteArray(StandardCharsets.UTF_8)
+        return AndroidLocalMediaProxy(
+            object : LocalMediaDataSource {
+                override fun getAuthorizedTreeUris(): Set<String> = setOf(treeUri)
+                override fun queryFileMeta(documentUri: String): LocalMediaFileMeta? =
+                    if (documentUri == docUri) {
+                        LocalMediaFileMeta(size = audioBytes.size.toLong(), mimeType = "audio/mpeg", displayName = "track.mp3")
+                    } else {
+                        null
+                    }
+                override fun openStream(documentUri: String, startOffset: Long): OpenedLocalMediaStream? =
+                    if (documentUri == docUri) OpenedLocalMediaStream(ByteArrayInputStream(audioBytes)) else null
+                override fun extractEmbeddedCover(documentUri: String): ByteArray? = null
+            },
+        )
+    }
+
+    private fun createLocalCoverStoreFixture(): Triple<java.io.File, AndroidLocalCoverStore, String> {
+        val coverDir = Files.createTempDirectory("folia-cover-hol-bench").toFile()
+        val localCoverStore = AndroidLocalCoverStore(coverDir)
+        val pngBytes = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x02, 0x00, 0x00, 0x00, 0x90.toByte(), 0x77, 0x53,
+            0xDE.toByte(), 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41,
+            0x54, 0x08, 0xD7.toByte(), 0x63, 0xF8.toByte(), 0xCF.toByte(), 0xC0.toByte(), 0x00,
+            0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD.toByte(), 0x8D.toByte(),
+            0xB0.toByte(), 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+            0x44, 0xAE.toByte(), 0x42, 0x60, 0x82.toByte(),
+        )
+        val coverAssetId = "sha256:" + "a".repeat(64)
+        localCoverStore.write(coverAssetId, pngBytes, "image/png")
+        return Triple(coverDir, localCoverStore, coverAssetId)
+    }
+
+    private fun createSlowNeteaseClient(
+        slowDelayMs: Long,
+        activeEnterLatch: AtomicReference<CountDownLatch>,
+    ): OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            val req = chain.request()
+            activeEnterLatch.get().countDown()
+            Thread.sleep(slowDelayMs)
+            val body = if (req.url.encodedPath.contains("playlist")) {
+                """{"code":200,"playlist":{"id":1001,"trackIds":[]}}"""
+            } else {
+                """{"code":200,"data":[{"id":2001,"url":"https://m7.music.126.net/song.mp3","code":200,"level":"exhigh"}]}"""
+            }
+            Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .header("Content-Type", "application/json")
+                .body(body.toResponseBody("application/json".toMediaType()))
+                .build()
+        }
+        .build()
+
+    private fun measureLocalRequestsOnWebViewIo(
+        webViewIoPool: ThreadPoolExecutor,
+        neteaseBridge: NeteaseBridge,
+        localMediaProxy: AndroidLocalMediaProxy,
+        localCoverStore: AndroidLocalCoverStore,
+        localMediaQuery: String,
+        coverAssetId: String,
+        awaitTimeoutSec: Long,
+    ): List<Double> {
+        val latenciesMs = CopyOnWriteArrayList<Double>()
+        val done = CountDownLatch(2)
+        val startNs = System.nanoTime()
+        val requests = listOf(
+            FoliaBridgeWebViewClient.LOCAL_MEDIA_PROXY_PATH to localMediaQuery,
+            "${FoliaBridgeWebViewClient.LOCAL_COVER_PATH_PREFIX}$coverAssetId" to null,
+        )
+        for ((path, query) in requests) {
+            webViewIoPool.execute {
+                val res = FoliaBridgeWebViewClient.interceptLocalRequest(
+                    host = "localhost",
+                    path = path,
+                    method = "GET",
+                    encodedQuery = query,
+                    targetUrlParam = null,
+                    requestHeaders = emptyMap(),
+                    neteaseBridge = neteaseBridge,
+                    sourceHttpProxy = null,
+                    localMediaProxy = localMediaProxy,
+                    localCoverStore = localCoverStore,
+                )
+                assertEquals(200, res?.statusCode)
+                latenciesMs.add((System.nanoTime() - startNs) / 1_000_000.0)
+                done.countDown()
+            }
+        }
+        assertTrue(done.await(awaitTimeoutSec, TimeUnit.SECONDS))
+        return latenciesMs.toList()
+    }
+
+    private fun dispatchBaselineNeteaseOnWebViewIo(
+        webViewIoPool: ThreadPoolExecutor,
+        slowRoutes: List<Pair<String, String>>,
+        baselineBridge: NeteaseBridge,
+        localMediaProxy: AndroidLocalMediaProxy,
+        localCoverStore: AndroidLocalCoverStore,
+    ): CountDownLatch {
+        val done = CountDownLatch(slowRoutes.size)
+        for ((route, query) in slowRoutes) {
+            webViewIoPool.execute {
+                FoliaBridgeWebViewClient.interceptLocalRequest(
+                    host = "localhost",
+                    path = "${FoliaBridgeWebViewClient.NETEASE_API_PREFIX}$route",
+                    method = "GET",
+                    encodedQuery = query,
+                    targetUrlParam = null,
+                    requestHeaders = emptyMap(),
+                    neteaseBridge = baselineBridge,
+                    sourceHttpProxy = null,
+                    localMediaProxy = localMediaProxy,
+                    localCoverStore = localCoverStore,
+                )
+                done.countDown()
+            }
+        }
+        return done
+    }
+
+    @Test
+    fun benchmarkNeteaseAsyncPluginEliminatesWebViewIoHeadOfLineBlockingForLocalMediaAndCovers() {
+        val treeUri = "content://com.android.externalstorage.documents/tree/primary%3AMusic"
+        val docUri = "content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2Ftrack.mp3"
+        val localMediaProxy = createLocalMediaProxyFixture(treeUri, docUri)
+        val (coverDir, localCoverStore, coverAssetId) = createLocalCoverStoreFixture()
+
+        val baselineSlowEntered = CountDownLatch(4)
+        val postFixSlowEntered = CountDownLatch(6)
+        val activeEnterLatch = AtomicReference(baselineSlowEntered)
+        val slowClient = createSlowNeteaseClient(2_000L, activeEnterLatch)
+
+        val slowRoutes = listOf(
+            "/playlist/track/all" to "id=1001&limit=100&offset=0&cookie=MUSIC_U%3Dbench",
+            "/song/url/v1" to "id=2001&level=exhigh&cookie=MUSIC_U%3Dbench",
+            "/playlist/track/all" to "id=1002&limit=100&offset=0&cookie=MUSIC_U%3Dbench",
+            "/song/url/v1" to "id=2002&level=exhigh&cookie=MUSIC_U%3Dbench",
+            "/playlist/track/all" to "id=1003&limit=100&offset=0&cookie=MUSIC_U%3Dbench",
+            "/song/url/v1" to "id=2003&level=exhigh&cookie=MUSIC_U%3Dbench",
+        )
+        val localMediaQuery = "treeUri=${java.net.URLEncoder.encode(treeUri, "UTF-8")}&documentUri=${java.net.URLEncoder.encode(docUri, "UTF-8")}"
+
+        val baselineBridge = NeteaseBridge(httpClient = slowClient)
+        val postFixBridge = NeteaseBridge(httpClient = slowClient)
+        val webViewIoPool = Executors.newFixedThreadPool(4) as ThreadPoolExecutor
+        val plugin = FoliaAndroidPlugin().apply { neteaseBridgeOverride = postFixBridge }
+
+        try {
+            // 1) Baseline: 6 slow NetEase calls dispatched synchronously on the 4-thread WebView IO pool.
+            val baselineNeteaseDone = dispatchBaselineNeteaseOnWebViewIo(
+                webViewIoPool, slowRoutes, baselineBridge, localMediaProxy, localCoverStore,
+            )
+            assertTrue("Expected all 4 WebView IO threads saturated in baseline", baselineSlowEntered.await(5, TimeUnit.SECONDS))
+            val baselineLocalLatenciesMs = measureLocalRequestsOnWebViewIo(
+                webViewIoPool, baselineBridge, localMediaProxy, localCoverStore, localMediaQuery, coverAssetId, 15L,
+            )
+            assertTrue(baselineNeteaseDone.await(15, TimeUnit.SECONDS))
+            val baselineMinLocalMs = baselineLocalLatenciesMs.minOrNull() ?: 0.0
+
+            // 2) Post-fix: 6 slow NetEase calls dispatched asynchronously via FoliaAndroidPlugin.neteaseApiRequest.
+            activeEnterLatch.set(postFixSlowEntered)
+            val pluginCalls = slowRoutes.map { (route, query) ->
+                CapturingCall("neteaseApiRequest", JSObject().apply { put("route", route); put("query", query) })
+            }
+            pluginCalls.forEach { plugin.neteaseApiRequest(it) }
+            assertTrue("Expected all 6 slow NetEase calls running concurrently on neteaseApiExecutor", postFixSlowEntered.await(5, TimeUnit.SECONDS))
+            assertEquals(0, webViewIoPool.activeCount)
+
+            val postFixLocalLatenciesMs = measureLocalRequestsOnWebViewIo(
+                webViewIoPool, postFixBridge, localMediaProxy, localCoverStore, localMediaQuery, coverAssetId, 2L,
+            )
+            val postFixMaxLocalMs = postFixLocalLatenciesMs.maxOrNull() ?: 0.0
+
+            for (call in pluginCalls) {
+                assertTrue("Expected NetEase plugin call to resolve", call.resolvedLatch.await(10, TimeUnit.SECONDS))
+                assertTrue(call.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-netease-api-"))
+            }
+
+            println(
+                String.format(
+                    Locale.US,
+                    "NETEASE_HOL_BENCHMARK baselineLocalMs=%s (min=%.2fms) postFixLocalMs=%s (max=%.2fms)",
+                    baselineLocalLatenciesMs.map { String.format(Locale.US, "%.2f", it) },
+                    baselineMinLocalMs,
+                    postFixLocalLatenciesMs.map { String.format(Locale.US, "%.2f", it) },
+                    postFixMaxLocalMs,
+                ),
+            )
+            assertTrue("Baseline must show HOL blocking (was ${baselineMinLocalMs}ms)", baselineMinLocalMs >= 1_500.0)
+            assertTrue("Post-fix must keep local latency near 0ms (was ${postFixMaxLocalMs}ms)", postFixMaxLocalMs < 100.0)
+        } finally {
+            plugin.handleOnDestroy()
+            webViewIoPool.shutdownNow()
+            baselineBridge.close()
+            postFixBridge.close()
+            localCoverStore.close()
+            coverDir.deleteRecursively()
         }
     }
 }

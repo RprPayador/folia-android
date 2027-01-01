@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { neteaseApi } from '../../../sources/netease/core/netease';
+import {
+    httpErrorStatusOf,
+    isNeteaseNetworkFailure,
+    neteaseApi,
+    NeteaseLoginHttpError,
+    requestNeteaseRoute,
+} from '../../../sources/netease/core/netease';
 import { setNeteaseEnv, type NeteaseWebEnv } from '../../../sources/netease/core/neteaseEnv';
 import { createNeteaseSource } from '../../../sources/netease/core/neteaseProvider';
 import { loadAllFavoriteAlbums } from '@/library/core/home/online/onlineHomeFeeds.service';
@@ -418,6 +424,134 @@ describe('NetEase Android scoped backend regression chains', () => {
             expect(memoryStore.get('cookie')).toBe('MUSIC_U=fresh_user');
             expect(memoryStore.get('anonymous_cookie')).toBe('MUSIC_A=current_anon');
             expect(fetchSpy).toHaveBeenCalledTimes(callsBeforeRanOut);
+        });
+    });
+
+    describe('6. Native Capacitor plugin async transport and fetch fallback', () => {
+        it('routes Android local bridge requests and anonymous registration through FoliaAndroid.neteaseApiRequest when available', async () => {
+            const neteaseApiRequest = vi.fn(async (options: { route: string; query?: string; timeoutMs?: number }) => {
+                if (options.route === '/register/anonimous') {
+                    return {
+                        statusCode: 200,
+                        bodyJson: JSON.stringify({ code: 200, cookie: 'MUSIC_A=native_anon_token' }),
+                    };
+                }
+                return {
+                    statusCode: 200,
+                    bodyJson: JSON.stringify({
+                        code: 200,
+                        data: [{ id: 12345, url: 'http://m7.music.126.net/plugin-track.mp3', code: 200, level: 'exhigh' }],
+                    }),
+                };
+            });
+            vi.stubGlobal('window', {
+                Capacitor: {
+                    isNativePlatform: () => true,
+                    getPlatform: () => 'android',
+                    Plugins: {
+                        FoliaAndroid: {
+                            neteaseApiRequest,
+                        },
+                    },
+                },
+            });
+            const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+            const source = createNeteaseSource();
+            const audio = await source.capabilities['playback.audio@1']!.getAudioSource!(
+                { id: '12345', title: 'Song', artists: [] },
+                'high',
+            );
+
+            expect(audio?.url).toBe('https://m7.music.126.net/plugin-track.mp3');
+            expect(fetchSpy).not.toHaveBeenCalled();
+            expect(neteaseApiRequest).toHaveBeenCalledTimes(2);
+            expect(neteaseApiRequest.mock.calls[0]?.[0]).toMatchObject({
+                route: '/register/anonimous',
+                timeoutMs: 60_000,
+            });
+            expect(neteaseApiRequest.mock.calls[1]?.[0]?.route).toBe('/song/url/v1');
+            expect(neteaseApiRequest.mock.calls[1]?.[0]?.query).toContain('timestamp=');
+            expect(neteaseApiRequest.mock.calls[1]?.[0]?.query).toContain('cookie=MUSIC_A%3Dnative_anon_token');
+            expect(neteaseApiRequest.mock.calls[1]?.[0]?.timeoutMs).toBe(60_000);
+        });
+
+        it('preserves httpErrorStatusOf, NeteaseLoginHttpError, networkFailure mapping, and AbortSignal cancellation on plugin transport', async () => {
+            const neteaseApiRequest = vi.fn();
+            vi.stubGlobal('window', {
+                Capacitor: {
+                    isNativePlatform: () => true,
+                    getPlatform: () => 'android',
+                    Plugins: {
+                        FoliaAndroid: {
+                            neteaseApiRequest,
+                        },
+                    },
+                },
+            });
+            memoryStore.set('cookie', 'MUSIC_U=mock_session');
+
+            // 1) Non-2xx status attaches httpErrorStatusOf.
+            neteaseApiRequest.mockResolvedValueOnce({
+                statusCode: 502,
+                bodyJson: JSON.stringify({ code: 502, msg: 'Bad Gateway' }),
+            });
+            const answer = await neteaseApi.getUserPlaylists(1001, 10, 0);
+            expect(answer).toEqual({ code: 502, msg: 'Bad Gateway' });
+            expect(httpErrorStatusOf(answer)).toBe(502);
+
+            // 2) Non-2xx status on sign-in endpoint throws NeteaseLoginHttpError.
+            neteaseApiRequest.mockResolvedValueOnce({
+                statusCode: 502,
+                bodyJson: JSON.stringify({ code: 502, msg: 'Sign-in upstream failed' }),
+            });
+            await expect(neteaseApi.getQrKey()).rejects.toBeInstanceOf(NeteaseLoginHttpError);
+
+            // 3) Plugin promise rejection maps to isNeteaseNetworkFailure.
+            neteaseApiRequest.mockRejectedValueOnce(new Error('NetEase API executor is saturated'));
+            let caught: unknown;
+            try {
+                await neteaseApi.getUserPlaylists(1001, 10, 0);
+            } catch (err) {
+                caught = err;
+            }
+            expect(isNeteaseNetworkFailure(caught)).toBe(true);
+
+            // 4) Caller AbortSignal immediately rejects an in-flight plugin call.
+            neteaseApiRequest.mockImplementationOnce(() => new Promise(() => {}));
+            const controller = new AbortController();
+            const pending = requestNeteaseRoute('/user/record', 'uid=1001', controller.signal);
+            controller.abort();
+            let abortCaught: unknown;
+            try {
+                await pending;
+            } catch (err) {
+                abortCaught = err;
+            }
+            expect(isNeteaseNetworkFailure(abortCaught)).toBe(true);
+        });
+
+        it('falls back to same-origin fetch when FoliaAndroid.neteaseApiRequest is unavailable', async () => {
+            vi.stubGlobal('window', {
+                Capacitor: {
+                    isNativePlatform: () => true,
+                    getPlatform: () => 'android',
+                    Plugins: {
+                        FoliaAndroid: {},
+                    },
+                },
+            });
+            memoryStore.set('cookie', 'MUSIC_U=fallback_session');
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+                ok: true,
+                status: 200,
+                text: async () => JSON.stringify({ code: 200, playlist: [] }),
+            } as unknown as Response);
+
+            const res = await neteaseApi.getUserPlaylists(1001, 10, 0);
+            expect(res).toEqual({ code: 200, playlist: [] });
+            expect(fetchSpy).toHaveBeenCalledTimes(1);
+            expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('/__folia_source_api/netease/user/playlist');
         });
     });
 });

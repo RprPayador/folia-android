@@ -119,7 +119,7 @@ class MainActivity : BridgeActivity() {
     )
 
     private val httpScopeTag = Any()
-    private val neteaseBridge = NeteaseBridge(
+    internal val neteaseBridge = NeteaseBridge(
         httpClient = FoliaHttpClients.neteaseClient(),
         requestTag = httpScopeTag,
     )
