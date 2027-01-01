@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
     ESLINT_SUPPRESSIONS_FILE,
     checkProductionSuppressionQuotas,
+    checkTestD447Quotas,
     extractRegisteredCodes,
     forbiddenProductionSuppressions,
     forbiddenTestSuppressions,
@@ -383,6 +384,27 @@ export async function runEslint(root, context = {}) {
             file: ESLINT_SUPPRESSIONS_FILE,
             message: `生产目录抑制已低于配额上限：${quotaLabel(item)}当前 ${item.actual} 条（上限 ${item.limit} 条），建议同步下调 dev/dedicatus/baseline.mjs 中的 PROD_SUPPRESSION_QUOTAS`,
             key: `D002:quota:${item.category}:${item.scope}:${item.name}`,
+        });
+    }
+
+    // 测试目录 Playwright 固定延时（D447）抑制的只降不升配额上限检查。
+    const testD447QuotaResult = checkTestD447Quotas(suppressions);
+    const testD447QuotaLabel = item => (item.scope === 'total' ? 'D447 总计' : `D447 目录 ${item.name}`);
+    for (const item of testD447QuotaResult.exceeded) {
+        fresh.push({
+            code: 'D001',
+            file: ESLINT_SUPPRESSIONS_FILE,
+            message: `测试目录 D447 抑制超出配额上限：${testD447QuotaLabel(item)}当前 ${item.actual} 条，超过上限 ${item.limit} 条（请改用确定性等待而不是新增或转移 waitForTimeout 抑制）`,
+            key: `D001:test-d447-quota:${item.scope}:${item.name}`,
+        });
+    }
+    for (const item of testD447QuotaResult.underQuota) {
+        fresh.push({
+            code: 'D002',
+            level: 'notice',
+            file: ESLINT_SUPPRESSIONS_FILE,
+            message: `测试目录 D447 抑制已低于配额上限：${testD447QuotaLabel(item)}当前 ${item.actual} 条（上限 ${item.limit} 条），建议同步下调 dev/dedicatus/baseline.mjs 中的 TEST_D447_QUOTAS`,
+            key: `D002:test-d447-quota:${item.scope}:${item.name}`,
         });
     }
 

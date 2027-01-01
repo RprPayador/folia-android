@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { waitForAnimationFrames, waitForLocatorBoxStable, waitForStableValue } from '../helpers/deterministicWait';
 import type { IslandProbeCall } from '../../dev/probes/wallToolsIsland/islandProbeApi';
 import '../../dev/probes/wallToolsIsland/islandProbeApi';
 
@@ -208,7 +209,7 @@ test.describe('wall tools queue island', () => {
         await expect(island(page).locator('.lattice-tools-island-ghost')).toHaveCount(0);
         for (let step = 1; step <= 6; step++) {
             await page.mouse.move(x, y + step * 20);
-            await page.waitForTimeout(20);
+            await waitForAnimationFrames(page, 1);
         }
         await expect(island(page).locator('.lattice-tools-island-ghost')).toBeVisible();
         await expect(row(page, 1)).toHaveClass(/\bis-drag-source\b/);
@@ -240,7 +241,10 @@ test.describe('wall tools queue island', () => {
         await expect(row(page, 2)).toHaveCount(0);
         // 回到列表中部停下，松手。
         await page.mouse.move(x, listBox.y + listBox.height / 2, { steps: 4 });
-        await page.waitForTimeout(100);
+        await waitForStableValue(page, () => list.evaluate(node => node.scrollTop), {
+            consecutiveMatches: 2,
+            framesBetweenSamples: 1,
+        });
         await page.mouse.up();
         const moves = await calls(page, 'moveQueueSong');
         expect(moves).toHaveLength(1);
@@ -393,9 +397,10 @@ test.describe('wall tools queue island', () => {
         await expect(clear).toHaveAccessibleName('Clear the queue');
 
         await clear.click();
-        await page.waitForTimeout(450);
-        await clear.click();
-        expect(await calls(page, 'clearQueue')).toHaveLength(1);
+        await expect.poll(async () => {
+            await clear.click();
+            return (await calls(page, 'clearQueue')).length;
+        }, { timeout: 2_500, intervals: [100] }).toBe(1);
         await expect(island(page).getByText('Queue is empty')).toBeVisible();
         await expect(island(page).locator('.lattice-tools-island-heading')).toHaveText('Play queue · 0 songs');
         await expect(island(page)).toBeVisible();
@@ -512,7 +517,8 @@ test.describe('wall tools queue island', () => {
             await openPanel(page);
             await panel(page).getByRole('button', { name: 'Operation guide' }).click();
             await expect(panel(page).locator('.lattice-tools-help')).toBeVisible();
-            await page.waitForTimeout(400);
+            await waitForLocatorBoxStable(page, island(page));
+            await waitForLocatorBoxStable(page, panel(page));
             const islandBox = (await island(page).boundingBox())!;
             const panelBox = (await panel(page).boundingBox())!;
             // 顶上让出 Electron 标题栏（32px）+ 间距。
@@ -566,14 +572,15 @@ test.describe('wall tools queue island', () => {
         await probe(page, api => api.seed({ currentIndex: 6 }));
         await openPanel(page);
         await row(page, 5).hover();
-        await page.waitForTimeout(300);
+        await waitForLocatorBoxStable(page, island(page));
+        await waitForAnimationFrames(page, 4);
         const root = page.locator('.lattice-tools');
         const box = (await island(page).boundingBox())!;
         const clip = { x: box.x - 24, y: box.y - 24, width: box.width + 48, height: page.viewportSize()!.height - box.y + 24 };
         await page.screenshot({ path: 'test-results/wall-tools-island-dark.png', clip });
         await probe(page, api => api.setDaylight(true));
         await expect(root).toHaveClass(/\bis-daylight\b/);
-        await page.waitForTimeout(300);
+        await waitForAnimationFrames(page, 4);
         await page.screenshot({ path: 'test-results/wall-tools-island-daylight.png', clip });
 
         // 浮岛与下面的面板同宽、左右对齐（宽屏与窄屏都是）。
@@ -598,7 +605,8 @@ test.describe('wall tools queue island search field', () => {
         await openPanel(page);
         await island(page).locator('[data-queue-island-action="search"]').click();
         await island(page).locator('[data-queue-island-search]').fill('track 1');
-        await page.waitForTimeout(300);
+        await waitForLocatorBoxStable(page, island(page).locator('.lattice-tools-island-search'));
+        await waitForAnimationFrames(page, 2);
         // 搜索框与浮岛上、左、右三边等距；关闭按钮在框里。
         const [outer, field, close] = await Promise.all([
             island(page).boundingBox(),
@@ -616,7 +624,8 @@ test.describe('wall tools queue island search field', () => {
         const clip = { x: outer!.x - 12, y: outer!.y - 12, width: outer!.width + 24, height: 140 };
         await page.screenshot({ path: 'test-results/wall-tools-island-search-dark.png', clip, scale: 'device' });
         await probe(page, api => api.setDaylight(true));
-        await page.waitForTimeout(300);
+        await expect(page.locator('.lattice-tools')).toHaveClass(/\bis-daylight\b/);
+        await waitForAnimationFrames(page, 4);
         await page.screenshot({ path: 'test-results/wall-tools-island-search-daylight.png', clip, scale: 'device' });
     });
 });

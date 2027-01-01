@@ -1,12 +1,17 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
     PROD_HOOK_DEPS_RULE,
     PROD_SUPPRESSION_QUOTAS,
     PROD_UNSAFE_TYPE_RULES,
     PROD_ZERO_SUPPRESSION_RULES,
+    TEST_D447_QUOTAS,
+    TEST_D447_RULE,
     TEST_ZERO_SUPPRESSION_RULES,
     baselineGrowth,
     checkProductionSuppressionQuotas,
+    checkTestD447Quotas,
     compareWithBaseline,
     extractRegisteredCodes,
     forbiddenProductionSuppressions,
@@ -17,6 +22,7 @@ import {
     serializeBaseline,
     suppressionGrowth,
     suppressionGrowthWithTransfers,
+    testD447DirOf,
 } from '../../../dev/dedicatus/baseline.mjs';
 
 // test/unit/dedicatus/baseline.test.ts
@@ -74,26 +80,33 @@ describe('dedicatus baseline', () => {
         expect(extractRegisteredCodes(null)).toBeNull();
     });
 
-    it('identifies production paths under src/, shared/, sources/, api-ts/, and worker/', () => {
+    it('identifies production paths under src/, shared/, sources/, api-ts/, worker/, sync-server/src/, and packages/folium-source-kit/', () => {
         expect(isProductionPath('src/App.tsx')).toBe(true);
         expect(isProductionPath('shared/protocol.ts')).toBe(true);
         expect(isProductionPath('sources/netease/core/index.ts')).toBe(true);
         expect(isProductionPath('api-ts/generate-theme.ts')).toBe(true);
         expect(isProductionPath('worker/index.ts')).toBe(true);
+        expect(isProductionPath('sync-server/src/index.ts')).toBe(true);
+        expect(isProductionPath('packages/folium-source-kit/src/errorText.ts')).toBe(true);
         expect(isProductionPath('src\\components\\WindowControls.tsx')).toBe(true);
+        expect(isProductionPath('sync-server\\src\\routes.ts')).toBe(true);
         expect(isProductionPath('test/unit/app.test.ts')).toBe(false);
+        expect(isProductionPath('sync-server/test/server.test.ts')).toBe(false);
         expect(isProductionPath('dev/probes/libraryBehavior/useLibraryProbeHarness.ts')).toBe(false);
         expect(isProductionPath('vite.config.ts')).toBe(false);
     });
 
-    it('identifies test paths under test/', () => {
+    it('identifies test paths under test/ and sync-server/test/', () => {
         expect(isTestPath('test/unit/app.test.ts')).toBe(true);
         expect(isTestPath('test\\unit\\dedicatus\\baseline.test.ts')).toBe(true);
+        expect(isTestPath('sync-server/test/sync.test.ts')).toBe(true);
+        expect(isTestPath('sync-server\\test\\sync.test.ts')).toBe(true);
         expect(isTestPath('src/App.tsx')).toBe(false);
+        expect(isTestPath('sync-server/src/index.ts')).toBe(false);
         expect(isTestPath('api-ts/qq.ts')).toBe(false);
     });
 
-    it('blocks all 8 high-risk rules in production suppressions (including api-ts/ and worker/) while allowing non-production paths', () => {
+    it('blocks all 8 high-risk rules in production suppressions (including sync-server/src/ and packages/folium-source-kit/) while allowing non-production paths', () => {
         expect(PROD_ZERO_SUPPRESSION_RULES.size).toBe(8);
         const suppressions = {
             'src/components/Foo.tsx': {
@@ -116,6 +129,12 @@ describe('dedicatus baseline', () => {
             'worker/proxy.ts': {
                 '@typescript-eslint/no-floating-promises': { count: 2 },
             },
+            'sync-server/src/server.ts': {
+                '@typescript-eslint/no-floating-promises': { count: 1 },
+            },
+            'packages/folium-source-kit/src/errorText.ts': {
+                '@typescript-eslint/no-misused-promises': { count: 1 },
+            },
             'test/unit/foo.test.ts': {
                 '@typescript-eslint/no-misused-promises': { count: 3 },
                 '@typescript-eslint/no-floating-promises': { count: 2 },
@@ -130,17 +149,19 @@ describe('dedicatus baseline', () => {
 
         expect(forbiddenProductionSuppressions(suppressions)).toEqual([
             { file: 'api-ts/handler.ts', rule: '@typescript-eslint/await-thenable', count: 1 },
+            { file: 'packages/folium-source-kit/src/errorText.ts', rule: '@typescript-eslint/no-misused-promises', count: 1 },
             { file: 'shared/util.ts', rule: '@typescript-eslint/no-floating-promises', count: 1 },
             { file: 'sources/netease/client.ts', rule: 'dedicatus/effect-cleanup', count: 1 },
             { file: 'sources/netease/client.ts', rule: 'dedicatus/error-text-in-ui', count: 1 },
             { file: 'sources/netease/client.ts', rule: 'dedicatus/hot-callback-state', count: 1 },
             { file: 'src/components/Foo.tsx', rule: '@typescript-eslint/no-misused-promises', count: 2 },
             { file: 'src/components/Foo.tsx', rule: 'react-hooks/rules-of-hooks', count: 1 },
+            { file: 'sync-server/src/server.ts', rule: '@typescript-eslint/no-floating-promises', count: 1 },
             { file: 'worker/proxy.ts', rule: '@typescript-eslint/no-floating-promises', count: 2 },
         ]);
     });
 
-    it('blocks all 4 high-risk rules in test/ suppressions while ignoring other rules and non-test paths', () => {
+    it('blocks all 4 high-risk rules in test/ and sync-server/test/ suppressions while ignoring other rules and non-test paths', () => {
         expect(TEST_ZERO_SUPPRESSION_RULES.size).toBe(4);
         const suppressions = {
             'test/unit/a.test.ts': {
@@ -149,6 +170,9 @@ describe('dedicatus baseline', () => {
                 '@typescript-eslint/await-thenable': { count: 1 },
                 'react-hooks/rules-of-hooks': { count: 3 },
                 '@stylistic/indent': { count: 10 },
+            },
+            'sync-server/test/sync.test.ts': {
+                '@typescript-eslint/no-floating-promises': { count: 1 },
             },
             'test/unit/b.test.ts': {
                 '@typescript-eslint/await-thenable': { count: 0 },
@@ -159,6 +183,7 @@ describe('dedicatus baseline', () => {
         };
 
         expect(forbiddenTestSuppressions(suppressions)).toEqual([
+            { file: 'sync-server/test/sync.test.ts', rule: '@typescript-eslint/no-floating-promises', count: 1 },
             { file: 'test/unit/a.test.ts', rule: '@typescript-eslint/await-thenable', count: 1 },
             { file: 'test/unit/a.test.ts', rule: '@typescript-eslint/no-floating-promises', count: 2 },
             { file: 'test/unit/a.test.ts', rule: '@typescript-eslint/no-misused-promises', count: 1 },
@@ -195,7 +220,7 @@ describe('dedicatus baseline', () => {
         ]);
     });
 
-    it('rejects split-file transfer exemptions for production unsafe type rules and react-hooks/exhaustive-deps', () => {
+    it('rejects split-file transfer exemptions for production unsafe type rules, exhaustive-deps, and test D447', () => {
         expect(PROD_UNSAFE_TYPE_RULES.size).toBe(6);
         const base = {
             'src/legacy.tsx': {
@@ -206,6 +231,13 @@ describe('dedicatus baseline', () => {
             },
             'api-ts/legacy.ts': {
                 '@typescript-eslint/no-unsafe-assignment': { count: 1 },
+            },
+            'sync-server/src/legacy.ts': {
+                '@typescript-eslint/no-unsafe-return': { count: 1 },
+            },
+            'test/ui/legacy.spec.ts': {
+                [TEST_D447_RULE]: { count: 2 },
+                '@stylistic/indent': { count: 2 },
             },
         };
         const current = {
@@ -218,6 +250,13 @@ describe('dedicatus baseline', () => {
             'api-ts/splitChild.ts': {
                 '@typescript-eslint/no-unsafe-assignment': { count: 1 },
             },
+            'sync-server/src/splitChild.ts': {
+                '@typescript-eslint/no-unsafe-return': { count: 1 },
+            },
+            'test/ui/splitChild.spec.ts': {
+                [TEST_D447_RULE]: { count: 2 },
+                '@stylistic/indent': { count: 2 },
+            },
         };
         const movedCounts = new Map([
             ['src/splitChild.tsx\u0000@typescript-eslint/no-explicit-any', 2],
@@ -225,28 +264,40 @@ describe('dedicatus baseline', () => {
             [`src/splitChild.tsx\u0000${PROD_HOOK_DEPS_RULE}`, 1],
             ['src/splitChild.tsx\u0000@stylistic/indent', 3],
             ['api-ts/splitChild.ts\u0000@typescript-eslint/no-unsafe-assignment', 1],
+            ['sync-server/src/splitChild.ts\u0000@typescript-eslint/no-unsafe-return', 1],
+            [`test/ui/splitChild.spec.ts\u0000${TEST_D447_RULE}`, 2],
+            ['test/ui/splitChild.spec.ts\u0000@stylistic/indent', 2],
         ]);
         const { growth, transferred } = suppressionGrowthWithTransfers(
             current,
             base,
             new Map(),
-            new Set(['src/splitChild.tsx', 'api-ts/splitChild.ts']),
+            new Set(['src/splitChild.tsx', 'api-ts/splitChild.ts', 'sync-server/src/splitChild.ts', 'test/ui/splitChild.spec.ts']),
             movedCounts,
         );
         expect(transferred).toEqual([
             { file: 'src/splitChild.tsx', rule: '@stylistic/indent', count: 3 },
+            { file: 'test/ui/splitChild.spec.ts', rule: '@stylistic/indent', count: 2 },
         ]);
         expect(growth).toEqual([
             { file: 'api-ts/splitChild.ts', rule: '@typescript-eslint/no-unsafe-assignment', before: 0, after: 1 },
             { file: 'src/splitChild.tsx', rule: '@typescript-eslint/no-explicit-any', before: 0, after: 2 },
             { file: 'src/splitChild.tsx', rule: '@typescript-eslint/no-unsafe-member-access', before: 0, after: 1 },
             { file: 'src/splitChild.tsx', rule: PROD_HOOK_DEPS_RULE, before: 0, after: 1 },
+            { file: 'sync-server/src/splitChild.ts', rule: '@typescript-eslint/no-unsafe-return', before: 0, after: 1 },
+            { file: 'test/ui/splitChild.spec.ts', rule: TEST_D447_RULE, before: 0, after: 2 },
         ]);
     });
 
     it('enforces production suppression quotas for unsafe types and exhaustive-deps and reports under-quota headroom', () => {
-        expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.total).toBe(460);
+        expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.total).toBe(458);
+        expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byRule['@typescript-eslint/no-unsafe-return']).toBe(16);
+        expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byDir['src/']).toBe(395);
+        expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byDir['sync-server/src/']).toBe(0);
+        expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byDir['packages/folium-source-kit/']).toBe(0);
         expect(PROD_SUPPRESSION_QUOTAS.exhaustiveDeps.total).toBe(120);
+        expect(PROD_SUPPRESSION_QUOTAS.exhaustiveDeps.byDir['sync-server/src/']).toBe(0);
+        expect(PROD_SUPPRESSION_QUOTAS.exhaustiveDeps.byDir['packages/folium-source-kit/']).toBe(0);
 
         const quotas = {
             unsafeTypes: {
@@ -265,6 +316,8 @@ describe('dedicatus baseline', () => {
                     'sources/': 0,
                     'api-ts/': 1,
                     'worker/': 0,
+                    'sync-server/src/': 0,
+                    'packages/folium-source-kit/': 0,
                 },
             },
             exhaustiveDeps: {
@@ -275,6 +328,8 @@ describe('dedicatus baseline', () => {
                     'sources/': 0,
                     'api-ts/': 0,
                     'worker/': 0,
+                    'sync-server/src/': 0,
+                    'packages/folium-source-kit/': 0,
                 },
             },
         };
@@ -329,5 +384,75 @@ describe('dedicatus baseline', () => {
             { category: 'exhaustiveDeps', scope: 'total', name: 'total', actual: 1, limit: 2 },
             { category: 'exhaustiveDeps', scope: 'dir', name: 'src/', actual: 1, limit: 2 },
         ]);
+    });
+
+    it('classifies Playwright test D447 directories with most-specific prefix first and enforces quotas', () => {
+        expect(testD447DirOf('test/ui/android/helpers/androidFixtures.ts')).toBe('test/ui/android/');
+        expect(testD447DirOf('test\\ui\\android\\safeAreaHitbox.spec.ts')).toBe('test/ui/android/');
+        expect(testD447DirOf('test/ui/panelControlsTab.spec.ts')).toBe('test/ui/');
+        expect(testD447DirOf('test/component/homeBehavior.spec.ts')).toBe('test/component/');
+        expect(testD447DirOf('test/unit/app.test.ts')).toBeNull();
+        expect(testD447DirOf('src/App.tsx')).toBeNull();
+
+        expect(TEST_D447_QUOTAS.total).toBe(74);
+        expect(TEST_D447_QUOTAS.byDir).toEqual({
+            'test/ui/android/': 0,
+            'test/ui/': 23,
+            'test/component/': 51,
+        });
+
+        const quotas = {
+            total: 3,
+            byDir: {
+                'test/ui/android/': 0,
+                'test/ui/': 1,
+                'test/component/': 2,
+            },
+        };
+
+        const exact = checkTestD447Quotas({
+            'test/ui/a.spec.ts': { [TEST_D447_RULE]: { count: 1 } },
+            'test/component/b.spec.ts': { [TEST_D447_RULE]: { count: 2 } },
+            'src/ignored.ts': { [TEST_D447_RULE]: { count: 99 } },
+        }, quotas);
+        expect(exact.exceeded).toEqual([]);
+        expect(exact.underQuota).toEqual([]);
+
+        const over = checkTestD447Quotas({
+            'test/ui/android/a.spec.ts': { [TEST_D447_RULE]: { count: 1 } },
+            'test/ui/b.spec.ts': { [TEST_D447_RULE]: { count: 1 } },
+            'test/component/c.spec.ts': { [TEST_D447_RULE]: { count: 2 } },
+        }, quotas);
+        expect(over.exceeded).toEqual([
+            { scope: 'total', name: 'total', actual: 4, limit: 3 },
+            { scope: 'dir', name: 'test/ui/android/', actual: 1, limit: 0 },
+        ]);
+        expect(over.underQuota).toEqual([]);
+
+        const under = checkTestD447Quotas({
+            'test/ui/a.spec.ts': { [TEST_D447_RULE]: { count: 1 } },
+            'test/component/b.spec.ts': { [TEST_D447_RULE]: { count: 1 } },
+        }, quotas);
+        expect(under.exceeded).toEqual([]);
+        expect(under.underQuota).toEqual([
+            { scope: 'total', name: 'total', actual: 2, limit: 3 },
+            { scope: 'dir', name: 'test/component/', actual: 1, limit: 2 },
+        ]);
+    });
+
+    it('matches real eslint-suppressions.json with zero exceeded and zero underQuota headroom', () => {
+        const suppressionsPath = path.resolve(process.cwd(), 'eslint-suppressions.json');
+        const suppressions = JSON.parse(fs.readFileSync(suppressionsPath, 'utf8'));
+
+        expect(forbiddenProductionSuppressions(suppressions)).toEqual([]);
+        expect(forbiddenTestSuppressions(suppressions)).toEqual([]);
+
+        const prodQuotas = checkProductionSuppressionQuotas(suppressions);
+        expect(prodQuotas.exceeded).toEqual([]);
+        expect(prodQuotas.underQuota).toEqual([]);
+
+        const d447Quotas = checkTestD447Quotas(suppressions);
+        expect(d447Quotas.exceeded).toEqual([]);
+        expect(d447Quotas.underQuota).toEqual([]);
     });
 });

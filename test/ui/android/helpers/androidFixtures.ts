@@ -6,6 +6,7 @@ import type {
     AndroidSleepTimerExpiredEvent,
 } from '../../../../src/utils/android/nativePlugin';
 import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY } from '../../../helpers/appState';
+import { waitForAnimationFrames } from '../../../helpers/deterministicWait';
 
 // test/ui/android/helpers/androidFixtures.ts
 // Shared offline fixtures, route stubs, mocked Capacitor native bridge, and interaction helpers
@@ -1216,7 +1217,14 @@ export async function applySafeInsets(
             detail: { top: t, right: r, bottom: b, left: l, immersive: false, statusBarVisible: true, navigationBarVisible: true },
         }));
     }, [top, right, bottom, left] as const);
-    await page.waitForTimeout(60);
+    await expect.poll(async () => page.evaluate(([t, r, b, l]) => {
+        const root = document.documentElement;
+        return root.style.getPropertyValue('--android-safe-top') === `${t}px`
+            && root.style.getPropertyValue('--android-safe-right') === `${r}px`
+            && root.style.getPropertyValue('--android-safe-bottom') === `${b}px`
+            && root.style.getPropertyValue('--android-safe-left') === `${l}px`;
+    }, [top, right, bottom, left] as const), { timeout: 5_000 }).toBe(true);
+    await waitForAnimationFrames(page, 2);
 }
 
 /** Dispatches the Android hardware/gesture Back event (`folia-android-back`) on window. */
@@ -1250,7 +1258,15 @@ export async function applyFoldPosture(
             detail: fold,
         }));
     }, snapshot);
-    await page.waitForTimeout(60);
+    await expect.poll(async () => page.evaluate((fold: AndroidFoldPostureState) => {
+        const root = document.documentElement;
+        return root.getAttribute('data-android-fold-posture') === fold.posture
+            && root.getAttribute('data-android-fold-orientation') === fold.orientation
+            && root.getAttribute('data-android-fold-separating') === (fold.isSeparating ? 'true' : 'false')
+            && root.style.getPropertyValue('--android-fold-width') === `${fold.width}px`
+            && root.style.getPropertyValue('--android-fold-height') === `${fold.height}px`;
+    }, snapshot), { timeout: 5_000 }).toBe(true);
+    await waitForAnimationFrames(page, 2);
     return snapshot;
 }
 
@@ -1410,12 +1426,22 @@ export async function getNativeListenerCount(page: Page, eventName: string): Pro
     }, eventName);
 }
 
-/** Wakes the player HUD idle timer via a touch pointermove event. */
+/** Wakes the player HUD idle timer via a touch pointermove event and waits for interactive HUD readiness. */
 export async function wakePlayerHud(page: Page): Promise<void> {
-    await page.evaluate(() => {
+    await expect.poll(async () => page.evaluate(() => {
         window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'touch', clientX: 4, clientY: 4 }));
-    });
-    await page.waitForTimeout(350);
+        const backBtn = document.querySelector<HTMLElement>('[data-testid="android-player-back"]');
+        if (backBtn) {
+            const style = getComputedStyle(backBtn);
+            return !backBtn.hasAttribute('inert') && style.pointerEvents !== 'none' && Number(style.opacity) > 0.5;
+        }
+        const trackInfo = document.querySelector<HTMLElement>('[data-testid="android-fullscreen-track-info"]');
+        if (trackInfo) {
+            return trackInfo.getAttribute('data-hud-hidden') === 'false';
+        }
+        return true;
+    }), { timeout: 5_000 }).toBe(true);
+    await waitForAnimationFrames(page, 2);
 }
 
 /** Keeps the player HUD awake while waiting for pointer-events and performing a real click. */
@@ -1441,15 +1467,15 @@ export async function wakePlayerHudAndClick(page: Page, target: Locator, timeout
         while (Date.now() < deadline) {
             const remaining = Math.max(1000, deadline - Date.now());
             try {
-                const isClickable = await target.evaluate(element => getComputedStyle(element).pointerEvents !== 'none');
-                if (!isClickable) {
-                    await page.waitForTimeout(150);
-                    continue;
-                }
+                await expect.poll(
+                    async () => target.evaluate(element => getComputedStyle(element).pointerEvents !== 'none'),
+                    { timeout: Math.min(5_000, remaining) },
+                ).toBe(true);
                 await target.click({ timeout: Math.min(8_000, remaining) });
                 return;
             } catch (error) {
                 lastError = error;
+                await waitForAnimationFrames(page, 2);
             }
         }
         throw lastError instanceof Error ? lastError : new Error('Timed out waiting to click player HUD control');

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installBaseState, localImportFixture, mockNeteaseApi, openApp, svgDataUrl } from './helpers/appFixtures';
+import { waitForAnimationFrames, waitForLocatorBoxStable } from '../helpers/deterministicWait';
 
 // test/ui/wallHandoff.spec.ts
 // 翻牌交接（设计稿 §7「进入队列」：资料库墙 bravais ↔ Lattice）在真实应用里的接缝：
@@ -233,7 +234,7 @@ test('[bravais] a see-through wall keeps the visualizer until its windows close,
     await startSampling(page);
     await setView(page, 'lattice');
     await expect(stage(page)).toHaveCount(0, { timeout: 10_000 });
-    await page.waitForTimeout(100);
+    await waitForAnimationFrames(page, 4);
     let samples = await stopSampling(page);
     const closing = samples.filter(sample => sample.homePhase === 'closing');
     expect(closing.length).toBeGreaterThan(0);
@@ -266,7 +267,7 @@ test('[bravais] a solid wall never brings the visualizer up during a handoff', a
     await setView(page, 'home');
     await expect(latticeRoot(page)).toHaveCount(0, { timeout: 10_000 });
     await expect(stage(page)).not.toHaveAttribute('data-wall-handoff', /.*/, { timeout: 10_000 });
-    await page.waitForTimeout(400);
+    await waitForAnimationFrames(page, 4);
     const samples = await stopSampling(page);
     expect(samples.some(sample => sample.homeRole !== null)).toBe(true);
     expect(samples.every(sample => !sample.visualizer)).toBe(true);
@@ -282,13 +283,15 @@ test('[grid] entering and leaving Lattice keeps the old fade and never starts a 
     await setView(page, 'lattice');
     await expect(latticeRoot(page)).toHaveCount(1);
     await expect(page.locator('.lattice-poster').first()).toBeVisible();
-    await page.waitForTimeout(400);
+    await waitForAnimationFrames(page, 4);
     await setView(page, 'home');
-    // Lattice 照旧整层淡出 0.62s：切回首页 0.2s 后它还在，透明度在往下走。
-    await page.waitForTimeout(200);
-    const fading = await page.locator('[data-wall-handoff-layer="lattice"]').evaluate(node => Number(getComputedStyle(node).opacity));
-    expect(fading).toBeGreaterThan(0);
-    expect(fading).toBeLessThan(0.98);
+    // Lattice 照旧整层淡出 0.62s：切回首页后在淡出过程中透明度处于 (0, 0.98) 区间。
+    await expect.poll(async () => {
+        const layer = page.locator('[data-wall-handoff-layer="lattice"]');
+        if (await layer.count() === 0) return false;
+        const opacity = await layer.evaluate(node => Number(getComputedStyle(node).opacity));
+        return opacity > 0 && opacity < 0.98;
+    }, { timeout: 3_000, intervals: [30, 50, 80] }).toBe(true);
     await expect(latticeRoot(page)).toHaveCount(0, { timeout: 5_000 });
     const samples = await stopSampling(page);
     expect(samples.every(sample => sample.homeRole === null && sample.latticeRole === null)).toBe(true);
@@ -338,7 +341,7 @@ test('[bravais] entering Lattice from the playing focus card lands Lattice\'s op
         const { usePlaybackStore } = await import(/* @vite-ignore */ path);
         return (usePlaybackStore.getState().currentSong?.name ?? null) as string | null;
     })).toBe('Midnight Train');
-    await page.waitForTimeout(500);
+    await waitForAnimationFrames(page, 4);
     await page.evaluate(async () => {
         const path = '/src/stores/usePlaybackEntryViewStore.ts';
         const { usePlaybackEntryViewStore } = await import(/* @vite-ignore */ path);
@@ -346,7 +349,7 @@ test('[bravais] entering Lattice from the playing focus card lands Lattice\'s op
     });
     await expect(card.locator('[data-bravais-action="enter"]')).toHaveAccessibleName('Open Lattice');
     await expect(stage(page)).not.toHaveAttribute('data-bravais-settling', /.*/, { timeout: 15_000 });
-    await page.waitForTimeout(700);
+    await waitForLocatorBoxStable(page, card);
 
     // 合缝之后（两半墙靠拢，卡片会挪）首页墙报上来的那张卡（会话的 align.card），就是 Lattice 展开的海报要落的位置。
     await page.evaluate(async () => {
@@ -368,9 +371,9 @@ test('[bravais] entering Lattice from the playing focus card lands Lattice\'s op
     await expect(stage(page)).toHaveCount(0, { timeout: 10_000 });
     const poster = page.locator('.lattice-poster.is-expanded');
     await expect(poster).toHaveCount(1);
-    // 海报的展开弹簧放完再量（它的 transform 里没有翻牌的透视之后就是落定的样子）。
+    // 海报的展开弹簧放完再量（它的 transform 里没有翻牌的透视之后等外框落定）。
     await expect.poll(() => poster.evaluate(node => node.style.transform.includes('perspective'))).toBe(false);
-    await page.waitForTimeout(400);
+    await waitForLocatorBoxStable(page, poster);
     const latticeCard = await poster.evaluate(node => {
         const rect = node.getBoundingClientRect();
         return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };

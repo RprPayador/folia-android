@@ -10,9 +10,17 @@ export const BASELINE_FILE = 'dev/dedicatus/baseline.json';
 export const ESLINT_SUPPRESSIONS_FILE = 'eslint-suppressions.json';
 
 /** 实行高风险 ESLint 规则零抑制的生产目录前缀。 */
-export const PROD_PATH_PREFIXES = ['src/', 'shared/', 'sources/', 'api-ts/', 'worker/'];
+export const PROD_PATH_PREFIXES = [
+    'src/',
+    'shared/',
+    'sources/',
+    'api-ts/',
+    'worker/',
+    'sync-server/src/',
+    'packages/folium-source-kit/',
+];
 
-/** 生产目录（src/、shared/、sources/、api-ts/、worker/）禁止写入 eslint-suppressions.json 的 8 类高风险规则。 */
+/** 生产目录（src/、shared/、sources/、api-ts/、worker/、sync-server/src/、packages/folium-source-kit/）禁止写入 eslint-suppressions.json 的 8 类高风险规则。 */
 export const PROD_ZERO_SUPPRESSION_RULES = new Set([
     'react-hooks/rules-of-hooks',
     'dedicatus/stale-after-await',
@@ -25,9 +33,9 @@ export const PROD_ZERO_SUPPRESSION_RULES = new Set([
 ]);
 
 /** 实行高风险异步与 Hooks 规则零抑制的测试目录前缀。 */
-export const TEST_PATH_PREFIXES = ['test/'];
+export const TEST_PATH_PREFIXES = ['test/', 'sync-server/test/'];
 
-/** 测试目录（test/）禁止写入 eslint-suppressions.json 的 4 类高风险规则（与 eslint.config.mjs 的 TEST_KEEP 对齐）。 */
+/** 测试目录（test/、sync-server/test/）禁止写入 eslint-suppressions.json 的 4 类高风险规则（与 eslint.config.mjs 的 TEST_KEEP 对齐）。 */
 export const TEST_ZERO_SUPPRESSION_RULES = new Set([
     '@typescript-eslint/no-floating-promises',
     '@typescript-eslint/no-misused-promises',
@@ -60,21 +68,23 @@ export const PROD_NO_TRANSFER_RULES = new Set([
  */
 export const PROD_SUPPRESSION_QUOTAS = {
     unsafeTypes: {
-        total: 460,
+        total: 458,
         byRule: {
             '@typescript-eslint/no-explicit-any': 91,
             '@typescript-eslint/no-unsafe-argument': 47,
             '@typescript-eslint/no-unsafe-assignment': 102,
             '@typescript-eslint/no-unsafe-call': 34,
             '@typescript-eslint/no-unsafe-member-access': 168,
-            '@typescript-eslint/no-unsafe-return': 18,
+            '@typescript-eslint/no-unsafe-return': 16,
         },
         byDir: {
-            'src/': 397,
+            'src/': 395,
             'shared/': 0,
             'sources/': 6,
             'api-ts/': 44,
             'worker/': 13,
+            'sync-server/src/': 0,
+            'packages/folium-source-kit/': 0,
         },
     },
     exhaustiveDeps: {
@@ -85,9 +95,37 @@ export const PROD_SUPPRESSION_QUOTAS = {
             'sources/': 0,
             'api-ts/': 0,
             'worker/': 0,
+            'sync-server/src/': 0,
+            'packages/folium-source-kit/': 0,
         },
     },
 };
+
+/** 测试目录 Playwright 固定延时（D447）对应的 ESLint 规则名。 */
+export const TEST_D447_RULE = 'dedicatus/restricted-apis';
+
+/** 按最具体前缀优先匹配的 Playwright 测试目录划分（test/ui/android/ 必须位于 test/ui/ 之前）。 */
+export const TEST_D447_DIR_PREFIXES = ['test/ui/android/', 'test/ui/', 'test/component/'];
+
+/**
+ * 测试目录 D447（waitForTimeout）抑制的只降不升配额上限（按总计与子目录维度）。
+ * 计数超限时阻断（D001）；计数低于上限时提示下调配额（D002 notice）。
+ */
+export const TEST_D447_QUOTAS = {
+    total: 74,
+    byDir: {
+        'test/ui/android/': 0,
+        'test/ui/': 23,
+        'test/component/': 51,
+    },
+};
+
+/** 返回仓库相对路径所属的 Playwright D447 配额目录前缀；不属于配额目录时返回 null。 */
+export function testD447DirOf(file) {
+    if (typeof file !== 'string') return null;
+    const normalized = file.replaceAll('\\', '/');
+    return TEST_D447_DIR_PREFIXES.find(prefix => normalized.startsWith(prefix)) ?? null;
+}
 
 /** 返回仓库相对路径所属的生产目录前缀；不属于生产目录时返回 null。 */
 export function productionDirOf(file) {
@@ -96,12 +134,12 @@ export function productionDirOf(file) {
     return PROD_PATH_PREFIXES.find(prefix => normalized.startsWith(prefix)) ?? null;
 }
 
-/** 判断仓库相对路径是否属于生产目录（src/、shared/、sources/、api-ts/、worker/）。 */
+/** 判断仓库相对路径是否属于生产目录（src/、shared/、sources/、api-ts/、worker/、sync-server/src/、packages/folium-source-kit/）。 */
 export function isProductionPath(file) {
     return productionDirOf(file) !== null;
 }
 
-/** 判断仓库相对路径是否属于测试目录（test/）。 */
+/** 判断仓库相对路径是否属于测试目录（test/、sync-server/test/）。 */
 export function isTestPath(file) {
     if (typeof file !== 'string') return false;
     const normalized = file.replaceAll('\\', '/');
@@ -210,6 +248,49 @@ export function checkProductionSuppressionQuotas(suppressions, quotas = PROD_SUP
             unsafeTypes: { total: unsafeTotal, byRule: unsafeByRule, byDir: unsafeByDir },
             exhaustiveDeps: { total: depsTotal, byDir: depsByDir },
         },
+    };
+}
+
+/**
+ * 检查测试目录 D447（dedicatus/restricted-apis）的抑制总数与分目录数是否超过配额上限，
+ * 以及是否存在可下调配额的余量。
+ * @param {object} suppressions
+ * @param {typeof TEST_D447_QUOTAS} [quotas]
+ * @returns {{
+ *   exceeded: { scope: 'total' | 'dir', name: string, actual: number, limit: number }[],
+ *   underQuota: { scope: 'total' | 'dir', name: string, actual: number, limit: number }[],
+ *   counts: { total: number, byDir: Record<string, number> },
+ * }}
+ */
+export function checkTestD447Quotas(suppressions, quotas = TEST_D447_QUOTAS) {
+    const byDir = Object.fromEntries(TEST_D447_DIR_PREFIXES.map(dir => [dir, 0]));
+    let total = 0;
+
+    for (const [file, rules] of Object.entries(suppressions ?? {})) {
+        const dir = testD447DirOf(file);
+        if (!dir) continue;
+        const count = Number(rules?.[TEST_D447_RULE]?.count ?? 0);
+        if (count <= 0) continue;
+        total += count;
+        byDir[dir] = (byDir[dir] ?? 0) + count;
+    }
+
+    const exceeded = [];
+    const underQuota = [];
+    const record = (scope, name, actual, limit) => {
+        if (actual > limit) exceeded.push({ scope, name, actual, limit });
+        else if (actual < limit) underQuota.push({ scope, name, actual, limit });
+    };
+
+    record('total', 'total', total, quotas.total);
+    for (const dir of TEST_D447_DIR_PREFIXES) {
+        record('dir', dir, byDir[dir] ?? 0, quotas.byDir[dir] ?? 0);
+    }
+
+    return {
+        exceeded,
+        underQuota,
+        counts: { total, byDir },
     };
 }
 
@@ -391,7 +472,9 @@ export function suppressionGrowthWithTransfers(current, base, renameMap, newFile
     const transferred = [];
     for (const entry of growth) {
         const extra = entry.after - entry.before;
-        const canTransfer = newFiles.has(entry.file) && !(isProductionPath(entry.file) && PROD_NO_TRANSFER_RULES.has(entry.rule));
+        const forbidProdTransfer = isProductionPath(entry.file) && PROD_NO_TRANSFER_RULES.has(entry.rule);
+        const forbidTestD447Transfer = isTestPath(entry.file) && entry.rule === TEST_D447_RULE;
+        const canTransfer = newFiles.has(entry.file) && !forbidProdTransfer && !forbidTestD447Transfer;
         const movable = canTransfer ? Math.min(extra, movedCounts.get(`${entry.file}\u0000${entry.rule}`) ?? 0, decreaseByRule.get(entry.rule) ?? 0) : 0;
         if (movable > 0) {
             decreaseByRule.set(entry.rule, (decreaseByRule.get(entry.rule) ?? 0) - movable);
