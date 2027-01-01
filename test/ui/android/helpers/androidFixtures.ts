@@ -550,11 +550,39 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
         initialFold: AndroidFoldPostureState | null;
     }) => {
         const preservedLayout = sessionStorage.getItem('android_test_streaming_layout');
+        const preserveSnapshots = sessionStorage.getItem('android_test_preserve_snapshots') === '1';
+        const restoredFromSavedState = sessionStorage.getItem('android_test_restored_from_saved_state') === '1';
+        const launchContextMode = sessionStorage.getItem('android_test_launch_context_mode') || 'global';
+        const preservedUiSnapshot = preserveSnapshots
+            ? localStorage.getItem('android_ui_session_snapshot_v1')
+            : null;
+        const preservedNavSnapshot = preserveSnapshots
+            ? localStorage.getItem('android_nav_session_snapshot_v1')
+            : null;
+        const preservedLastAppView = preserveSnapshots
+            ? localStorage.getItem('last_app_view')
+            : null;
         localStorage.clear();
         sessionStorage.clear();
         if (preservedLayout) {
             sessionStorage.setItem('android_test_streaming_layout', preservedLayout);
             localStorage.setItem('android_streaming_multi_source_layout', preservedLayout);
+        }
+        if (preservedUiSnapshot !== null) {
+            localStorage.setItem('android_ui_session_snapshot_v1', preservedUiSnapshot);
+        }
+        if (preservedNavSnapshot !== null) {
+            localStorage.setItem('android_nav_session_snapshot_v1', preservedNavSnapshot);
+        }
+        if (preservedLastAppView !== null) {
+            localStorage.setItem('last_app_view', preservedLastAppView);
+        }
+        if (restoredFromSavedState && launchContextMode === 'global') {
+            (window as unknown as { __foliaAndroidLaunchContext?: unknown }).__foliaAndroidLaunchContext = {
+                restoredFromSavedState: true,
+                immersiveRequested: false,
+                lightSystemBarsRequested: payload.daylight,
+            };
         }
 
         localStorage.setItem('library_suite_prompt_seen', 'true');
@@ -644,6 +672,14 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
                         immersive: false,
                         statusBarVisible: true,
                         navigationBarVisible: true,
+                    });
+                },
+                getLaunchContext: () => {
+                    calls.push({ method: 'getLaunchContext', args: [] });
+                    return Promise.resolve({
+                        restoredFromSavedState,
+                        immersiveRequested: false,
+                        lightSystemBarsRequested: payload.daylight,
                     });
                 },
                 getImmersiveMode: () => {
@@ -1466,4 +1502,35 @@ export async function ensureAccordionExpanded(page: Page, providerId: string): P
         await header.click();
     }
     await expect(header).toHaveAttribute('aria-expanded', 'true');
+}
+
+/**
+ * Arms one-shot snapshot preservation and optional `savedInstanceState` recreation flags in
+ * `sessionStorage` so the immediately following `page.reload()` simulates Android Activity recreation
+ * (or a cold start that inspects stale snapshots).
+ */
+export async function armAndroidActivityRecreation(
+    page: Page,
+    options: {
+        restoredFromSavedState?: boolean;
+        preserveSnapshots?: boolean;
+        launchContextMode?: 'global' | 'plugin';
+    } = {},
+): Promise<void> {
+    const restored = options.restoredFromSavedState ?? true;
+    const preserve = options.preserveSnapshots ?? true;
+    const mode = options.launchContextMode ?? 'global';
+    await page.evaluate(([isRestored, shouldPreserve, contextMode]) => {
+        if (shouldPreserve) {
+            sessionStorage.setItem('android_test_preserve_snapshots', '1');
+        } else {
+            sessionStorage.removeItem('android_test_preserve_snapshots');
+        }
+        if (isRestored) {
+            sessionStorage.setItem('android_test_restored_from_saved_state', '1');
+        } else {
+            sessionStorage.removeItem('android_test_restored_from_saved_state');
+        }
+        sessionStorage.setItem('android_test_launch_context_mode', contextMode);
+    }, [restored, preserve, mode] as const);
 }
