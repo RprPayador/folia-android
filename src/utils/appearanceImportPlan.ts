@@ -135,6 +135,9 @@ const FIELD_GROUPS: Record<string, ImportGroup> = {
     songThemeAutoSwitchEnabled: 'songTheme',
     songThemeAutoGenerateEnabled: 'songTheme',
     themeGenerationSource: 'songTheme',
+    aiThemeDecorationsEnabled: 'songTheme',
+    aiThemeWordColorsEnabled: 'songTheme',
+    aiThemeLyricsIconsEnabled: 'songTheme',
     followSystemTheme: 'theme',
 
     // Its own group rather than folded into visualizer: the card is chrome around the picture, not
@@ -545,6 +548,21 @@ export function buildImportPlan({
             const children = diffBidirectionalLeaves(from, to, group);
             if (children.length) change.children = children;
             record(change, children.length === 0);
+            continue;
+        }
+
+        // Legacy combined decoration flag: superseded when both split flags are present; otherwise
+        // compare against the current pair so re-importing a matching legacy config reports unchanged.
+        if (key === 'aiThemeDecorationsEnabled') {
+            if (incoming.aiThemeWordColorsEnabled !== undefined && incoming.aiThemeLyricsIconsEnabled !== undefined) {
+                continue;
+            }
+            const targetValue = Boolean(incoming[key]);
+            const currentWordColors = current.aiThemeWordColorsEnabled !== false;
+            const currentLyricsIcons = current.aiThemeLyricsIconsEnabled !== false;
+            const currentCombined = currentWordColors && currentLyricsIcons;
+            const same = currentWordColors === targetValue && currentLyricsIcons === targetValue;
+            record({ group, key, from: currentCombined, to: targetValue }, same);
             continue;
         }
 

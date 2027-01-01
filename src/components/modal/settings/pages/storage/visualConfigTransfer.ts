@@ -319,6 +319,20 @@ export const applyImportedConfig = (config: AppearanceConfig, keys: string[], th
     if (has('followSystemTheme')) {
         storeThemeSettings.setFollowSystemTheme(Boolean(config.followSystemTheme));
     }
+    if (has('aiThemeDecorationsEnabled') && typeof config.aiThemeDecorationsEnabled === 'boolean') {
+        if (config.aiThemeWordColorsEnabled === undefined) {
+            storeThemeSettings.handleToggleAiThemeWordColors(config.aiThemeDecorationsEnabled);
+        }
+        if (config.aiThemeLyricsIconsEnabled === undefined) {
+            storeThemeSettings.handleToggleAiThemeLyricsIcons(config.aiThemeDecorationsEnabled);
+        }
+    }
+    if (has('aiThemeWordColorsEnabled')) {
+        storeThemeSettings.handleToggleAiThemeWordColors(Boolean(config.aiThemeWordColorsEnabled));
+    }
+    if (has('aiThemeLyricsIconsEnabled')) {
+        storeThemeSettings.handleToggleAiThemeLyricsIcons(Boolean(config.aiThemeLyricsIconsEnabled));
+    }
 
     // The now playing card. Applied through the store's own setters, the ones its three controls
     // on the 播放页 page use, so an import and a click land in the same place.

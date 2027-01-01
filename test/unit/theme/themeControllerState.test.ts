@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+    applyAnimationIntensityChange,
     buildThemeSourceModel,
     buildDefaultCustomDualTheme,
     buildBuiltinDualTheme,
     getBaseThemeForMode,
     resolveBgModeTheme
 } from '@/hooks/themeControllerState';
+import { resolveControllerTheme } from '@/hooks/useThemeController';
+import { applyAiThemeDecorationPreference } from '@/utils/aiThemeDecorations';
 import { FALLBACK_AI_DUAL_THEME } from '@/services/themeSanitizer';
 import { getContrastRatio, getHueDistance, hexToHsl } from '@/utils/themeColorMath';
 import type { DualTheme, Theme } from '@/types';
@@ -316,5 +319,53 @@ describe('themeControllerState', () => {
         expect(getHueDistance(hexToHsl(coolTheme.dark.backgroundColor)!.h, 203)).toBeLessThan(30);
         expect(warmTheme.dark.name).not.toBe(coolTheme.dark.name);
         expect(warmTheme.light.accentColor).not.toBe(coolTheme.light.accentColor);
+    });
+
+    it('preserves hidden wordColors and lyricsIcons when changing animationIntensity from a filtered theme', () => {
+        const filtered = applyAiThemeDecorationPreference(dualTheme.dark, false, false);
+        expect(filtered.wordColors).toEqual([]);
+        expect(filtered.lyricsIcons).toEqual([]);
+
+        const updated = applyAnimationIntensityChange({
+            previousTheme: dualTheme.dark,
+            nextTheme: { ...filtered, animationIntensity: 'chaotic' },
+            wordColorsEnabled: false,
+            lyricsIconsEnabled: false,
+        });
+
+        expect(updated.wordColors).toEqual(dualTheme.dark.wordColors);
+        expect(updated.lyricsIcons).toEqual(dualTheme.dark.lyricsIcons);
+    });
+
+    it('filters wordColors and lyricsIcons independently in resolveControllerTheme', () => {
+        const resolvedNoWords = resolveControllerTheme({
+            bgMode: 'ai',
+            aiTheme: dualTheme,
+            legacyTheme: null,
+            customTheme: null,
+            isDaylight: false,
+            defaultTheme,
+            daylightTheme,
+            previousTheme: defaultTheme,
+            aiThemeWordColorsEnabled: false,
+            aiThemeLyricsIconsEnabled: true,
+        });
+        expect(resolvedNoWords.wordColors).toEqual([]);
+        expect(resolvedNoWords.lyricsIcons).toEqual(dualTheme.dark.lyricsIcons);
+
+        const resolvedNoIcons = resolveControllerTheme({
+            bgMode: 'ai',
+            aiTheme: dualTheme,
+            legacyTheme: null,
+            customTheme: null,
+            isDaylight: false,
+            defaultTheme,
+            daylightTheme,
+            previousTheme: defaultTheme,
+            aiThemeWordColorsEnabled: true,
+            aiThemeLyricsIconsEnabled: false,
+        });
+        expect(resolvedNoIcons.wordColors).toEqual(dualTheme.dark.wordColors);
+        expect(resolvedNoIcons.lyricsIcons).toEqual([]);
     });
 });
