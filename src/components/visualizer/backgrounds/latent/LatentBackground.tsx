@@ -448,8 +448,9 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
                 beatSpeedTarget > smoothedBeatSpeed ? 0.42 : 0.14,
             );
 
-            const blendStep = blenderRef.current!.isActive()
-                ? blenderRef.current!.sample(frameAt)
+            const blender = blenderRef.current;
+            const blendStep = blender?.isActive()
+                ? blender.sample(frameAt)
                 : null;
             if (blendStep?.changed) {
                 const bg = blendStep.colors[0] ?? '';
@@ -462,7 +463,7 @@ const LatentBackground: React.FC<LatentBackgroundProps> = ({
 
             const isSettled = (
                 isPaused
-                && !blenderRef.current!.isActive()
+                && !blender?.isActive()
                 && playingRef.current <= SETTLE_EPSILON
                 && smoothedPower <= SETTLE_EPSILON
                 && smoothedBass <= SETTLE_EPSILON
