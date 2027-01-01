@@ -272,6 +272,17 @@ export interface AndroidSourceProxyResponse {
     errorMessage?: string;
 }
 
+export interface AndroidNeteaseApiRequest {
+    route: string;
+    query?: string;
+    timeoutMs?: number;
+}
+
+export interface AndroidNeteaseApiResponse {
+    statusCode: number;
+    bodyJson: string;
+}
+
 export interface AndroidSourceAuthStatus {
     sourceId: string;
     hasCookie: boolean;
@@ -634,6 +645,8 @@ export interface FoliaAndroidNativePlugin {
     aiHttpRequest?: (options: AndroidAiProxyRequest) => Promise<AndroidAiProxyResponse>;
     /** Executes an HTTPS streaming-source request through native OkHttp with domain allowlist and Keystore cookies. */
     sourceHttpRequest?: (options: AndroidSourceProxyRequest) => Promise<AndroidSourceProxyResponse>;
+    /** Executes a NetEase Cloud Music API request asynchronously on the native plugin thread pool. */
+    neteaseApiRequest?: (options: AndroidNeteaseApiRequest) => Promise<AndroidNeteaseApiResponse>;
     /** Returns whether a streaming source currently has an encrypted session cookie in Android Keystore. */
     getSourceAuthStatus?: (options: { sourceId: string }) => Promise<AndroidSourceAuthStatus>;
     /** Encrypts and persists a streaming source cookie directly in Android Keystore (manual fallback). */

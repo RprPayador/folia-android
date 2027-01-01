@@ -116,6 +116,91 @@ export interface NeteaseBackendStatus {
 
 const ANDROID_LOCAL_BRIDGE_PREFIX = '/__folia_source_api/';
 
+interface AndroidNeteaseApiRequestOptions {
+    route: string;
+    query?: string;
+    timeoutMs?: number;
+}
+
+interface AndroidNeteaseApiResponse {
+    statusCode: number;
+    bodyJson: string;
+}
+
+type AndroidNeteaseApiRequester = (options: AndroidNeteaseApiRequestOptions) => Promise<AndroidNeteaseApiResponse>;
+
+const getAndroidNeteaseApiRequester = (): AndroidNeteaseApiRequester | null => {
+    if (typeof window === 'undefined') return null;
+    const cap = (window as unknown as {
+        Capacitor?: {
+            isNativePlatform?: () => boolean;
+            getPlatform?: () => string;
+            Plugins?: {
+                FoliaAndroid?: {
+                    neteaseApiRequest?: AndroidNeteaseApiRequester;
+                };
+            };
+        };
+    }).Capacitor;
+    const plugin = cap?.Plugins?.FoliaAndroid;
+    const fn = plugin?.neteaseApiRequest;
+    if (typeof fn !== 'function') return null;
+    if (typeof cap?.isNativePlatform === 'function' && !cap.isNativePlatform()) return null;
+    if (typeof cap?.getPlatform === 'function' && cap.getPlatform() !== 'android') return null;
+    return fn.bind(plugin);
+};
+
+const createAbortError = (reason: unknown): Error => (
+    reason instanceof Error
+        ? reason
+        : Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })
+);
+
+const callNativeNeteaseApi = (
+    requester: AndroidNeteaseApiRequester,
+    route: string,
+    query: string,
+    signal?: AbortSignal | null,
+    timeoutMs?: number,
+): Promise<{ status: number; ok: boolean; text: string }> => {
+    if (signal?.aborted) {
+        return Promise.reject(createAbortError(signal.reason));
+    }
+    const reqOptions: AndroidNeteaseApiRequestOptions = {
+        route,
+        ...(query ? { query } : {}),
+        ...(typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0 ? { timeoutMs } : {}),
+    };
+    const nativePromise = requester(reqOptions).then(res => {
+        const status = typeof res?.statusCode === 'number' && Number.isFinite(res.statusCode)
+            ? res.statusCode
+            : 502;
+        const text = typeof res?.bodyJson === 'string' ? res.bodyJson : '';
+        return {
+            status,
+            ok: status >= 200 && status < 300,
+            text,
+        };
+    });
+    if (!signal) return nativePromise;
+    return new Promise((resolve, reject) => {
+        const onAbort = () => {
+            reject(createAbortError(signal.reason));
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        nativePromise.then(
+            value => {
+                signal.removeEventListener('abort', onAbort);
+                resolve(value);
+            },
+            err => {
+                signal.removeEventListener('abort', onAbort);
+                reject(err);
+            },
+        );
+    });
+};
+
 const getWebApiBase = (): string => (neteaseEnv().web?.apiBase ?? '').trim().replace(/\/$/, '');
 
 const isNeteaseAndroidBridgeBase = (base: string): boolean => base.startsWith(ANDROID_LOCAL_BRIDGE_PREFIX);
@@ -340,6 +425,8 @@ const fetchWithCreds = async (endpoint: string, options: RequestInit = {}, limit
         endpoint.startsWith('/user/account') ||
         endpoint.startsWith('/logout');
     const isAndroidLocalBridge = isNeteaseAndroidBridgeBase(base);
+    const nativeNeteaseApi = isAndroidLocalBridge ? getAndroidNeteaseApiRequester() : null;
+    const nativeTimeoutMs = limit === 'online' ? NETEASE_ONLINE_REQUEST_LIMIT_MS : undefined;
 
     let cookieToUse = storedCookie;
 
@@ -349,13 +436,25 @@ const fetchWithCreds = async (endpoint: string, options: RequestInit = {}, limit
             if (!anonCookie && !endpoint.startsWith('/register/anonimous')) {
                 try {
                     // The registration is part of the request it is made for: it gets the same limit.
-                    const register = (signal?: AbortSignal): Promise<unknown> => fetch(
-                        `${base}/register/anonimous?timestamp=${Date.now()}`,
-                        {
-                            ...(isAndroidLocalBridge ? { credentials: 'omit' as const } : {}),
-                            ...(signal ? { signal } : {}),
-                        },
-                    ).then(r => r.json());
+                    const register = (signal?: AbortSignal): Promise<unknown> => {
+                        const anonQuery = `timestamp=${Date.now()}`;
+                        if (nativeNeteaseApi) {
+                            return callNativeNeteaseApi(
+                                nativeNeteaseApi,
+                                '/register/anonimous',
+                                anonQuery,
+                                signal,
+                                nativeTimeoutMs,
+                            ).then(res => JSON.parse(res.text));
+                        }
+                        return fetch(
+                            `${base}/register/anonimous?${anonQuery}`,
+                            {
+                                ...(isAndroidLocalBridge ? { credentials: 'omit' as const } : {}),
+                                ...(signal ? { signal } : {}),
+                            },
+                        ).then(r => r.json());
+                    };
                     const anonRes = await (limit === 'online' ? withOnlineRequestLimit(register, NETEASE_ONLINE_REQUEST_LIMIT_MS) : register());
                     const anonRecord = asNeteaseRecord(anonRes);
                     if (typeof anonRecord?.cookie === 'string' && anonRecord.cookie) {
@@ -384,9 +483,32 @@ const fetchWithCreds = async (endpoint: string, options: RequestInit = {}, limit
 
     const target = endpoint.split('?')[0];
     const send = async (signal?: AbortSignal) => {
-        let res: Response;
+        let status: number;
+        let ok: boolean;
+        let text: string;
         try {
-            res = await fetch(finalUrl, { ...defaultOptions, credentials, ...(signal ? { signal: eitherSignal(options.signal, signal) } : {}) });
+            if (nativeNeteaseApi) {
+                const relativePath = finalUrl.startsWith(base) ? finalUrl.slice(base.length) : finalUrl;
+                const qIdx = relativePath.indexOf('?');
+                const route = (qIdx >= 0 ? relativePath.slice(0, qIdx) : relativePath) || '/';
+                const query = qIdx >= 0 ? relativePath.slice(qIdx + 1) : '';
+                const effectiveSignal = signal ? eitherSignal(options.signal, signal) : options.signal;
+                const nativeRes = await callNativeNeteaseApi(
+                    nativeNeteaseApi,
+                    route,
+                    query,
+                    effectiveSignal,
+                    nativeTimeoutMs,
+                );
+                status = nativeRes.status;
+                ok = nativeRes.ok;
+                text = nativeRes.text;
+            } else {
+                const res = await fetch(finalUrl, { ...defaultOptions, credentials, ...(signal ? { signal: eitherSignal(options.signal, signal) } : {}) });
+                status = res.status;
+                ok = res.ok;
+                text = await res.text();
+            }
         } catch (error) {
             // The API itself could not be reached (the local backend has exited, a remote API is down): not a
             // failure of NetEase's. The error names the route, keeps the fetch's own error as its cause, and
@@ -400,19 +522,18 @@ const fetchWithCreds = async (endpoint: string, options: RequestInit = {}, limit
         }
         // An error comes as JSON with a code like any answer; a body that is not JSON is told of with its
         // HTTP status and how it starts, not as a SyntaxError that says nothing of where it came from.
-        const text = await res.text();
         let parsed: unknown;
         try {
             parsed = JSON.parse(text);
         } catch {
             throw Object.assign(
-                new Error(`NetEase API ${target} returned HTTP ${res.status} without a JSON body: ${text.slice(0, 200) || '(empty)'}`),
-                { httpStatus: res.status },
+                new Error(`NetEase API ${target} returned HTTP ${status} without a JSON body: ${text.slice(0, 200) || '(empty)'}`),
+                { httpStatus: status },
             );
         }
-        if (limit === 'sign-in' && !res.ok) throw new NeteaseLoginHttpError(res.status, parsed);
+        if (limit === 'sign-in' && !ok) throw new NeteaseLoginHttpError(status, parsed);
         const body = asNeteaseRecord(parsed) ?? {};
-        if (!res.ok) errorStatuses.set(body, res.status);
+        if (!ok) errorStatuses.set(body, status);
         return body;
     };
     const data = await (limit === 'sign-in' ? withLoginRequestLimit(send) : limit === 'online' ? withOnlineRequestLimit(send, NETEASE_ONLINE_REQUEST_LIMIT_MS) : send());

@@ -83,6 +83,12 @@ internal class PluginBridgeRuntime(
         maxPoolSize = 4,
         queueCapacity = 64,
     )
+    val neteaseApiExecutor: ThreadPoolExecutor = createBoundedExecutor(
+        namePrefix = "folia-plugin-netease-api",
+        corePoolSize = 6,
+        maxPoolSize = 6,
+        queueCapacity = 64,
+    )
     val pluginIoExecutor: ThreadPoolExecutor = createBoundedExecutor(
         namePrefix = "folia-plugin-io",
         corePoolSize = 4,
@@ -153,6 +159,7 @@ internal class PluginBridgeRuntime(
     fun shutdownExecutors() {
         aiExecutor.shutdownNow()
         sourceNetworkExecutor.shutdownNow()
+        neteaseApiExecutor.shutdownNow()
         pluginIoExecutor.shutdownNow()
         heavyIoExecutor.shutdownNow()
         stagedExportExecutor.shutdownNow()
@@ -569,37 +576,52 @@ internal class PluginBridgeRuntime(
         call: PluginCall? = null,
         rejectedMessage: String = "Plugin is destroyed",
         task: () -> Unit,
-    ): Boolean = submitToExecutor(aiExecutor, "submitNetworkTask", call, rejectedMessage, task)
+    ): Boolean = submitToExecutor(aiExecutor, "submitNetworkTask", call, rejectedMessage, task = task)
 
     fun submitSourceNetworkTask(
         call: PluginCall? = null,
         rejectedMessage: String = "Plugin is destroyed",
         task: () -> Unit,
-    ): Boolean = submitToExecutor(sourceNetworkExecutor, "submitSourceNetworkTask", call, rejectedMessage, task)
+    ): Boolean = submitToExecutor(sourceNetworkExecutor, "submitSourceNetworkTask", call, rejectedMessage, task = task)
+
+    fun submitNeteaseApiTask(
+        call: PluginCall? = null,
+        rejectedMessage: String = "NetEase API request cancelled",
+        busyMessage: String = "NetEase API executor is saturated",
+        task: () -> Unit,
+    ): Boolean = submitToExecutor(
+        executor = neteaseApiExecutor,
+        operation = "submitNeteaseApiTask",
+        call = call,
+        rejectedMessage = rejectedMessage,
+        busyMessage = busyMessage,
+        task = task,
+    )
 
     fun submitIoTask(
         call: PluginCall? = null,
         rejectedMessage: String = "Plugin is destroyed",
         task: () -> Unit,
-    ): Boolean = submitToExecutor(pluginIoExecutor, "submitIoTask", call, rejectedMessage, task)
+    ): Boolean = submitToExecutor(pluginIoExecutor, "submitIoTask", call, rejectedMessage, task = task)
 
     fun submitHeavyIoTask(
         call: PluginCall? = null,
         rejectedMessage: String = "Plugin is destroyed",
         task: () -> Unit,
-    ): Boolean = submitToExecutor(heavyIoExecutor, "submitHeavyIoTask", call, rejectedMessage, task)
+    ): Boolean = submitToExecutor(heavyIoExecutor, "submitHeavyIoTask", call, rejectedMessage, task = task)
 
     fun submitSafScanTask(
         call: PluginCall? = null,
         rejectedMessage: String = "Plugin is destroyed",
         task: () -> Unit,
-    ): Boolean = submitToExecutor(safScanExecutor, "submitSafScanTask", call, rejectedMessage, task)
+    ): Boolean = submitToExecutor(safScanExecutor, "submitSafScanTask", call, rejectedMessage, task = task)
 
     private fun submitToExecutor(
         executor: ExecutorService,
         operation: String,
         call: PluginCall?,
         rejectedMessage: String,
+        busyMessage: String = rejectedMessage,
         task: () -> Unit,
     ): Boolean {
         if (isDestroyed.get()) {
@@ -631,7 +653,8 @@ internal class PluginBridgeRuntime(
         } catch (err: RejectedExecutionException) {
             logWarn(operation, "Executor rejected task", err)
             if (call != null) {
-                rejectCallSafelyIgnoringDestroyed(call, rejectedMessage, operation)
+                val rejectionReason = if (isDestroyed.get() || executor.isShutdown) rejectedMessage else busyMessage
+                rejectCallSafelyIgnoringDestroyed(call, rejectionReason, operation)
             }
             false
         }

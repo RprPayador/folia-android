@@ -547,8 +547,8 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-plat
     const kotlinWindowGlobals = extractKotlinWindowGlobals(kotlinSources);
     const tsModel = parseTsContractFile(tsSource);
 
-    it('enforces 100% manifest completeness across all 54 @PluginMethods, 10 notifyListeners, 14 CustomEvents, and 4 cold-start globals', () => {
-        expect(PLUGIN_METHOD_MANIFEST.length).toBe(54);
+    it('enforces 100% manifest completeness across all 55 @PluginMethods, 10 notifyListeners, 14 CustomEvents, and 4 cold-start globals', () => {
+        expect(PLUGIN_METHOD_MANIFEST.length).toBe(55);
         expect(new Set(PLUGIN_METHOD_MANIFEST.map(m => m.name)).size).toBe(PLUGIN_METHOD_MANIFEST.length);
         expect(NOTIFY_LISTENER_EVENT_MANIFEST.length).toBe(10);
         expect(CUSTOM_EVENT_MANIFEST.length).toBe(14);
@@ -564,7 +564,7 @@ describe('FoliaAndroidPlugin <-> FoliaAndroidNativePlugin declarative cross-plat
         expect(issues, issues.join('\n')).toEqual([]);
     });
 
-    describe('all 54 @PluginMethod request, response, nested object, and enum contracts', () => {
+    describe('all 55 @PluginMethod request, response, nested object, and enum contracts', () => {
         for (const entry of PLUGIN_METHOD_MANIFEST) {
             it(`keeps ${entry.name} bidirectionally aligned`, () => {
                 const issues = collectMethodContractIssues(entry, kotlinMethods, kotlinSources, tsModel);

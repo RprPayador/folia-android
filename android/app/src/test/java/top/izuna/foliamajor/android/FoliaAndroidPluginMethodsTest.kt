@@ -11,7 +11,13 @@ import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.PluginCall
 import org.json.JSONObject
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import top.izuna.foliamajor.android.netease.NeteaseBridge
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -1743,5 +1749,180 @@ class FoliaAndroidPluginMethodsTest {
                 plugin.handleOnDestroy()
             }
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // NetEase API async plugin transport
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun neteaseApiRequestRunsOnDedicatedExecutorAndPropagatesStatusCodesAndBodies() {
+        val fakeClockMs = AtomicReference(1_000L)
+        val shouldFailUpstream = AtomicBoolean(false)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (shouldFailUpstream.get()) {
+                    throw IOException("simulated upstream disconnect")
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .header("Content-Type", "application/json")
+                    .body("""{"code":200,"chorus":[{"startTime":1000,"endTime":5000}]}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val neteaseBridge = NeteaseBridge(httpClient = client)
+        val plugin = newInlineMainPlugin().apply {
+            neteaseBridgeOverride = neteaseBridge
+            clockMsOverride = { fakeClockMs.get() }
+        }
+        try {
+            // 1) Missing route rejects immediately.
+            val emptyRouteCall = CapturingPluginCall("neteaseApiRequest", JSObject())
+            plugin.neteaseApiRequest(emptyRouteCall)
+            assertEquals(1, emptyRouteCall.rejectCount.get())
+            assertEquals("Missing NetEase API route", emptyRouteCall.rejectedMessage.get())
+
+            // 2) 200 OK runs asynchronously on folia-plugin-netease-api-* thread.
+            val okCall = CapturingPluginCall(
+                "neteaseApiRequest",
+                JSObject().apply {
+                    put("route", "/song/chorus")
+                    put("query", "id=12345&cookie=MUSIC_U%3Dsecret_unit_token")
+                },
+            )
+            plugin.neteaseApiRequest(okCall)
+            assertTrue("Expected 200 call to resolve", okCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertTrue(
+                "Expected execution on folia-plugin-netease-api- thread, got ${okCall.resolvedThreadName.get()}",
+                okCall.resolvedThreadName.get().orEmpty().startsWith("folia-plugin-netease-api-"),
+            )
+            assertEquals(200, okCall.resolvedData.get()?.getInt("statusCode"))
+            val okBody = JSONObject(okCall.resolvedData.get()?.getString("bodyJson").orEmpty())
+            assertEquals(200, okBody.getInt("code"))
+
+            // 3) 400 Bad Request (missing required key on /login/qr/create).
+            val badReqCall = CapturingPluginCall(
+                "neteaseApiRequest",
+                JSObject().apply { put("route", "/login/qr/create") },
+            )
+            plugin.neteaseApiRequest(badReqCall)
+            assertTrue("Expected 400 call to resolve", badReqCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(400, badReqCall.resolvedData.get()?.getInt("statusCode"))
+
+            // 4) 404 Not Found for unsupported route.
+            val notFoundCall = CapturingPluginCall(
+                "neteaseApiRequest",
+                JSObject().apply { put("route", "/unsupported/route") },
+            )
+            plugin.neteaseApiRequest(notFoundCall)
+            assertTrue("Expected 404 call to resolve", notFoundCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(404, notFoundCall.resolvedData.get()?.getInt("statusCode"))
+
+            // 5) 502 Bad Gateway when upstream fails.
+            shouldFailUpstream.set(true)
+            val badGatewayCall = CapturingPluginCall(
+                "neteaseApiRequest",
+                JSObject().apply {
+                    put("route", "/song/chorus")
+                    put("query", "id=99999&cookie=MUSIC_U%3Dsecret_unit_token")
+                },
+            )
+            plugin.neteaseApiRequest(badGatewayCall)
+            assertTrue("Expected 502 call to resolve", badGatewayCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(502, badGatewayCall.resolvedData.get()?.getInt("statusCode"))
+        } finally {
+            neteaseBridge.close()
+            if (!plugin.isDestroyed.get()) {
+                plugin.handleOnDestroy()
+            }
+        }
+    }
+
+    @Test
+    fun neteaseApiRequestReturns504WhenQueuedPastTimeoutMs() {
+        val fakeClockMs = AtomicReference(1_000L)
+        val neteaseBridge = NeteaseBridge(httpClient = OkHttpClient())
+        val plugin = newInlineMainPlugin().apply {
+            neteaseBridgeOverride = neteaseBridge
+            clockMsOverride = { fakeClockMs.get() }
+        }
+        val gate = CountDownLatch(1)
+        val workersBusy = CountDownLatch(6)
+        try {
+            repeat(6) {
+                plugin.neteaseApiExecutor.execute {
+                    workersBusy.countDown()
+                    gate.await(5, TimeUnit.SECONDS)
+                }
+            }
+            assertTrue(workersBusy.await(2, TimeUnit.SECONDS))
+            val timeoutCall = CapturingPluginCall(
+                "neteaseApiRequest",
+                JSObject().apply {
+                    put("route", "/song/chorus")
+                    put("query", "id=88888")
+                    put("timeoutMs", 500)
+                },
+            )
+            plugin.neteaseApiRequest(timeoutCall)
+            fakeClockMs.set(2_000L)
+            gate.countDown()
+            assertTrue("Expected 504 call to resolve", timeoutCall.resolvedLatch.await(5, TimeUnit.SECONDS))
+            assertEquals(504, timeoutCall.resolvedData.get()?.getInt("statusCode"))
+            val timeoutBody = JSONObject(timeoutCall.resolvedData.get()?.getString("bodyJson").orEmpty())
+            assertEquals(504, timeoutBody.getInt("code"))
+        } finally {
+            gate.countDown()
+            neteaseBridge.close()
+            if (!plugin.isDestroyed.get()) {
+                plugin.handleOnDestroy()
+            }
+        }
+    }
+
+    @Test
+    fun neteaseApiRequestRejectsDeterministicallyOnSaturationAndDestroy() {
+        val neteaseBridge = NeteaseBridge(OkHttpClient())
+        val plugin = newInlineMainPlugin().apply {
+            neteaseBridgeOverride = neteaseBridge
+        }
+        val release = CountDownLatch(1)
+        val workersEntered = CountDownLatch(6)
+        try {
+            // Fill all 6 worker threads + 64 bounded queue slots (70 total).
+            repeat(70) {
+                plugin.neteaseApiExecutor.execute {
+                    workersEntered.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                }
+            }
+            assertTrue(workersEntered.await(2, TimeUnit.SECONDS))
+
+            val saturatedCall = CapturingPluginCall(
+                "neteaseApiRequest",
+                JSObject().apply { put("route", "/login/status") },
+            )
+            plugin.neteaseApiRequest(saturatedCall)
+            assertEquals(1, saturatedCall.rejectCount.get())
+            assertEquals("NetEase API executor is saturated", saturatedCall.rejectedMessage.get())
+        } finally {
+            release.countDown()
+            plugin.handleOnDestroy()
+        }
+
+        // After destroy, new calls are rejected deterministically.
+        val destroyedCall = CapturingPluginCall(
+            "neteaseApiRequest",
+            JSObject().apply { put("route", "/login/status") },
+        )
+        plugin.neteaseApiRequest(destroyedCall)
+        assertEquals(1, destroyedCall.rejectCount.get())
+        assertEquals("NetEase API request cancelled", destroyedCall.rejectedMessage.get())
+        neteaseBridge.close()
     }
 }

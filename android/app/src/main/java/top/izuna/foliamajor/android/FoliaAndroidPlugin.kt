@@ -23,6 +23,7 @@ import top.izuna.foliamajor.android.media.MediaPlaybackService
 import top.izuna.foliamajor.android.media.MediaPlaybackStateSnapshot
 import top.izuna.foliamajor.android.media.RecentPlaybackTrack
 import top.izuna.foliamajor.android.media.SleepTimerExpiredEvent
+import top.izuna.foliamajor.android.netease.NeteaseBridge
 import top.izuna.foliamajor.android.source.AndroidSourceHttpProxy
 import top.izuna.foliamajor.android.source.AndroidSourceSecretStore
 import top.izuna.foliamajor.android.source.BrowserLaunchResult
@@ -259,6 +260,7 @@ class FoliaAndroidPlugin : Plugin() {
     internal val isDestroyed: AtomicBoolean get() = runtime.isDestroyed
     internal val aiExecutor: ThreadPoolExecutor get() = runtime.aiExecutor
     internal val sourceNetworkExecutor: ThreadPoolExecutor get() = runtime.sourceNetworkExecutor
+    internal val neteaseApiExecutor: ThreadPoolExecutor get() = runtime.neteaseApiExecutor
     internal val pluginIoExecutor: ThreadPoolExecutor get() = runtime.pluginIoExecutor
     internal val heavyIoExecutor: ThreadPoolExecutor get() = runtime.heavyIoExecutor
     internal val stagedExportExecutor: ThreadPoolExecutor get() = runtime.stagedExportExecutor
@@ -421,6 +423,7 @@ class FoliaAndroidPlugin : Plugin() {
     internal var isRestoredFromSavedStateOverride: (() -> Boolean)?
         get() = systemBridgeHandler.isRestoredFromSavedStateOverride
         set(value) { systemBridgeHandler.isRestoredFromSavedStateOverride = value }
+    internal var neteaseBridgeOverride: NeteaseBridge? = null
 
     // -------------------------------------------------------------------------
     // Lifecycle
@@ -480,6 +483,16 @@ class FoliaAndroidPlugin : Plugin() {
         rejectedMessage: String = "Plugin is destroyed",
         task: () -> Unit,
     ): Boolean = runtime.submitSourceNetworkTask(call, rejectedMessage, task)
+
+    internal fun submitNeteaseApiTask(
+        call: PluginCall? = null,
+        rejectedMessage: String = "NetEase API request cancelled",
+        busyMessage: String = "NetEase API executor is saturated",
+        task: () -> Unit,
+    ): Boolean = runtime.submitNeteaseApiTask(call, rejectedMessage, busyMessage, task)
+
+    private fun resolveNeteaseBridge(): NeteaseBridge? =
+        neteaseBridgeOverride ?: (runtime.resolveActivity() as? MainActivity)?.neteaseBridge
 
     internal fun submitIoTask(
         call: PluginCall? = null,
@@ -697,7 +710,7 @@ class FoliaAndroidPlugin : Plugin() {
         safLibraryHandler.emitLocalScanProgress(active, folderName, completedSongs, totalSongs)
 
     // -------------------------------------------------------------------------
-    // @PluginMethod (54) & @ActivityCallback (2) entry points
+    // @PluginMethod (55) & @ActivityCallback (2) entry points
     // -------------------------------------------------------------------------
 
     // --- Media domain (7) ---
@@ -819,9 +832,52 @@ class FoliaAndroidPlugin : Plugin() {
     @PluginMethod
     fun trimWebViewMemory(call: PluginCall) = exportCacheCoordinator.trimWebViewMemory(call)
 
-    // --- Source & Auth domain (7) ---
+    // --- Source & Auth domain (8) ---
     @PluginMethod
     fun sourceHttpRequest(call: PluginCall) = sourceAuthCoordinator.sourceHttpRequest(call)
+
+    @PluginMethod
+    fun neteaseApiRequest(call: PluginCall) {
+        val routePath = call.getString("route")?.trim().orEmpty()
+        if (routePath.isEmpty()) {
+            runtime.safeReject(call, "Missing NetEase API route", operation = "neteaseApiRequest")
+            return
+        }
+        val rawQuery = call.getString("query")?.trimStart('?')?.ifEmpty { null }
+        val timeoutMs = call.getInt("timeoutMs")?.toLong()?.takeIf { it > 0L }
+        val bridgeInstance = resolveNeteaseBridge()
+        if (bridgeInstance == null) {
+            runtime.safeReject(call, "NetEase bridge is unavailable", operation = "neteaseApiRequest")
+            return
+        }
+        val enqueuedAtMs = runtime.currentTimeMs()
+        runtime.submitNeteaseApiTask(
+            call = call,
+            rejectedMessage = "NetEase API request cancelled",
+            busyMessage = "NetEase API executor is saturated",
+        ) {
+            if (runtime.isDestroyed.get()) return@submitNeteaseApiTask
+            if (timeoutMs != null && runtime.currentTimeMs() - enqueuedAtMs >= timeoutMs) {
+                val timeoutPayload = JSObject().apply {
+                    put("statusCode", 504)
+                    put("bodyJson", """{"code":504,"msg":"Request timeout"}""")
+                }
+                runtime.safeResolve(call, timeoutPayload, "neteaseApiRequest")
+                return@submitNeteaseApiTask
+            }
+            val result = bridgeInstance.handleRequest(
+                routePath = routePath,
+                rawQuery = rawQuery,
+                extraCookieHeader = null,
+            )
+            if (runtime.isDestroyed.get()) return@submitNeteaseApiTask
+            val payload = JSObject().apply {
+                put("statusCode", result.statusCode)
+                put("bodyJson", result.bodyJson)
+            }
+            runtime.safeResolve(call, payload, "neteaseApiRequest")
+        }
+    }
 
     @PluginMethod
     fun getSourceAuthStatus(call: PluginCall) = sourceAuthCoordinator.getSourceAuthStatus(call)
