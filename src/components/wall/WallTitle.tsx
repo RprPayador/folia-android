@@ -49,8 +49,8 @@ const typographyShapeKey = (epoch: string, expanded: boolean, variant: string, m
     `${epoch}|${expanded ? 'expanded' : 'compact'}${variant ? `|${variant}` : ''}${maxLines === undefined ? '' : `|${maxLines}`}`
 );
 
-export function WallTitle({ title, expanded, targetPosterWidth, variant = '', maxLines }:
-    { title: string; expanded: boolean; targetPosterWidth?: number; variant?: string; maxLines?: number }) {
+export function WallTitle({ id, title, expanded, targetPosterWidth, variant = '', maxLines }:
+    { id?: string; title: string; expanded: boolean; targetPosterWidth?: number; variant?: string; maxLines?: number }) {
     const readCachedMetrics = useCallback((epoch: string): TitleMetrics | null => {
         if (targetPosterWidth === undefined) return null;
         const typography = typographyByShape.get(typographyShapeKey(epoch, expanded, variant, maxLines));
@@ -76,5 +76,5 @@ export function WallTitle({ title, expanded, targetPosterWidth, variant = '', ma
         return { ...metrics, width, ...limit };
     }, [expanded, maxLines, targetPosterWidth, variant]);
     const { ref, value, settled } = useSettledTitle(title, expanded, { readMetrics, readCachedMetrics });
-    return <strong ref={ref} aria-label={title} title={title} data-title-settled={settled || undefined}>{value}</strong>;
+    return <strong id={id} ref={ref} aria-label={title} title={title} data-title-settled={settled || undefined}>{value}</strong>;
 }

@@ -51,6 +51,7 @@ type BravaisFocusCardBodyProps = {
     /** 这张是正在播放的那首（它在队列里，但入队对它不起作用）。 */
     current: boolean;
     titleWidth: number;
+    titleId?: string;
     actions: BravaisFocusCardActions;
 };
 
@@ -60,7 +61,7 @@ const handled = (run: () => void) => (event: MouseEvent<HTMLButtonElement>) => {
     run();
 };
 
-const BravaisFocusCardBody: React.FC<BravaisFocusCardBodyProps> = ({ slotKey, item, queued, current, titleWidth, actions }) => {
+const BravaisFocusCardBody: React.FC<BravaisFocusCardBodyProps> = ({ slotKey, item, queued, current, titleWidth, titleId, actions }) => {
     const { t } = useTranslation();
     const artists = item.artists ?? [];
     const canOpenAlbum = Boolean(item.album) && actions.canOpenAlbum(item.key);
@@ -159,7 +160,7 @@ const BravaisFocusCardBody: React.FC<BravaisFocusCardBodyProps> = ({ slotKey, it
             </span>
         )}
         <span className="lattice-poster-copy bravais-focus-copy" data-bravais-focus-card={item.key}>
-            <WallTitle title={item.title} expanded targetPosterWidth={titleWidth} />
+            <WallTitle id={titleId} title={item.title} expanded targetPosterWidth={titleWidth} />
             <span className="bravais-focus-links">
                 {artists.map((name, index) => (
                     <React.Fragment key={`${index}:${name}`}>
