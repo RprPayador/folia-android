@@ -90,6 +90,9 @@ class FoliaAndroidPlugin : Plugin() {
         internal fun clearActiveExternalAudioIds() =
             PluginMediaBridgeHandler.clearActiveExternalAudioIds()
 
+        internal fun activePlayingExternalAudioIdSnapshot(): String? =
+            PluginMediaBridgeHandler.activePlayingExternalAudioIdSnapshot()
+
         internal fun activeExternalAudioIdsSnapshot(): Set<String> =
             PluginMediaBridgeHandler.activeExternalAudioIdsSnapshot()
 

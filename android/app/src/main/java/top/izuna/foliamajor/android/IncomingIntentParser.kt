@@ -371,7 +371,7 @@ internal object IncomingIntentParser {
             val normalizedMime = input.mimeType?.trim()?.lowercase(Locale.US).orEmpty()
             val candidateName = input.displayName?.trim()?.takeIf { it.isNotEmpty() }
                 ?: extractFileNameFromUri(parsedUri)
-            val isAudioIntent = normalizedMime.startsWith("audio/") ||
+            val isAudioIntent = ExternalAudioStagingStore.isSupportedAudioMimeType(input.mimeType) ||
                 (candidateName != null && AndroidLocalLibraryHelper.isSupportedAudioFileName(candidateName)) ||
                 rawUri.startsWith(AndroidLocalLibraryHelper.EXTERNAL_AUDIO_STAGED_URI_PREFIX, ignoreCase = true)
             if (!isAudioIntent) {
@@ -418,7 +418,7 @@ internal object IncomingIntentParser {
         nextSeq: () -> Long,
     ): ParsedIncomingIntent {
         val normalizedMime = input.mimeType?.trim()?.lowercase(Locale.US).orEmpty()
-        val hasAudioSendPayload = normalizedMime.startsWith("audio/") ||
+        val hasAudioSendPayload = ExternalAudioStagingStore.isSupportedAudioMimeType(input.mimeType) ||
             input.stagedAudioItems.isNotEmpty() ||
             input.audioStageFailureReason != null ||
             input.extraStreamUris.isNotEmpty()
@@ -489,7 +489,7 @@ internal object IncomingIntentParser {
         nextSeq: () -> Long,
     ): ParsedIncomingIntent {
         val normalizedMime = input.mimeType?.trim()?.lowercase(Locale.US).orEmpty()
-        val hasAudioPayload = normalizedMime.startsWith("audio/") ||
+        val hasAudioPayload = ExternalAudioStagingStore.isSupportedAudioMimeType(input.mimeType) ||
             input.stagedAudioItems.isNotEmpty() ||
             input.audioStageFailureReason != null ||
             input.extraStreamUris.isNotEmpty()
@@ -553,7 +553,7 @@ internal object IncomingIntentParser {
             val candidateName = (if (idx == 0) input.displayName?.trim()?.takeIf { it.isNotEmpty() } else null)
                 ?: extractFileNameFromUri(parsedUri)
                 ?: "Audio ${idx + 1}"
-            val isSupported = normalizedMime.startsWith("audio/") ||
+            val isSupported = ExternalAudioStagingStore.isSupportedAudioMimeType(input.mimeType) ||
                 AndroidLocalLibraryHelper.isSupportedAudioFileName(candidateName) ||
                 rawUri.startsWith(AndroidLocalLibraryHelper.EXTERNAL_AUDIO_STAGED_URI_PREFIX, ignoreCase = true)
             if (!isSupported) {

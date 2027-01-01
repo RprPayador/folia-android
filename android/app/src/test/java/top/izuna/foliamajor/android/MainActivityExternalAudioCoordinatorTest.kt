@@ -224,7 +224,7 @@ class MainActivityExternalAudioCoordinatorTest {
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = { clearedCount.incrementAndGet() },
             activeProtectedIdsProvider = { emptySet() },
-            stageUri = { _, _, _ -> error("stageUri should not be called for invalid URIs") },
+            stageUri = { _, _, _, _, _ -> error("stageUri should not be called for invalid URIs") },
             executeAsync = { asyncExecuted.incrementAndGet() },
             runOnUiThread = { it.run() },
             isHostDestroyedOrFinishing = { false },
@@ -246,7 +246,7 @@ class MainActivityExternalAudioCoordinatorTest {
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = { clearedCount.incrementAndGet() },
             activeProtectedIdsProvider = { emptySet() },
-            stageUri = { _, _, _ -> error("stageUri should not be called for invalid URIs") },
+            stageUri = { _, _, _, _, _ -> error("stageUri should not be called for invalid URIs") },
             executeAsync = { asyncExecuted.incrementAndGet() },
             runOnUiThread = { it.run() },
             isHostDestroyedOrFinishing = { false },
@@ -259,15 +259,18 @@ class MainActivityExternalAudioCoordinatorTest {
     }
 
     @Test
-    fun handleIncomingExternalAudioStagesBatchTracksSkippedCountAndForwardsProtectedIds() {
+    fun handleIncomingExternalAudioStagesBatchTracksSkippedCountAndForwardsHardAndSoftProtectedIds() {
         val seq = AtomicLong(0L)
         val delivered = mutableListOf<ExternalIntentPayload>()
-        val seenProtectedIds = mutableListOf<Set<String>>()
+        val seenHardProtectedIds = mutableListOf<Set<String>>()
+        val seenSoftProtectedIds = mutableListOf<Set<String>>()
+        val seenSoftPlayingIds = mutableListOf<Set<String>>()
         val updatedActiveIds = mutableListOf<Set<String>>()
-        val existingActiveId = "00000000000000000000000000000001"
+        val existingPlayingId = "00000000000000000000000000000001"
+        val existingQueueId = "00000000000000000000000000000002"
         val stagedId1 = "11111111111111111111111111111111"
         val stagedId3 = "33333333333333333333333333333333"
-        val protectedSnapshot = setOf(existingActiveId)
+        val protectedSnapshot = setOf(existingPlayingId, existingQueueId)
         val entry1 = stagedEntry(stagedId1, displayName = "one.mp3", mimeType = "audio/mpeg")
         val entry3 = stagedEntry(stagedId3, displayName = "three.flac", mimeType = "audio/flac")
 
@@ -282,8 +285,11 @@ class MainActivityExternalAudioCoordinatorTest {
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { protectedSnapshot },
-            stageUri = { rawUri, _, protectedIds ->
-                seenProtectedIds.add(protectedIds.toSet())
+            activePlayingIdProvider = { existingPlayingId },
+            stageUri = { rawUri, _, hardProtectedIds, softProtectedIds, softPlayingIds ->
+                seenHardProtectedIds.add(hardProtectedIds.toSet())
+                seenSoftProtectedIds.add(softProtectedIds.toSet())
+                seenSoftPlayingIds.add(softPlayingIds.toSet())
                 when (rawUri) {
                     "content://media/audio/1" -> ExternalAudioStageResult.Success(entry1, File("one.mp3"))
                     "content://media/audio/2" -> ExternalAudioStageResult.Failure(ExternalAudioStagingStore.REASON_FILE_TOO_LARGE)
@@ -301,11 +307,19 @@ class MainActivityExternalAudioCoordinatorTest {
 
         assertEquals(
             listOf(
-                setOf(existingActiveId),
-                setOf(existingActiveId, stagedId1),
-                setOf(existingActiveId, stagedId1),
+                emptySet<String>(),
+                setOf(stagedId1),
+                setOf(stagedId1),
             ),
-            seenProtectedIds,
+            seenHardProtectedIds,
+        )
+        assertEquals(
+            listOf(protectedSnapshot, protectedSnapshot, protectedSnapshot),
+            seenSoftProtectedIds,
+        )
+        assertEquals(
+            listOf(setOf(existingPlayingId), setOf(existingPlayingId), setOf(existingPlayingId)),
+            seenSoftPlayingIds,
         )
         assertEquals(listOf(setOf(stagedId1, stagedId3)), updatedActiveIds)
         assertEquals(1, delivered.size)
@@ -338,7 +352,7 @@ class MainActivityExternalAudioCoordinatorTest {
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { emptySet() },
-            stageUri = { rawUri, _, _ ->
+            stageUri = { rawUri, _, _, _, _ ->
                 if (rawUri.endsWith("survive-1")) {
                     ExternalAudioStageResult.Success(entry1, File("one.mp3"))
                 } else {
@@ -368,7 +382,7 @@ class MainActivityExternalAudioCoordinatorTest {
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { emptySet() },
-            stageUri = { _, _, _ -> ExternalAudioStageResult.Success(entry2, File("two.mp3")) },
+            stageUri = { _, _, _, _, _ -> ExternalAudioStageResult.Success(entry2, File("two.mp3")) },
             isStagedUriAvailable = { false },
             onUpdateActiveExternalAudioIds = { updatedActiveIds.add(it.toSet()) },
             executeAsync = { it.run() },
@@ -395,7 +409,7 @@ class MainActivityExternalAudioCoordinatorTest {
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { emptySet() },
-            stageUri = { rawUri, _, _ ->
+            stageUri = { rawUri, _, _, _, _ ->
                 if (rawUri.endsWith("/1")) {
                     ExternalAudioStageResult.Failure(ExternalAudioStagingStore.REASON_UNSUPPORTED_AUDIO_FORMAT)
                 } else {
@@ -426,7 +440,7 @@ class MainActivityExternalAudioCoordinatorTest {
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { emptySet() },
-            stageUri = { _, _, _ -> error("stageUri should not run when executor rejects") },
+            stageUri = { _, _, _, _, _ -> error("stageUri should not run when executor rejects") },
             executeAsync = { throw RejectedExecutionException("executor saturated") },
             runOnUiThread = { it.run() },
             isHostDestroyedOrFinishing = { false },
@@ -450,7 +464,7 @@ class MainActivityExternalAudioCoordinatorTest {
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { emptySet() },
-            stageUri = { _, _, _ -> ExternalAudioStageResult.Success(entry, File("ok.mp3")) },
+            stageUri = { _, _, _, _, _ -> ExternalAudioStageResult.Success(entry, File("ok.mp3")) },
             executeAsync = { it.run() },
             runOnUiThread = { pendingUiTasks.add(it) },
             isHostDestroyedOrFinishing = { hostDestroyed },
@@ -499,7 +513,7 @@ class MainActivityExternalAudioCoordinatorTest {
             nextSeq = { 1L },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { emptySet() },
-            stageUri = { _, fallbackMime, _ ->
+            stageUri = { _, fallbackMime, _, _, _ ->
                 seenFallbackMimes.add(fallbackMime)
                 ExternalAudioStageResult.Success(staged, File("Audio.flac"))
             },
@@ -586,7 +600,7 @@ class MainActivityExternalAudioCoordinatorTest {
             nextSeq = { seq.incrementAndGet() },
             onClearConsumedIntent = {},
             activeProtectedIdsProvider = { emptySet() },
-            stageUri = { rawUri, _, _ ->
+            stageUri = { rawUri, _, _, _, _ ->
                 stagedUris.add(rawUri)
                 val idx = stagedUris.size
                 ExternalAudioStageResult.Success(
