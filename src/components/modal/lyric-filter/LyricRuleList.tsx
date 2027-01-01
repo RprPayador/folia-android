@@ -20,6 +20,7 @@ import {
     type LyricLineRuleShape,
 } from '../../../utils/lyrics/lyricLineRules';
 import { Button, Chips, Menu, Select, TextField, Toggle } from '../settings/kit';
+import { LiveStatus } from '../../shared/LiveStatus';
 import LyricFilterPatternField from './LyricFilterPatternField';
 import type { LibraryRuleStats } from './useLyricLibraryScan';
 import { NO_VERDICTS, writtenRuleState, type WrittenRuleVerdict } from './useWrittenRuleCheck';
@@ -166,15 +167,14 @@ const RuleCard: React.FC<RuleCardProps> = ({ rule, songLines, perRule, verdicts,
         );
 
     // A written rule is described by what it removes, never by its text, unless the listener asks.
+    const writtenAlert = rule.shape === 'written'
+        ? (error ? { key: 'invalid', text: t('lyricFilter.writtenInvalid') } : state === 'slow' ? { key: 'slow', text: t('lyricFilter.writtenSlow') } : null)
+        : null;
     let description: React.ReactNode = null;
     if (rule.shape === 'preset') {
         description = t(`lyricFilter.presetDesc.${rule.text}`);
-    } else if (rule.shape === 'written') {
-        if (error) {
-            description = <span className="text-[color:var(--st-err)]">{t('lyricFilter.writtenInvalid')}</span>;
-        } else if (state === 'slow') {
-            description = <span className="text-[color:var(--st-err)]">{t('lyricFilter.writtenSlow')}</span>;
-        } else if (isLegacyExamplePattern(rule.text)) {
+    } else if (rule.shape === 'written' && !writtenAlert) {
+        if (isLegacyExamplePattern(rule.text)) {
             description = t('lyricFilter.legacyExampleDesc');
         } else if (rule.text.trim()) {
             const examples = [...new Set([...songHits, ...(stats?.examples ?? []).map(hit => hit.text)])].slice(0, 4);
@@ -202,6 +202,17 @@ const RuleCard: React.FC<RuleCardProps> = ({ rule, songLines, perRule, verdicts,
                     <Button variant="quiet" icon={X} tip={t('lyricFilter.deleteRule')} onClick={onDelete} />
                 </div>
             </div>
+            {rule.shape === 'written' && (
+                <LiveStatus
+                    as="span"
+                    politeness="assertive"
+                    visuallyHidden={!writtenAlert}
+                    announceKey={writtenAlert ? `${rule.id}:${writtenAlert.key}` : undefined}
+                    className={writtenAlert ? 'mt-1.5 block text-xs leading-[18px] text-[color:var(--st-err)]' : undefined}
+                >
+                    {writtenAlert?.text ?? null}
+                </LiveStatus>
+            )}
             {description && <div className="mt-1.5 text-xs leading-[18px] text-[color:var(--st-t2)]">{description}</div>}
             {rule.shape === 'written' && sourceOpen && (
                 <div className="mt-2">

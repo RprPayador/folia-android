@@ -88,4 +88,25 @@ describe('LiveStatus', () => {
         expect(secondChild?.textContent).toBe('Copied');
         expect(secondChild).not.toBe(firstChild);
     });
+
+    it('forwards optional id to the root live region element for aria-describedby references', () => {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        act(() => {
+            root!.render(
+                React.createElement(
+                    LiveStatus,
+                    { id: 'form-error-banner', politeness: 'assertive', 'data-testid': 'with-id' },
+                    'Invalid input',
+                ),
+            );
+        });
+
+        const node = container.querySelector('[data-testid="with-id"]');
+        expect(node?.getAttribute('id')).toBe('form-error-banner');
+        expect(node?.getAttribute('role')).toBe('alert');
+        expect(node?.getAttribute('aria-live')).toBe('assertive');
+    });
 });

@@ -276,7 +276,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 ? <FormLogin providerId={providerId} onSubmitForm={values => onSubmitForm(providerId, values)} />
                 : (
                     <LoginMessage
-                        sceneKey={sceneKey}
+                        sceneKey={sceneKey} politeness={scene === 'failed' ? 'assertive' : 'polite'}
                         headline={headline}
                         note={note}
                         quote={quote}

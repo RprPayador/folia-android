@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FolderOpen, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { SheetButton } from '../shared/Sheet';
+import { LiveStatus } from '../shared/LiveStatus';
 import ThemedDialog from '../shared/ThemedDialog';
 import { getElectronMethod } from '../../platform/runtime';
 
@@ -29,7 +30,8 @@ const LegacyModelsPrompt: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) =
     const { t } = useTranslation();
     const [found, setFound] = useState<LegacyModels | null>(null);
     const [busy, setBusy] = useState(false);
-    const [failed, setFailed] = useState(false);
+    const [failedCount, setFailedCount] = useState(0);
+    const failed = failedCount > 0;
 
     useEffect(() => {
         const check = getElectronMethod('checkLegacyModels');
@@ -53,7 +55,7 @@ const LegacyModelsPrompt: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) =
         const answer = await getElectronMethod('resolveLegacyModels')?.(action).catch(() => ({ ok: false }));
         setBusy(false);
         if (answer?.ok) setFound(null);
-        else setFailed(true);
+        else setFailedCount(count => count + 1);
     };
 
     return (
@@ -99,11 +101,15 @@ const LegacyModelsPrompt: React.FC<{ isDaylight: boolean }> = ({ isDaylight }) =
                 </>
             )}
         >
-            {failed && (
-                <p className="mt-3 text-sm text-[color:var(--st-err)]">
-                    {t('options.legacyModelsFailed')}
-                </p>
-            )}
+            <LiveStatus
+                as="p"
+                politeness="assertive"
+                visuallyHidden={!failed}
+                announceKey={failed ? failedCount : undefined}
+                className={failed ? 'mt-3 text-sm text-[color:var(--st-err)]' : undefined}
+            >
+                {failed ? t('options.legacyModelsFailed') : null}
+            </LiveStatus>
         </ThemedDialog>
     );
 };

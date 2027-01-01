@@ -24,8 +24,7 @@ const ICON_CLASS = {
     quiet: 'h-6 w-6 rounded-md text-[color:var(--st-t2)] enabled:hover:bg-[var(--st-fill)] enabled:hover:text-[color:var(--st-t1)]',
 } as const;
 
-type ButtonProps = {
-    onClick: () => void;
+type ButtonCommonProps = {
     variant?: 'primary' | 'quiet';
     icon?: LucideIcon;
     /** Shown in the kit's tooltip on hover and on keyboard focus; the name of a button that is only an icon. */
@@ -39,8 +38,14 @@ type ButtonProps = {
     children?: React.ReactNode;
 };
 
+type ButtonProps = ButtonCommonProps & (
+    | { type?: 'button'; onClick: () => void }
+    | { type: 'submit'; onClick?: () => void }
+);
+
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button(
     {
+        type = 'button',
         onClick,
         variant,
         icon: Icon,
@@ -61,7 +66,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
         <Tooltip text={tip} className={className ? 'inline-flex min-w-0 max-w-full' : 'inline-flex shrink-0'}>
             <button
                 ref={ref}
-                type="button"
+                type={type}
                 onClick={onClick}
                 disabled={disabled}
                 data-testid={testId}

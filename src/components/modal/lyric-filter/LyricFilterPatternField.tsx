@@ -1,6 +1,7 @@
-import React, { useRef } from 'react';
+import React, { useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Reveal, TextArea } from '../settings/kit';
+import { Button, TextArea } from '../settings/kit';
+import { LiveStatus } from '../../shared/LiveStatus';
 
 // src/components/modal/lyric-filter/LyricFilterPatternField.tsx
 // The field of one regular expression in the lyric filter window: the text area, the line that
@@ -18,17 +19,19 @@ type LyricFilterPatternFieldProps = {
 
 const LyricFilterPatternField: React.FC<LyricFilterPatternFieldProps> = ({ value, onChange, placeholder, example, error, onClear }) => {
     const { t } = useTranslation();
+    const errorId = useId();
     const fieldRef = useRef<HTMLDivElement>(null);
-    // The line keeps its last text while it folds away.
-    const shownError = useRef(error);
-    if (error) {
-        shownError.current = error;
-    }
 
     return (
         <>
             <div ref={fieldRef} className="relative">
-                <TextArea value={value} onChange={onChange} placeholder={placeholder} />
+                <TextArea
+                    value={value}
+                    onChange={onChange}
+                    placeholder={placeholder}
+                    ariaInvalid={Boolean(error)}
+                    ariaDescribedBy={error ? errorId : undefined}
+                />
                 {onClear && value && (
                     <span className="absolute bottom-1.5 right-1.5">
                         <Button
@@ -43,11 +46,13 @@ const LyricFilterPatternField: React.FC<LyricFilterPatternFieldProps> = ({ value
                     </span>
                 )}
             </div>
-            <Reveal when={Boolean(error)}>
-                <div className="pt-1.5 text-xs leading-[18px] text-[color:var(--st-err)]">
-                    {t('lyricFilter.invalidRegex', { error: shownError.current })}
-                </div>
-            </Reveal>
+            <LiveStatus id={errorId} politeness="assertive" announceKey={error ?? undefined}>
+                {error ? (
+                    <div className="pt-1.5 text-xs leading-[18px] text-[color:var(--st-err)]">
+                        {t('lyricFilter.invalidRegex', { error })}
+                    </div>
+                ) : null}
+            </LiveStatus>
             <div className="mt-1.5 break-all text-xs leading-[18px] text-[color:var(--st-t3)]">
                 {t('lyricFilter.example')} <code className="select-text font-mono text-[11.5px] text-[color:var(--st-t2)]">{example}</code>
             </div>

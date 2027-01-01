@@ -28,10 +28,14 @@ const changed = (patch: Partial<ElectronSettingsState>) => {
     const update = setElectronSettings.mock.calls.at(-1)![0] as (previous: ElectronSettingsState) => ElectronSettingsState;
     return update({ ...base, ...patch });
 };
-const render = async (patch: Partial<ElectronSettingsState>, savedOpenAIKeyEndpoint: string | null = null) => {
+const render = async (
+    patch: Partial<ElectronSettingsState>,
+    savedOpenAIKeyEndpoint: string | null = null,
+    electronSaveStatus: 'idle' | 'saving' | 'saved' = 'idle',
+) => {
     const value = { viewProps: { desktop: { model: {
         electronSettings: { ...base, ...patch }, setElectronSettings, onSaveElectronSettings: save,
-        electronSaveStatus: 'idle', savedAiApiKeys: { GEMINI_API_KEY: false, OPENAI_API_KEY: savedOpenAIKeyEndpoint !== null },
+        electronSaveStatus, savedAiApiKeys: { GEMINI_API_KEY: false, OPENAI_API_KEY: savedOpenAIKeyEndpoint !== null },
         savedOpenAIKeyEndpoint, onClearAiApiKey: vi.fn(),
     } } } } as unknown as SettingsPageContextValue;
     if (!root) {
@@ -254,5 +258,17 @@ describe('AI model picker', () => {
         expect(listAiModels).toHaveBeenCalledTimes(1);
         expect(await optionsOf('options.aiModel')).toEqual(['qwen3.8-flash', 'qwen3.7-plus', 'options.aiModelManual']);
         expect(host.textContent).toContain('options.aiModelsManualFallback');
+    });
+
+    it('keeps a persistent polite LiveStatus for the settings saved message', async () => {
+        await render({ OPENAI_API_URL: 'https://custom.example/v1' }, null, 'idle');
+        const actionsRow = host.querySelector('[data-testid="ai-settings-actions-row"]');
+        const liveStatus = actionsRow?.querySelector('span[role="status"][aria-live="polite"]');
+        expect(liveStatus).not.toBeNull();
+        expect(liveStatus?.textContent).toBe('');
+
+        await render({ OPENAI_API_URL: 'https://custom.example/v1' }, null, 'saved');
+        expect(actionsRow?.querySelector('span[role="status"][aria-live="polite"]')).toBe(liveStatus);
+        expect(liveStatus?.textContent).toContain('options.settingsSaved');
     });
 });
