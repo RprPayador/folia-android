@@ -84,6 +84,10 @@ vi.mock('@/services/db', () => ({
     saveToCacheResult: async () => ({ ok: true }),
     removeFromCache: async () => {},
     removeFromCacheResult: async () => ({ ok: true }),
+    getLocalSongResult: async (id: string) => {
+        env.reached('library');
+        return { ok: true, song: env.songs.find(song => (song as { id?: string }).id === id) };
+    },
     getLocalSongs: async () => { env.reached('library'); return env.songs; },
 }));
 vi.mock('@/services/coverCache', () => ({

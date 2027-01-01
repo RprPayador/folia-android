@@ -28,3 +28,11 @@ export const VOCAL_ENVELOPE_PREFIX = 'vocal_envelope_v1_';
 
 /** Whether `key` is a track's stored vocal envelope. */
 export const isVocalEnvelopeKey = (key: string): boolean => key.startsWith(VOCAL_ENVELOPE_PREFIX);
+
+/** All analysis cache key prefixes routed to `metadata_cache`. */
+export const ANALYSIS_CACHE_KEY_PREFIXES = [
+    BEAT_GRID_PREFIX,
+    ...LEGACY_BEAT_GRID_PREFIXES,
+    DRUM_HITS_PREFIX,
+    VOCAL_ENVELOPE_PREFIX,
+] as const;

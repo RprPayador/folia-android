@@ -185,9 +185,12 @@ export const hasInCache = async (key: string): Promise<boolean> => {
     }
 };
 
-export const getCacheEntriesByPrefix = async <T>(prefix: string): Promise<Array<{ key: string; data: T; timestamp: number }>> => {
+export const getCacheEntriesByPrefix = async <T>(
+  prefix: string,
+  tableNames?: CacheTableName[],
+): Promise<Array<{ key: string; data: T; timestamp: number }>> => {
   try {
-    return await readCacheEntriesByPrefix<T>(prefix);
+    return await readCacheEntriesByPrefix<T>(prefix, tableNames);
   } catch (error) {
     console.error('Cache prefix scan failed', error);
     return [];
@@ -307,6 +310,10 @@ export type LocalSongsReadResult =
   | { ok: true; songs: LocalSong[] }
   | { ok: false; error: unknown };
 
+export type LocalSongReadResult =
+  | { ok: true; song: LocalSong | undefined }
+  | { ok: false; error: unknown };
+
 export const getLocalSongs = async (): Promise<LocalSong[]> => {
   try {
     await ensureLocalLibraryInitialized();
@@ -321,6 +328,19 @@ export const getLocalSongsResult = async (): Promise<LocalSongsReadResult> => {
   try {
     return { ok: true, songs: await getLocalSongs() };
   } catch (error) {
+    return { ok: false, error };
+  }
+};
+
+/**
+ * 按 id 读一首本地歌曲的最新记录，并显式区分「记录不存在」与「读取失败」。
+ * 不走 ensureLocalLibraryInitialized，供恢复播放、系统媒体点播与单曲歌词导出等热路径直接按主键查询。
+ */
+export const getLocalSongResult = async (id: string): Promise<LocalSongReadResult> => {
+  try {
+    return { ok: true, song: await readLocalSong(id) };
+  } catch (error) {
+    console.error('[DB] Failed to get local song', error);
     return { ok: false, error };
   }
 };

@@ -10,11 +10,13 @@ import {
     resolveSongMediaId,
     useAndroidNativeBridge,
 } from '@/hooks/useAndroidNativeBridge';
+import * as db from '@/services/db';
+import * as localLibraryEntityRepository from '@/services/localLibraryEntityRepository';
 import { omni } from '@/services/onlineMusic/omni';
 import { navidromeApi } from '@/services/navidromeService';
 import { usePlaybackStore } from '@/stores/usePlaybackStore';
 import { useStatusMessageStore } from '@/stores/useStatusMessageStore';
-import { PlayerState, type SongResult, type UnifiedSong } from '@/types';
+import { PlayerState, type LocalSong, type SongResult, type UnifiedSong } from '@/types';
 import type { NavidromeConfig, NavidromeSong, SubsonicSong } from '@/types/navidrome';
 import {
     ANDROID_MEDIA_ACTION_EVENT,
@@ -648,5 +650,72 @@ describe('useAndroidNativeBridge cold-start readiness handshake and playFromMedi
         });
         await flushMicrotasks();
         expect(fake.plugin.clearMediaState).toHaveBeenCalledTimes(1);
+    });
+
+    it('resolves local:<id> via getLocalSongResult instead of getLocalSongs and logs warnAndroidBridge on read failure', async () => {
+        const localRecord = {
+            id: 'local-track-42',
+            title: 'Local Nocturne',
+            artist: 'Local Pianist',
+            album: 'Home Sessions',
+            duration: 195000,
+            fileName: 'local-nocturne.flac',
+            filePath: 'Music/local-nocturne.flac',
+            importedMetadata: {
+                title: 'Local Nocturne',
+                artistNames: ['Local Pianist'],
+                albumName: 'Home Sessions',
+            },
+        } as unknown as LocalSong;
+
+        vi.spyOn(db, 'getFromCache').mockResolvedValue(null);
+        const getLocalSongResultSpy = vi.spyOn(db, 'getLocalSongResult').mockResolvedValueOnce({
+            ok: true,
+            song: localRecord,
+        });
+        const getLocalSongsSpy = vi.spyOn(db, 'getLocalSongs');
+        const catalogSpy = vi.spyOn(localLibraryEntityRepository, 'getLocalLibraryCatalogSnapshot').mockResolvedValue({
+            entities: [],
+            assignments: [],
+        });
+
+        const resolved = await resolveSongByMediaId('local:local-track-42', {
+            currentSong: null,
+            playQueue: [],
+        });
+
+        expect(getLocalSongResultSpy).toHaveBeenCalledTimes(1);
+        expect(getLocalSongResultSpy).toHaveBeenCalledWith('local-track-42');
+        expect(getLocalSongsSpy).not.toHaveBeenCalled();
+        expect(catalogSpy).toHaveBeenCalledTimes(1);
+        expect(resolved).not.toBeNull();
+        expect(resolveSongMediaId(resolved)).toBe('local:local-track-42');
+        expect(resolved?.name).toBe('Local Nocturne');
+
+        // Miss: returns null without calling getLocalSongs or getLocalLibraryCatalogSnapshot
+        getLocalSongResultSpy.mockResolvedValueOnce({ ok: true, song: undefined });
+        const missed = await resolveSongByMediaId('local:missing-id', {
+            currentSong: null,
+            playQueue: [],
+        });
+        expect(missed).toBeNull();
+        expect(getLocalSongsSpy).not.toHaveBeenCalled();
+        expect(catalogSpy).toHaveBeenCalledTimes(1);
+
+        // Read failure: records warnAndroidBridge and returns null
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const readError = new Error('local_music get failed');
+        getLocalSongResultSpy.mockResolvedValueOnce({ ok: false, error: readError });
+        const failed = await resolveSongByMediaId('local:broken-id', {
+            currentSong: null,
+            playQueue: [],
+        });
+        expect(failed).toBeNull();
+        expect(getLocalSongsSpy).not.toHaveBeenCalled();
+        expect(warnSpy).toHaveBeenCalledWith(
+            '[AndroidBridge] resolveSongByMediaId.localLibrary failed',
+            { mediaId: 'local:broken-id' },
+            readError,
+        );
     });
 });
