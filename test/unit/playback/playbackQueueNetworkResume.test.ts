@@ -8,6 +8,8 @@ const loadOnlineSongAudioMock = vi.hoisted(() => vi.fn());
 const loadOnlineSongLyricsMock = vi.hoisted(() => vi.fn());
 const loadNavidromeSongAudioMock = vi.hoisted(() => vi.fn());
 const getNavidromeConfigMock = vi.hoisted(() => vi.fn());
+const hasCachedSongAudioMock = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => false));
+const getPrefetchedDataMock = vi.hoisted(() => vi.fn<(...args: unknown[]) => unknown>(() => null));
 
 vi.mock('react-i18next', async importOriginal => ({
     ...await importOriginal<typeof ReactI18next>(),
@@ -30,11 +32,11 @@ vi.mock('@/services/onlinePlayback', () => ({
 
 vi.mock('@/services/onlineMusic/resourceCache', () => ({
     getCachedSongCoverUrl: async () => null,
-    hasCachedSongAudio: async () => false,
+    hasCachedSongAudio: (...args: unknown[]) => hasCachedSongAudioMock(...args),
 }));
 
 vi.mock('@/services/prefetchService', () => ({
-    getPrefetchedData: () => null,
+    getPrefetchedData: (...args: unknown[]) => getPrefetchedDataMock(...args),
     prefetchNearbySongs: vi.fn(async () => undefined),
     invalidateAndRefetch: vi.fn(async () => undefined),
     refreshPrefetchAfterQueueEdit: vi.fn(),
@@ -197,6 +199,9 @@ describe('usePlaybackQueueController network resume linkage', () => {
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         vi.spyOn(omni, 'canPlayExternally').mockReturnValue(false);
         vi.spyOn(omni, 'canPlaySong').mockReturnValue(true);
+
+        hasCachedSongAudioMock.mockReset().mockResolvedValue(false);
+        getPrefetchedDataMock.mockReset().mockReturnValue(null);
 
         loadOnlineSongAudioMock.mockImplementation(async (song: SongResult) => ({
             kind: 'ok',
@@ -1159,5 +1164,99 @@ describe('usePlaybackQueueController network resume linkage', () => {
             type: 'error',
             text: 'status.songServiceNotConfigured',
         });
+    });
+
+    it('still checks hasCachedSongAudio when offline even with a prefetched remote URL and enters network recovery pause when uncached', async () => {
+        recordAndroidNetworkState({ seq: 1, connected: false, validated: false, transport: 'none', reason: 'lost' });
+        getPrefetchedDataMock.mockReturnValue({
+            songKey: 'online:bodian:net-song-a',
+            songId: 'net-song-a',
+            audioUrl: 'https://cdn.example/prefetched-net-song-a.mp3',
+            audioUrlFetchedAt: Date.now(),
+            audioUrlQuality: 'high',
+            lyrics: null,
+            lyricRaw: null,
+            lyricPreferenceSource: null,
+            coverUrl: null,
+        });
+        hasCachedSongAudioMock.mockResolvedValue(false);
+        loadOnlineSongAudioMock.mockResolvedValueOnce({ kind: 'unavailable', failure: unreachableAudio() });
+
+        const { getController } = mountQueueController();
+
+        await act(async () => {
+            await getController().playSong(songA, [songA, songB], false, { shouldNavigateToPlayer: false });
+            await flushMicrotasks();
+        });
+
+        expect(hasCachedSongAudioMock).toHaveBeenCalledWith(songA);
+        expect(loadOnlineSongAudioMock).toHaveBeenCalledWith(
+            songA,
+            expect.anything(),
+            expect.objectContaining({ audioUrl: 'https://cdn.example/prefetched-net-song-a.mp3' }),
+            expect.objectContaining({ bypassMediaCache: true }),
+        );
+        expect(usePlaybackStore.getState().playerState).toBe(PlayerState.PAUSED);
+        expect(isPendingNetworkRecoveryActive()).toBe(true);
+    });
+
+    it('checks hasCachedSongAudio when offline with a prefetched remote URL and plays cached audio without bypassing cache', async () => {
+        recordAndroidNetworkState({ seq: 1, connected: false, validated: false, transport: 'none', reason: 'lost' });
+        getPrefetchedDataMock.mockReturnValue({
+            songKey: 'online:bodian:net-song-a',
+            songId: 'net-song-a',
+            audioUrl: 'https://cdn.example/prefetched-net-song-a.mp3',
+            audioUrlFetchedAt: Date.now(),
+            audioUrlQuality: 'high',
+            lyrics: null,
+            lyricRaw: null,
+            lyricPreferenceSource: null,
+            coverUrl: null,
+        });
+        hasCachedSongAudioMock.mockResolvedValue(true);
+        loadOnlineSongAudioMock.mockResolvedValueOnce({
+            kind: 'ok',
+            audioSrc: 'blob:cached-net-song-a',
+            blobUrl: 'blob:cached-net-song-a',
+            fetchedAt: null,
+        });
+
+        const { getController } = mountQueueController();
+
+        await act(async () => {
+            await getController().playSong(songA, [songA, songB], false, { shouldNavigateToPlayer: false });
+            await flushMicrotasks();
+        });
+
+        expect(hasCachedSongAudioMock).toHaveBeenCalledWith(songA);
+        const callOptions = loadOnlineSongAudioMock.mock.calls[0]?.[3] as { bypassMediaCache?: boolean } | undefined;
+        expect(callOptions?.bypassMediaCache).toBeUndefined();
+        expect(usePlaybackStore.getState().audioSrc).toBe('blob:cached-net-song-a');
+        expect(isPendingNetworkRecoveryActive()).toBe(false);
+    });
+
+    it('preserves online fast path by skipping hasCachedSongAudio when online with a prefetched remote URL', async () => {
+        recordAndroidNetworkState({ seq: 1, connected: true, validated: true, transport: 'wifi', reason: 'initial' });
+        getPrefetchedDataMock.mockReturnValue({
+            songKey: 'online:bodian:net-song-a',
+            songId: 'net-song-a',
+            audioUrl: 'https://cdn.example/prefetched-net-song-a.mp3',
+            audioUrlFetchedAt: Date.now(),
+            audioUrlQuality: 'high',
+            lyrics: null,
+            lyricRaw: null,
+            lyricPreferenceSource: null,
+            coverUrl: null,
+        });
+
+        const { getController } = mountQueueController();
+
+        await act(async () => {
+            await getController().playSong(songA, [songA, songB], false, { shouldNavigateToPlayer: false });
+            await flushMicrotasks();
+        });
+
+        expect(hasCachedSongAudioMock).not.toHaveBeenCalled();
+        expect(loadOnlineSongAudioMock).toHaveBeenCalledTimes(1);
     });
 });

@@ -24,6 +24,7 @@ import { useOnlineProviderAccountStore } from '../stores/useOnlineProviderAccoun
 import { saveLyricCacheSongMetadata } from './lyricExport/lyricCacheMetadata';
 import { errorFields } from '../utils/errorText';
 import { itemTraits } from './onlineMusic/itemTraits';
+import { isNetworkDefinitelyOffline } from './androidNetworkState';
 
 // How long playback waits for a stored copy's header to give its play length (`wholeCopy`). Past
 // it the copy plays untested: the check must not hold up a song that starts from the cache.
@@ -122,7 +123,13 @@ export async function loadOnlineSongAudioSource(
     // A valid prefetched URL already proved no media-cache copy existed at this level (and
     // `onAudioCached` in prefetchService upgrades the entry to 'CACHED_IN_DB' as soon as bytes are
     // saved), so returning it immediately skips three serial IndexedDB lookups on every prefetched skip.
-    if (prefetched?.audioUrl && prefetched.audioUrl !== 'CACHED_IN_DB' && isUrlValid(prefetched.audioUrlFetchedAt)) {
+    // When definitely offline, bypass remote prefetched URLs so any local media-cache copy is read first.
+    if (
+        !isNetworkDefinitelyOffline()
+        && prefetched?.audioUrl
+        && prefetched.audioUrl !== 'CACHED_IN_DB'
+        && isUrlValid(prefetched.audioUrlFetchedAt)
+    ) {
         return {
             kind: 'ok',
             audioSrc: prefetched.audioUrl,
@@ -133,6 +140,14 @@ export async function loadOnlineSongAudioSource(
 
     const fromCopy = await playCopy(await readCopy(level));
     if (fromCopy) return fromCopy;
+
+    if (isNetworkDefinitelyOffline()) {
+        const anyCopy = await playCopyOfAnyLevel();
+        if (anyCopy) return anyCopy;
+        const failure = onlineFailureOf({ operation: 'audio', providerId }, { detail: { case: 'unreachable' } });
+        logOnlineFailure(failure);
+        return { kind: 'unavailable', failure };
+    }
 
     // No address: what went wrong is logged, also where a copy of another level then plays.
     const unavailable = async (failure: OnlineFailure, error?: unknown) => {
@@ -173,11 +188,12 @@ export async function loadOnlineSongAudioSource(
 
         const delays = autoRetryDelaysMs(failure);
         const retry = options.retry;
-        if (retry && attempt < delays.length && retry.isCurrent()) {
+        if (retry && attempt < delays.length && retry.isCurrent() && !isNetworkDefinitelyOffline()) {
             logOnlineFailure(failure, thrown);
             retry.onRetrying?.(failure, attempt + 1);
             await sleep(delays[attempt]);
             if (!retry.isCurrent()) return { kind: 'unavailable', failure };
+            if (isNetworkDefinitelyOffline()) return await unavailable(failure, thrown);
             continue;
         }
         return await unavailable(failure, thrown);

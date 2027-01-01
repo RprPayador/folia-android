@@ -38,6 +38,7 @@ vi.mock('@/services/onlineMusic/omni', () => ({
 }));
 
 afterEach(() => {
+    resetAndroidNetworkStateForTests();
     prefersOwnWordByWordMock.mockReturnValue(false);
     lyricSettings.preferredAlternativeLyricSource = 'qq';
     lyricSettings.keepProviderWordTiming = true;
@@ -76,6 +77,8 @@ vi.mock('@/utils/blobGuards', () => ({
 }));
 
 import { loadOnlineSongAudioSource, loadOnlineSongLyrics } from '@/services/onlinePlayback';
+import { recordAndroidNetworkState, resetAndroidNetworkStateForTests } from '@/services/androidNetworkState';
+import type { PrefetchedSongData } from '@/services/prefetchService';
 import { markOnlineLyricsPureMusic } from '@/utils/onlineLyricsState';
 import type { SongResult } from '@/types';
 import { OnlineProviderError } from '@/types/onlineMusic';
@@ -209,6 +212,7 @@ describe('online audio source failures', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        resetAndroidNetworkStateForTests();
         sourceMock.mockReset();
         cachedAudioMock.mockReset();
         cachedAudioMock.mockResolvedValue(null);
@@ -382,6 +386,181 @@ describe('online audio source failures', () => {
 
             await expect(loadOnlineSongAudioSource(song, 'high', null)).resolves.toMatchObject({ kind: 'ok', audioSrc: okSource.url });
             expect(cachedAudioMock).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('offline fast cache fallback and retry short-circuit', () => {
+        const makePrefetched = (audioUrl: string): PrefetchedSongData => ({
+            songKey: 'online:kugou:online-song',
+            songId: 'online-song',
+            audioUrl,
+            audioUrlFetchedAt: Date.now(),
+            audioUrlQuality: 'high',
+            replayGain: { trackGain: -4.5 },
+            lyrics: null,
+            lyricRaw: null,
+            lyricPreferenceSource: null,
+            coverUrl: null,
+        });
+        const goOffline = (seq = 1) => {
+            recordAndroidNetworkState({ seq, connected: false, validated: false, transport: 'none', reason: 'lost' });
+        };
+
+        it('bypasses a valid prefetched remote URL when offline and plays same-level cached audio first', async () => {
+            goOffline();
+            cachedAudioMock.mockResolvedValueOnce(new Blob([new Uint8Array([1])]));
+            const sleep = vi.fn(async () => { });
+            const onRetrying = vi.fn();
+
+            const result = await loadOnlineSongAudioSource(
+                song,
+                'high',
+                makePrefetched('https://audio.test/prefetched.flac'),
+                { retry: { isCurrent: () => true, onRetrying, sleep } },
+            );
+
+            expect(result).toMatchObject({
+                kind: 'ok',
+                audioSrc: 'blob:test',
+                blobUrl: 'blob:test',
+                replayGain: { trackGain: -4.5 },
+            });
+            expect(cachedAudioMock).toHaveBeenCalledTimes(1);
+            expect(cachedAudioMock).toHaveBeenCalledWith(song, 'high');
+            expect(sourceMock).not.toHaveBeenCalled();
+            expect(onRetrying).not.toHaveBeenCalled();
+            expect(sleep).not.toHaveBeenCalled();
+        });
+
+        it('bypasses prefetched remote URL and skips provider/retries to fall back to any cached quality when offline', async () => {
+            goOffline();
+            cachedAudioMock
+                .mockResolvedValueOnce(null)
+                .mockResolvedValueOnce(new Blob([new Uint8Array([2])]));
+            const sleep = vi.fn(async () => { });
+            const onRetrying = vi.fn();
+
+            const result = await loadOnlineSongAudioSource(
+                song,
+                'lossless',
+                makePrefetched('https://audio.test/prefetched-lossless.flac'),
+                { retry: { isCurrent: () => true, onRetrying, sleep } },
+            );
+
+            expect(result).toMatchObject({ kind: 'ok', audioSrc: 'blob:test', blobUrl: 'blob:test' });
+            expect(cachedAudioMock).toHaveBeenNthCalledWith(1, song, 'lossless');
+            expect(cachedAudioMock).toHaveBeenNthCalledWith(2, song, undefined);
+            expect(sourceMock).not.toHaveBeenCalled();
+            expect(onRetrying).not.toHaveBeenCalled();
+            expect(sleep).not.toHaveBeenCalled();
+        });
+
+        it('fails fast with unreachable without calling provider or retry sleep when offline and uncached', async () => {
+            goOffline();
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => { });
+            const sleep = vi.fn(async () => { });
+            const onRetrying = vi.fn();
+
+            try {
+                const result = await loadOnlineSongAudioSource(
+                    song,
+                    'high',
+                    makePrefetched('https://audio.test/prefetched.mp3'),
+                    { retry: { isCurrent: () => true, onRetrying, sleep } },
+                );
+
+                expect(result).toMatchObject({
+                    kind: 'unavailable',
+                    failure: { case: 'unreachable', operation: 'audio', providerId: 'kugou' },
+                });
+                expect(sourceMock).not.toHaveBeenCalled();
+                expect(onRetrying).not.toHaveBeenCalled();
+                expect(sleep).not.toHaveBeenCalled();
+                expect(warn).toHaveBeenCalledOnce();
+                expect(warn.mock.calls[0][0]).toBe('[OnlineFailure] audio kugou unreachable');
+            } finally {
+                warn.mockRestore();
+            }
+        });
+
+        it('still respects bypassMediaCache and distrusted cache when offline and returns unreachable', async () => {
+            goOffline();
+            cachedAudioMock.mockResolvedValue(new Blob([new Uint8Array([1])]));
+            const sleep = vi.fn(async () => { });
+
+            const bypassed = await loadOnlineSongAudioSource(song, 'high', null, {
+                bypassMediaCache: true,
+                retry: { isCurrent: () => true, sleep },
+            });
+            expect(bypassed).toMatchObject({ kind: 'unavailable', failure: { case: 'unreachable' } });
+            expect(cachedAudioMock).not.toHaveBeenCalled();
+            expect(sourceMock).not.toHaveBeenCalled();
+            expect(sleep).not.toHaveBeenCalled();
+
+            distrustCachedSongAudio(song);
+            const distrusted = await loadOnlineSongAudioSource(song, 'high', null, {
+                retry: { isCurrent: () => true, sleep },
+            });
+            expect(distrusted).toMatchObject({ kind: 'unavailable', failure: { case: 'unreachable' } });
+            expect(cachedAudioMock).not.toHaveBeenCalled();
+            expect(sourceMock).not.toHaveBeenCalled();
+            expect(sleep).not.toHaveBeenCalled();
+        });
+
+        it('aborts retry before sleep and falls back to another cached quality when network drops during initial request', async () => {
+            cachedAudioMock
+                .mockResolvedValueOnce(null)
+                .mockResolvedValueOnce(new Blob([new Uint8Array([3])]));
+            sourceMock.mockImplementationOnce(async () => {
+                goOffline();
+                throw new OnlineProviderError('network', 'dropped mid-request', 'kugou');
+            });
+            const sleep = vi.fn(async () => { });
+            const onRetrying = vi.fn();
+
+            const result = await loadOnlineSongAudioSource(song, 'lossless', null, {
+                retry: { isCurrent: () => true, onRetrying, sleep },
+            });
+
+            expect(result).toMatchObject({ kind: 'ok', audioSrc: 'blob:test', blobUrl: 'blob:test' });
+            expect(sourceMock).toHaveBeenCalledTimes(1);
+            expect(onRetrying).not.toHaveBeenCalled();
+            expect(sleep).not.toHaveBeenCalled();
+        });
+
+        it('aborts retry after sleep and falls back to another cached quality when network drops while waiting', async () => {
+            cachedAudioMock
+                .mockResolvedValueOnce(null)
+                .mockResolvedValueOnce(new Blob([new Uint8Array([4])]));
+            sourceMock.mockRejectedValue(new OnlineProviderError('network', 'transient', 'kugou'));
+            const onRetrying = vi.fn();
+            const sleep = vi.fn(async () => {
+                goOffline();
+            });
+
+            const result = await loadOnlineSongAudioSource(song, 'lossless', null, {
+                retry: { isCurrent: () => true, onRetrying, sleep },
+            });
+
+            expect(result).toMatchObject({ kind: 'ok', audioSrc: 'blob:test', blobUrl: 'blob:test' });
+            expect(sourceMock).toHaveBeenCalledTimes(1);
+            expect(onRetrying).toHaveBeenCalledTimes(1);
+            expect(sleep).toHaveBeenCalledTimes(1);
+        });
+
+        it('aborts retry after sleep and returns unreachable when no other cached quality exists', async () => {
+            sourceMock.mockRejectedValue(new OnlineProviderError('network', 'transient', 'kugou'));
+            const sleep = vi.fn(async () => {
+                goOffline();
+            });
+
+            const result = await loadOnlineSongAudioSource(song, 'high', null, {
+                retry: { isCurrent: () => true, sleep },
+            });
+
+            expect(result).toMatchObject({ kind: 'unavailable', failure: { case: 'unreachable' } });
+            expect(sourceMock).toHaveBeenCalledTimes(1);
+            expect(sleep).toHaveBeenCalledTimes(1);
         });
     });
 });
