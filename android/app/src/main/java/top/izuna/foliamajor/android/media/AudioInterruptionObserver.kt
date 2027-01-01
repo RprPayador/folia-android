@@ -2,6 +2,8 @@ package top.izuna.foliamajor.android.media
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
 import android.os.Build
@@ -129,6 +131,38 @@ object AudioInterruptionPolicy {
         }
         return activeMediaConfigCount >= 1
     }
+
+    // Raw AudioDeviceInfo.TYPE_* constants for pure JVM testability across SDK levels.
+    private const val DEVICE_TYPE_WIRED_HEADSET = 3
+    private const val DEVICE_TYPE_WIRED_HEADPHONES = 4
+    private const val DEVICE_TYPE_BLUETOOTH_SCO = 7
+    private const val DEVICE_TYPE_BLUETOOTH_A2DP = 8
+    private const val DEVICE_TYPE_USB_DEVICE = 11
+    private const val DEVICE_TYPE_USB_HEADSET = 22
+    private const val DEVICE_TYPE_HEARING_AID = 23
+    private const val DEVICE_TYPE_BLE_HEADSET = 26
+    private const val DEVICE_TYPE_BLE_SPEAKER = 27
+
+    fun isRemovableExternalOutputDeviceType(deviceType: Int): Boolean = when (deviceType) {
+        DEVICE_TYPE_WIRED_HEADSET,
+        DEVICE_TYPE_WIRED_HEADPHONES,
+        DEVICE_TYPE_BLUETOOTH_SCO,
+        DEVICE_TYPE_BLUETOOTH_A2DP,
+        DEVICE_TYPE_USB_DEVICE,
+        DEVICE_TYPE_USB_HEADSET,
+        DEVICE_TYPE_HEARING_AID,
+        DEVICE_TYPE_BLE_HEADSET,
+        DEVICE_TYPE_BLE_SPEAKER,
+        -> true
+        else -> false
+    }
+
+    fun shouldTriggerBecomingNoisyOnOutputDevicesRemoved(
+        removedOutputDeviceTypes: Collection<Int>,
+        remainingOutputDeviceTypes: Collection<Int>,
+    ): Boolean =
+        removedOutputDeviceTypes.any(::isRemovableExternalOutputDeviceType) &&
+            remainingOutputDeviceTypes.none(::isRemovableExternalOutputDeviceType)
 
     fun resolveLockReleaseGraceMs(
         pausedByExternalInterruption: Boolean,
@@ -283,6 +317,7 @@ open class AudioInterruptionObserver(
         const val CONFLICT_CONFIRM_DEBOUNCE_MS = 600L
         const val PAUSE_DRAIN_CONFLICT_GRACE_MS = 2_000L
         const val START_SYNC_CONFLICT_GRACE_MS = 2_500L
+        const val BECOMING_NOISY_DEDUPE_WINDOW_MS = 500L
     }
 
     private val audioManager: AudioManager? =
@@ -292,6 +327,10 @@ open class AudioInterruptionObserver(
 
     private var modeChangedListener: Any? = null
     private var playbackCallback: Any? = null
+    private var audioDeviceCallback: Any? = null
+    private val noisyDedupeLock = Any()
+    private var lastBecomingNoisyAtMs: Long = Long.MIN_VALUE
+    private var lastBecomingNoisyEvent: AudioInterruptionEvent? = null
     private var legacyModePollingScheduled: Boolean = false
     @Volatile
     private var conflictGraceUntilMs: Long = 0L
@@ -483,6 +522,9 @@ open class AudioInterruptionObserver(
         // Initial passive snapshot (also serves as API < 31 baseline).
         pollAudioMode()
 
+        if (isAtLeastSdk(Build.VERSION_CODES.M, sdkIntProvider)) {
+            registerAudioDeviceCallbackApi23()
+        }
         if (isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider)) {
             registerModeChangedListenerApi31()
         }
@@ -499,6 +541,9 @@ open class AudioInterruptionObserver(
         cancelPendingConflictConfirm()
         if (!hasAudioManager()) return
 
+        if (isAtLeastSdk(Build.VERSION_CODES.M, sdkIntProvider)) {
+            unregisterAudioDeviceCallbackApi23()
+        }
         if (isAtLeastSdk(Build.VERSION_CODES.S, sdkIntProvider)) {
             unregisterModeChangedListenerApi31()
         }
@@ -553,15 +598,105 @@ open class AudioInterruptionObserver(
         syncLegacyModePolling()
     }
 
+    internal open fun readCurrentOutputDeviceTypes(): List<Int> {
+        val am = audioManager ?: return emptyList()
+        return try {
+            am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
+        } catch (_: SecurityException) {
+            emptyList()
+        } catch (_: IllegalStateException) {
+            emptyList()
+        }
+    }
+
+    internal fun handleOutputDevicesRemoved(
+        removedOutputDeviceTypes: Collection<Int>,
+        remainingOutputDeviceTypes: Collection<Int> = readCurrentOutputDeviceTypes(),
+    ): Boolean {
+        if (!isAppPlaybackActive() && !tracker.isExternalInterruptionActive()) {
+            return false
+        }
+        if (!AudioInterruptionPolicy.shouldTriggerBecomingNoisyOnOutputDevicesRemoved(
+                removedOutputDeviceTypes = removedOutputDeviceTypes,
+                remainingOutputDeviceTypes = remainingOutputDeviceTypes,
+            )
+        ) {
+            return false
+        }
+        recordBecomingNoisy()
+        return true
+    }
+
     fun recordBecomingNoisy(): AudioInterruptionEvent {
-        val event = tracker.onBecomingNoisy()
-        onEvent(event)
-        return event
+        val eventToDispatch: AudioInterruptionEvent
+        val shouldDispatch: Boolean
+        synchronized(noisyDedupeLock) {
+            val nowMs = clock()
+            val previousEvent = lastBecomingNoisyEvent
+            val elapsedSinceLastMs = if (lastBecomingNoisyAtMs == Long.MIN_VALUE) {
+                Long.MAX_VALUE
+            } else {
+                nowMs - lastBecomingNoisyAtMs
+            }
+            val isDuplicate = previousEvent != null &&
+                elapsedSinceLastMs in 0L until BECOMING_NOISY_DEDUPE_WINDOW_MS
+            if (isDuplicate) {
+                eventToDispatch = previousEvent
+                shouldDispatch = false
+            } else {
+                eventToDispatch = tracker.onBecomingNoisy()
+                lastBecomingNoisyAtMs = nowMs
+                lastBecomingNoisyEvent = eventToDispatch
+                shouldDispatch = true
+            }
+        }
+        if (shouldDispatch) {
+            onEvent(eventToDispatch)
+        }
+        return eventToDispatch
     }
 
     fun currentEvent(): AudioInterruptionEvent = tracker.currentEvent()
 
     fun isExternalInterruptionActive(): Boolean = tracker.isExternalInterruptionActive()
+
+    internal open fun registerAudioDeviceCallbackApi23() {
+        val am = audioManager ?: return
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                val removedOutputTypes = removedDevices.orEmpty()
+                    .filter { it.isSink }
+                    .map { it.type }
+                if (removedOutputTypes.isEmpty()) return
+                handleOutputDevicesRemoved(removedOutputTypes)
+            }
+        }
+        try {
+            am.registerAudioDeviceCallback(callback, mainHandler)
+            audioDeviceCallback = callback
+        } catch (_: SecurityException) {
+            audioDeviceCallback = null
+        } catch (_: IllegalArgumentException) {
+            audioDeviceCallback = null
+        } catch (_: IllegalStateException) {
+            audioDeviceCallback = null
+        }
+    }
+
+    internal open fun unregisterAudioDeviceCallbackApi23() {
+        val am = audioManager ?: return
+        val callback = audioDeviceCallback as? AudioDeviceCallback ?: return
+        audioDeviceCallback = null
+        try {
+            am.unregisterAudioDeviceCallback(callback)
+        } catch (_: SecurityException) {
+            // Ignore cleanup errors on shutdown.
+        } catch (_: IllegalArgumentException) {
+            // Ignore cleanup errors on shutdown.
+        } catch (_: IllegalStateException) {
+            // Ignore cleanup errors on shutdown.
+        }
+    }
 
     @RequiresApi(Build.VERSION_CODES.S)
     internal open fun registerModeChangedListenerApi31() {

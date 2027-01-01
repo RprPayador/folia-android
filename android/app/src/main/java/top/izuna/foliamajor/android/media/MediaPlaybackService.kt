@@ -1398,10 +1398,22 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             maxBufferingLockMs = BUFFERING_LOCK_BUDGET_MS,
         )
 
+    internal fun shouldListenForBecomingNoisy(): Boolean =
+        isPlaybackActive || (!explicitlyPausedByUser && isPausedByExternalInterruption())
+
+    internal fun syncNoisyReceiverRegistration() {
+        if (shouldListenForBecomingNoisy()) {
+            registerNoisyReceiver()
+        } else {
+            unregisterNoisyReceiver()
+        }
+    }
+
     internal fun onAudioInterruptionObserved(event: AudioInterruptionEvent) {
         if (!isAliveForUpdates()) return
         audioInterruptionListener?.invoke(event)
         audioInterruptionObserver?.syncLegacyModePolling()
+        syncNoisyReceiverRegistration()
         if (event.active && !isPlaybackActive) {
             PlaybackPowerLockPolicy.syncWifiLock(wifiLockHandle(), shouldHold = false)
             if (!explicitlyPausedByUser) {
@@ -1417,7 +1429,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     }
 
     internal fun handleBecomingNoisyBroadcast() {
-        if (!isPlaybackActive) return
+        if (!shouldListenForBecomingNoisy()) return
+        val shouldDispatchPause = isPlaybackActive
         val observer = audioInterruptionObserver
         if (observer != null) {
             observer.recordBecomingNoisy()
@@ -1425,7 +1438,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             audioInterruptionListener?.invoke(
                 AudioInterruptionEvent(
                     seq = AudioInterruptionSequence.nextSeq(),
-                    active = false,
+                    active = isPausedByExternalInterruption(),
                     phase = AudioInterruptionPhase.NOISY,
                     kind = AudioInterruptionKind.BECOMING_NOISY,
                     timestampMs = System.currentTimeMillis(),
@@ -1433,12 +1446,14 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
                 ),
             )
         }
-        handleControlAction("pause")
+        if (shouldDispatchPause) {
+            handleControlAction("pause")
+        }
     }
 
-    private val noisyReceiver = object : BroadcastReceiver() {
+    internal val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && isPlaybackActive) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && shouldListenForBecomingNoisy()) {
                 handleBecomingNoisyBroadcast()
             }
         }
@@ -2311,7 +2326,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         )
     }
 
-    private fun buildCurrentStateSnapshot(queueSnapshot: List<RecentPlaybackTrack>): MediaPlaybackStateSnapshot =
+    internal fun buildCurrentStateSnapshot(queueSnapshot: List<RecentPlaybackTrack>): MediaPlaybackStateSnapshot =
         MediaPlaybackStateSnapshot(
             title = currentTitle,
             artist = currentArtist,
@@ -2319,7 +2334,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             coverUrl = currentCoverUrl,
             isPlaying = isPlaying,
             durationMs = durationMs,
-            positionMs = positionMs,
+            positionMs = resolveCurrentPositionMs(),
             isBuffering = isBuffering,
             requiresNetwork = currentRequiresNetwork,
             mediaId = currentMediaId,
@@ -3012,7 +3027,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             registerNoisyReceiver()
             acquireLocks()
         } else {
-            unregisterNoisyReceiver()
+            syncNoisyReceiverRegistration()
             wakeLockController.onPlaybackPaused()
             if (PlaybackPowerLockPolicy.shouldReleaseWifiLockImmediatelyOnPause(isPausedByExternalInterruption())) {
                 PlaybackPowerLockPolicy.syncWifiLock(wifiLockHandle(), shouldHold = false)
@@ -3145,11 +3160,20 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             resolveActionLabel(R.string.media_action_close, "Close"),
         )
 
+    internal fun resolveCurrentPositionMs(nowElapsedMs: Long = currentElapsedRealtimeMs()): Long =
+        estimateCurrentPositionMs(
+            basePositionMs = positionMs,
+            durationMs = durationMs,
+            isPlaying = isPlaying && !isBuffering,
+            lastUpdateElapsedMs = positionUpdatedAtElapsedMs,
+            nowElapsedMs = nowElapsedMs,
+        )
+
     internal fun buildPlaybackState(updateTimeMs: Long = currentElapsedRealtimeMs()): PlaybackStateCompat =
         MediaNotificationBuilder.buildPlaybackState(
             isPlaying = isPlaying,
             isBuffering = isBuffering,
-            positionMs = positionMs,
+            positionMs = resolveCurrentPositionMs(updateTimeMs),
             updateTimeMs = updateTimeMs,
             activeQueueItemId = resolveActiveQueueItemId(),
             closeLabel = resolveActionLabel(R.string.media_action_close, "Close"),

@@ -921,3 +921,128 @@ class AudioInterruptionObserverTest {
         assertTrue("Expected no EXTERNAL_MEDIA_CONFLICT when resuming within 600ms debounce", emittedEvents.isEmpty())
     }
 }
+
+class AudioInterruptionDeviceCallbackTest {
+    @Test
+    fun policyClassifiesRemovableExternalOutputDevicesAndChecksRemainingOutputs() {
+        // Built-in outputs must never be classified as removable external output devices.
+        assertFalse(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(0))  // TYPE_UNKNOWN
+        assertFalse(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(1))  // TYPE_BUILTIN_EARPIECE
+        assertFalse(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(2))  // TYPE_BUILTIN_SPEAKER
+        assertFalse(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(18)) // TYPE_TELEPHONY
+        assertFalse(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(24)) // TYPE_BUILTIN_SPEAKER_SAFE
+
+        // Wired, Bluetooth, USB, hearing aid, and BLE external outputs must be recognized.
+        assertTrue(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(3))   // TYPE_WIRED_HEADSET
+        assertTrue(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(4))   // TYPE_WIRED_HEADPHONES
+        assertTrue(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(7))   // TYPE_BLUETOOTH_SCO
+        assertTrue(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(8))   // TYPE_BLUETOOTH_A2DP
+        assertTrue(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(11))  // TYPE_USB_DEVICE
+        assertTrue(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(22))  // TYPE_USB_HEADSET
+        assertTrue(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(23))  // TYPE_HEARING_AID
+        assertTrue(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(26))  // TYPE_BLE_HEADSET
+        assertTrue(AudioInterruptionPolicy.isRemovableExternalOutputDeviceType(27))  // TYPE_BLE_SPEAKER
+
+        // Removing the sole external output device triggers becoming noisy.
+        assertTrue(
+            AudioInterruptionPolicy.shouldTriggerBecomingNoisyOnOutputDevicesRemoved(
+                removedOutputDeviceTypes = listOf(8),
+                remainingOutputDeviceTypes = listOf(1, 2),
+            ),
+        )
+        // Switching between two external headsets must not trigger becoming noisy while another remains connected.
+        assertFalse(
+            AudioInterruptionPolicy.shouldTriggerBecomingNoisyOnOutputDevicesRemoved(
+                removedOutputDeviceTypes = listOf(8),
+                remainingOutputDeviceTypes = listOf(2, 4),
+            ),
+        )
+        assertFalse(
+            AudioInterruptionPolicy.shouldTriggerBecomingNoisyOnOutputDevicesRemoved(
+                removedOutputDeviceTypes = listOf(3),
+                remainingOutputDeviceTypes = listOf(2, 26),
+            ),
+        )
+        // Removing non-external devices never triggers becoming noisy.
+        assertFalse(
+            AudioInterruptionPolicy.shouldTriggerBecomingNoisyOnOutputDevicesRemoved(
+                removedOutputDeviceTypes = listOf(2),
+                remainingOutputDeviceTypes = emptyList(),
+            ),
+        )
+    }
+
+    @Test
+    fun audioDeviceCallbackRegistersDetectsCallRouteHeadsetRemovalAndDeduplicatesNoisyWindow() {
+        var nowMs = 80_000L
+        var appPlaying = false
+        var currentAudioMode = 0
+        var deviceCallbackRegisteredCount = 0
+        var deviceCallbackUnregisteredCount = 0
+        val emittedEvents = mutableListOf<AudioInterruptionEvent>()
+
+        val observer = object : AudioInterruptionObserver(
+            context = null,
+            mainHandler = null,
+            sdkIntProvider = { 33 },
+            serviceGeneration = 30L,
+            isAppPlaybackActive = { appPlaying },
+            clock = { nowMs },
+            onEvent = { emittedEvents.add(it) },
+        ) {
+            override fun hasAudioManager(): Boolean = true
+            override fun readCurrentAudioMode(): Int = currentAudioMode
+            override fun registerAudioDeviceCallbackApi23() {
+                deviceCallbackRegisteredCount++
+            }
+
+            override fun unregisterAudioDeviceCallbackApi23() {
+                deviceCallbackUnregisteredCount++
+            }
+        }
+
+        observer.start()
+        assertEquals(1, deviceCallbackRegisteredCount)
+
+        // Idle (neither playing nor in external interruption) -> removing headphones does not emit NOISY.
+        assertFalse(observer.handleOutputDevicesRemoved(listOf(8), listOf(2)))
+        assertTrue(emittedEvents.isEmpty())
+
+        // Enter call mode (MODE_IN_CALL = 2): external interruption active while playback is paused.
+        currentAudioMode = 2
+        observer.pollAudioMode()
+        assertEquals(1, emittedEvents.size)
+        assertEquals(AudioInterruptionPhase.BEGAN, emittedEvents[0].phase)
+
+        // Removing BT A2DP while wired headset is still attached -> must NOT emit NOISY.
+        assertFalse(observer.handleOutputDevicesRemoved(listOf(8), listOf(2, 3)))
+        assertEquals(1, emittedEvents.size)
+
+        // Removing the last external headset during call route -> emits NOISY.
+        nowMs += 1_000L
+        assertTrue(observer.handleOutputDevicesRemoved(listOf(3), listOf(1, 2)))
+        assertEquals(2, emittedEvents.size)
+        val firstNoisy = emittedEvents[1]
+        assertEquals(AudioInterruptionPhase.NOISY, firstNoisy.phase)
+        assertEquals(AudioInterruptionKind.BECOMING_NOISY, firstNoisy.kind)
+        assertTrue(firstNoisy.active)
+        assertEquals(2, firstNoisy.audioMode)
+
+        // Simultaneous ACTION_AUDIO_BECOMING_NOISY within 500ms dedupe window -> suppressed (no duplicate dispatch).
+        nowMs += 200L
+        val dedupedNoisy = observer.recordBecomingNoisy()
+        assertEquals(firstNoisy.seq, dedupedNoisy.seq)
+        assertEquals(2, emittedEvents.size)
+
+        // After 500ms cooldown expires while actively playing -> new NOISY event is emitted.
+        nowMs += AudioInterruptionObserver.BECOMING_NOISY_DEDUPE_WINDOW_MS
+        appPlaying = true
+        assertTrue(observer.handleOutputDevicesRemoved(listOf(26), listOf(2)))
+        assertEquals(3, emittedEvents.size)
+        assertEquals(AudioInterruptionPhase.NOISY, emittedEvents[2].phase)
+        assertTrue(emittedEvents[2].seq > firstNoisy.seq)
+
+        observer.stop()
+        assertEquals(1, deviceCallbackUnregisteredCount)
+    }
+}

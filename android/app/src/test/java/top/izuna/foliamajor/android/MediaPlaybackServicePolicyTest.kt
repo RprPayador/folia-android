@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.AudioAttributes
+import android.net.TestUri
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -36,6 +37,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.izuna.foliamajor.android.media.AudioInterruptionEvent
+import top.izuna.foliamajor.android.media.AudioInterruptionKind
+import top.izuna.foliamajor.android.media.AudioInterruptionPhase
 import top.izuna.foliamajor.android.media.MediaArtworkCache
 import top.izuna.foliamajor.android.media.MediaBrowserAccessPolicy
 import top.izuna.foliamajor.android.media.MediaButtonClickStateMachine
@@ -49,6 +53,7 @@ import top.izuna.foliamajor.android.media.PlaybackPowerLockPolicy
 import top.izuna.foliamajor.android.media.PlaybackWakeLockController
 import top.izuna.foliamajor.android.media.RecentPlaybackStorage
 import top.izuna.foliamajor.android.media.RecentPlaybackStore
+import top.izuna.foliamajor.android.media.RecentPlaybackTrack
 import top.izuna.foliamajor.android.media.WakeLockHandle
 import top.izuna.foliamajor.android.media.WakeLockScheduler
 import top.izuna.foliamajor.android.media.WifiLockHandle
@@ -303,6 +308,9 @@ class MediaPlaybackServicePolicyTest {
         val balFallbackNotificationMediaIds = mutableListOf<String?>()
         val publishedQueues = mutableListOf<List<MediaSessionCompat.QueueItem>>()
         val publishedQueueTitles = mutableListOf<String>()
+        var registerNoisyReceiverCount: Int = 0
+        var unregisterNoisyReceiverCount: Int = 0
+        var noisyReceiverRegisteredInTest: Boolean = false
         var ownPackageNameOverride: String = "top.izuna.foliamajor.android"
         var ownUidOverride: Int = 10_123
         val platformSignaturePackages = mutableSetOf<String>()
@@ -401,9 +409,17 @@ class MediaPlaybackServicePolicyTest {
             return launchHostForResumeResult
         }
 
-        override fun registerNoisyReceiver() {}
+        override fun registerNoisyReceiver() {
+            if (noisyReceiverRegisteredInTest) return
+            noisyReceiverRegisteredInTest = true
+            registerNoisyReceiverCount++
+        }
 
-        override fun unregisterNoisyReceiver() {}
+        override fun unregisterNoisyReceiver() {
+            if (!noisyReceiverRegisteredInTest) return
+            noisyReceiverRegisteredInTest = false
+            unregisterNoisyReceiverCount++
+        }
 
         override fun isOnMainThread(): Boolean = onMainThread
 
@@ -5002,6 +5018,183 @@ class MediaPlaybackServicePolicyTest {
             assertEquals(1, service.expectedAppMediaStreamCount())
         } finally {
             MediaPlaybackService.actionListener = previousActionListener
+            MediaPlaybackService.resetCloseDismissal()
+        }
+    }
+
+    @Test
+    fun buildPlaybackStateExtrapolatesPlayingPositionWithoutMutatingAnchorAndRespectsBufferingAndDurationClamp() {
+        val service = TestMediaPlaybackService().apply {
+            elapsedRealtimeMs = 10_000L
+        }
+        service.applyStateUpdate(
+            MediaPlaybackStateSnapshot(
+                title = "Extrapolation Song",
+                artist = "Artist",
+                album = "Album",
+                coverUrl = "",
+                isPlaying = true,
+                isBuffering = false,
+                durationMs = 45_000L,
+                positionMs = 30_000L,
+                mediaId = "track-extrap",
+            ),
+        )
+        assertEquals(30_000L, service.positionMs)
+        assertEquals(10_000L, service.positionUpdatedAtElapsedMs)
+
+        // Playing for 8.5s without a new heartbeat -> extrapolated position advances without mutating anchor.
+        service.elapsedRealtimeMs = 18_500L
+        val playingState = service.buildPlaybackState()
+        assertEquals(PlaybackStateCompat.STATE_PLAYING, playingState.state)
+        assertEquals(38_500L, playingState.position)
+        assertEquals(18_500L, playingState.lastPositionUpdateTime)
+        assertEquals(30_000L, service.positionMs)
+        assertEquals(10_000L, service.positionUpdatedAtElapsedMs)
+
+        // Elapsed time past track end -> clamped to durationMs.
+        service.elapsedRealtimeMs = 40_000L
+        val clampedState = service.buildPlaybackState()
+        assertEquals(45_000L, clampedState.position)
+        assertEquals(30_000L, service.positionMs)
+
+        // Buffering must not extrapolate position (speed = 0.0f).
+        service.isBuffering = true
+        service.elapsedRealtimeMs = 18_500L
+        val bufferingState = service.buildPlaybackState()
+        assertEquals(PlaybackStateCompat.STATE_BUFFERING, bufferingState.state)
+        assertEquals(30_000L, bufferingState.position)
+
+        // Paused must not extrapolate position.
+        service.isBuffering = false
+        service.isPlaying = false
+        service.elapsedRealtimeMs = 25_000L
+        val pausedState = service.buildPlaybackState()
+        assertEquals(PlaybackStateCompat.STATE_PAUSED, pausedState.state)
+        assertEquals(30_000L, pausedState.position)
+    }
+
+    @Test
+    fun asyncArtworkAndQueueSyncPublishExtrapolatedPositionAndPersistLatestRecentCheckpoint() {
+        val tempCacheDir = java.nio.file.Files.createTempDirectory("folia-artwork-extrap-test").toFile()
+        try {
+            val artworkCache = MediaArtworkCache(tempCacheDir)
+            val store = RecentPlaybackStore(InMemoryRecentPlaybackStorage(), positionPersistThrottleMs = 0L)
+            val coverA = "https://p1.music.126.net/cover-a.jpg"
+            val coverB = "https://p1.music.126.net/cover-b.jpg"
+            val queue = listOf(
+                RecentPlaybackTrack("track-a", "Track A", "Artist A", "Album A", coverA, 180_000L),
+                RecentPlaybackTrack("track-b", "Track B", "Artist B", "Album B", coverB, 200_000L),
+            )
+            val service = TestMediaPlaybackService().apply {
+                elapsedRealtimeMs = 10_000L
+                testRecentStore = store
+                testArtworkCache = artworkCache
+                artworkContentUriResolver = { file -> TestUri("content://top.izuna.foliamajor.android.fileprovider/media_artwork/${file.name}") }
+                customCallFactory = OkHttpClient.Builder().addInterceptor { throw IOException("No network") }.build()
+            }
+            fun drainPosted() {
+                while (service.postedRunnables.isNotEmpty()) service.postedRunnables.removeAt(0).run()
+            }
+            service.applyStateUpdate(
+                MediaPlaybackStateSnapshot(
+                    title = "Track A", artist = "Artist A", album = "Album A", coverUrl = coverA,
+                    isPlaying = true, durationMs = 180_000L, positionMs = 20_000L, mediaId = "track-a",
+                    queue = queue, queueProvided = true,
+                ),
+            )
+            drainPosted()
+            assertEquals(20_000L, store.load()?.recentTrack?.positionMs)
+            val initialStateCount = service.playbackStates.size
+
+            // 7s later, async cover artwork finishes caching: snapshot & republished playback state must reflect 27_000L.
+            artworkCache.storeRemoteArtwork(coverA, byteArrayOf(1, 2, 3, 4), "image/jpeg")
+            service.elapsedRealtimeMs = 17_000L
+            assertEquals(27_000L, service.buildCurrentStateSnapshot(queue).positionMs)
+            service.applyFetchedArtwork(coverA, null)
+            drainPosted()
+            assertTrue(service.playbackStates.size > initialStateCount)
+            assertEquals(27_000L, service.playbackStates.last().position)
+            assertEquals(17_000L, service.playbackStates.last().lastPositionUpdateTime)
+            assertEquals(20_000L, service.positionMs)
+
+            // 2.5s later (9.5s from anchor), queue artwork finishes caching: snapshot & playback state reflect 29_500L.
+            val afterCoverACount = service.playbackStates.size
+            artworkCache.storeRemoteArtwork(coverB, byteArrayOf(5, 6, 7, 8), "image/jpeg")
+            service.elapsedRealtimeMs = 19_500L
+            assertEquals(29_500L, service.buildCurrentStateSnapshot(queue).positionMs)
+            service.onQueueArtworkCached(coverB)
+            drainPosted()
+            assertTrue(service.playbackStates.size > afterCoverACount)
+            assertEquals(29_500L, service.playbackStates.last().position)
+            assertEquals(19_500L, service.playbackStates.last().lastPositionUpdateTime)
+            assertEquals(20_000L, service.positionMs)
+            assertEquals(10_000L, service.positionUpdatedAtElapsedMs)
+        } finally {
+            tempCacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun externalInterruptionPauseRetainsNoisyReceiverReportsNoisyWithoutDoublePauseAndUnregistersOnEnd() {
+        val previousActionListener = MediaPlaybackService.actionListener
+        val previousInterruptionListener = MediaPlaybackService.audioInterruptionListener
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            assertFalse(MediaPlaybackService.MANAGES_NATIVE_AUDIO_FOCUS)
+
+            val dispatchedActions = mutableListOf<String>()
+            val dispatchedInterruptions = mutableListOf<AudioInterruptionEvent>()
+            MediaPlaybackService.actionListener = { action, _, _ -> dispatchedActions.add(action) }
+            MediaPlaybackService.audioInterruptionListener = { event -> dispatchedInterruptions.add(event) }
+
+            val service = TestMediaPlaybackService().apply { elapsedRealtimeMs = 10_000L }
+            val playingSnap = MediaPlaybackStateSnapshot(
+                title = "Song A", artist = "Artist", album = "Album", coverUrl = "",
+                isPlaying = true, durationMs = 180_000L, positionMs = 15_000L, mediaId = "song-a",
+            )
+            service.applyStateUpdate(playingSnap)
+            assertTrue(service.noisyReceiverRegisteredInTest)
+
+            // External interruption pauses playback -> noisyReceiver must remain registered.
+            service.pausedByExternalInterruptionOverride = true
+            service.applyStateUpdate(playingSnap.copy(isPlaying = false, positionMs = 16_000L))
+            assertTrue(service.shouldListenForBecomingNoisy())
+            assertTrue(service.noisyReceiverRegisteredInTest)
+
+            // ACTION_AUDIO_BECOMING_NOISY during external interruption emits NOISY without dispatching duplicate pause.
+            val noisyIntent = object : Intent() {
+                override fun getAction(): String = android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY
+            }
+            service.noisyReceiver.onReceive(null, noisyIntent)
+            assertEquals(1, dispatchedInterruptions.size)
+            assertEquals(AudioInterruptionPhase.NOISY, dispatchedInterruptions[0].phase)
+            assertEquals(AudioInterruptionKind.BECOMING_NOISY, dispatchedInterruptions[0].kind)
+            assertTrue(dispatchedInterruptions[0].active)
+            assertTrue(dispatchedActions.isEmpty())
+
+            // External interruption ends while still paused -> noisyReceiver is unregistered.
+            service.pausedByExternalInterruptionOverride = false
+            service.onAudioInterruptionObserved(
+                AudioInterruptionEvent(10L, false, AudioInterruptionPhase.ENDED, AudioInterruptionKind.CALL, timestampMs = 12_000L),
+            )
+            assertFalse(service.shouldListenForBecomingNoisy())
+            assertFalse(service.noisyReceiverRegisteredInTest)
+
+            // Race condition: pause arrives before BEGAN -> onAudioInterruptionObserved(BEGAN) re-registers noisyReceiver.
+            service.pausedByExternalInterruptionOverride = true
+            service.onAudioInterruptionObserved(
+                AudioInterruptionEvent(11L, true, AudioInterruptionPhase.BEGAN, AudioInterruptionKind.CALL, timestampMs = 13_000L),
+            )
+            assertTrue(service.noisyReceiverRegisteredInTest)
+
+            // Explicit user pause always unregisters noisyReceiver even if external interruption is active.
+            service.handleControlAction("pause")
+            assertFalse(service.shouldListenForBecomingNoisy())
+            assertFalse(service.noisyReceiverRegisteredInTest)
+        } finally {
+            MediaPlaybackService.actionListener = previousActionListener
+            MediaPlaybackService.audioInterruptionListener = previousInterruptionListener
             MediaPlaybackService.resetCloseDismissal()
         }
     }
