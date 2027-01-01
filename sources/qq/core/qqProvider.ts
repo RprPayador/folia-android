@@ -10,7 +10,7 @@ import type {
     FoliumSourceSong,
     FoliumSourceUser,
 } from '@folia/folium';
-import { asRecord, errorFields, errorMessage, readText } from '@folia/folium-source-kit';
+import { asRecord, errorFields, errorMessage, fetchPagesConcurrently, readText } from '@folia/folium-source-kit';
 import { isQqDesktop, isQqError, qqEnv, qqError, qqTextKey } from './qqEnv';
 import { fetchQQLyrics } from './qqLyricProvider';
 import { getQqLyricSearchAlias, normalizeQqCollection, normalizeQqSong, normalizeQqUser, qqSongMidOf } from './qqNormalize';
@@ -823,25 +823,75 @@ const getUserPlaylists = async (userId: string, limit: number, offset: number): 
 };
 
 const LIKED_SONG_PAGE_SIZE = 100;
+const LIKED_SONG_MAX_COUNT = 10000;
+const LIKED_SONG_FETCH_CONCURRENCY = 4;
 
 // The id of every liked song, read a page at a time, for 10000 songs at most.
 const getLikedSongIds = async (): Promise<{ ids: string[]; whole: boolean }> => {
-    const tracks: unknown[] = [];
-    let offset = 0;
-    let whole = false;
-    while (offset < 10000) {
-        const page = await loadRawLikedTracks(LIKED_SONG_PAGE_SIZE, offset);
+    const fetchPage = async (pageOffset: number) => {
+        const page = await loadRawLikedTracks(LIKED_SONG_PAGE_SIZE, pageOffset);
         // An answer without the list is no empty list: the read fails.
         if (!page.listed) throw qqError('invalid-response', 'QQ liked songs are missing');
+        return page;
+    };
+
+    const firstPage = await fetchPage(0);
+    const tracks: unknown[] = [...firstPage.tracks];
+    let offset = firstPage.tracks.length;
+    const firstEnded = !firstPage.more && (firstPage.total === undefined || offset >= firstPage.total);
+    // Whole where the list ends by QQ's own count of it or, where QQ gives no count, on a page
+    // that is not full: a full page without a count may have songs after it.
+    let whole = firstEnded && (firstPage.total !== undefined || firstPage.tracks.length < LIKED_SONG_PAGE_SIZE);
+    let done = firstPage.tracks.length === 0 || firstEnded;
+
+    if (!done && firstPage.total !== undefined && Number.isFinite(firstPage.total) && firstPage.total > 0 && firstPage.tracks.length === LIKED_SONG_PAGE_SIZE) {
+        const targetTotal = Math.min(firstPage.total, LIKED_SONG_MAX_COUNT);
+        const remainingOffsets: number[] = [];
+        for (let next = LIKED_SONG_PAGE_SIZE; next < targetTotal; next += LIKED_SONG_PAGE_SIZE) {
+            remainingOffsets.push(next);
+        }
+        if (remainingOffsets.length > 0) {
+            const fetched = await fetchPagesConcurrently(
+                remainingOffsets,
+                pageOffset => fetchPage(pageOffset),
+                {
+                    concurrency: LIKED_SONG_FETCH_CONCURRENCY,
+                    shouldStop: (page, pageOffset) => {
+                        const nextOffset = pageOffset + page.tracks.length;
+                        const ended = !page.more && (page.total === undefined || nextOffset >= page.total);
+                        return page.tracks.length === 0 || page.tracks.length < LIKED_SONG_PAGE_SIZE || ended;
+                    },
+                },
+            );
+            for (let i = 0; i < fetched.pages.length; i += 1) {
+                const pageOffset = remainingOffsets[i];
+                const page = fetched.pages[i];
+                tracks.push(...page.tracks);
+                const nextOffset = pageOffset + page.tracks.length;
+                const ended = !page.more && (page.total === undefined || nextOffset >= page.total);
+                whole = ended && (page.total !== undefined || page.tracks.length < LIKED_SONG_PAGE_SIZE);
+                offset = nextOffset;
+                if (page.tracks.length === 0 || ended) {
+                    done = true;
+                    break;
+                }
+                if (page.tracks.length < LIKED_SONG_PAGE_SIZE) {
+                    break;
+                }
+            }
+        }
+    }
+
+    while (!done && offset < LIKED_SONG_MAX_COUNT) {
+        const page = await fetchPage(offset);
         tracks.push(...page.tracks);
         const nextOffset = offset + page.tracks.length;
         const ended = !page.more && (page.total === undefined || nextOffset >= page.total);
-        // Whole where the list ends by QQ's own count of it or, where QQ gives no count, on a page
-        // that is not full: a full page without a count may have songs after it.
         whole = ended && (page.total !== undefined || page.tracks.length < LIKED_SONG_PAGE_SIZE);
         if (page.tracks.length === 0 || ended) break;
         offset = nextOffset;
     }
+
     return {
         ids: tracks.map(normalizeQqSong).map(song => song.id).filter(id => id !== ''),
         whole,

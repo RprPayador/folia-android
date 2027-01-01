@@ -91,4 +91,76 @@ describe('Bodian library adapter', () => {
         request.mockResolvedValueOnce({ list: [{ id: 1 }] });
         await expect(bodianLibrary.getLikedSongCount!('100')).resolves.toBeNull();
     });
+
+    it('fetches remaining Bodian liked pages concurrently when total is known and step is standard 100', async () => {
+        const makeItems = (offset: number, count: number) => Array.from({ length: count }, (_, idx) => ({ id: offset + idx + 1 }));
+        let inFlight = 0;
+        let maxInFlight = 0;
+        request.mockImplementation(async (_op: string, params?: Record<string, unknown>) => {
+            const offset = typeof params?.offset === 'number' ? params.offset : 0;
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise(resolve => setTimeout(resolve, offset === 0 ? 5 : (600 - offset) / 20));
+            inFlight -= 1;
+            return { list: makeItems(offset, Math.min(100, 600 - offset)), total: 600 };
+        });
+
+        const result = await bodianLibrary.getLikedSongIds!('100');
+        expect(maxInFlight).toBeGreaterThan(1);
+        expect(maxInFlight).toBeLessThanOrEqual(4);
+        expect(result.whole).toBe(true);
+        expect(result.ids).toEqual(Array.from({ length: 600 }, (_, idx) => String(idx + 1)));
+    });
+
+    it('falls back to serial pagination on missing total or non-standard bodianPagination cursor, and fails on middle page error', async () => {
+        const makeItems = (offset: number, count: number) => Array.from({ length: count }, (_, idx) => ({ id: offset + idx + 1 }));
+
+        // Missing total -> serial
+        let inFlight = 0;
+        let maxInFlight = 0;
+        request.mockImplementation(async (_op: string, params?: Record<string, unknown>) => {
+            const offset = typeof params?.offset === 'number' ? params.offset : 0;
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise(resolve => setTimeout(resolve, 5));
+            inFlight -= 1;
+            if (offset === 0) return { list: makeItems(0, 100) };
+            if (offset === 100) return { list: makeItems(100, 20) };
+            return { list: [] };
+        });
+        const noTotal = await bodianLibrary.getLikedSongIds!('100');
+        expect(maxInFlight).toBe(1);
+        expect(noTotal.whole).toBe(true);
+        expect(noTotal.ids).toHaveLength(120);
+
+        // Non-standard bodianPagination cursor (nextOffset !== 100) -> serial
+        request.mockReset();
+        inFlight = 0;
+        maxInFlight = 0;
+        request.mockImplementation(async (_op: string, params?: Record<string, unknown>) => {
+            const offset = typeof params?.offset === 'number' ? params.offset : 0;
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise(resolve => setTimeout(resolve, 5));
+            inFlight -= 1;
+            if (offset === 0) {
+                return { list: makeItems(0, 100), total: 220, bodianPagination: { nextOffset: 120, hasMore: true } };
+            }
+            return { list: makeItems(120, 100), total: 220, bodianPagination: { nextOffset: 220, hasMore: false } };
+        });
+        const cursorFallback = await bodianLibrary.getLikedSongIds!('100');
+        expect(maxInFlight).toBe(1);
+        expect(cursorFallback.whole).toBe(true);
+        expect(cursorFallback.ids).toHaveLength(200);
+        expect(request).toHaveBeenNthCalledWith(2, 'liked_songs', { limit: 100, offset: 120 });
+
+        // Middle page invalid-response rejects
+        request.mockReset();
+        request.mockImplementation(async (_op: string, params?: Record<string, unknown>) => {
+            const offset = typeof params?.offset === 'number' ? params.offset : 0;
+            if (offset === 200) return {};
+            return { list: makeItems(offset, 100), total: 600 };
+        });
+        await expect(bodianLibrary.getLikedSongIds!('100')).rejects.toMatchObject({ code: 'invalid-response' });
+    });
 });

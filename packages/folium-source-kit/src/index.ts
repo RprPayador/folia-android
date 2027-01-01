@@ -22,6 +22,12 @@ export { krcDecrypt } from './krcDecrypt.ts';
 export { LOGIN_REQUEST_LIMIT_MS, LoginRequestTimeout, dropLoginRequestLimits, isLoginRequestTimeout, withLoginRequestLimit } from './loginRequestLimit.ts';
 export { isConnectionResetMessage, isNetworkFailureMessage } from './networkErrorText.ts';
 export {
+    DEFAULT_PAGED_FETCH_CONCURRENCY,
+    fetchPagesConcurrently,
+    type FetchPagesOptions,
+    type FetchPagesResult,
+} from './pagedFetch.ts';
+export {
     createBridgeSourceEnv,
     createSourceTransportEnv,
     type BridgeAuthStatus,
