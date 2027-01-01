@@ -85,6 +85,8 @@ body:lang(vi) {
 }
 
 :root {
+  --text-secondary: #91919a;
+  --text-tertiary: rgba(244, 244, 245, 0.55);
   --scrollbar-track: #18181b;
   --scrollbar-thumb: #3f3f46;
   --scrollbar-thumb-hover: #52525b;
@@ -94,9 +96,24 @@ body:lang(vi) {
   --focus-ring-offset: 2px;
 }
 
+:root.is-daylight {
+  --text-secondary: #44403c;
+  --text-tertiary: rgba(28, 25, 23, 0.62);
+}
+
 :root.is-daylight,
 .is-daylight {
   --focus-ring-halo: var(--bg-color, #fafaf9);
+}
+
+@supports (color: color-mix(in srgb, #000, #fff)) {
+  :root {
+    --text-tertiary: color-mix(in srgb, var(--text-primary, #f4f4f5) 55%, transparent);
+  }
+
+  :root.is-daylight {
+    --text-tertiary: color-mix(in srgb, var(--text-primary, #1c1917) 62%, transparent);
+  }
 }
 
 @layer base {

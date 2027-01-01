@@ -24,7 +24,7 @@ export const createLyricExportTone = (accent: string, isDaylight: boolean): Lyri
 
 export const SectionHeading: React.FC<{ icon: LucideIcon; label: string }> = ({ icon: Icon, label }) => (
     <h3
-        className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider opacity-50"
+        className="mb-2.5 flex items-center gap-2 text-xs font-bold uppercase tracking-wider"
         style={{ color: 'var(--text-secondary)' }}
     >
         <Icon size={13} /> {label}
@@ -52,10 +52,10 @@ export const OptionCard: React.FC<{
             : { borderColor: tone.idleBorder }}
     >
         <span className="flex items-center gap-2 pr-6">
-            <Icon size={15} className={selected ? '' : 'opacity-50'} style={selected ? { color: tone.accent } : undefined} />
+            <Icon size={15} className={selected ? '' : 'text-[color:var(--text-tertiary)]'} style={selected ? { color: tone.accent } : undefined} />
             <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>{label}</span>
         </span>
-        <span className="text-[11px] leading-snug opacity-50" style={{ color: 'var(--text-secondary)' }}>{description}</span>
+        <span className="text-[11px] leading-snug" style={{ color: 'var(--text-secondary)' }}>{description}</span>
         <span
             className="absolute right-2.5 top-2.5 flex h-4 w-4 items-center justify-center rounded-full border transition-colors"
             style={selected ? { backgroundColor: tone.accent, borderColor: tone.accent } : { borderColor: tone.idleBorder }}
@@ -107,7 +107,7 @@ export const ToggleCard: React.FC<{
     <div className={`flex items-center justify-between gap-4 rounded-xl border p-4 ${cardClass}`}>
         <div className="min-w-0 space-y-1">
             <div className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>{label}</div>
-            <div className="text-xs opacity-50" style={{ color: 'var(--text-secondary)' }}>{description}</div>
+            <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>{description}</div>
         </div>
         <button
             type="button"
@@ -136,7 +136,7 @@ export const RunBar: React.FC<{
 }> = ({ tone, statusText, isRunning, canStart, startLabel, cancelLabel, onStart, onCancel }) => (
     <div data-ponder-lyric-export-run className="shrink-0 border-t px-4 py-3" style={{ borderColor: tone.idleBorder }}>
         <div className="mx-auto flex w-full max-w-lg items-center justify-between gap-4">
-            <div className="min-w-0 text-xs opacity-60" style={{ color: 'var(--text-secondary)' }} aria-live="polite">
+            <div className="min-w-0 text-xs" style={{ color: 'var(--text-secondary)' }} aria-live="polite">
                 {statusText}
             </div>
             {isRunning ? (

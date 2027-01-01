@@ -403,7 +403,7 @@ const LibraryTuiDirectory: React.FC<LibraryTuiDirectoryProps> = ({
     return (
         <div className="flex min-h-0 flex-1 flex-col" data-tui-directory={directoryKey}>
             <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-current/10 px-4 py-1 text-[12px]">
-                <span className="opacity-50" data-tui-home-count>
+                <span className="text-[color:var(--text-tertiary)]" data-tui-home-count>
                     {t('libraryTui.homeShown', { shown: displayItems.length, total: entries.length })}
                 </span>
                 {query ? <span data-tui-filter style={{ color: accentColor }}>{t('libraryTui.filter', { query })}</span> : null}
@@ -433,7 +433,7 @@ const LibraryTuiDirectory: React.FC<LibraryTuiDirectoryProps> = ({
                     </span>
                 ) : null}
             </div>
-            <div className={`grid shrink-0 ${LIBRARY_TUI_HOME_COLUMNS} gap-x-3 border-b border-current/10 px-4 py-1 text-[11px] uppercase tracking-wider opacity-45`}>
+            <div className={`grid shrink-0 ${LIBRARY_TUI_HOME_COLUMNS} gap-x-3 border-b border-current/10 px-4 py-1 text-[11px] uppercase tracking-wider text-[color:var(--text-tertiary)]`}>
                 <span />
                 <span />
                 <span>{t('libraryTui.columnName')}</span>
@@ -451,7 +451,7 @@ const LibraryTuiDirectory: React.FC<LibraryTuiDirectoryProps> = ({
                 className="relative min-h-0 flex-1"
             >
                 {rows.length === 0 ? (
-                    <div className="px-4 py-6 text-[13px] opacity-50" data-tui-empty>{emptyText}</div>
+                    <div className="px-4 py-6 text-[13px] text-[color:var(--text-tertiary)]" data-tui-empty>{emptyText}</div>
                 ) : (
                     <List
                         listRef={listRef}
