@@ -34,6 +34,8 @@ export function buildVisualSettingsConfig(): AppearanceConfig {
     songThemeAutoGenerateEnabled,
     themeGenerationSource: readStoredThemeGenerationSource(),
     followSystemTheme: storeThemeSettings.followSystemTheme,
+    aiThemeWordColorsEnabled: storeThemeSettings.aiThemeWordColorsEnabled,
+    aiThemeLyricsIconsEnabled: storeThemeSettings.aiThemeLyricsIconsEnabled,
     visualizerMode: storeVisualizer.visualizerMode,
     randomVisualizerModePerSong: storeVisualizer.randomVisualizerModePerSong,
     randomVisualizerModes: storeVisualizer.randomVisualizerModes,

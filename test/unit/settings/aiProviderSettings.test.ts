@@ -7,7 +7,10 @@ import { SettingsPageContext, type ElectronSettingsState, type SettingsPageConte
 import { clearElectronBridge, stubElectronBridge } from '../helpers/electronBridge';
 
 // Exercises the actual form guards so custom credentials cannot reach a default endpoint.
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({
+    useTranslation: () => ({ t: (key: string) => key }),
+    initReactI18next: { type: '3rdParty', init: vi.fn() },
+}));
 let root: Root | null = null;
 let host: HTMLDivElement;
 const save = vi.fn().mockResolvedValue(undefined);

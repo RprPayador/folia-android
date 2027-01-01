@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { generateThemeFromLyrics, isMissingAiApiKeyError } from '../services/aiText';
 import { saveToCache } from '../services/db';
 import { DualTheme, LyricData, SongResult, StatusMessage, Theme, ThemeMode } from '../types';
@@ -28,16 +29,19 @@ import { extractColors } from '../utils/colorExtractor';
 import { getSizedCoverUrl } from '../utils/coverUrl';
 import { isPureMusicLyricText } from '../utils/lyrics/pureMusic';
 import {
+    applyAnimationIntensityChange,
     buildThemeSourceModel,
     buildBuiltinDualTheme,
     buildDefaultCustomDualTheme,
     getBaseThemeForMode,
     resolveBgModeTheme,
 } from './themeControllerState';
+import { applyAiThemeDecorationPreference } from '../utils/aiThemeDecorations';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 import { usePlaybackStore } from '../stores/usePlaybackStore';
 import { setStatusMessage as setStatusMsg } from '../stores/useStatusMessageStore';
 import { endThemeOverrideForUserChoice, useThemeOverrideStore } from '../stores/useThemeOverrideStore';
+import { useThemeSettingsStore } from '../stores/useThemeSettingsStore';
 import { getStoredBoolean, readStoredJson, removeStoredKey, setStoredBoolean, setStoredJson } from '../stores/storagePrimitives';
 import { useStableCallbacks } from './useStableCallbacks';
 
@@ -142,6 +146,8 @@ export const resolveControllerTheme = ({
     previousTheme,
     overrideTheme = null,
     customPreferred = false,
+    aiThemeWordColorsEnabled = true,
+    aiThemeLyricsIconsEnabled = true,
 }: {
     bgMode: ThemeMode;
     aiTheme: DualTheme | null;
@@ -153,8 +159,14 @@ export const resolveControllerTheme = ({
     previousTheme: Theme;
     overrideTheme?: DualTheme | null;
     customPreferred?: boolean;
+    aiThemeWordColorsEnabled?: boolean;
+    aiThemeLyricsIconsEnabled?: boolean;
 }): Theme => {
-    const normalizeTheme = (nextTheme: Theme) => applyStoredAnimationIntensityToTheme(nextTheme);
+    const normalizeTheme = (nextTheme: Theme) => applyAiThemeDecorationPreference(
+        applyStoredAnimationIntensityToTheme(nextTheme),
+        aiThemeWordColorsEnabled,
+        aiThemeLyricsIconsEnabled,
+    );
 
     if (overrideTheme && !(customPreferred && customTheme)) {
         return normalizeTheme(getSelectedDualTheme(overrideTheme, isDaylight));
@@ -243,6 +255,10 @@ export function useThemeController({
     ));
     const [currentSongHasLocalAiTheme, setCurrentSongHasLocalAiTheme] = useState(false);
     const [isGeneratingTheme, setIsGeneratingTheme] = useState(false);
+    const { aiThemeWordColorsEnabled, aiThemeLyricsIconsEnabled } = useThemeSettingsStore(useShallow(state => ({
+        aiThemeWordColorsEnabled: state.aiThemeWordColorsEnabled,
+        aiThemeLyricsIconsEnabled: state.aiThemeLyricsIconsEnabled,
+    })));
     const themeOverride = useThemeOverrideStore(state => state.override);
     const overrideTheme = themeOverride?.theme ?? null;
     const customPreferredNow = isCustomThemePreferred && Boolean(customTheme);
@@ -338,18 +354,38 @@ export function useThemeController({
         }));
     }, [aiTheme, bgMode, customTheme, daylightTheme, defaultTheme, isDaylight, legacyTheme, overrideTheme, customPreferredNow]);
 
+    // Keep raw decorations on internal `theme` so toggling them off and back on, or editing in
+    // ThemePark, never loses saved wordColors/lyricsIcons; expose the filtered `visibleTheme`.
+    const visibleTheme = useMemo(
+        () => applyAiThemeDecorationPreference(theme, aiThemeWordColorsEnabled, aiThemeLyricsIconsEnabled),
+        [theme, aiThemeWordColorsEnabled, aiThemeLyricsIconsEnabled],
+    );
+
     // The song's light and dark themes: the pair `theme` is picked from by the app's mode (a scene takes
     // the one that fits its own picture, whatever that mode).
     const songThemePair = useMemo((): DualTheme => {
         const sources = {
             bgMode, aiTheme, legacyTheme, customTheme, defaultTheme, daylightTheme, previousTheme: theme,
             overrideTheme, customPreferred: customPreferredNow,
+            aiThemeWordColorsEnabled, aiThemeLyricsIconsEnabled,
         };
         return {
             light: resolveControllerTheme({ ...sources, isDaylight: true }),
             dark: resolveControllerTheme({ ...sources, isDaylight: false }),
         };
-    }, [aiTheme, bgMode, customTheme, daylightTheme, defaultTheme, legacyTheme, theme, overrideTheme, customPreferredNow]);
+    }, [
+        aiTheme,
+        bgMode,
+        customTheme,
+        daylightTheme,
+        defaultTheme,
+        legacyTheme,
+        theme,
+        overrideTheme,
+        customPreferredNow,
+        aiThemeWordColorsEnabled,
+        aiThemeLyricsIconsEnabled,
+    ]);
 
     const handleToggleDaylight = (isLight: boolean) => {
         setDaylightPreference(isLight);
@@ -786,7 +822,12 @@ export function useThemeController({
         if (isThemeAnimationIntensity(nextTheme.animationIntensity)) {
             saveStoredAnimationIntensity(nextTheme.animationIntensity);
         }
-        setTheme(applyStoredAnimationIntensityToTheme(nextTheme));
+        setTheme(previousTheme => applyAnimationIntensityChange({
+            previousTheme,
+            nextTheme,
+            wordColorsEnabled: aiThemeWordColorsEnabled,
+            lyricsIconsEnabled: aiThemeLyricsIconsEnabled,
+        }));
     };
 
     // Every one of these is invoked from an event, an effect or async work - never read during
@@ -817,7 +858,7 @@ export function useThemeController({
     });
 
     return {
-        theme,
+        theme: visibleTheme,
         songThemePair,
         aiTheme,
         customTheme,

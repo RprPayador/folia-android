@@ -15,6 +15,8 @@ import {
 import { BASE_DUAL_THEME } from '../../services/baseThemes';
 import type { ThemeCacheSongKey } from '../../services/themeCache';
 import { useThemeQuickEditorStore } from '../../stores/useThemeQuickEditorStore';
+import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
+import { applyAiThemeDecorationPreference } from '../../utils/aiThemeDecorations';
 import type { VisualizerTuningBundle } from '../visualizer/tuningRegistry';
 import type { VisualizerBackgroundConfig } from '../visualizer/backgrounds/definition';
 import StudioWindow from '../shared/StudioWindow';
@@ -129,21 +131,32 @@ const ThemePark: React.FC<ThemeParkProps> = ({
     const currentLineIndex = liveContent ? liveContent.currentLineIndex : sampleClock.currentLineIndex;
 
     const recommendedColors = useThemeRecommendedColors(baseTheme, coverUrl, 4);
+    const { aiThemeWordColorsEnabled, aiThemeLyricsIconsEnabled } = useThemeSettingsStore(useShallow(state => ({
+        aiThemeWordColorsEnabled: state.aiThemeWordColorsEnabled,
+        aiThemeLyricsIconsEnabled: state.aiThemeLyricsIconsEnabled,
+    })));
 
     const previewTheme = useMemo<DualTheme>(() => ({
-        light: {
+        light: applyAiThemeDecorationPreference({
             ...safeDraft.light,
             fontStyle: lyricsFontStyle,
             fontWeight: lyricsFontWeight ?? undefined,
             fontFamily: lyricsCustomFontFamily ?? undefined,
-        },
-        dark: {
+        }, aiThemeWordColorsEnabled, aiThemeLyricsIconsEnabled),
+        dark: applyAiThemeDecorationPreference({
             ...safeDraft.dark,
             fontStyle: lyricsFontStyle,
             fontWeight: lyricsFontWeight ?? undefined,
             fontFamily: lyricsCustomFontFamily ?? undefined,
-        },
-    }), [safeDraft, lyricsCustomFontFamily, lyricsFontStyle, lyricsFontWeight]);
+        }, aiThemeWordColorsEnabled, aiThemeLyricsIconsEnabled),
+    }), [
+        safeDraft,
+        lyricsCustomFontFamily,
+        lyricsFontStyle,
+        lyricsFontWeight,
+        aiThemeWordColorsEnabled,
+        aiThemeLyricsIconsEnabled,
+    ]);
 
     const isNameValid = isDualThemeNameValid(draft);
 
