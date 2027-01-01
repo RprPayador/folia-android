@@ -745,11 +745,6 @@
       "count": 16
     }
   },
-  "electron/externalUrlPolicy.cjs": {
-    "@stylistic/indent": {
-      "count": 25
-    }
-  },
   "electron/ffmpeg.cjs": {
     "@stylistic/eol-last": {
       "count": 1
@@ -882,11 +877,6 @@
       "count": 3
     }
   },
-  "electron/modSystem/modSignature.cjs": {
-    "no-useless-assignment": {
-      "count": 1
-    }
-  },
   "electron/modSystem/safeStart.cjs": {
     "no-useless-assignment": {
       "count": 1
@@ -895,11 +885,6 @@
   "electron/modSystem/zipInstall.cjs": {
     "no-useless-assignment": {
       "count": 1
-    }
-  },
-  "electron/preload.cjs": {
-    "@stylistic/indent": {
-      "count": 3
     }
   },
   "electron/remoteControlWindowGeometry.cjs": {

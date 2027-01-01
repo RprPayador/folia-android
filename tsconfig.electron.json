@@ -1,4 +1,5 @@
 {
+  "extends": "./tsconfig.electron.exclude.json",
   "compilerOptions": {
     "target": "ES2022",
     "lib": [
@@ -7,6 +8,7 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "allowJs": true,
+    "allowImportingTsExtensions": true,
     "checkJs": true,
     "noEmit": true,
     "strict": true,
@@ -16,11 +18,7 @@
     ]
   },
   "include": [
-    "electron/ipcAccessGuard.cjs",
-    "electron/aiCredentialStore.cjs",
-    "electron/debug/redactCredentials.cjs",
-    "electron/loginBackendIpc.cjs",
-    "electron/netease/credentialCookies.cjs",
-    "electron/qq/credentialCookies.cjs"
+    "electron/**/*.cjs",
+    "electron/**/*.d.cts"
   ]
 }
