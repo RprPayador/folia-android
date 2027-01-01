@@ -439,13 +439,16 @@ class MainActivity : BridgeActivity() {
             nextSeq = { shareContentSeq.incrementAndGet() },
             onClearConsumedIntent = ::clearConsumedIntent,
             activeProtectedIdsProvider = { FoliaAndroidPlugin.activeExternalAudioIdsSnapshot() },
-            stageUri = { rawUri, fallbackMimeType, protectedIds ->
+            activePlayingIdProvider = { FoliaAndroidPlugin.activePlayingExternalAudioIdSnapshot() },
+            stageUri = { rawUri, fallbackMimeType, hardProtectedIds, softProtectedIds, softProtectedPlayingIds ->
                 val uri = uriByRaw[rawUri] ?: rawUri.toUri()
                 externalAudioStagingStore.stageContentUri(
                     context = appContext,
                     uri = uri,
                     fallbackMimeType = fallbackMimeType,
-                    protectedIds = protectedIds,
+                    protectedIds = hardProtectedIds,
+                    softProtectedIds = softProtectedIds,
+                    softProtectedPlayingIds = softProtectedPlayingIds,
                 )
             },
             isStagedUriAvailable = { stagedUri -> externalAudioStagingStore.isStagedUriAvailable(stagedUri) },

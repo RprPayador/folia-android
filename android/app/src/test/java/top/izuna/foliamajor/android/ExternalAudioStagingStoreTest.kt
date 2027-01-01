@@ -1601,4 +1601,242 @@ class ExternalAudioStagingStoreTest {
                     .format(java.util.Locale.US, concTotalMs, concP95Ms, concReads, concWrites),
         )
     }
+
+    @Test
+    fun evictsInThreeTiersUnprotectedThenSoftQueueThenSoftPlayingAndNeverHardProtected() {
+        val cacheDir = tempFolder.newFolder("staging-three-tier-eviction")
+        var clock = 1_000L
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            maxFileCount = 3,
+            maxTotalBytes = 300L,
+            maxFileBytes = 200L,
+            clockMs = { clock },
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+
+        fun stage(name: String, size: Int = 50, hard: Set<String> = emptySet(), soft: Set<String> = emptySet(), playing: Set<String> = emptySet()) =
+            (store.stageStream(
+                sourceUri = "content://media/audio/$name",
+                displayName = "$name.mp3",
+                mimeType = "audio/mpeg",
+                openInputStream = { ByteArrayInputStream(ByteArray(size) { 1 }) },
+                protectedIds = hard,
+                softProtectedIds = soft,
+                softProtectedPlayingIds = playing,
+            ) as ExternalAudioStageResult.Success).entry
+
+        // Oldest is soft-playing (t=1000), next is soft-queue (t=2000), newest is unprotected stale cache (t=3000).
+        val oldPlaying = stage("old-playing")
+        clock = 2_000L
+        val oldQueue = stage("old-queue")
+        clock = 3_000L
+        val unprotectedStale = stage("unprotected-stale")
+
+        val softQueue = setOf(oldPlaying.id, oldQueue.id)
+        val softPlaying = setOf(oldPlaying.id)
+
+        // New track 1: even though unprotectedStale is newest, Tier 0 (unprotected) must be evicted first.
+        clock = 4_000L
+        val new1 = stage("new-1", hard = emptySet(), soft = softQueue, playing = softPlaying)
+        assertNull("Unprotected stale entry must be evicted before any soft-protected entry", store.resolveStagedEntry(unprotectedStale.stagedUri, false))
+        assertNotNull("Soft-protected queue entry must survive while unprotected cache can be evicted", store.resolveStagedEntry(oldQueue.stagedUri, false))
+        assertNotNull("Soft-protected playing entry must survive", store.resolveStagedEntry(oldPlaying.stagedUri, false))
+
+        // New track 2: Tier 1 (oldQueue) must be evicted before Tier 2 (oldPlaying).
+        clock = 5_000L
+        val new2 = stage("new-2", hard = setOf(new1.id), soft = softQueue, playing = softPlaying)
+        assertNull("Soft-protected non-playing queue entry must be evicted before playing entry", store.resolveStagedEntry(oldQueue.stagedUri, false))
+        assertNotNull("Soft-protected playing entry must survive when non-playing queue entry suffices", store.resolveStagedEntry(oldPlaying.stagedUri, false))
+        assertNotNull(store.resolveStagedEntry(new1.stagedUri, false))
+        assertNotNull(store.resolveStagedEntry(new2.stagedUri, false))
+
+        // New track 3: now only Tier 2 (oldPlaying) can be evicted; hard-protected new1 & new2 must never be evicted.
+        clock = 6_000L
+        val new3 = stage("new-3", hard = setOf(new1.id, new2.id), soft = softQueue, playing = softPlaying)
+        assertNull("Soft-protected playing entry must be evicted when quota is still needed", store.resolveStagedEntry(oldPlaying.stagedUri, false))
+        assertNotNull(store.resolveStagedEntry(new1.stagedUri, false))
+        assertNotNull(store.resolveStagedEntry(new2.stagedUri, false))
+        assertNotNull(store.resolveStagedEntry(new3.stagedUri, false))
+
+        // New track 4 in the same batch exceeds hard-protected maxFileCount=3 -> must fail without evicting new1..new3.
+        clock = 7_000L
+        val overflow = store.stageStream(
+            sourceUri = "content://media/audio/new-4",
+            displayName = "new-4.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream(ByteArray(50) { 2 }) },
+            protectedIds = setOf(new1.id, new2.id, new3.id),
+            softProtectedIds = softQueue,
+            softProtectedPlayingIds = softPlaying,
+        )
+        assertTrue(overflow is ExternalAudioStageResult.Failure)
+        assertEquals(ExternalAudioStagingStore.REASON_QUOTA_EXCEEDED, (overflow as ExternalAudioStageResult.Failure).reason)
+        assertNotNull(store.resolveStagedEntry(new1.stagedUri, false))
+        assertNotNull(store.resolveStagedEntry(new2.stagedUri, false))
+        assertNotNull(store.resolveStagedEntry(new3.stagedUri, false))
+    }
+
+    @Test
+    fun replacesFull32TrackQuotaWithSingleTrackAndFullNew32TrackBatchWithoutDeadlock() {
+        val cacheDir = tempFolder.newFolder("staging-full-32-replacement")
+        var clock = 10_000L
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            maxFileCount = ExternalAudioStagingStore.DEFAULT_MAX_FILE_COUNT,
+            maxTotalBytes = ExternalAudioStagingStore.DEFAULT_MAX_TOTAL_BYTES,
+            maxFileBytes = ExternalAudioStagingStore.DEFAULT_MAX_FILE_BYTES,
+            clockMs = { clock },
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+
+        // Stage full 32-track batch A.
+        val batchAIds = LinkedHashSet<String>()
+        for (i in 1..32) {
+            clock += 10L
+            val res = store.stageStream(
+                sourceUri = "content://media/audio/a/$i",
+                displayName = "a-$i.mp3",
+                mimeType = "audio/mpeg",
+                openInputStream = { ByteArrayInputStream("batch-a-$i".toByteArray(StandardCharsets.UTF_8)) },
+                protectedIds = batchAIds,
+            ) as ExternalAudioStageResult.Success
+            batchAIds.add(res.entry.id)
+        }
+        assertEquals(32, store.listEntries().size)
+        val batchAPlaying = batchAIds.first()
+
+        // Open 1 new track while batch A (32 tracks) is soft-protected: must succeed and keep batchAPlaying alive.
+        clock += 10L
+        val singleResult = store.stageStream(
+            sourceUri = "content://media/audio/single/1",
+            displayName = "single.mp3",
+            mimeType = "audio/mpeg",
+            openInputStream = { ByteArrayInputStream("single-track".toByteArray(StandardCharsets.UTF_8)) },
+            protectedIds = emptySet(),
+            softProtectedIds = batchAIds,
+            softProtectedPlayingIds = setOf(batchAPlaying),
+        )
+        assertTrue("Expected single new track to replace 1 non-playing old track", singleResult is ExternalAudioStageResult.Success)
+        assertTrue("Old playing track should survive when only 1 slot is needed", store.isStagedUriAvailable(batchAPlaying))
+        assertEquals(32, store.listEntries().size)
+
+        // Now stage a full 32-track batch B while previous active set is soft-protected: all 32 must succeed.
+        val batchBIds = LinkedHashSet<String>()
+        for (i in 1..32) {
+            clock += 10L
+            val res = store.stageStream(
+                sourceUri = "content://media/audio/b/$i",
+                displayName = "b-$i.mp3",
+                mimeType = "audio/mpeg",
+                openInputStream = { ByteArrayInputStream("batch-b-$i".toByteArray(StandardCharsets.UTF_8)) },
+                protectedIds = batchBIds,
+                softProtectedIds = batchAIds,
+                softProtectedPlayingIds = setOf(batchAPlaying),
+            )
+            assertTrue("Expected batch B track $i to succeed without quota deadlock", res is ExternalAudioStageResult.Success)
+            batchBIds.add((res as ExternalAudioStageResult.Success).entry.id)
+        }
+        assertEquals(32, batchBIds.size)
+        assertEquals(batchBIds, store.listEntries().map { it.id }.toSet())
+    }
+
+    @Test
+    fun replacesNearFullTotalByteQuotaWithoutDeadlockAndPreservesPlayingWhenPartialEvictionSuffices() {
+        val cacheDir = tempFolder.newFolder("staging-full-bytes-replacement")
+        var clock = 20_000L
+        // Proportional to 512 MiB total / 256 MiB per file.
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            maxFileCount = 32,
+            maxTotalBytes = 512L,
+            maxFileBytes = 256L,
+            clockMs = { clock },
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+
+        val oldPlaying = (store.stageStream(
+            sourceUri = "content://media/audio/big/1",
+            displayName = "big1.flac",
+            mimeType = "audio/flac",
+            expectedSizeBytes = 250L,
+            openInputStream = { ByteArrayInputStream(ByteArray(250) { 1 }) },
+        ) as ExternalAudioStageResult.Success).entry
+        clock += 100L
+        val oldQueue = (store.stageStream(
+            sourceUri = "content://media/audio/big/2",
+            displayName = "big2.flac",
+            mimeType = "audio/flac",
+            expectedSizeBytes = 250L,
+            openInputStream = { ByteArrayInputStream(ByteArray(250) { 2 }) },
+            protectedIds = setOf(oldPlaying.id),
+        ) as ExternalAudioStageResult.Success).entry
+        // Total is now 500 / 512 bytes.
+
+        // Incoming 200-byte track needs 188 bytes freed -> evicts oldQueue (250 bytes), keeps oldPlaying (250 bytes).
+        clock += 100L
+        val partial = store.stageStream(
+            sourceUri = "content://media/audio/big/3",
+            displayName = "big3.flac",
+            mimeType = "audio/flac",
+            expectedSizeBytes = 200L,
+            openInputStream = { ByteArrayInputStream(ByteArray(200) { 3 }) },
+            protectedIds = emptySet(),
+            softProtectedIds = setOf(oldPlaying.id, oldQueue.id),
+            softProtectedPlayingIds = setOf(oldPlaying.id),
+        )
+        assertTrue(partial is ExternalAudioStageResult.Success)
+        assertFalse(store.isStagedUriAvailable(oldQueue.stagedUri))
+        assertTrue(store.isStagedUriAvailable(oldPlaying.stagedUri))
+        val partialEntry = (partial as ExternalAudioStageResult.Success).entry
+
+        // Second 250-byte track in same batch -> total would be 250 + 200 + 250 = 700 > 512 -> evicts oldPlaying (Tier 2).
+        clock += 100L
+        val full = store.stageStream(
+            sourceUri = "content://media/audio/big/4",
+            displayName = "big4.flac",
+            mimeType = "audio/flac",
+            expectedSizeBytes = 250L,
+            openInputStream = { ByteArrayInputStream(ByteArray(250) { 4 }) },
+            protectedIds = setOf(partialEntry.id),
+            softProtectedIds = setOf(oldPlaying.id, oldQueue.id),
+            softProtectedPlayingIds = setOf(oldPlaying.id),
+        )
+        assertTrue(full is ExternalAudioStageResult.Success)
+        assertFalse(store.isStagedUriAvailable(oldPlaying.stagedUri))
+        assertTrue(store.isStagedUriAvailable(partialEntry.stagedUri))
+        assertTrue(store.isStagedUriAvailable((full as ExternalAudioStageResult.Success).entry.stagedUri))
+    }
+
+    @Test
+    fun recognizesAndStagesApplicationOggWithExtensionlessOpaqueUriWhileRejectingOctetStream() {
+        assertEquals("ogg", ExternalAudioStagingStore.resolveAudioExtension(null, "application/ogg"))
+        assertEquals("ogg", ExternalAudioStagingStore.resolveAudioExtension("opaque-42", " APPLICATION/OGG; codecs=opus "))
+        assertTrue(ExternalAudioStagingStore.isSupportedExternalAudio(null, "application/ogg"))
+        assertTrue(ExternalAudioStagingStore.isSupportedExternalAudio("opaque-42", "APPLICATION/OGG; codecs=vorbis"))
+        assertFalse(ExternalAudioStagingStore.isSupportedExternalAudio("opaque-42", "application/octet-stream"))
+
+        val cacheDir = tempFolder.newFolder("staging-application-ogg")
+        val store = ExternalAudioStagingStore(
+            cacheDir = cacheDir,
+            metadataExtractor = makeMetadataExtractor(hasEmbeddedCover = false),
+            coverExtractor = { null },
+        )
+        val oggBytes = "OggS-fake-vorbis-payload".toByteArray(StandardCharsets.UTF_8)
+        val result = store.stageStream(
+            sourceUri = "content://com.android.providers.downloads.documents/document/999",
+            displayName = null,
+            mimeType = "application/ogg",
+            openInputStream = { ByteArrayInputStream(oggBytes) },
+        )
+        assertTrue("Expected application/ogg stream to stage successfully", result is ExternalAudioStageResult.Success)
+        val entry = (result as ExternalAudioStageResult.Success).entry
+        assertTrue("Expected .ogg staged file name, got ${entry.fileName}", entry.fileName.endsWith(".ogg"))
+        assertEquals("Audio.ogg", entry.displayName)
+        assertEquals("audio/ogg", entry.mimeType)
+        assertArrayEquals(oggBytes, result.file.readBytes())
+    }
 }

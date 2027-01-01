@@ -1136,4 +1136,52 @@ class FoliaAndroidPluginLifecycleTest {
             MediaPlaybackService.frontendBridgeReady = previousReady
         }
     }
+
+    @Test
+    fun distinguishesActivePlayingExternalAudioIdFromFullActiveQueueSnapshot() {
+        FoliaAndroidPlugin.clearActiveExternalAudioIds()
+        try {
+            assertNull(FoliaAndroidPlugin.activePlayingExternalAudioIdSnapshot())
+            assertTrue(FoliaAndroidPlugin.activeExternalAudioIdsSnapshot().isEmpty())
+
+            val id1 = "11111111111111111111111111111111"
+            val id2 = "22222222222222222222222222222222"
+            val id3 = "33333333333333333333333333333333"
+            FoliaAndroidPlugin.setActiveExternalAudioIds(listOf(id1, id2, id3))
+
+            assertEquals(id1, FoliaAndroidPlugin.activePlayingExternalAudioIdSnapshot())
+            assertEquals(setOf(id1, id2, id3), FoliaAndroidPlugin.activeExternalAudioIdsSnapshot())
+
+            // Switching playback to id2 updates active playing snapshot while preserving full active queue snapshot.
+            FoliaAndroidPlugin.updateActiveExternalAudioFromMediaState(
+                activeMediaId = "local:android-external-audio:folia-external-audio://staged/$id2",
+                queueMediaIds = listOf(
+                    "local:android-external-audio:folia-external-audio://staged/$id1",
+                    "local:android-external-audio:folia-external-audio://staged/$id2",
+                    "local:android-external-audio:folia-external-audio://staged/$id3",
+                ),
+                queueProvided = true,
+            )
+            assertEquals(id2, FoliaAndroidPlugin.activePlayingExternalAudioIdSnapshot())
+            assertEquals(setOf(id1, id2, id3), FoliaAndroidPlugin.activeExternalAudioIdsSnapshot())
+
+            // Switching active track to a non-external track clears playing snapshot while queue still retains external items.
+            FoliaAndroidPlugin.updateActiveExternalAudioFromMediaState(
+                activeMediaId = "netease:186016",
+                queueMediaIds = listOf(
+                    "netease:186016",
+                    "local:android-external-audio:folia-external-audio://staged/$id2",
+                ),
+                queueProvided = true,
+            )
+            assertNull(FoliaAndroidPlugin.activePlayingExternalAudioIdSnapshot())
+            assertEquals(setOf(id1, id2, id3), FoliaAndroidPlugin.activeExternalAudioIdsSnapshot())
+
+            FoliaAndroidPlugin.clearActiveExternalAudioIds()
+            assertNull(FoliaAndroidPlugin.activePlayingExternalAudioIdSnapshot())
+            assertTrue(FoliaAndroidPlugin.activeExternalAudioIdsSnapshot().isEmpty())
+        } finally {
+            FoliaAndroidPlugin.clearActiveExternalAudioIds()
+        }
+    }
 }

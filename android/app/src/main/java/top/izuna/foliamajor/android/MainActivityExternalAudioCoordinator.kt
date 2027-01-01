@@ -28,14 +28,8 @@ internal data class ExtractedExternalAudioIntent(
 
 internal object MainActivityExternalAudioCoordinator {
 
-    internal fun normalizeAudioMimeType(rawMimeType: String?): String? {
-        val normalized = rawMimeType
-            ?.substringBefore(';')
-            ?.trim()
-            ?.lowercase(Locale.US)
-            .orEmpty()
-        return normalized.takeIf { it.startsWith("audio/") }
-    }
+    internal fun normalizeAudioMimeType(rawMimeType: String?): String? =
+        ExternalAudioStagingStore.normalizeSupportedAudioMimeType(rawMimeType)
 
     /**
      * 从系统 `ACTION_VIEW` / `ACTION_SEND` / `ACTION_SEND_MULTIPLE` Intent 值对象中提取去重后的外部音频候选 URI 列表
@@ -87,7 +81,7 @@ internal object MainActivityExternalAudioCoordinator {
             input.streamUris.forEach { uris.add(it.rawUri) }
             input.clipDataUris.forEach { uris.add(it.rawUri) }
             input.dataUri?.let { uris.add(it.rawUri) }
-            if (normalizedMime.startsWith("audio/") || uris.isNotEmpty()) {
+            if (normalizeAudioMimeType(input.mimeType) != null || uris.isNotEmpty()) {
                 return ExtractedExternalAudioIntent(
                     candidateUris = uris.toList(),
                     resolvedMimeType = input.mimeType,
@@ -100,7 +94,7 @@ internal object MainActivityExternalAudioCoordinator {
             val uris = LinkedHashSet<String>()
             input.streamUris.forEach { uris.add(it.rawUri) }
             input.clipDataUris.forEach { uris.add(it.rawUri) }
-            if (normalizedMime.startsWith("audio/") || uris.isNotEmpty()) {
+            if (normalizeAudioMimeType(input.mimeType) != null || uris.isNotEmpty()) {
                 return ExtractedExternalAudioIntent(
                     candidateUris = uris.toList(),
                     resolvedMimeType = input.mimeType,
@@ -121,9 +115,94 @@ internal object MainActivityExternalAudioCoordinator {
         mimeTypeResolver: (rawUri: String) -> String? = { null },
     ): List<String>? = extractCandidateIntent(input, mimeTypeResolver)?.candidateUris
 
+    private data class StagedBatchOutcome(
+        val survivingItems: List<ExternalAudioIntentItem>,
+        val survivingIds: Set<String>,
+        val skippedCount: Int,
+        val lastFailureReason: String?,
+    )
+
+    private fun stageCandidateBatch(
+        mimeType: String?,
+        candidateUris: List<String>,
+        softProtectedIds: Set<String>,
+        softProtectedPlayingIds: Set<String>,
+        stageUri: (
+            rawUri: String,
+            fallbackMimeType: String?,
+            hardProtectedIds: Set<String>,
+            softProtectedIds: Set<String>,
+            softProtectedPlayingIds: Set<String>,
+        ) -> ExternalAudioStageResult,
+        isStagedUriAvailable: (stagedUri: String) -> Boolean,
+    ): StagedBatchOutcome {
+        val stagedItems = ArrayList<ExternalAudioIntentItem>(candidateUris.size)
+        var skippedCount = 0
+        var lastFailureReason: String? = null
+        val batchHardProtectedIds = LinkedHashSet<String>()
+
+        for (rawUri in candidateUris) {
+            when (
+                val result = stageUri(
+                    rawUri,
+                    mimeType,
+                    batchHardProtectedIds,
+                    softProtectedIds,
+                    softProtectedPlayingIds,
+                )
+            ) {
+                is ExternalAudioStageResult.Success -> {
+                    val entry = result.entry
+                    batchHardProtectedIds.add(entry.id)
+                    val stagedUri = entry.stagedUri
+                    stagedItems.add(
+                        ExternalAudioIntentItem(
+                            audioUri = stagedUri,
+                            audioProxyUrl = AndroidLocalLibraryHelper.buildExternalAudioMediaUrl(stagedUri, "audio"),
+                            mimeType = entry.mimeType,
+                            displayName = entry.displayName,
+                            durationMs = entry.durationMs,
+                            fileSize = entry.fileSize,
+                            title = entry.title,
+                            artist = entry.artist,
+                            album = entry.album,
+                            hasEmbeddedCover = entry.hasEmbeddedCover,
+                        ),
+                    )
+                }
+
+                is ExternalAudioStageResult.Failure -> {
+                    skippedCount += 1
+                    lastFailureReason = result.reason
+                }
+            }
+        }
+
+        val survivingItems = ArrayList<ExternalAudioIntentItem>(stagedItems.size)
+        val survivingIds = LinkedHashSet<String>(stagedItems.size)
+        for (item in stagedItems) {
+            if (isStagedUriAvailable(item.audioUri)) {
+                survivingItems.add(item)
+                AndroidLocalLibraryHelper.parseStagedExternalAudioId(item.audioUri)?.let { survivingIds.add(it) }
+            } else {
+                skippedCount += 1
+                if (lastFailureReason == null) {
+                    lastFailureReason = ExternalAudioStagingStore.REASON_QUOTA_EXCEEDED
+                }
+            }
+        }
+        return StagedBatchOutcome(
+            survivingItems = survivingItems,
+            survivingIds = survivingIds,
+            skippedCount = skippedCount,
+            lastFailureReason = lastFailureReason,
+        )
+    }
+
     /**
      * 编排外部音频 Intent 的消费清理、合法 URI 预检、后台批量暂存、部分失败统计、线程池拒绝回退与宿主销毁守卫。
      */
+    @Suppress("LongParameterList")
     fun handleIncomingExternalAudio(
         action: String,
         mimeType: String?,
@@ -131,7 +210,14 @@ internal object MainActivityExternalAudioCoordinator {
         nextSeq: () -> Long,
         onClearConsumedIntent: () -> Unit,
         activeProtectedIdsProvider: () -> Set<String>,
-        stageUri: (rawUri: String, fallbackMimeType: String?, protectedIds: Set<String>) -> ExternalAudioStageResult,
+        activePlayingIdProvider: () -> String? = { null },
+        stageUri: (
+            rawUri: String,
+            fallbackMimeType: String?,
+            hardProtectedIds: Set<String>,
+            softProtectedIds: Set<String>,
+            softProtectedPlayingIds: Set<String>,
+        ) -> ExternalAudioStageResult,
         isStagedUriAvailable: (stagedUri: String) -> Boolean = { true },
         onUpdateActiveExternalAudioIds: (Set<String>) -> Unit = {},
         executeAsync: (Runnable) -> Unit,
@@ -159,56 +245,19 @@ internal object MainActivityExternalAudioCoordinator {
         }
 
         val task = Runnable {
-            val stagedItems = ArrayList<ExternalAudioIntentItem>(candidateUris.size)
-            var skippedCount = 0
-            var lastFailureReason: String? = null
-            val batchProtectedIds = LinkedHashSet(activeProtectedIdsProvider())
+            val softProtectedIds = activeProtectedIdsProvider().toSet()
+            val softProtectedPlayingIds = activePlayingIdProvider()?.let(::setOf) ?: emptySet()
+            val outcome = stageCandidateBatch(
+                mimeType = mimeType,
+                candidateUris = candidateUris,
+                softProtectedIds = softProtectedIds,
+                softProtectedPlayingIds = softProtectedPlayingIds,
+                stageUri = stageUri,
+                isStagedUriAvailable = isStagedUriAvailable,
+            )
 
-            for (rawUri in candidateUris) {
-                when (val result = stageUri(rawUri, mimeType, batchProtectedIds)) {
-                    is ExternalAudioStageResult.Success -> {
-                        val entry = result.entry
-                        batchProtectedIds.add(entry.id)
-                        val stagedUri = entry.stagedUri
-                        stagedItems.add(
-                            ExternalAudioIntentItem(
-                                audioUri = stagedUri,
-                                audioProxyUrl = AndroidLocalLibraryHelper.buildExternalAudioMediaUrl(stagedUri, "audio"),
-                                mimeType = entry.mimeType,
-                                displayName = entry.displayName,
-                                durationMs = entry.durationMs,
-                                fileSize = entry.fileSize,
-                                title = entry.title,
-                                artist = entry.artist,
-                                album = entry.album,
-                                hasEmbeddedCover = entry.hasEmbeddedCover,
-                            ),
-                        )
-                    }
-
-                    is ExternalAudioStageResult.Failure -> {
-                        skippedCount += 1
-                        lastFailureReason = result.reason
-                    }
-                }
-            }
-
-            val survivingItems = ArrayList<ExternalAudioIntentItem>(stagedItems.size)
-            val survivingIds = LinkedHashSet<String>(stagedItems.size)
-            for (item in stagedItems) {
-                if (isStagedUriAvailable(item.audioUri)) {
-                    survivingItems.add(item)
-                    AndroidLocalLibraryHelper.parseStagedExternalAudioId(item.audioUri)?.let { survivingIds.add(it) }
-                } else {
-                    skippedCount += 1
-                    if (lastFailureReason == null) {
-                        lastFailureReason = ExternalAudioStagingStore.REASON_QUOTA_EXCEEDED
-                    }
-                }
-            }
-
-            if (survivingIds.isNotEmpty()) {
-                onUpdateActiveExternalAudioIds(survivingIds)
+            if (outcome.survivingIds.isNotEmpty()) {
+                onUpdateActiveExternalAudioIds(outcome.survivingIds)
             }
 
             val parsed = IncomingIntentParser.parse(
@@ -217,13 +266,13 @@ internal object MainActivityExternalAudioCoordinator {
                     dataUri = candidateUris.firstOrNull(),
                     mimeType = mimeType,
                     extraStreamUris = candidateUris,
-                    stagedAudioItems = survivingItems,
-                    audioStageFailureReason = if (survivingItems.isEmpty()) {
-                        lastFailureReason ?: ExternalAudioStagingStore.REASON_UNREADABLE_AUDIO
+                    stagedAudioItems = outcome.survivingItems,
+                    audioStageFailureReason = if (outcome.survivingItems.isEmpty()) {
+                        outcome.lastFailureReason ?: ExternalAudioStagingStore.REASON_UNREADABLE_AUDIO
                     } else {
                         null
                     },
-                    skippedAudioCount = skippedCount,
+                    skippedAudioCount = outcome.skippedCount,
                 ),
                 nextSeq = nextSeq,
             )

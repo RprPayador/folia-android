@@ -125,6 +125,10 @@ internal class PluginMediaBridgeHandler(
             }
         }
 
+        fun activePlayingExternalAudioIdSnapshot(): String? = synchronized(activeExternalAudioLock) {
+            activeExternalAudioId
+        }
+
         fun activeExternalAudioIdsSnapshot(): Set<String> = synchronized(activeExternalAudioLock) {
             if (activeExternalAudioQueueIds.isEmpty()) {
                 activeExternalAudioId?.let { setOf(it) } ?: emptySet()
