@@ -963,6 +963,7 @@ export function useSingleTrackPlayback({
 
         const hasImmediatePrefetchedAudio = Boolean(
             !isExternal &&
+            !isNetworkDefinitelyOffline() &&
             prefetched?.audioUrl &&
             prefetched.audioUrl !== 'CACHED_IN_DB',
         );
