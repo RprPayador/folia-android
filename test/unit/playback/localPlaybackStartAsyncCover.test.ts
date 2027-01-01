@@ -3,6 +3,8 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalSong } from '@/types';
+import type * as DbModule from '@/services/db';
+import type * as HifiPlaybackModule from '@/services/hifi/hifiPlayback';
 import type * as LocalSongMatchContextModule from '@/utils/lyrics/localSongMatchContext';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -47,12 +49,15 @@ vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock('@/services/db', () => ({
+vi.mock('@/services/db', async importOriginal => ({
+    ...await importOriginal<typeof DbModule>(),
     getFromCache: async () => null,
     saveToCache: async () => {},
     removeFromCache: async () => {},
-    getLocalSong: async (id: string) => env.songs.get(id) ?? null,
+    getLocalSong: async (id: string) => env.songs.get(id),
+    getLocalSongResult: async (id: string) => ({ ok: true as const, song: env.songs.get(id) }),
     getLocalSongs: async () => Array.from(env.songs.values()),
+    getLocalSongsResult: async () => ({ ok: true as const, songs: Array.from(env.songs.values()) }),
     saveLocalSong: async (song: LocalSong) => {
         env.songs.set(song.id, song);
         env.savedSongs.push(song);
@@ -104,7 +109,8 @@ vi.mock('@/services/prefetchService', () => ({
     prefetchNearbySongs: async () => {},
 }));
 
-vi.mock('@/services/hifi/hifiPlayback', () => ({
+vi.mock('@/services/hifi/hifiPlayback', async importOriginal => ({
+    ...await importOriginal<typeof HifiPlaybackModule>(),
     hifiRouteFor: () => 'web',
     beginHifiTrack: async () => {},
     releaseUnclaimedHifiTrack: () => false,
