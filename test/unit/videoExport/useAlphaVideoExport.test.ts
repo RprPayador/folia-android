@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type * as ReactI18next from 'react-i18next';
 import React, { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,7 +27,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('react-i18next', async (importOriginal) => ({
-    ...(await importOriginal<typeof import('react-i18next')>()),
+    ...(await importOriginal<typeof ReactI18next>()),
     useTranslation: () => ({
         t: (key: string, options?: { defaultValue?: string }) => (
             mocks.translations.get(key) ?? options?.defaultValue ?? key

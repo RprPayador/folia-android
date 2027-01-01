@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type * as ReactI18next from 'react-i18next';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('react-i18next', async (importOriginal) => ({
-    ...(await importOriginal<typeof import('react-i18next')>()),
+    ...(await importOriginal<typeof ReactI18next>()),
     useTranslation: () => ({ t: (key: string) => key }),
 }));
 
@@ -85,7 +86,7 @@ class FakeMediaRecorder {
     onerror: ((event: Event) => void) | null = null;
     onstop: (() => void) | null = null;
 
-    start = vi.fn((_timeslice?: number) => {
+    start = vi.fn<(timeslice?: number) => void>(() => {
         this.state = 'recording';
     });
 
@@ -152,29 +153,21 @@ const defaultSong: SongResult = {
     durationMs: 10_000,
 };
 
-type FakeElectronBridge = {
-    chooseVideoExportPath: ReturnType<typeof vi.fn>;
-    prepareVideoExportWindow: ReturnType<typeof vi.fn>;
-    restoreVideoExportWindow: ReturnType<typeof vi.fn>;
-    openVideoExportFile: ReturnType<typeof vi.fn>;
-    appendVideoExportChunk: ReturnType<typeof vi.fn>;
-    finishVideoExportFile: ReturnType<typeof vi.fn>;
-    abortVideoExportFile: ReturnType<typeof vi.fn>;
-};
-
-const createFakeElectronBridge = (): FakeElectronBridge => ({
-    chooseVideoExportPath: vi.fn(async () => ({
+const createFakeElectronBridge = () => ({
+    chooseVideoExportPath: vi.fn<() => Promise<{ canceled: boolean; filePath?: string; exportToken?: string }>>(async () => ({
         canceled: false,
         filePath: '/tmp/Nocturne-1920x1080.mp4',
         exportToken: 'tok-1',
     })),
-    prepareVideoExportWindow: vi.fn(async () => ({ success: true })),
-    restoreVideoExportWindow: vi.fn(async () => undefined),
-    openVideoExportFile: vi.fn(async () => 'session-1'),
-    appendVideoExportChunk: vi.fn(async () => undefined),
-    finishVideoExportFile: vi.fn(async () => undefined),
-    abortVideoExportFile: vi.fn(async () => undefined),
+    prepareVideoExportWindow: vi.fn<() => Promise<{ success: boolean }>>(async () => ({ success: true })),
+    restoreVideoExportWindow: vi.fn<() => Promise<void>>(async () => undefined),
+    openVideoExportFile: vi.fn<() => Promise<string>>(async () => 'session-1'),
+    appendVideoExportChunk: vi.fn<(id: string, buf: ArrayBuffer) => Promise<void>>(async () => undefined),
+    finishVideoExportFile: vi.fn<() => Promise<void>>(async () => undefined),
+    abortVideoExportFile: vi.fn<() => Promise<void>>(async () => undefined),
 });
+
+type FakeElectronBridge = ReturnType<typeof createFakeElectronBridge>;
 
 const createFakeAudioElement = (options?: {
     paused?: boolean;
