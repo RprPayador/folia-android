@@ -5,6 +5,7 @@ import type { LoginFailure } from '../../../types/loginFailure';
 import { buildLoginIssueUrl } from '../../../services/onlineMusic/login/loginDiagnosticReport';
 import type { OnlineProviderId } from '../../../types/onlineMusic';
 import { Button, CopyButton, Segmented } from '../../modal/settings/kit';
+import { LiveStatus, type LiveStatusPoliteness } from '../../shared/LiveStatus';
 import { openOutsideLink } from '../../../utils/system/outsideLink';
 import { copyText } from '../../../utils/system/clipboard';
 import { useKitReducedMotion } from '../../modal/settings/kit/motion';
@@ -31,6 +32,8 @@ export type MessageAction = {
 type LoginMessageProps = {
     /** 换了样子就换一个值：标题和那一行据此重新出现一次。 */
     sceneKey: string;
+    /** 实时区域播报优先级：正常阶段 polite，失败阶段 assertive。 */
+    politeness?: LiveStatusPoliteness;
     headline: string;
     note?: string;
     /** 平台或者本地服务自己的话。 */
@@ -104,10 +107,11 @@ const WaitButton: React.FC<{ failure: LoginFailure; action: MessageAction }> = (
     );
 };
 
-export const LoginMessage: React.FC<LoginMessageProps> = ({ sceneKey, headline, note, quote, methods, actions, waitFor, details, steps }) => {
+export const LoginMessage: React.FC<LoginMessageProps> = ({ sceneKey, politeness, headline, note, quote, methods, actions, waitFor, details, steps }) => {
     const { t } = useTranslation();
     const reduced = useKitReducedMotion();
     const [first, ...rest] = actions;
+    const livePoliteness: LiveStatusPoliteness = politeness ?? (sceneKey.includes(':failed:') ? 'assertive' : 'polite');
 
     return (
         <div className="flex min-h-[200px] min-w-0 flex-1 flex-col">
@@ -124,17 +128,23 @@ export const LoginMessage: React.FC<LoginMessageProps> = ({ sceneKey, headline, 
                     />
                 </div>
             )}
-            <div key={sceneKey} className="login-in min-w-0 flex-1">
-                <h3 className="text-xl font-semibold leading-7 [overflow-wrap:anywhere] [text-wrap:balance]">{headline}</h3>
-                {note && <p className="mt-1.5 whitespace-pre-line text-[13px] leading-5 text-[color:var(--st-t2)]">{note}</p>}
-                {quote && (
-                    <div className="mt-3 flex select-text items-baseline gap-2 rounded-lg bg-[var(--st-fill)] px-2.5 py-2 text-xs leading-[18px] text-[color:var(--st-t2)]">
-                        <b className="shrink-0 font-semibold text-[color:var(--st-t1)]">{quote.who}</b>
-                        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{quote.text}</span>
-                        {quote.code && <code className="shrink-0 font-mono text-[color:var(--st-t3)]">{quote.code}</code>}
-                    </div>
-                )}
-            </div>
+            <LiveStatus
+                politeness={livePoliteness}
+                announceKey={sceneKey}
+                className="min-w-0 flex-1"
+            >
+                <div className="login-in min-w-0">
+                    <h3 className="text-xl font-semibold leading-7 [overflow-wrap:anywhere] [text-wrap:balance]">{headline}</h3>
+                    {note && <p className="mt-1.5 whitespace-pre-line text-[13px] leading-5 text-[color:var(--st-t2)]">{note}</p>}
+                    {quote && (
+                        <div className="mt-3 flex select-text items-baseline gap-2 rounded-lg bg-[var(--st-fill)] px-2.5 py-2 text-xs leading-[18px] text-[color:var(--st-t2)]">
+                            <b className="shrink-0 font-semibold text-[color:var(--st-t1)]">{quote.who}</b>
+                            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{quote.text}</span>
+                            {quote.code && <code className="shrink-0 font-mono text-[color:var(--st-t3)]">{quote.code}</code>}
+                        </div>
+                    )}
+                </div>
+            </LiveStatus>
             <div className="mt-4 flex min-h-8 flex-wrap items-center gap-2">
                 {first && (waitFor
                     ? <WaitButton key={waitFor.at} failure={waitFor} action={first} />
@@ -182,16 +192,24 @@ type LoginDetailsProps = {
 const SelfCheckNote: React.FC<{ view: LibraryLoginSelfCheckView }> = ({ view }) => {
     const reduced = useKitReducedMotion();
     const lines = view.running ? [] : [view.verdict ?? view.error, view.proxyNote].filter((line): line is string => Boolean(line));
+    const isError = !view.running && !view.verdict && Boolean(view.error);
+    const announceKey = view.running
+        ? `running:${view.runningText}`
+        : `done:${isError ? 'error' : 'verdict'}:${lines.join('|')}`;
     return (
-        <div className="mt-3 text-xs leading-[18px] text-[color:var(--st-t2)]">
+        <LiveStatus
+            politeness={isError ? 'assertive' : 'polite'}
+            announceKey={announceKey}
+            className="mt-3 text-xs leading-[18px] text-[color:var(--st-t2)]"
+        >
             <b className="font-semibold text-[color:var(--st-t1)]">{view.title}</b>
             {view.running ? (
                 <span className="ml-2 inline-flex items-center gap-1 text-[color:var(--st-t3)]">
-                    <Loader2 size={12} className={reduced ? undefined : 'animate-spin'} />
+                    <Loader2 size={12} aria-hidden="true" className={reduced ? undefined : 'animate-spin'} />
                     {view.runningText}
                 </span>
             ) : lines.map(line => <p key={line} className="mt-0.5 [overflow-wrap:anywhere]">{line}</p>)}
-        </div>
+        </LiveStatus>
     );
 };
 

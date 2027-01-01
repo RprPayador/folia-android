@@ -3,6 +3,7 @@ import { ArrowLeft, Bug, Code2, Download, ExternalLink, FlaskConical, MoreHorizo
 import { useTranslation } from 'react-i18next';
 import type { Theme } from '@/types';
 import { Button, Menu, Tabs, type MenuItem } from '../../components/modal/settings/kit';
+import { LiveStatus } from '../../components/shared/LiveStatus';
 import { openOutsideLink, opensThroughNativeHost } from '../../utils/system/outsideLink';
 import type { ModMarketCategory, ModMarketProgress } from '../types';
 import type { ModCost } from '../manager/modCost';
@@ -154,6 +155,13 @@ export const ModDetailPane: React.FC<ModDetailPaneProps> = ({ item, narrow, cost
         if (!category) return null;
         return i18n.language.startsWith('zh') ? category.label['zh-CN'] : category.label.en;
     })();
+    const installError = progress?.phase === 'error'
+        ? translateModError(t, progress.error, 'install-failed')
+        : null;
+    const runtimeError = mod?.error && mod.error !== 'community-off' && mod.error !== 'host-range-expired' && shownTab !== 'runtime'
+        ? translateModError(t, mod.error, 'unknown', { range: mod.folia ?? '-' })
+        : null;
+    const readmeLoading = shownTab === 'readme' && Boolean(readmeUrl) && (!readme || (readme.text === null && !readme.error));
 
     return (
         <div className="flex min-h-0 flex-col">
@@ -234,35 +242,54 @@ export const ModDetailPane: React.FC<ModDetailPaneProps> = ({ item, narrow, cost
                         <span>{t('mods.view.needsFoliaNote', { range: action.range ?? '-' })}</span>
                     </div>
                 ) : null}
-                {progress?.phase === 'error' ? (
-                    <div className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${classes.danger}`}>
-                        <TriangleAlert size={13} className="mt-px shrink-0" />
-                        <span className="break-all">{translateModError(t, progress.error, 'install-failed')}</span>
-                    </div>
-                ) : null}
+                <LiveStatus
+                    politeness="assertive"
+                    visuallyHidden={!installError}
+                    announceKey={installError ? `install:${item.id}:${progress?.error ?? 'install-failed'}` : undefined}
+                >
+                    {installError ? (
+                        <div className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${classes.danger}`}>
+                            <TriangleAlert size={13} className="mt-px shrink-0" aria-hidden="true" />
+                            <span className="break-all">{installError}</span>
+                        </div>
+                    ) : null}
+                </LiveStatus>
                 {busy && progress?.phase === 'download' && progress.total ? (
                     <div className="text-[11px] text-[color:var(--st-t3)]">{formatSize(progress.received ?? 0)} / {formatSize(progress.total)}</div>
                 ) : null}
                 {/* An expired range has its own note above; the same words twice would read as two problems. */}
-                {mod?.error && mod.error !== 'community-off' && mod.error !== 'host-range-expired' && shownTab !== 'runtime' ? (
-                    <div className={`flex flex-col gap-1 rounded-lg border px-3 py-2 text-xs ${classes.danger}`}>
-                        <span className="flex items-start gap-2">
-                            <TriangleAlert size={13} className="mt-px shrink-0" />
-                            <span className="break-all">{translateModError(t, mod.error, 'unknown', { range: mod.folia ?? '-' })}</span>
-                        </span>
-                        <FeedbackLine url={feedback.url} owner={feedback.owner} />
-                    </div>
-                ) : null}
+                <LiveStatus
+                    politeness="assertive"
+                    visuallyHidden={!runtimeError}
+                    announceKey={runtimeError ? `runtime:${item.id}:${mod?.error ?? ''}` : undefined}
+                >
+                    {runtimeError ? (
+                        <div className={`flex flex-col gap-1 rounded-lg border px-3 py-2 text-xs ${classes.danger}`}>
+                            <span className="flex items-start gap-2">
+                                <TriangleAlert size={13} className="mt-px shrink-0" aria-hidden="true" />
+                                <span className="break-all">{runtimeError}</span>
+                            </span>
+                            <FeedbackLine url={feedback.url} owner={feedback.owner} />
+                        </div>
+                    ) : null}
+                </LiveStatus>
             </div>
 
             <Tabs tabs={tabs} activeId={shownTab} onSelect={(id) => setTab(id as Tab)} label={item.name} className="mt-3" />
             <div className="pt-3">
+                <LiveStatus
+                    politeness="polite"
+                    visuallyHidden={!readmeLoading}
+                    announceKey={readmeLoading ? `readme:${readmeUrl ?? ''}` : undefined}
+                >
+                    {readmeLoading ? (
+                        <div className="text-[12px] text-[color:var(--st-t3)]">{t('mods.view.loading')}</div>
+                    ) : null}
+                </LiveStatus>
                 {shownTab === 'readme' ? (
                     readmeUrl && readme?.text ? (
                         <ReadmeView text={readme.text} base={readmeUrl} imageOrigin={catalogOrigin} />
-                    ) : readmeUrl && (!readme || (readme.text === null && !readme.error)) ? (
-                        <div className="text-[12px] text-[color:var(--st-t3)]">{t('mods.view.loading')}</div>
-                    ) : (
+                    ) : readmeLoading ? null : (
                         <div className="flex flex-col gap-3">
                             {item.description ? <p className="text-[13px] leading-[21px] text-[color:var(--st-t1)]">{item.description}</p> : null}
                             {market?.preview ? <img src={market.preview.url} alt="" loading="lazy" className="max-h-[320px] max-w-full self-start rounded-lg" /> : null}

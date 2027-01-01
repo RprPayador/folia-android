@@ -23,6 +23,7 @@ import { getLocalCoverAssetUrl } from '../../services/localCoverAssetUrl';
 import { setStatusMessage } from '../../stores/useStatusMessageStore';
 import { errorMessage } from '../../utils/errorText';
 import ThemedDialog from '../shared/ThemedDialog';
+import { LiveStatus } from '../shared/LiveStatus';
 import { SheetButton } from '../shared/Sheet';
 import LocalCollectionCoverSongPicks, { COVER_PICK_THUMBNAIL_SIZE } from './LocalCollectionCoverSongPicks';
 
@@ -154,9 +155,22 @@ const LocalCollectionCoverDialog: React.FC<LocalCollectionCoverDialogProps> = ({
             title={t('localCollectionCover.title', { name: collection.name })}
             description={t('localCollectionCover.description', { kind: t(KIND_KEYS[collection.type] ?? KIND_KEYS.folder) })}
             closeDisabled={busy}
-            footerNote={busy
-                ? <span className="flex items-center gap-1.5"><Loader2 size={14} className="animate-spin" />{t('localCollectionCover.saving')}</span>
-                : error && <span className="text-[color:var(--st-err)]">{error}</span>}
+            footerNote={(
+                <LiveStatus
+                    as="span"
+                    politeness={!busy && error ? 'assertive' : 'polite'}
+                    visuallyHidden={!busy && !error}
+                    announceKey={busy ? 'saving' : (error ? `error:${error}` : undefined)}
+                    className={busy ? 'flex items-center gap-1.5' : error ? 'text-[color:var(--st-err)]' : undefined}
+                >
+                    {busy ? (
+                        <>
+                            <Loader2 size={14} aria-hidden="true" className="animate-spin" />
+                            {t('localCollectionCover.saving')}
+                        </>
+                    ) : error}
+                </LiveStatus>
+            )}
             footer={customCoverUrl ? (
                 <SheetButton onClick={() => void restore()} disabled={busy}>
                     <RotateCcw size={14} className="mr-1.5 inline" />

@@ -39,6 +39,18 @@ export const useFieldCommit = (value: string, onCommit?: () => void) => {
     };
 };
 
+/** Combines space-separated ARIA ID references without duplicates. */
+export const mergeAriaIds = (...values: Array<string | undefined>): string | undefined => {
+    const ids = new Set<string>();
+    for (const value of values) {
+        if (!value) continue;
+        for (const token of value.split(/\s+/)) {
+            if (token) ids.add(token);
+        }
+    }
+    return ids.size > 0 ? Array.from(ids).join(' ') : undefined;
+};
+
 type TextFieldProps = {
     value: string;
     onChange: (value: string) => void;
@@ -46,22 +58,41 @@ type TextFieldProps = {
     type?: 'password' | 'url';
     placeholder?: string;
     disabled?: boolean;
+    required?: boolean;
     ariaLabel?: string;
+    ariaInvalid?: boolean;
+    ariaDescribedBy?: string;
     id?: string;
 };
 
-export const TextField: React.FC<TextFieldProps> = ({ value, onChange, onCommit, type, placeholder, disabled, ariaLabel, id }) => {
+export const TextField: React.FC<TextFieldProps> = ({
+    value,
+    onChange,
+    onCommit,
+    type,
+    placeholder,
+    disabled,
+    required,
+    ariaLabel,
+    ariaInvalid,
+    ariaDescribedBy,
+    id,
+}) => {
     const commit = useFieldCommit(value, onCommit);
     const rowAria = useRowAria();
+    const describedBy = mergeAriaIds(rowAria['aria-describedby'], ariaDescribedBy);
     const ariaProps = ariaLabel
-        ? { 'aria-label': ariaLabel, 'aria-describedby': rowAria['aria-describedby'] }
-        : rowAria;
+        ? { 'aria-label': ariaLabel, 'aria-describedby': describedBy }
+        : { 'aria-labelledby': rowAria['aria-labelledby'], 'aria-describedby': describedBy };
 
     return (
         <input
             id={id}
             type={type ?? 'text'}
             {...ariaProps}
+            required={required || undefined}
+            aria-required={required || undefined}
+            aria-invalid={ariaInvalid || undefined}
             value={value}
             placeholder={placeholder}
             disabled={disabled}

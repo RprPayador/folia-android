@@ -15,6 +15,7 @@ import { DurationMatchBadge } from '../DurationMatchBadge';
 import { LyricPreviewPanel } from './LyricPreviewPanel';
 import type { LyricMatchSearch } from './useLyricMatchSearch';
 import { LoadingBars } from '../../shared/LoadingBars';
+import { LiveStatus } from '../../shared/LiveStatus';
 import { Sheet } from '../../shared/Sheet';
 
 // src/components/modal/lyric-match/LyricMatchWindow.tsx
@@ -111,6 +112,12 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
 
     const resultKeyOf = (result: SongResult) => `${source}-${result.amllDbPlatform ?? 'base'}-${result.id}`;
     const selectedKey = selectedResult ? resultKeyOf(selectedResult) : null;
+    const searchStatusText = isSearching
+        ? t('localMusic.searching')
+        : results.length === 0
+            ? t('localMusic.noResults')
+            : t('search.resultCount', { n: results.length });
+    const searchStatusKey = `${source}:${query}:${isSearching ? 'searching' : results.length}`;
 
     const subtitleContent = (songLine !== undefined || fileName !== undefined) ? (
         <span className="flex flex-col gap-0.5">
@@ -235,6 +242,14 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
 
                         {/* Results List */}
                         <div className="flex-1 overflow-y-auto custom-scrollbar px-4 pb-4">
+                            <LiveStatus
+                                politeness="polite"
+                                visuallyHidden
+                                announceKey={searchStatusKey}
+                                data-testid="lyric-match-search-live"
+                            >
+                                {searchStatusText}
+                            </LiveStatus>
                             {isSearching ? (
                                 <div className="flex justify-center items-center h-40">
                                     <LoadingBars className="opacity-50" size={36} />

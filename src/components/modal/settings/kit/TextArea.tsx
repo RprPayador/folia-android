@@ -1,6 +1,6 @@
 import React from 'react';
 import { useRowAria } from './Row';
-import { FIELD_SURFACE_CLASS, useFieldCommit } from './TextField';
+import { FIELD_SURFACE_CLASS, mergeAriaIds, useFieldCommit } from './TextField';
 
 // src/components/modal/settings/kit/TextArea.tsx
 // A text field of several lines, for a pasted code or a block of text: four lines high, as wide as
@@ -13,14 +13,20 @@ type TextAreaProps = {
     onCommit?: () => void;
     placeholder?: string;
     disabled?: boolean;
+    ariaInvalid?: boolean;
+    ariaDescribedBy?: string;
 };
 
-export const TextArea: React.FC<TextAreaProps> = ({ value, onChange, onCommit, placeholder, disabled }) => {
+export const TextArea: React.FC<TextAreaProps> = ({ value, onChange, onCommit, placeholder, disabled, ariaInvalid, ariaDescribedBy }) => {
     const commit = useFieldCommit(value, onCommit);
+    const rowAria = useRowAria();
+    const describedBy = mergeAriaIds(rowAria['aria-describedby'], ariaDescribedBy);
 
     return (
         <textarea
-            {...useRowAria()}
+            aria-labelledby={rowAria['aria-labelledby']}
+            aria-describedby={describedBy}
+            aria-invalid={ariaInvalid || undefined}
             value={value}
             placeholder={placeholder}
             disabled={disabled}

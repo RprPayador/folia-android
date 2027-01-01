@@ -7,6 +7,7 @@ import { AI_PROVIDER_PRESETS, inferAiProviderFromUrl, modelAlwaysThinks, resolve
 import { useThemeSettingsStore } from '../../../../../stores/useThemeSettingsStore';
 import { openAIEndpointOf } from '../../../../../utils/openAIEndpoint';
 import { Button, Group, NumberField, Reveal, Row, Select, TextField, Toggle, Value, option, parseNumberText, type SettingsGroupDef, type SettingsOptionDef } from '../../kit';
+import { LiveStatus } from '../../../../shared/LiveStatus';
 import { AiConnectionTestReply, AiConnectionTestStatus, useAiConnectionTest } from '../AiConnectionTest';
 import { useSettingsPage, type AiApiKeyName, type ElectronSettingsState } from '../settingsPageContext';
 import { AiModelPicker } from './AiModelPicker';
@@ -219,7 +220,9 @@ const AiProviderSettings: React.FC = () => {
                     label={connection.result && <AiConnectionTestStatus result={connection.result} />}
                     below={connection.result && <AiConnectionTestReply result={connection.result} />}
                 >
-                    {electronSaveStatus === 'saved' && <Value>{t('options.settingsSaved')}</Value>}
+                    <LiveStatus as="span" politeness="polite" visuallyHidden={electronSaveStatus !== 'saved'}>
+                        {electronSaveStatus === 'saved' ? <Value>{t('options.settingsSaved')}</Value> : null}
+                    </LiveStatus>
                     <Button testId="ai-test-connection-btn" icon={Zap} tip={t(isAndroid ? 'options.aiTestConnectionAndroidDesc' : 'options.aiTestConnectionDesc')} onClick={() => void runConnectionTest()} disabled={connection.running || !connectionReady}>
                         {t(connection.running ? 'options.aiTestRunning' : 'options.aiTestConnection')}
                     </Button>

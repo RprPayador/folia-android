@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { Theme } from '@/types';
 import { DEFAULT_THEME } from '@/services/baseThemes';
 import type { MenuItem } from '../../components/modal/settings/kit';
+import { LiveStatus } from '../../components/shared/LiveStatus';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useDesktopSettingsStore } from '../../stores/useDesktopSettingsStore';
 import { openOutsideLink, opensThroughNativeHost } from '../../utils/system/outsideLink';
@@ -103,10 +104,16 @@ export const ModsWorkbench: React.FC<ModsWorkbenchProps> = ({ classes, isDayligh
     const [selectionMode, setSelectionMode] = useState(false);
     const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
     const [notice, setNotice] = useState<ModNotice | null>(null);
+    const [noticeSeq, setNoticeSeq] = useState(0);
     const [isDragging, setIsDragging] = useState(false);
     const [installingZip, setInstallingZip] = useState(false);
     const dragDepthRef = useRef(0);
     const canInstall = bridgeAvailable && modSystemEnabled;
+
+    const showNotice = useCallback((next: ModNotice | null) => {
+        setNotice(next);
+        if (next) setNoticeSeq((seq) => seq + 1);
+    }, []);
 
     // The main process loads or unloads every mod when the master switch flips, so the list is read again then.
     useEffect(() => {
@@ -148,12 +155,12 @@ export const ModsWorkbench: React.FC<ModsWorkbenchProps> = ({ classes, isDayligh
 
     const report = useCallback((answer: { ok: boolean; error?: string }, fallback: string, success?: string) => {
         if (answer.ok) {
-            if (success) setNotice({ kind: 'ok', text: success });
+            if (success) showNotice({ kind: 'ok', text: success });
             return;
         }
         if (answer.error && DECLINED.has(answer.error)) return;
-        setNotice({ kind: 'error', text: translateModError(t, answer.error, fallback) });
-    }, [t]);
+        showNotice({ kind: 'error', text: translateModError(t, answer.error, fallback) });
+    }, [showNotice, t]);
 
     const ops: ModOps = useMemo(() => {
         const market = () => useModMarketStore.getState();
@@ -237,12 +244,12 @@ export const ModsWorkbench: React.FC<ModsWorkbenchProps> = ({ classes, isDayligh
         if (!canInstall) return;
         const file = event.dataTransfer.files?.[0];
         if (!file || !file.name.toLowerCase().endsWith('.zip')) {
-            setNotice({ kind: 'error', text: t('mods.dropZipHint') });
+            showNotice({ kind: 'error', text: t('mods.dropZipHint') });
             return;
         }
         const filePath = getElectronBridge()?.webUtils?.getPathForFile(file);
         if (!filePath) {
-            setNotice({ kind: 'error', text: t('mods.errors.install-no-path') });
+            showNotice({ kind: 'error', text: t('mods.errors.install-no-path') });
             return;
         }
         setInstallingZip(true);
@@ -278,6 +285,14 @@ export const ModsWorkbench: React.FC<ModsWorkbenchProps> = ({ classes, isDayligh
         );
     }
 
+    const catalogStatusKind = catalogError && !catalog
+        ? null
+        : catalogStale
+            ? 'stale'
+            : catalogLoading && !catalog
+                ? 'loading'
+                : null;
+
     const status = (
         <>
             {startSkipped ? (
@@ -288,26 +303,39 @@ export const ModsWorkbench: React.FC<ModsWorkbenchProps> = ({ classes, isDayligh
             ) : null}
             {catalogError && !catalog ? (
                 <button type="button" onClick={() => { void useModMarketStore.getState().load({ force: true }); }} className="flex items-start gap-2 rounded-lg bg-[var(--st-fill)] px-2.5 py-2 text-left text-[11px] text-[color:var(--st-t2)] hover:bg-[var(--st-fill2)]">
-                    <CloudOff size={13} className="mt-px shrink-0" />
+                    <CloudOff size={13} className="mt-px shrink-0" aria-hidden="true" />
                     <span>{t('mods.view.marketUnavailable')}</span>
                 </button>
-            ) : catalogStale ? (
-                <div className="flex items-start gap-2 px-1 text-[11px] text-[color:var(--st-t3)]">
-                    <CloudOff size={12} className="mt-px shrink-0" />
-                    <span>{t('mods.view.marketStale')}</span>
-                </div>
-            ) : catalogLoading && !catalog ? (
-                <div className="px-1 text-[11px] text-[color:var(--st-t3)]">{t('mods.view.marketLoading')}</div>
             ) : null}
-            {notice ? (
-                <div className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs ${notice.kind === 'ok' ? classes.success : classes.danger}`}>
-                    {notice.kind === 'ok' ? <CircleCheck size={13} className="shrink-0" /> : <AlertCircle size={13} className="shrink-0" />}
-                    <span className="flex-1 break-all">{notice.text}</span>
-                    <button type="button" onClick={() => setNotice(null)} className="shrink-0 opacity-60 hover:opacity-100" aria-label={t('mods.selectionCancel')}>
-                        <X size={13} />
-                    </button>
-                </div>
-            ) : null}
+            <LiveStatus
+                politeness="polite"
+                visuallyHidden={catalogStatusKind === null}
+                announceKey={catalogStatusKind ?? undefined}
+            >
+                {catalogStatusKind === 'stale' ? (
+                    <div className="flex items-start gap-2 px-1 text-[11px] text-[color:var(--st-t3)]">
+                        <CloudOff size={12} className="mt-px shrink-0" aria-hidden="true" />
+                        <span>{t('mods.view.marketStale')}</span>
+                    </div>
+                ) : catalogStatusKind === 'loading' ? (
+                    <div className="px-1 text-[11px] text-[color:var(--st-t3)]">{t('mods.view.marketLoading')}</div>
+                ) : null}
+            </LiveStatus>
+            <LiveStatus
+                politeness={notice?.kind === 'error' ? 'assertive' : 'polite'}
+                visuallyHidden={!notice}
+                announceKey={notice ? `${notice.kind}:${noticeSeq}` : undefined}
+            >
+                {notice ? (
+                    <div className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs ${notice.kind === 'ok' ? classes.success : classes.danger}`}>
+                        {notice.kind === 'ok' ? <CircleCheck size={13} className="shrink-0" aria-hidden="true" /> : <AlertCircle size={13} className="shrink-0" aria-hidden="true" />}
+                        <span className="flex-1 break-all">{notice.text}</span>
+                        <button type="button" onClick={() => showNotice(null)} className="shrink-0 opacity-60 hover:opacity-100" aria-label={t('mods.selectionCancel')}>
+                            <X size={13} aria-hidden="true" />
+                        </button>
+                    </div>
+                ) : null}
+            </LiveStatus>
             {!ffmpeg.available && mods.some((mod) => mod.permissions.includes('render.export')) ? (
                 <button type="button" onClick={() => { void refreshFfmpeg(); }} className={`flex flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-left ${classes.danger}`}>
                     <span className="flex items-center gap-1.5 text-xs font-medium"><TriangleAlert size={13} />{t('mods.ffmpegMissing')}</span>
@@ -374,7 +402,7 @@ export const ModsWorkbench: React.FC<ModsWorkbenchProps> = ({ classes, isDayligh
                 setActiveKey(null);
                 useModsStore.getState().selectMod(null);
             }}
-            onNotice={setNotice}
+            onNotice={showNotice}
         />
     ) : (
         <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-[color:var(--st-t3)]">

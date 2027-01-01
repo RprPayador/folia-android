@@ -209,11 +209,64 @@ describe('LocalCollectionCoverDialog', () => {
         expect(buttonByText('localCollectionCover.usePoster')?.disabled).toBe(true);
         expect(buttonByText('localCollectionCover.restore')).toBeUndefined();
 
+        const liveRegion = container.querySelector('[data-testid="footer-note"] [aria-live]');
+        expect(liveRegion).not.toBeNull();
+        expect(liveRegion?.getAttribute('role')).toBe('status');
+        expect(liveRegion?.getAttribute('aria-live')).toBe('polite');
+        expect(liveRegion?.textContent).toBe('');
+
         await act(async () => {
             buttonByText('pick:Corrupt')!.click();
             await Promise.resolve();
         });
         expect(onClose).not.toHaveBeenCalled();
-        expect(container.querySelector('[data-testid="footer-note"]')?.textContent).toContain('localCollectionCover.failed');
+        expect(container.querySelector('[data-testid="footer-note"] [aria-live]')).toBe(liveRegion);
+        expect(liveRegion?.getAttribute('role')).toBe('alert');
+        expect(liveRegion?.getAttribute('aria-live')).toBe('assertive');
+        expect(liveRegion?.textContent).toContain('localCollectionCover.failed');
+    });
+
+    it('announces polite saving status while busy and hides the spinner icon from assistive tech', async () => {
+        findLocalFolderPosterMock.mockResolvedValue({ status: 'missing' });
+        let resolveSave: (() => void) | null = null;
+        loadLocalSongCoverBlobMock.mockResolvedValue(new Blob(['img'], { type: 'image/png' }));
+        prepareLocalCollectionCoverImageMock.mockResolvedValue(new Blob(['resized'], { type: 'image/webp' }));
+        setCoverMock.mockImplementation(() => new Promise<void>((resolve) => {
+            resolveSave = resolve;
+        }));
+
+        const onClose = vi.fn();
+        await act(async () => {
+            root.render(React.createElement(LocalCollectionCoverDialog, {
+                collection: folderCollection,
+                songs: [],
+                coverSongs: [{ id: 's3', title: 'Slow Cover', covers: ['cover://3'] }],
+                isDaylight: false,
+                onClose,
+            }));
+            await Promise.resolve();
+        });
+
+        const liveRegion = container.querySelector('[data-testid="footer-note"] [aria-live]');
+        expect(liveRegion).not.toBeNull();
+
+        await act(async () => {
+            buttonByText('pick:Slow Cover')!.click();
+            await Promise.resolve();
+            await Promise.resolve();
+        });
+
+        expect(container.querySelector('[data-testid="footer-note"] [aria-live]')).toBe(liveRegion);
+        expect(liveRegion?.getAttribute('role')).toBe('status');
+        expect(liveRegion?.getAttribute('aria-live')).toBe('polite');
+        expect(liveRegion?.textContent).toContain('localCollectionCover.saving');
+        const spinner = liveRegion?.querySelector('svg');
+        expect(spinner?.getAttribute('aria-hidden')).toBe('true');
+
+        await act(async () => {
+            resolveSave?.();
+            await Promise.resolve();
+        });
+        expect(onClose).toHaveBeenCalledTimes(1);
     });
 });

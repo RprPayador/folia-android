@@ -7,6 +7,7 @@ import React from 'react';
 export type LiveStatusPoliteness = 'polite' | 'assertive';
 
 export interface LiveStatusProps {
+    id?: string;
     politeness?: LiveStatusPoliteness;
     atomic?: boolean;
     as?: 'div' | 'span' | 'p';
@@ -19,6 +20,7 @@ export interface LiveStatusProps {
 }
 
 export const LiveStatus: React.FC<LiveStatusProps> = ({
+    id,
     politeness = 'polite',
     atomic = true,
     as = 'div',
@@ -36,6 +38,7 @@ export const LiveStatus: React.FC<LiveStatusProps> = ({
         : null;
 
     const props = {
+        id,
         role,
         'aria-live': politeness,
         'aria-atomic': atomic ? ('true' as const) : ('false' as const),
