@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Timer } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import type { Theme } from '../../types';
 import { hasElectronMethod } from '../../platform/runtime';
+import { LiveStatus, type LiveStatusPoliteness } from '../shared/LiveStatus';
 import { DioramaSettingsToggle } from '../visualizer/diorama/DioramaSettingsToggle';
 
 // src/components/command-palette/SleepTimerControl.tsx
@@ -21,6 +23,12 @@ type SleepTimerControlProps = {
     onSelectPreset?: (totalMinutes: number) => void;
 };
 
+type SleepTimerAnnouncement = {
+    politeness: LiveStatusPoliteness;
+    text: string;
+    key: string;
+};
+
 const SLEEP_TIMER_PRESET_MINUTES = [15, 30, 45, 60] as const;
 
 const formatRemaining = (remainingMs: number) => {
@@ -29,6 +37,53 @@ const formatRemaining = (remainingMs: number) => {
     const minutes = Math.floor((totalSeconds % 3600) / 60);
     const seconds = totalSeconds % 60;
     return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+};
+
+// Resolves discrete state announcements from configuration/feedback only (never per-second ticks).
+const resolveSleepTimerAnnouncement = (
+    t: TFunction,
+    params: {
+        enabled: boolean;
+        hours: number;
+        minutes: number;
+        deadlineMs: number | null;
+        queryFeedback: { isError: boolean; text: string } | null;
+        canQuitApp: boolean;
+    },
+): SleepTimerAnnouncement => {
+    const { enabled, hours, minutes, deadlineMs, queryFeedback, canQuitApp } = params;
+    if (queryFeedback) {
+        return {
+            politeness: queryFeedback.isError ? 'assertive' : 'polite',
+            text: queryFeedback.text,
+            key: `feedback:${queryFeedback.isError ? 'error' : 'info'}:${queryFeedback.text}`,
+        };
+    }
+    if (!enabled) {
+        return {
+            politeness: 'polite',
+            text: t('commandPalette.sleepTimerDisabledHint', 'Turn it on to start the timer'),
+            key: 'disabled',
+        };
+    }
+    if (hours === 0 && minutes === 0) {
+        return {
+            politeness: 'polite',
+            text: t('commandPalette.sleepTimerZeroHint', 'Choose a duration greater than zero'),
+            key: 'zero',
+        };
+    }
+    const configuredMs = (hours * 3600 + minutes * 60) * 1000;
+    return {
+        politeness: 'polite',
+        text: t(
+            canQuitApp
+                ? 'commandPalette.sleepTimerCountdownHint'
+                : 'commandPalette.sleepTimerPauseCountdownHint',
+            canQuitApp ? 'Closing in {{time}}' : 'Pausing playback in {{time}}',
+        ).replace('{{time}}', formatRemaining(configuredMs)),
+        key: `countdown:${canQuitApp ? 'quit' : 'pause'}:${hours}:${minutes}:${deadlineMs ?? ''}`,
+    };
 };
 
 type NumberFieldProps = {
@@ -118,6 +173,27 @@ const SleepTimerControl: React.FC<SleepTimerControlProps> = ({
             ? (isDaylight ? 'text-zinc-800 font-medium' : 'text-zinc-100 font-medium')
             : (isDaylight ? 'text-zinc-600' : 'text-zinc-300');
     const currentTotalMinutes = hours * 60 + minutes;
+    const announcement = resolveSleepTimerAnnouncement(t, {
+        enabled,
+        hours,
+        minutes,
+        deadlineMs,
+        queryFeedback,
+        canQuitApp,
+    });
+    const snapshotKey = announcement.key;
+
+    // Capture the initial state snapshot so opening the panel does not spuriously announce static copy.
+    const [initialSnapshotKey] = useState(snapshotKey);
+    const [hasChangedSinceMount, setHasChangedSinceMount] = useState(false);
+
+    if (!hasChangedSinceMount && snapshotKey !== initialSnapshotKey) {
+        setHasChangedSinceMount(true);
+    }
+
+    const shouldAnnounce = hasChangedSinceMount || snapshotKey !== initialSnapshotKey;
+    const politeMessage = shouldAnnounce && announcement.politeness === 'polite' ? announcement.text : null;
+    const assertiveMessage = shouldAnnounce && announcement.politeness === 'assertive' ? announcement.text : null;
 
     const handlePresetClick = (presetMinutes: number) => {
         if (onSelectPreset) {
@@ -144,7 +220,6 @@ const SleepTimerControl: React.FC<SleepTimerControlProps> = ({
                                 data-testid="sleep-timer-hint"
                                 data-hint-state={queryFeedback?.isError ? 'error' : isRunningCountdown ? 'countdown' : 'idle'}
                                 className={`mt-0.5 max-w-[300px] truncate text-xs tabular-nums ${hintToneClass}`}
-                                aria-live="polite"
                             >
                                 {hint}
                             </div>
@@ -211,6 +286,22 @@ const SleepTimerControl: React.FC<SleepTimerControlProps> = ({
                     })}
                 </div>
             </div>
+            <LiveStatus
+                politeness="polite"
+                visuallyHidden
+                announceKey={politeMessage ? snapshotKey : undefined}
+                data-testid="sleep-timer-live-polite"
+            >
+                {politeMessage}
+            </LiveStatus>
+            <LiveStatus
+                politeness="assertive"
+                visuallyHidden
+                announceKey={assertiveMessage ? snapshotKey : undefined}
+                data-testid="sleep-timer-live-assertive"
+            >
+                {assertiveMessage}
+            </LiveStatus>
         </div>
     );
 };
