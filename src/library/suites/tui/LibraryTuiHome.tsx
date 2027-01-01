@@ -281,7 +281,7 @@ const LibraryTuiHome: React.FC<LibraryHomeSurfaceProps> = (props) => {
                 </div>
             </main>
 
-            <footer className="shrink-0 border-t border-current/10 px-4 py-1.5 text-[11px] opacity-50" data-tui-home-hints>
+            <footer className="shrink-0 border-t border-current/10 px-4 py-1.5 text-[11px] text-[color:var(--text-tertiary)]" data-tui-home-hints>
                 {t('libraryTui.homeHints')}
                 {` · ${t('libraryTui.homeAccountsHint')}`}
                 {activeSource === 'local' && localSectionKey === 'folders' ? ` · ${t('libraryTui.homeTreeHints')}` : ''}

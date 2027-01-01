@@ -85,7 +85,7 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
 
     // Dynamic theme classes
     const textPrimary = isDaylight ? 'text-zinc-900' : 'text-white';
-    const textSecondary = isDaylight ? 'text-zinc-500' : 'text-zinc-400';
+    const textSecondary = 'text-[color:var(--text-secondary)]';
     const borderColor = isDaylight ? 'border-black/5' : 'border-white/10';
     const inputBg = isDaylight ? 'bg-black/5 focus-within:bg-black/10 border-black/10 focus-within:border-black/20' : 'bg-white/5 focus-within:bg-white/10 border-white/10 focus-within:border-white/20';
     const searchBtnBg = isDaylight ? 'bg-blue-500/10 hover:bg-blue-500/20 text-blue-600' : 'bg-blue-500/20 hover:bg-blue-500/30 text-blue-300';
@@ -144,7 +144,7 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                             <button
                                 type="button"
                                 onClick={() => void whileSaving(noMatch.run)}
-                                className={`px-5 py-2 ${noMatchBtnBg} text-red-400 border rounded-lg transition-colors text-sm whitespace-nowrap`}
+                                className={`px-5 py-2 ${noMatchBtnBg} ${isDaylight ? 'text-red-700' : 'text-red-400'} border rounded-lg transition-colors text-sm whitespace-nowrap`}
                             >
                                 {noMatch.label}
                             </button>
@@ -165,7 +165,7 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                             type="button"
                             onClick={() => { if (selectedResult) void whileSaving(() => onSave(selectedResult)); }}
                             disabled={!selectedResult || isSaving}
-                            className="px-5 py-2 bg-blue-500 hover:bg-blue-600 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 text-sm text-white whitespace-nowrap"
+                            className="px-5 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 text-sm text-white whitespace-nowrap"
                         >
                             {isSaving ? (
                                 <>
@@ -191,7 +191,7 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                                         ? isDaylight
                                             ? 'border-blue-500 text-blue-600 font-semibold'
                                             : 'border-blue-400 text-blue-300 font-semibold'
-                                        : 'border-transparent text-zinc-400 hover:text-zinc-200';
+                                        : 'border-transparent text-[color:var(--text-tertiary)] hover:text-[color:var(--text-primary)]';
                                     return (
                                         <button
                                             key={id}
@@ -212,7 +212,7 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                                 className="flex gap-3"
                             >
                                 <div className={`focus-ring-within flex-1 flex items-center gap-3 rounded-2xl border px-4 py-3 ${inputBg}`}>
-                                    <Search size={18} className={`opacity-40 ${textSecondary}`} aria-hidden="true" />
+                                    <Search size={18} className="text-[color:var(--text-tertiary)]" aria-hidden="true" />
                                     <input
                                         type="text"
                                         aria-label={t('localMusic.searchForSong')}
@@ -240,7 +240,7 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                                     <LoadingBars className="opacity-50" size={36} />
                                 </div>
                             ) : results.length === 0 ? (
-                                <div className={`flex flex-col items-center justify-center h-40 opacity-50 ${textSecondary}`}>
+                                <div className={`flex flex-col items-center justify-center h-40 ${textSecondary}`}>
                                     <Music size={40} className="mb-2" />
                                     <p className="text-sm">{t('localMusic.noResults')}</p>
                                 </div>
