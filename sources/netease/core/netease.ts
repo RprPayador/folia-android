@@ -172,10 +172,10 @@ const callNativeNeteaseApi = (
         ...(typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0 ? { timeoutMs } : {}),
     };
     const nativePromise = requester(reqOptions).then(res => {
-        const status = typeof res?.statusCode === 'number' && Number.isFinite(res.statusCode)
+        const status = typeof res.statusCode === 'number' && Number.isFinite(res.statusCode)
             ? res.statusCode
             : 502;
-        const text = typeof res?.bodyJson === 'string' ? res.bodyJson : '';
+        const text = typeof res.bodyJson === 'string' ? res.bodyJson : '';
         return {
             status,
             ok: status >= 200 && status < 300,
@@ -193,9 +193,9 @@ const callNativeNeteaseApi = (
                 signal.removeEventListener('abort', onAbort);
                 resolve(value);
             },
-            err => {
+            (err: unknown) => {
                 signal.removeEventListener('abort', onAbort);
-                reject(err);
+                reject(err instanceof Error ? err : new Error(String(err)));
             },
         );
     });
@@ -445,7 +445,7 @@ const fetchWithCreds = async (endpoint: string, options: RequestInit = {}, limit
                                 anonQuery,
                                 signal,
                                 nativeTimeoutMs,
-                            ).then(res => JSON.parse(res.text));
+                            ).then((res): unknown => JSON.parse(res.text) as unknown);
                         }
                         return fetch(
                             `${base}/register/anonimous?${anonQuery}`,
