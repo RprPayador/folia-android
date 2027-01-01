@@ -68,17 +68,17 @@ export const PROD_NO_TRANSFER_RULES = new Set([
  */
 export const PROD_SUPPRESSION_QUOTAS = {
     unsafeTypes: {
-        total: 458,
+        total: 454,
         byRule: {
-            '@typescript-eslint/no-explicit-any': 91,
+            '@typescript-eslint/no-explicit-any': 89,
             '@typescript-eslint/no-unsafe-argument': 47,
-            '@typescript-eslint/no-unsafe-assignment': 102,
+            '@typescript-eslint/no-unsafe-assignment': 100,
             '@typescript-eslint/no-unsafe-call': 34,
             '@typescript-eslint/no-unsafe-member-access': 168,
             '@typescript-eslint/no-unsafe-return': 16,
         },
         byDir: {
-            'src/': 395,
+            'src/': 391,
             'shared/': 0,
             'sources/': 6,
             'api-ts/': 44,
@@ -88,9 +88,9 @@ export const PROD_SUPPRESSION_QUOTAS = {
         },
     },
     exhaustiveDeps: {
-        total: 120,
+        total: 119,
         byDir: {
-            'src/': 120,
+            'src/': 119,
             'shared/': 0,
             'sources/': 0,
             'api-ts/': 0,
