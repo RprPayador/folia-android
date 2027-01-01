@@ -25,6 +25,7 @@ import {
     replacePlaybackSongWhereQueued,
 } from '../../../../utils/appPlaybackGuards';
 import { getLocalCoverAssetUrl } from '../../../../services/localCoverAssetUrl';
+import { ensureLocalSongCoverAsset } from '../../../../services/localMusicService';
 import { isPureMusicLyricText } from '../../../../utils/lyrics/pureMusic';
 import { migrateLyricDataRenderHints } from '../../../../utils/lyrics/renderHints';
 import { readCachedPlaybackLyrics } from '../../../../services/onlineMusic/cachedPlaybackLyrics';
@@ -374,6 +375,40 @@ const restoreSourceForSong = async (
             setCachedCoverUrl(localCoverUrl);
         } else {
             setCachedCoverUrl(null);
+            if (!onHifi) {
+                const restoreTargetSong = songToRestore;
+                void (async () => {
+                    let preparedSong: LocalSong;
+                    try {
+                        preparedSong = await ensureLocalSongCoverAsset(restoreTargetSong);
+                    } catch (error) {
+                        console.warn('[restorePlaybackSourceForSong] Failed to ensure local cover asset:', error);
+                        return;
+                    }
+                    if (overtaken()) return;
+                    const resolvedLocalCoverUrl = getLocalCoverAssetUrl(preparedSong.localCoverAssetId, 1024);
+                    if (!resolvedLocalCoverUrl) return;
+                    const updatedRestoredSong = applyLocalLibraryEntityDisplay(buildUnifiedLocalSong({
+                        localSong: preparedSong,
+                        matchedSong: null,
+                        coverUrl: preparedSong.useOnlineCover
+                            ? preparedSong.onlineMetadata?.coverUrl || resolvedLocalCoverUrl
+                            : resolvedLocalCoverUrl,
+                        preferOnlineMetadata: false,
+                    }), catalog);
+                    setCurrentSong(prev => (prev && isSamePlaybackSong(prev, updatedRestoredSong) ? updatedRestoredSong : prev));
+                    setCachedCoverUrl(resolvedLocalCoverUrl);
+                    const updatedQueue = queueAfterRestore(
+                        updatedRestoredSong,
+                        () => replacePlaybackSongInQueue(queue || [updatedRestoredSong], updatedRestoredSong),
+                    );
+                    void persistLastPlaybackCache?.(updatedRestoredSong, updatedQueue.save);
+                    void restoreCachedThemeForSong?.(updatedRestoredSong, {
+                        allowLastUsedFallback: false,
+                        preserveCurrentOnMiss: true,
+                    });
+                })();
+            }
         }
         const restoredQueue = queueAfterRestore(restoredSong, () => replacePlaybackSongInQueue(queue || [restoredSong], restoredSong));
         void persistLastPlaybackCache?.(restoredSong, restoredQueue.save);

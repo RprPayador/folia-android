@@ -3,6 +3,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalSong } from '@/types';
+import type * as LocalSongMatchContextModule from '@/utils/lyrics/localSongMatchContext';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -73,7 +74,7 @@ vi.mock('@/services/localMusicService', () => ({
 }));
 
 vi.mock('@/utils/lyrics/localSongMatchContext', async importOriginal => ({
-    ...await importOriginal<typeof import('@/utils/lyrics/localSongMatchContext')>(),
+    ...await importOriginal<typeof LocalSongMatchContextModule>(),
     shouldRunLocalSongAutomaticMatch: () => false,
 }));
 
@@ -87,6 +88,11 @@ vi.mock('@/services/localLibraryEntityRepository', () => ({
 
 vi.mock('@/services/localCoverAssetUrl', () => ({
     getLocalCoverAssetUrl: (assetId?: string | null) => (assetId ? `https://localhost/__folia_local_cover/${assetId}` : null),
+}));
+
+vi.mock('@/services/localCoverAssetService', () => ({
+    deleteUnreferencedLocalCoverAssets: async () => {},
+    prepareLocalCoverBlob: async (blob: Blob) => (blob.size > 0 ? { assetId: `prepared-${blob.size}` } : null),
 }));
 
 vi.mock('@/services/coverCache', () => ({
@@ -112,6 +118,9 @@ vi.mock('@/services/hostExtensionHooks', () => ({
 
 const { loadLocalSongAudio } = await import('@/components/app/playback/source/songAudioSource');
 const { useLocalPlaybackStart } = await import('@/components/app/playback/start/useLocalPlaybackStart');
+const { restorePlaybackSourceForSong } = await import('@/components/app/playback/restore/restorePlaybackSource');
+const { makeSongCurrent, startRestore } = await import('@/components/app/playback/currentSong');
+const { buildUnifiedLocalSong } = await import('@/services/playbackAdapters');
 const { usePlaybackStore } = await import('@/stores/usePlaybackStore');
 const { ensureAndroidLocalSongCoverAsset } = await import('@/services/androidLocalMusicBridge');
 const { resetPlaybackStore } = await import('./currentSongWatch');
@@ -277,7 +286,7 @@ describe('local playback start async cover decoupling & prewarm cancellation', (
         expect(env.coverAssetCalls).toEqual([]);
     });
 
-    it('does not persist androidHasEmbeddedCover=false when embeddedCover proxy responds with 503 Service Unavailable', async () => {
+    it('does not persist androidHasEmbeddedCover=false or poison embeddedCoverMissingCache on 503, allowing subsequent retries to succeed', async () => {
         const treeUri = 'content://com.android.externalstorage.documents/tree/primary%3AMusic';
         const docUri = `${treeUri}/document/primary%3AMusic%2Fbusy.flac`;
         const song = makeLocalSong('busy-503', {
@@ -286,17 +295,99 @@ describe('local playback start async cover decoupling & prewarm cancellation', (
         });
         env.songs.set(song.id, song);
 
+        const fetchSpy = vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                new Response('', {
+                    status: 503,
+                    statusText: 'Service Unavailable',
+                    headers: { 'Retry-After': '1' },
+                }),
+            )
+            .mockResolvedValueOnce(
+                new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+                    status: 200,
+                    headers: { 'Content-Type': 'image/png' },
+                }),
+            );
+
+        const firstResult = await ensureAndroidLocalSongCoverAsset(song);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(firstResult.androidHasEmbeddedCover).toBeUndefined();
+        expect(firstResult.localCoverAssetId).toBeUndefined();
+        expect(env.savedSongs).toHaveLength(0);
+
+        const retryResult = await ensureAndroidLocalSongCoverAsset(song);
+        expect(fetchSpy).toHaveBeenCalledTimes(2);
+        expect(retryResult.androidHasEmbeddedCover).toBe(true);
+        expect(retryResult.localCoverAssetId).toBe('prepared-4');
+        expect(retryResult.localCoverSource).toBe('embedded');
+        expect(env.savedSongs).toHaveLength(1);
+    });
+
+    it('caches definitively missing (404) embedded covers and skips redundant retries for the same revision', async () => {
+        const treeUri = 'content://com.android.externalstorage.documents/tree/primary%3AMusic';
+        const docUri = `${treeUri}/document/primary%3AMusic%2Fmissing.flac`;
+        const song = makeLocalSong('missing-404', {
+            androidTreeUri: treeUri,
+            androidDocumentUri: docUri,
+        });
+        env.songs.set(song.id, song);
+
         const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-            new Response('', {
-                status: 503,
-                statusText: 'Service Unavailable',
-                headers: { 'Retry-After': '1' },
-            }),
+            new Response('', { status: 404, statusText: 'Not Found' }),
         );
 
-        const result = await ensureAndroidLocalSongCoverAsset(song);
+        const firstResult = await ensureAndroidLocalSongCoverAsset(song);
         expect(fetchSpy).toHaveBeenCalledTimes(1);
-        expect(result.androidHasEmbeddedCover).toBeUndefined();
-        expect(env.savedSongs).toHaveLength(0);
+        expect(firstResult.androidHasEmbeddedCover).toBe(false);
+
+        const secondResult = await ensureAndroidLocalSongCoverAsset(song);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+        expect(secondResult.androidHasEmbeddedCover).toBe(false);
+    });
+
+    it('restores a local song without cached cover immediately and updates artwork asynchronously when extraction completes', async () => {
+        const localRecord = makeLocalSong('restore-s1');
+        env.songs.set(localRecord.id, localRecord);
+
+        env.coverAssetImpl = (target: LocalSong) => new Promise<LocalSong>((resolve) => {
+            window.setTimeout(() => {
+                resolve({ ...target, localCoverAssetId: `asset-${target.id}`, localCoverSource: 'embedded' });
+            }, 500);
+        });
+
+        const rememberedSong = buildUnifiedLocalSong({
+            localSong: localRecord,
+            matchedSong: null,
+            coverUrl: null,
+            preferOnlineMetadata: false,
+        });
+        makeSongCurrent(rememberedSong);
+        const stillWanted = startRestore();
+
+        const outcome = await restorePlaybackSourceForSong(rememberedSong, {
+            audioQuality: 'high',
+            blobUrlRef: { current: null },
+            currentOnlineAudioUrlFetchedAtRef: { current: null },
+            setLyrics: vi.fn(),
+            stillWanted,
+        });
+
+        expect(outcome).toBe('restored');
+        expect(usePlaybackStore.getState().audioSrc).toBe('blob:restore-s1');
+        expect(usePlaybackStore.getState().cachedCoverUrl).toBeNull();
+        expect(env.coverAssetCalls).toEqual(['restore-s1']);
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(500);
+            await flushMicrotasks();
+        });
+
+        expect(usePlaybackStore.getState().currentSong?.album?.coverUrl).toBe(
+            'https://localhost/__folia_local_cover/asset-restore-s1',
+        );
+        expect(usePlaybackStore.getState().cachedCoverUrl).toBe(
+            'https://localhost/__folia_local_cover/asset-restore-s1',
+        );
     });
 });
