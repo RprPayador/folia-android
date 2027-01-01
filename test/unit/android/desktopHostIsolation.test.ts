@@ -95,8 +95,18 @@ vi.mock('../../../src/hooks/useElectronVideoExportController', () => ({
     useElectronVideoExportController: (...args: unknown[]) => {
         hookSpies.useElectronVideoExportController(...args);
         return {
-            exportState: { active: false, phase: 'idle', progress: 0 },
-            handleRemoteExportCommand: vi.fn(() => false),
+            exportState: {
+                status: 'idle',
+                kind: 'window',
+                presetId: null,
+                progress: 0,
+                elapsed: 0,
+                duration: 0,
+                countdown: null,
+                filePath: null,
+                error: null,
+            },
+            handleExportCommand: vi.fn(() => false),
         };
     },
 }));
