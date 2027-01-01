@@ -216,7 +216,7 @@ test('on the home the DEV switch brings up the TUI home; All Songs opens the TUI
     await openLocalHome(page);
     const home = page.locator('[data-library-home="tui"]');
     const rows = home.locator('[data-tui-home-row]');
-    const focusedRow = home.locator('[data-tui-home-row][aria-selected="true"]');
+    const focusedRow = home.locator('[data-tui-home-row][aria-current="true"]');
 
     await expect(rendererSwitch(page)).toHaveAttribute('data-placement', 'home');
     await switchTo(page, 'tui');
@@ -227,9 +227,9 @@ test('on the home the DEV switch brings up the TUI home; All Songs opens the TUI
 
     // 先把焦点移开再点回「全部歌曲」，确认回来时落的是记住的那一行，而不是默认的第一行碰巧对上。
     await rows.nth(1).click();
-    await expect(rows.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(rows.nth(1)).toHaveAttribute('aria-current', 'true');
     await rows.first().click();
-    await expect(rows.first()).toHaveAttribute('aria-selected', 'true');
+    await expect(rows.first()).toHaveAttribute('aria-current', 'true');
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('Enter');
 
@@ -254,7 +254,7 @@ test('on the home the DEV switch brings up the TUI home; All Songs opens the TUI
     await expect(focusedRow).toContainText('All Songs');
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('ArrowDown');
-    await expect(rows.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(rows.nth(1)).toHaveAttribute('aria-current', 'true');
 });
 
 test('typing filters the TUI through the command palette, and --play reaches the real player', async ({ page }) => {

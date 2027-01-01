@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ProviderAccountSummary } from '../../../types/onlineMusic';
 import type { LibraryAccountController } from '../../core/account/account.contract';
@@ -39,7 +39,6 @@ const statusOf = (provider: ProviderAccountSummary, t: ReturnType<typeof useTran
 
 const LibraryTuiAccountList: React.FC<LibraryTuiAccountListProps> = ({ account, isInteractive, accentColor, isDaylight, heading, onClose }) => {
     const { t } = useTranslation();
-    const optionIdPrefix = `${useId()}-option`;
     const { providers, activeProviderId } = useLibraryAccountProviders(account);
     const logout = useLibraryAccountSelector(account, snapshot => snapshot.logout);
     const logoutPending = logout.status === 'pending';
@@ -72,7 +71,7 @@ const LibraryTuiAccountList: React.FC<LibraryTuiAccountListProps> = ({ account, 
     useLibraryTuiAccountListKeys({
         isActive: isInteractive,
         rowCount: providers.length,
-        listboxRef: listRef,
+        listRef,
         moveFocus: resolve => {
             if (providers.length === 0) return;
             const next = Math.max(0, Math.min(resolve(focusedIndex), providers.length - 1));
@@ -83,6 +82,7 @@ const LibraryTuiAccountList: React.FC<LibraryTuiAccountListProps> = ({ account, 
         onEscape: onClose,
     });
 
+    const isEmpty = providers.length === 0;
     const accentBackground = colorWithAlpha(accentColor, isDaylight ? 0.16 : 0.22);
     const hints = onClose ? t('libraryTui.accountsHints') : t('libraryTui.accountsGuestHints');
 
@@ -91,10 +91,9 @@ const LibraryTuiAccountList: React.FC<LibraryTuiAccountListProps> = ({ account, 
             <div className="flex shrink-0 flex-col gap-1 border-b border-current/10 px-4 py-2 text-[13px]">{heading}</div>
             <div
                 ref={listRef}
-                role="listbox"
-                tabIndex={0}
-                aria-activedescendant={providers.length > 0 ? `${optionIdPrefix}-${focusedIndex}` : undefined}
-                aria-label={t('libraryTui.accountsTitle')}
+                role={isEmpty ? undefined : 'list'}
+                tabIndex={isEmpty ? undefined : 0}
+                aria-label={isEmpty ? undefined : t('libraryTui.accountsTitle')}
                 className="min-h-0 flex-1 overflow-y-auto py-1 text-[13px]"
             >
                 {providers.map((provider, index) => {
@@ -108,6 +107,10 @@ const LibraryTuiAccountList: React.FC<LibraryTuiAccountListProps> = ({ account, 
                     return (
                         <div
                             key={provider.providerId}
+                            role="listitem"
+                            aria-current={isFocused ? 'true' : undefined}
+                            aria-posinset={index + 1}
+                            aria-setsize={providers.length}
                             data-tui-account-provider={provider.providerId}
                             data-focused={isFocused ? 'true' : undefined}
                             data-current={active ? 'true' : undefined}
@@ -116,10 +119,6 @@ const LibraryTuiAccountList: React.FC<LibraryTuiAccountListProps> = ({ account, 
                             style={isFocused ? { backgroundColor: accentBackground } : undefined}
                         >
                             <div
-                                id={`${optionIdPrefix}-${index}`}
-                                role="option"
-                                aria-selected={isFocused}
-                                aria-disabled={!configured || undefined}
                                 onClick={() => setFocusedId(provider.providerId)}
                                 onDoubleClick={() => select(provider)}
                                 className="grid min-w-0 grid-cols-[2ch_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)] items-center gap-x-3"

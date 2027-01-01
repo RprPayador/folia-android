@@ -1270,7 +1270,7 @@ test.describe('[grid-only] directory interactions', () => {
 const tuiHome = (page: Page) => page.locator('[data-library-home="tui"]');
 const tuiRows = (page: Page) => tuiHome(page).locator('[data-tui-home-row]');
 const tuiRowOf = (page: Page, itemId: string) => tuiHome(page).locator(`[data-library-entry="${itemId}"]`);
-const focusedTuiRow = (page: Page) => tuiHome(page).locator('[data-tui-home-row][aria-selected="true"]');
+const focusedTuiRow = (page: Page) => tuiHome(page).locator('[data-tui-home-row][aria-current="true"]');
 const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
 const playAllIds = async (page: Page) => (await calls(page, 'playAll')).map(call => call.ids);
 const ALPHA = homeFolderId('Music/Alpha');
@@ -1365,7 +1365,7 @@ test.describe('[tui-only] directory keys', () => {
         await showList(page, 'local');
         await expect(tuiRowOf(page, EXTRA)).toHaveCount(1);
         await tuiRowOf(page, EXTRA).click();
-        await expect(tuiRowOf(page, EXTRA)).toHaveAttribute('aria-selected', 'true');
+        await expect(tuiRowOf(page, EXTRA)).toHaveAttribute('aria-current', 'true');
         await blur(page);
 
         await page.keyboard.press('Insert');

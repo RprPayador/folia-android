@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import TextInputDialog from '../../../src/components/shared/TextInputDialog';
 import { ConsoleLogPanel } from '../../../src/components/shared/ConsoleLogPanel';
+import { Menu } from '../../../src/components/modal/settings/kit/Menu';
 import BravaisSeamFormView from '../../../src/library/suites/bravais/BravaisSeamFormView';
 import BravaisSeamFilterField from '../../../src/library/suites/bravais/BravaisSeamFilterField';
 import DevLibraryRendererSwitch from '../../../src/library/app/DevLibraryRendererSwitch';
@@ -341,5 +342,101 @@ describe('Focus rings & remote sheet unselected tab contrast (WCAG 2.4.7, 1.4.11
             const ratio = contrastRatio(fg, item.bg);
             expect(ratio, `${item.name} contrast ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
         }
+    });
+});
+
+describe('Composite ARIA list & menu structures (WCAG 4.1.2, 1.3.1)', () => {
+    it('does not render an empty role="listbox" in BravaisSeamFormView when playlists is empty', async () => {
+        await render(React.createElement(BravaisSeamFormView, {
+            form: {
+                formId: 'pick-empty',
+                state: { kind: 'pick-playlist', scope: { kind: 'collection' }, creating: false, error: null },
+                labels: {
+                    title: 'Add to playlist',
+                    submit: 'Add',
+                    cancel: 'Cancel',
+                    empty: 'No writable playlists',
+                },
+                playlists: [],
+                pending: false,
+                onSubmit: () => {},
+                onCancel: () => {},
+            },
+        }));
+
+        expect(document.querySelector('[role="listbox"]')).toBeNull();
+        const emptyMsg = document.querySelector<HTMLParagraphElement>('.bravais-form-message');
+        expect(emptyMsg).not.toBeNull();
+        expect(emptyMsg?.textContent).toBe('No writable playlists');
+        expect(emptyMsg?.closest('[role="listbox"]')).toBeNull();
+
+        // When playlists are populated, renders a valid role="listbox" containing only role="option" children.
+        await render(React.createElement(BravaisSeamFormView, {
+            form: {
+                formId: 'pick-populated',
+                state: { kind: 'pick-playlist', scope: { kind: 'collection' }, creating: false, error: null },
+                labels: {
+                    title: 'Add to playlist',
+                    submit: 'Add',
+                    cancel: 'Cancel',
+                    empty: 'No writable playlists',
+                },
+                playlists: [
+                    { id: 'pl-1', name: 'Favorites' },
+                    { id: 'pl-2', name: 'Late Night' },
+                ],
+                pending: false,
+                onSubmit: () => {},
+                onCancel: () => {},
+            },
+        }));
+
+        const listbox = document.querySelector<HTMLElement>('[role="listbox"]');
+        expect(listbox).not.toBeNull();
+        const options = Array.from(listbox!.querySelectorAll<HTMLElement>('[role="option"]'));
+        expect(options).toHaveLength(2);
+        expect(listbox!.querySelector('.bravais-form-message')).toBeNull();
+    });
+
+    it('renders Menu notes outside role="menu" as a sibling linked via aria-describedby', async () => {
+        const MenuHarness: React.FC = () => {
+            const anchorRef = React.useRef<HTMLButtonElement>(null);
+            return React.createElement(
+                'div',
+                { className: 'st-window relative' },
+                React.createElement('button', { ref: anchorRef, type: 'button' }, 'Open menu'),
+                React.createElement(Menu, {
+                    anchorRef,
+                    open: true,
+                    onClose: () => {},
+                    label: 'Audio quality',
+                    items: [
+                        { id: 'std', label: 'Standard', chosen: false, onSelect: () => {} },
+                        { id: 'lossless', label: 'Lossless', chosen: true, onSelect: () => {} },
+                    ],
+                    notes: ['Lossless uses more bandwidth.', 'Takes effect on next track.'],
+                }),
+            );
+        };
+
+        await render(React.createElement(MenuHarness));
+
+        const menu = document.querySelector<HTMLElement>('[role="menu"]');
+        expect(menu).not.toBeNull();
+        expect(menu!.querySelector('p')).toBeNull();
+
+        const menuChildren = Array.from(menu!.children);
+        expect(menuChildren).toHaveLength(2);
+        for (const child of menuChildren) {
+            expect(child.getAttribute('role')).toBe('menuitemradio');
+        }
+
+        const describedBy = menu!.getAttribute('aria-describedby');
+        expect(describedBy).toBeTruthy();
+        const notesEl = document.getElementById(describedBy!);
+        expect(notesEl).not.toBeNull();
+        expect(menu!.contains(notesEl!)).toBe(false);
+        expect(notesEl!.parentElement).toBe(menu!.parentElement);
+        expect(notesEl!.textContent).toContain('Lossless uses more bandwidth.');
     });
 });

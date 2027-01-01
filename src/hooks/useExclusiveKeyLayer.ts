@@ -18,11 +18,14 @@ export const useExclusiveKeyLayer = ({
     isActive,
     containerRef,
     onKey,
+    passThroughEscape = false,
 }: {
     isActive: boolean;
     /** 层的根元素：判断焦点是不是在它自己的按钮上。 */
     containerRef: RefObject<HTMLElement | null>;
     onKey: ExclusiveKeyHandler;
+    /** 交由上层对话框 Hook（如 useDialogA11y）处理 Escape 时放行其传播。 */
+    passThroughEscape?: boolean;
 }) => {
     // 监听只装一次，回调每次渲染换成最新的。
     const latest = useRef(onKey);
@@ -31,7 +34,14 @@ export const useExclusiveKeyLayer = ({
     useEffect(() => {
         if (!isActive) return;
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.ctrlKey || event.altKey || event.metaKey || event.key === 'Tab' || event.isComposing) return;
+            if (
+                event.ctrlKey
+                || event.altKey
+                || event.metaKey
+                || event.key === 'Tab'
+                || (passThroughEscape && event.key === 'Escape')
+                || event.isComposing
+            ) return;
             event.stopPropagation();
 
             const target = event.target instanceof HTMLElement ? event.target : null;
@@ -47,5 +57,5 @@ export const useExclusiveKeyLayer = ({
         };
         window.addEventListener('keydown', handleKeyDown, { capture: true });
         return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
-    }, [containerRef, isActive]);
+    }, [containerRef, isActive, passThroughEscape]);
 };

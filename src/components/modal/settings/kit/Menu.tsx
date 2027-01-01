@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useId, useRef } from 'react';
 import { Check, type LucideIcon } from 'lucide-react';
 import { Popover } from './Popover';
 import type { PopoverAlign, PopoverSide } from './popoverPlace';
@@ -42,6 +42,8 @@ type MenuProps = {
 
 export const Menu: React.FC<MenuProps> = ({ anchorRef, open, onClose, label, items, notes = [], id, side, align }) => {
     const chosenRef = useRef<HTMLButtonElement>(null);
+    const notesId = useId();
+    const hasNotes = notes.length > 0;
 
     // The keys the list moves by stop here. Space and Enter are the focused entry's own; the app's
     // shortcuts leave every bare key on a menu's entry alone (isTextEntryTarget, utils/keyboardTargets).
@@ -68,7 +70,14 @@ export const Menu: React.FC<MenuProps> = ({ anchorRef, open, onClose, label, ite
 
     return (
         <Popover anchorRef={anchorRef} open={open} onClose={onClose} side={side} align={align} focusRef={chosenRef}>
-            <div id={id} role="menu" aria-label={label} onKeyDown={handleKeyDown} className="p-1">
+            <div
+                id={id}
+                role="menu"
+                aria-label={label}
+                aria-describedby={hasNotes ? notesId : undefined}
+                onKeyDown={handleKeyDown}
+                className="p-1"
+            >
                 {items.map(({ icon: Icon, ...item }) => (
                     <button
                         key={item.id}
@@ -91,12 +100,15 @@ export const Menu: React.FC<MenuProps> = ({ anchorRef, open, onClose, label, ite
                         )}
                     </button>
                 ))}
-                {notes.length > 0 && (
-                    <div className="mt-1 max-w-[264px] space-y-1 border-t border-[var(--st-line)] px-2 pb-1.5 pt-2 text-xs leading-[19px] text-[color:var(--st-t2)]">
-                        {notes.map(note => <p key={note}>{note}</p>)}
-                    </div>
-                )}
             </div>
+            {hasNotes && (
+                <div
+                    id={notesId}
+                    className="mx-1 mb-1 max-w-[264px] space-y-1 border-t border-[var(--st-line)] px-2 pb-1.5 pt-2 text-xs leading-[19px] text-[color:var(--st-t2)]"
+                >
+                    {notes.map(note => <p key={note}>{note}</p>)}
+                </div>
+            )}
         </Popover>
     );
 };

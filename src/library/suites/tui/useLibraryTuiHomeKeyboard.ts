@@ -19,11 +19,11 @@ const isControlTarget = (target: EventTarget | null) => (
     target instanceof HTMLElement && Boolean(target.closest('button, a[href]'))
 );
 
-const isInsideListbox = (target: EventTarget | null, listbox: HTMLElement | null | undefined) => (
-    target instanceof HTMLElement && Boolean(listbox?.contains(target))
+const isInsideList = (target: EventTarget | null, list: HTMLElement | null | undefined) => (
+    target instanceof HTMLElement && Boolean(list?.contains(target))
 );
 
-/** 焦点落在列表行尾操作按钮上时仍可继续移动活动行、并把 DOM 焦点归还给 listbox 的导航键。 */
+/** 焦点落在列表行尾操作按钮上时仍可继续移动活动行、并把 DOM 焦点归还给列表容器的导航键。 */
 const LIST_NAVIGATION_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 
 /** 处理一次按键的公共守卫；返回 false 时这次按键不归 TUI。 */
@@ -77,7 +77,7 @@ type LibraryTuiDirectoryKeys = {
     isPromptOpen: boolean;
     rowCount: number;
     pageSize: number;
-    listboxRef?: React.RefObject<HTMLElement | null>;
+    listRef?: React.RefObject<HTMLElement | null>;
     moveFocus: (resolve: (current: number) => number) => void;
     /** ←：折叠，已折叠或不可折叠时回到上一级。 */
     onCollapse: () => void;
@@ -114,8 +114,8 @@ export const useLibraryTuiDirectoryKeys = (handlers: LibraryTuiDirectoryKeys) =>
             }
             if (current.isPromptOpen) return;
             const inControl = isControlTarget(event.target);
-            const inListboxControl = inControl && isInsideListbox(event.target, current.listboxRef?.current);
-            if (inControl && (!inListboxControl || !LIST_NAVIGATION_KEYS.has(event.key))) return;
+            const inListControl = inControl && isInsideList(event.target, current.listRef?.current);
+            if (inControl && (!inListControl || !LIST_NAVIGATION_KEYS.has(event.key))) return;
 
             const last = Math.max(current.rowCount - 1, 0);
             const clamp = (index: number) => Math.max(0, Math.min(index, last));
@@ -164,8 +164,8 @@ export const useLibraryTuiDirectoryKeys = (handlers: LibraryTuiDirectoryKeys) =>
                 default:
                     return;
             }
-            if (inListboxControl) {
-                current.listboxRef?.current?.focus({ preventScroll: true });
+            if (inListControl) {
+                current.listRef?.current?.focus({ preventScroll: true });
             }
             event.preventDefault();
         };
@@ -178,7 +178,7 @@ export const useLibraryTuiDirectoryKeys = (handlers: LibraryTuiDirectoryKeys) =>
 type LibraryTuiAccountListKeys = {
     isActive: boolean;
     rowCount: number;
-    listboxRef?: React.RefObject<HTMLElement | null>;
+    listRef?: React.RefObject<HTMLElement | null>;
     moveFocus: (resolve: (current: number) => number) => void;
     /** Enter：选焦点平台（切换或登录）。 */
     onSelect: () => void;
@@ -206,8 +206,8 @@ export const useLibraryTuiAccountListKeys = (handlers: LibraryTuiAccountListKeys
                 return;
             }
             const inControl = isControlTarget(event.target);
-            const inListboxControl = inControl && isInsideListbox(event.target, current.listboxRef?.current);
-            if (inControl && (!inListboxControl || !LIST_NAVIGATION_KEYS.has(event.key))) return;
+            const inListControl = inControl && isInsideList(event.target, current.listRef?.current);
+            if (inControl && (!inListControl || !LIST_NAVIGATION_KEYS.has(event.key))) return;
             const last = Math.max(current.rowCount - 1, 0);
             const clamp = (index: number) => Math.max(0, Math.min(index, last));
             switch (event.key) {
@@ -236,8 +236,8 @@ export const useLibraryTuiAccountListKeys = (handlers: LibraryTuiAccountListKeys
                 default:
                     return;
             }
-            if (inListboxControl) {
-                current.listboxRef?.current?.focus({ preventScroll: true });
+            if (inListControl) {
+                current.listRef?.current?.focus({ preventScroll: true });
             }
             event.preventDefault();
         };

@@ -12,11 +12,12 @@ import { useExclusiveKeyLayer, type ExclusiveKeyHandler } from '../../../src/hoo
 type LayerHarnessProps = {
     isActive: boolean;
     onKey: ExclusiveKeyHandler;
+    passThroughEscape?: boolean;
 };
 
-const LayerHarness: React.FC<LayerHarnessProps> = ({ isActive, onKey }) => {
+const LayerHarness: React.FC<LayerHarnessProps> = ({ isActive, onKey, passThroughEscape }) => {
     const containerRef = useRef<HTMLDivElement>(null);
-    useExclusiveKeyLayer({ isActive, containerRef, onKey });
+    useExclusiveKeyLayer({ isActive, containerRef, onKey, passThroughEscape });
 
     return React.createElement(
         'div',
@@ -171,5 +172,24 @@ describe('useExclusiveKeyLayer', () => {
         expect(onKey).not.toHaveBeenCalled();
         expect(repeatEnter.defaultPrevented).toBe(true);
         expect(repeatEscape.defaultPrevented).toBe(true);
+    });
+
+    it('lets Escape propagate when passThroughEscape is enabled', async () => {
+        const onKey = vi.fn(() => true);
+        const childListener = vi.fn();
+
+        await act(async () => {
+            root.render(React.createElement(LayerHarness, { isActive: true, onKey, passThroughEscape: true }));
+        });
+
+        const ownContent = document.getElementById('own-content');
+        ownContent?.addEventListener('keydown', childListener);
+
+        const escapeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        ownContent?.dispatchEvent(escapeEvent);
+
+        expect(onKey).not.toHaveBeenCalled();
+        expect(childListener).toHaveBeenCalledTimes(1);
+        expect(escapeEvent.defaultPrevented).toBe(false);
     });
 });

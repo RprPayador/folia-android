@@ -7,6 +7,7 @@ import { selectDisplaySong, usePlaybackStore } from '../../stores/usePlaybackSto
 import { getPlaybackSongKey, isStagePlaybackSong } from '../../utils/appPlaybackGuards';
 import { isAndroidRuntime } from '../../platform/runtime';
 import { useAndroidBackDismiss } from '../../hooks/useAndroidBackDismiss';
+import { useDialogA11y } from '../shared/useDialogA11y';
 import { useSafeAreaBottomPx } from '../android/androidVirtualLayout';
 import { useSettingsKitTheme } from '../modal/settings/kit/kitTheme';
 import { formatNoteAt, timelineMarks } from './songNotesModel';
@@ -353,6 +354,7 @@ export const SongNotePinHost: React.FC = () => {
     );
     const playing = usePlayingSong();
     const [text, setText] = useState('');
+    const drawerRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
     // 这一次已经收尾了（Enter、Esc、×）：输入框卸掉时再来的 blur 不再存一遍。
     const settledRef = useRef(false);
@@ -377,8 +379,12 @@ export const SongNotePinHost: React.FC = () => {
     const finishRef = useRef(finish);
     finishRef.current = finish;
 
-    useAndroidBackDismiss(android && Boolean(pending), () => {
-        finishRef.current('discard');
+    useDialogA11y({
+        isOpen: android && Boolean(pending),
+        panelRef: drawerRef,
+        onClose: () => {
+            finishRef.current('discard');
+        },
     });
 
     // 换了歌、停了：记下的那一刻属于原来那首，照样存给它（不丢用户按下按钮的那一下），框收起来。
@@ -416,11 +422,10 @@ export const SongNotePinHost: React.FC = () => {
         const bottomOffset = Math.max(visualViewportBottomInset, safeBottomPx) + ANDROID_PIN_DRAWER_BOTTOM_GAP_PX;
         return createPortal(
             <>
-                <button
-                    type="button"
+                <div
                     className="song-note-pin-backdrop"
                     data-song-note-pin-backdrop
-                    aria-label={t('songNotes.pinDiscard')}
+                    aria-hidden="true"
                     onPointerDown={event => event.stopPropagation()}
                     onClick={event => {
                         event.stopPropagation();
@@ -430,10 +435,12 @@ export const SongNotePinHost: React.FC = () => {
                     }}
                 />
                 <div
+                    ref={drawerRef}
                     className={`song-note-pin-drawer android-surface-tokens${isDaylight ? ' is-daylight' : ''}`}
                     role="dialog"
                     aria-modal="true"
                     aria-label={label}
+                    tabIndex={-1}
                     data-song-note-pin-drawer
                     style={{
                         ...androidPortalThemeVars,
