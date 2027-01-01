@@ -100,6 +100,7 @@ export interface UseAppSurfaceOrchestratorOptions {
     t: TFunction;
     currentView: AppView;
     isSettingsModalOpen: boolean;
+    isSearchOpen?: boolean;
     isAndroidRuntime: boolean;
     isElectronWindow: boolean;
     mountDesktopElectronHost: boolean;
@@ -148,6 +149,7 @@ export const useAppSurfaceOrchestrator = ({
     t,
     currentView,
     isSettingsModalOpen,
+    isSearchOpen = false,
     isAndroidRuntime,
     isElectronWindow,
     mountDesktopElectronHost,
@@ -416,6 +418,7 @@ export const useAppSurfaceOrchestrator = ({
         currentView,
         isSettingsModalOpen,
         isPanelOpen,
+        isSearchOpen,
         keepsHomeForHandoff: wallHandoff.keepsHome,
     });
     const holdsHomeForFlight = useMorphKeepsHost(currentView === 'lattice');

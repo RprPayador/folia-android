@@ -2185,14 +2185,6 @@
       "count": 2
     }
   },
-  "src/components/app/search/SearchResultsList.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 2
-    }
-  },
   "src/components/app/search/searchCollectionAdapters.ts": {
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 4

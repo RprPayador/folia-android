@@ -95,10 +95,12 @@ describe('useAppSurfaceOrchestrator', () => {
 
     const Probe = ({
         currentView = 'home',
+        isSearchOpen = false,
         isElectronWindow = true,
         mountDesktopElectronHost = false,
     }: {
         currentView?: AppView;
+        isSearchOpen?: boolean;
         isElectronWindow?: boolean;
         mountDesktopElectronHost?: boolean;
     }) => {
@@ -106,6 +108,7 @@ describe('useAppSurfaceOrchestrator', () => {
             t,
             currentView,
             isSettingsModalOpen: false,
+            isSearchOpen,
             isAndroidRuntime: false,
             isElectronWindow,
             mountDesktopElectronHost,
@@ -242,6 +245,27 @@ describe('useAppSurfaceOrchestrator', () => {
             vi.advanceTimersByTime(350);
         });
         expect(useAppViewStore.getState().isHomeFullyHidden).toBe(true);
+    });
+
+    it('isolates Home interactivity while keeping it mounted and revealed when search is open', () => {
+        act(() => {
+            root.render(createElement(Probe, { currentView: 'home', isSearchOpen: false }));
+        });
+        expect(latest?.shouldShowHomeSurface).toBe(true);
+        expect(latest?.isHomeSurfaceRevealed).toBe(true);
+
+        act(() => {
+            root.render(createElement(Probe, { currentView: 'home', isSearchOpen: true }));
+        });
+        expect(latest?.shouldShowHomeSurface).toBe(false);
+        expect(latest?.isHomeSurfaceRevealed).toBe(true);
+        expect(useAppViewStore.getState().isHomeFullyHidden).toBe(false);
+
+        act(() => {
+            root.render(createElement(Probe, { currentView: 'home', isSearchOpen: false }));
+        });
+        expect(latest?.shouldShowHomeSurface).toBe(true);
+        expect(latest?.isHomeSurfaceRevealed).toBe(true);
     });
 
     it('falls back to direct transparent player background toggle when desktop electron host is unmounted', async () => {

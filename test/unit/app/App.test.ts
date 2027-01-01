@@ -6,6 +6,7 @@ import type * as FramerMotion from 'framer-motion';
 import { DEFAULT_THEME } from '@/services/baseThemes';
 import { PlayerState } from '@/types';
 import type { AppView } from '@/stores/useAppViewStore';
+import { useSearchNavigationStore } from '@/stores/useSearchNavigationStore';
 
 // test/unit/app/App.test.ts
 // 验证瘦身后的 src/App.tsx 默认导出签名、四层编排 Hook 组合契约以及核心外壳/视图层挂载结构。
@@ -213,6 +214,7 @@ describe('App entry orchestration', () => {
 
     beforeEach(() => {
         mocks.currentView = 'home';
+        useSearchNavigationStore.setState({ isSearchOpen: false });
         mocks.lifecycleOrchestrator.mockReset().mockReturnValue({
             isSettingsModalOpen: false,
             starredNavidromeSongIds: new Set<string>(),
@@ -514,5 +516,26 @@ describe('App entry orchestration', () => {
 
         const homeLayer = container.querySelector('[data-wall-handoff-layer="home"]');
         expect(homeLayer?.getAttribute('aria-hidden')).toBe('true');
+    });
+
+    it('forwards isSearchOpen to useAppSurfaceOrchestrator and applies inert and aria-hidden to Home when isolated', () => {
+        useSearchNavigationStore.setState({ isSearchOpen: true });
+        const baseReturn = mocks.surfaceOrchestrator.getMockImplementation();
+        mocks.surfaceOrchestrator.mockImplementation((options: { isSearchOpen?: boolean }) => ({
+            ...(baseReturn ? (baseReturn() as Record<string, unknown>) : {}),
+            shouldShowHomeSurface: !options.isSearchOpen,
+            isHomeSurfaceRevealed: true,
+        }));
+
+        act(() => {
+            root.render(createElement(App));
+        });
+
+        expect(mocks.surfaceOrchestrator).toHaveBeenCalledWith(
+            expect.objectContaining({ currentView: 'home', isSearchOpen: true }),
+        );
+        const homeLayer = container.querySelector<HTMLElement>('[data-wall-handoff-layer="home"]');
+        expect(homeLayer?.getAttribute('aria-hidden')).toBe('true');
+        expect(homeLayer?.hasAttribute('inert')).toBe(true);
     });
 });
