@@ -5449,6 +5449,7 @@ export default {
     "noArtistsFound": "Không tìm thấy nghệ sĩ",
     "noPlaylistsFound": "Chưa có danh sách phát",
     "editPlaylist": "Sửa danh sách phát",
+    "renameCollectionTitle": "Đổi tên danh sách phát hoặc bộ sưu tập",
     "finishEditing": "Hoàn tất chỉnh sửa",
     "deletePlaylist": "Xóa danh sách phát",
     "deletePlaylistMessage": "Chỉ xóa danh sách phát này; các bài hát không bị ảnh hưởng. Không thể hoàn tác.",

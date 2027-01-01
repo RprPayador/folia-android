@@ -194,7 +194,7 @@ export const PlatformColumn: React.FC<PlatformColumnProps> = ({ rows, chosenId, 
                 onKeyDown={handleKeyDown}
                 onScroll={readMore}
                 onMouseLeave={() => setPointed(null)}
-                className={`relative min-h-0 rounded-lg outline-none ${lie === 'column' ? 'st-scroll flex flex-1 flex-col overflow-y-auto overscroll-contain' : wrapRow ? 'flex flex-wrap gap-1.5' : 'login-row-scroll flex gap-1.5 overflow-x-auto overscroll-x-contain pr-4'}`}
+                className={`relative min-h-0 rounded-lg ${lie === 'column' ? 'st-scroll flex flex-1 flex-col overflow-y-auto overscroll-contain' : wrapRow ? 'flex flex-wrap gap-1.5' : 'login-row-scroll flex gap-1.5 overflow-x-auto overscroll-x-contain pr-4'}`}
                 style={fade ? { WebkitMaskImage: fade, maskImage: fade } : undefined}
             >
                 <div

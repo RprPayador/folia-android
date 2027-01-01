@@ -66,6 +66,18 @@
   color: rgba(var(--remote-ink), 0.75);
 }
 
+@supports selector(:has(*)) {
+  .remote-queue-search:has(input:focus-visible) {
+    box-shadow: inset 0 0 0 1.5px rgba(var(--remote-ink), 0.7);
+  }
+}
+
+@supports not selector(:has(*)) {
+  .remote-queue-search:focus-within {
+    box-shadow: inset 0 0 0 1.5px rgba(var(--remote-ink), 0.7);
+  }
+}
+
 .remote-queue-search input {
   flex: 1;
   min-width: 0;

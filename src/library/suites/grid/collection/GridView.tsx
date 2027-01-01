@@ -1666,6 +1666,7 @@ export const GridView: React.FC<GridViewProps> = ({
                                     {canRename && isEditMode ? (
                                         <input
                                             value={editableTitle}
+                                            aria-label={t('localMusic.renameCollectionTitle')}
                                             onChange={(event) => setEditableTitle(event.target.value)}
                                             onKeyDown={(event) => {
                                                 if (event.key === 'Enter') {
