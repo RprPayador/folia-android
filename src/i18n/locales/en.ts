@@ -2128,7 +2128,8 @@ export default {
     "syncProgress": "Loaded {{loaded}} / {{total}}",
     "syncInterrupted": "Loading interrupted",
     "syncInterruptedProgress": "Interrupted at {{loaded}} / {{total}}",
-    "syncFailedHint": "Some songs failed to load ({{error}}). Click to continue from where it stopped"
+    "syncFailedHint": "Some songs failed to load ({{error}}). Click to continue from where it stopped",
+    "removeTrack": "Remove track"
   },
   "search": {
     "placeholder": "Search songs...",

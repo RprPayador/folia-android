@@ -200,11 +200,11 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
                     event.stopPropagation();
                     onEditLocalMetadata();
                 }}
-                className="absolute -right-1 top-0 rounded-md bg-[var(--bg-color)]/85 p-1 opacity-0 shadow-sm backdrop-blur-sm transition-opacity hover:bg-current/10 group-hover/song-title:opacity-65 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-current/30"
+                className="absolute -right-1 top-0 flex h-6 w-6 min-h-6 min-w-6 items-center justify-center rounded-md bg-[var(--bg-color)]/85 opacity-0 shadow-sm backdrop-blur-sm transition-opacity hover:bg-current/10 group-hover/song-title:opacity-65 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-current/30"
                 title={t('localMusic.manualMetadataMatch')}
                 aria-label={t('localMusic.manualMetadataMatch')}
             >
-                <Pencil size={13} />
+                <Pencil size={13} aria-hidden="true" />
             </button>
         ) : null;
 
@@ -237,6 +237,7 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
 
                     <PolaroidCardRemoveButton
                         show={Boolean(isEditMode && onRemoveTrack && (!isUnavailable || isSourceGone))}
+                        ariaLabel={t('playlist.removeTrack')}
                         onRemove={onRemoveTrack}
                     />
 
@@ -264,7 +265,7 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
                             </div>
                         )}
 
-                        <div className="flex items-end justify-between gap-2 pt-0.5 w-full">
+                        <div className="flex items-end justify-between gap-2 pt-1 w-full">
                             <div className="flex flex-col min-w-0 flex-1">
                                 {mode === 'tracks' && item.rawTrack && (
                                     <>
@@ -272,9 +273,9 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
                                             <button
                                                 type="button"
                                                 onClick={openAlbum}
-                                                className="relative z-10 border-0 bg-transparent p-0 text-left text-[9px] opacity-55 font-mono line-clamp-1 break-all max-w-full hover:underline hover:opacity-90 cursor-pointer focus-visible:outline-none focus-visible:underline"
+                                                className="relative z-10 inline-flex min-h-6 min-w-6 items-center border-0 bg-transparent py-1 text-left text-[9px] leading-tight opacity-55 font-mono max-w-full hover:underline hover:opacity-90 cursor-pointer focus-visible:outline-none focus-visible:underline"
                                             >
-                                                {item.rawTrack.album.name || ''}
+                                                <span className="line-clamp-1 break-all">{item.rawTrack.album.name || ''}</span>
                                             </button>
                                         ) : (
                                             <span className="text-[9px] opacity-55 font-mono line-clamp-1 break-all max-w-full">
@@ -327,6 +328,7 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
                     {/* Delete button overlay for Edit Mode */}
                     <PolaroidCardRemoveButton
                         show={Boolean(isEditMode && onRemoveTrack && (!isUnavailable || isSourceGone))}
+                        ariaLabel={t('playlist.removeTrack')}
                         onRemove={onRemoveTrack}
                     />
 
@@ -368,9 +370,9 @@ export const PolaroidCard = React.memo<PolaroidCardProps>(
                                         <button
                                             type="button"
                                             onClick={openAlbum}
-                                            className="relative z-10 border-0 bg-transparent p-0 text-left text-[9px] opacity-35 font-mono line-clamp-2 whitespace-normal break-words max-w-full hover:underline hover:opacity-85 cursor-pointer focus-visible:outline-none focus-visible:underline"
+                                            className="relative z-10 inline-flex min-h-6 min-w-6 items-center border-0 bg-transparent py-0.5 text-left text-[9px] leading-tight opacity-35 font-mono max-w-full hover:underline hover:opacity-85 cursor-pointer focus-visible:outline-none focus-visible:underline"
                                         >
-                                            {item.rawTrack.album.name || ''}
+                                            <span className="line-clamp-2 whitespace-normal break-words">{item.rawTrack.album.name || ''}</span>
                                         </button>
                                     ) : (
                                         <span className="text-[9px] opacity-35 font-mono line-clamp-2 whitespace-normal break-words max-w-full">

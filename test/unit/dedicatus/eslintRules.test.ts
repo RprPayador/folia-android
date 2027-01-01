@@ -306,4 +306,34 @@ describeWithLintRuntime('dedicatus eslint rules', async () => {
             { code: '<motion.div onClick={selectItem}>Tile</motion.div>', errors: [{ messageId: 'staticClick' }] },
         ],
     });
+
+    jsxTester.run('dedicatus/icon-button-accessible-name', plugin.rules['icon-button-accessible-name'], {
+        valid: [
+            "import { X } from 'lucide-react'; const a = <button type='button' aria-label='Close'><X size={14} aria-hidden='true' /></button>;",
+            "import { Plus } from 'lucide-react'; const a = <button type='button' aria-labelledby='add-label'><Plus size={15} /></button>;",
+            "import { ArrowRight } from 'lucide-react'; const a = <motion.button type='button' aria-label='Switch'><ArrowRight size={18} /></motion.button>;",
+            "import { Play } from 'lucide-react'; const a = <button type='button'><Play size={14} />Play</button>;",
+            "import { Settings } from 'lucide-react'; const a = <button type='button'><Settings size={16} />{label}</button>;",
+            "import { X } from 'lucide-react'; const a = <button type='button' {...props}><X size={14} /></button>;",
+            "import { X } from 'lucide-react'; const a = <button type='button' aria-hidden='true'><X size={14} /></button>;",
+        ],
+        invalid: [
+            {
+                code: "import { X } from 'lucide-react'; const a = <motion.button onClick={onRemove}><X size={14} /></motion.button>;",
+                errors: [{ messageId: 'missingLabel' }],
+            },
+            {
+                code: "import { Plus } from 'lucide-react'; const a = <button title='Add'><Plus size={15} /></button>;",
+                errors: [{ messageId: 'missingLabel' }],
+            },
+            {
+                code: "import { Star } from 'lucide-react'; const a = <button onClick={toggle}>{active ? <Star /> : null}</button>;",
+                errors: [{ messageId: 'missingLabel' }],
+            },
+            {
+                code: 'const a = <button onClick={fn}><svg /></button>;',
+                errors: [{ messageId: 'missingLabel' }],
+            },
+        ],
+    });
 });

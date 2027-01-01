@@ -142,12 +142,13 @@
 
 .scratchpad-comments-tag-input:focus-visible { outline: 2px solid var(--scratchpad-mark-wall); outline-offset: 1px; }
 
-/* 小时间轴：一道细线，点缀色的刻痕是挂着时刻的评论，菱形是正在播的位置（只写 transform）。 */
-.scratchpad-comments-timeline { position: relative; height: 18px; margin: 2px 0 0; }
+/* 小时间轴：一道细线，点缀色的刻痕是挂着时刻的评论，菱形是正在播的位置（只写 transform）。
+   按钮本体为 24×24px 透明命中区（WCAG 2.5.8），视觉细刻痕由 ::before 绘制以保持原有观感。 */
+.scratchpad-comments-timeline { position: relative; height: 24px; margin: 2px 0 0; }
 
 .scratchpad-comments-timeline-track {
     position: absolute;
-    top: 8px;
+    top: 11px;
     right: 0;
     left: 0;
     height: 2px;
@@ -156,25 +157,36 @@
 
 .scratchpad-comments-timeline-mark {
     position: absolute;
-    top: 2px;
-    width: 12px;
-    height: 14px;
-    margin-left: -6px;
+    top: 0;
+    width: 24px;
+    height: 24px;
+    margin-left: -12px;
     padding: 0;
     border: 0;
-    background: linear-gradient(90deg, transparent 4.5px, var(--scratchpad-mark-wall) 4.5px 7.5px, transparent 7.5px);
+    background: transparent;
     cursor: pointer;
 }
 
+.scratchpad-comments-timeline-mark::before {
+    position: absolute;
+    top: 5px;
+    left: 10.5px;
+    width: 3px;
+    height: 14px;
+    background: var(--scratchpad-mark-wall);
+    content: '';
+    transition: left 0.12s ease, width 0.12s ease;
+}
+
 .scratchpad-comments-timeline-mark:disabled { cursor: default; }
-.scratchpad-comments-timeline-mark:hover:not(:disabled) { background: linear-gradient(90deg, transparent 3.5px, var(--scratchpad-mark-wall) 3.5px 8.5px, transparent 8.5px); }
-.scratchpad-comments-timeline-mark:focus-visible { outline: 2px solid var(--scratchpad-mark-wall); outline-offset: 1px; }
+.scratchpad-comments-timeline-mark:hover:not(:disabled)::before { left: 9.5px; width: 5px; }
+.scratchpad-comments-timeline-mark:focus-visible { outline: 2px solid var(--scratchpad-mark-wall); outline-offset: -2px; }
 
 .scratchpad-comments-timeline-carrier { position: absolute; inset: 0; pointer-events: none; will-change: transform; }
 
 .scratchpad-comments-timeline-now {
     position: absolute;
-    top: 5px;
+    top: 8px;
     left: -4px;
     width: 8px;
     height: 8px;

@@ -2128,7 +2128,8 @@ export default {
     "syncProgress": "Đã tải {{loaded}} / {{total}}",
     "syncInterrupted": "Tải bị gián đoạn",
     "syncInterruptedProgress": "Bị gián đoạn tại {{loaded}} / {{total}}",
-    "syncFailedHint": "Một số bài tải thất bại ({{error}}). Nhấp để tiếp tục từ điểm dừng"
+    "syncFailedHint": "Một số bài tải thất bại ({{error}}). Nhấp để tiếp tục từ điểm dừng",
+    "removeTrack": "Xóa bài hát"
   },
   "search": {
     "placeholder": "Tìm bài hát...",

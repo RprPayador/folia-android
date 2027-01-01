@@ -1639,7 +1639,10 @@ export const GridView: React.FC<GridViewProps> = ({
                                     <Disc size={64} className="opacity-20 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" />
                                 )}
                                 {showSubscribeButton && (
-                                    <button
+                                    <IconButton
+                                        aria-label={playlistSubscribed ? (isOnlineAlbum ? t('options.unsubscribeAlbum') : t('options.unsubscribePlaylist')) : (isOnlineAlbum ? t('options.subscribeAlbum') : t('options.subscribePlaylist'))}
+                                        mirrorTitle
+                                        aria-pressed={Boolean(playlistSubscribed)}
                                         onClick={(e) => {
                                             e.stopPropagation();
                                             void handleToggleSubscribe();
@@ -1648,15 +1651,15 @@ export const GridView: React.FC<GridViewProps> = ({
                                         style={{
                                             backgroundColor: isDaylight ? 'rgba(255,255,255,0.75)' : 'rgba(0,0,0,0.5)',
                                         }}
-                                        title={playlistSubscribed ? (isOnlineAlbum ? t('options.unsubscribeAlbum') : t('options.unsubscribePlaylist')) : (isOnlineAlbum ? t('options.subscribeAlbum') : t('options.subscribePlaylist'))}
                                     >
                                         <Star
                                             key={starPresses}
                                             size={18}
+                                            aria-hidden="true"
                                             className={`${starPresses > 0 ? 'star-pop ' : ''}${playlistSubscribed ? 'text-yellow-500 fill-yellow-500' : 'opacity-60 hover:opacity-100'}`}
                                             style={{ color: playlistSubscribed ? undefined : 'var(--text-primary)' }}
                                         />
-                                    </button>
+                                    </IconButton>
                                 )}
                             </div>
 

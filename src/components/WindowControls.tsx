@@ -98,14 +98,15 @@ export default function WindowControls({
     }`;
 
     const remoteControl = (
-        <button
+        <IconButton
+            aria-label={t('ui.remoteControl')}
+            mirrorTitle
             className={remoteBtnClass}
-            title={t('ui.remoteControl')}
             tabIndex={remoteControlVisible ? 0 : -1}
             onClick={() => void electron.openRemoteControl?.()}
         >
-            <Radio size={15} />
-        </button>
+            <Radio size={15} aria-hidden="true" />
+        </IconButton>
     );
     const fullscreenControl = hideFullscreenButton ? null : (
         <button

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { List as VirtualList, type RowComponentProps } from 'react-window';
 import { createPortal } from 'react-dom';
 import ConfirmDialog from '../../../../components/shared/ConfirmDialog';
+import { IconButton } from '../../../../components/shared/IconButton';
 import TextInputDialog from '../../../../components/shared/TextInputDialog';
 import GridMapBatchItemList from './GridMapBatchItemList';
 import type { GridMapBatchConfig, GridMapBatchContext, GridMapItem } from './GridMap';
@@ -139,26 +140,26 @@ const DirectoryRow = ({
                     </button>
                 )}
                 {isRoot && onRescanRoot && (
-                    <button
-                        type="button"
+                    <IconButton
+                        aria-label={t('home.gridFolderRescanRoot')}
+                        mirrorTitle
                         disabled={isBusy}
                         onClick={() => onRescanRoot(node.rootPath)}
                         className="rounded-lg p-1.5 opacity-45 transition hover:opacity-100 disabled:opacity-20"
-                        title={t('home.gridFolderRescanRoot')}
                     >
-                        <RefreshCw size={13} className={isBusy ? 'animate-spin' : ''} />
-                    </button>
+                        <RefreshCw size={13} aria-hidden="true" className={isBusy ? 'animate-spin' : ''} />
+                    </IconButton>
                 )}
                 {isRoot && onRequestRemoveRoot && (
-                    <button
-                        type="button"
+                    <IconButton
+                        aria-label={t('home.gridFolderRemoveRoot')}
+                        mirrorTitle
                         disabled={isBusy}
                         onClick={() => onRequestRemoveRoot(node.rootPath)}
                         className="rounded-lg p-1.5 text-red-500 opacity-55 transition hover:opacity-100 disabled:opacity-20"
-                        title={t('home.gridFolderRemoveRoot')}
                     >
-                        <X size={13} />
-                    </button>
+                        <X size={13} aria-hidden="true" />
+                    </IconButton>
                 )}
             </div>
         </div>
