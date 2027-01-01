@@ -45,13 +45,17 @@ const PanelHandle: React.FC<PanelHandleProps> = ({
     const toggleLabel = isOpen
         ? t('a11y.closePlayerPanel', { defaultValue: 'Close player panel' })
         : t('a11y.openPlayerPanel', { defaultValue: 'Open player panel' });
+    const commandPaletteLabel = t('help.openCommandPalette', { defaultValue: 'Open command palette' });
     const [showGuideLine, setShowGuideLine] = React.useState(false);
+    const [isFocusedWithin, setIsFocusedWithin] = React.useState(false);
     const [isDragging, setIsDragging] = React.useState(false);
     const guideHideTimeoutRef = React.useRef<number | null>(null);
     const bottomBarBottomPx = usePlayerBottomBarBottomPx();
     // The button is in the way of a mod's player layout, as the open panel above it is.
     const { ref: layoutRef, invalidate: invalidateLayout } = usePlayerOverlayObstacle('panel-toggle', 'panel');
-    const supportsHover = typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+    const supportsHover = typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
     const commandSlideRef = React.useRef<{ startX: number; startY: number; triggered: boolean; } | null>(null);
     const suppressToggleClickRef = React.useRef(false);
     const toggleButtonRef = React.useRef<HTMLButtonElement | null>(null);
@@ -69,6 +73,7 @@ const PanelHandle: React.FC<PanelHandleProps> = ({
         if (!isButtonShown) releaseCompanionHover(true);
     }, [isButtonShown]);
     const isGuideLineVisible = canSlideOpenCommandPalette && (showGuideLine || isPanelGuideHotspotActive);
+    const showSecondary = canSlideOpenCommandPalette && (isGuideLineVisible || isDragging || isFocusedWithin || !supportsHover);
     React.useEffect(() => {
         if (hideToggleButton) return undefined;
         const store = useBottomDockStore.getState();
@@ -78,10 +83,10 @@ const PanelHandle: React.FC<PanelHandleProps> = ({
             releaseCompanionHover(true);
         };
     }, [hideToggleButton]);
-    const toggleButtonMotionClass = (isOpen || isGuideLineVisible || isDragging || isDocked)
+    const toggleButtonMotionClass = (isOpen || isGuideLineVisible || isDragging || isFocusedWithin || isDocked || (!supportsHover && canSlideOpenCommandPalette))
         ? 'translate-x-0 opacity-100'
         : supportsHover
-            ? 'translate-x-1/2 opacity-60 group-hover:translate-x-0 group-hover:opacity-100 md:translate-x-0 md:opacity-100 md:hover:scale-105'
+            ? 'translate-x-1/2 opacity-60 group-hover:translate-x-0 group-hover:opacity-100 group-focus-within:translate-x-0 group-focus-within:opacity-100 md:translate-x-0 md:opacity-100 md:hover:scale-105'
             : 'translate-x-1/2 opacity-60';
     const setCommandDestinationFeedback = (progress: number) => {
         const iconContainer = trackEndIconRef.current;
@@ -375,61 +380,100 @@ const PanelHandle: React.FC<PanelHandleProps> = ({
                     onPointerDown={handleToggleHotspotPointerDown}
                 >
                     {/* Wrapper for both track and button to guarantee perfect alignment across browsers */}
-                    <div className={`relative w-12 h-12 transition-all duration-300 transform ${toggleButtonMotionClass}`}>
+                    <div
+                        className={`relative w-12 h-12 transition-all duration-300 transform ${toggleButtonMotionClass}`}
+                        onFocus={() => {
+                            if (canSlideOpenCommandPalette) setIsFocusedWithin(true);
+                        }}
+                        onBlur={(event) => {
+                            if (!event.currentTarget.contains(event.relatedTarget)) {
+                                setIsFocusedWithin(false);
+                            }
+                        }}
+                    >
                         {/* osu! Slider Track */}
-                        <div
-                            style={{
-                                width: '96px',
-                                transition: 'opacity 200ms ease-out',
-                            }}
-                            className={`absolute right-0 top-0 h-12 rounded-full border pointer-events-none z-0 ${
-                                isGuideLineVisible || isDragging
-                                    ? 'opacity-100'
-                                    : 'opacity-0'
-                            } ${
-                                isDaylight
-                                    ? 'border-black/10 bg-black/5'
-                                    : 'border-white/10 bg-white/5'
-                            }`}
-                        >
-                            {/* Semi-transparent command icon at the left end of the track */}
-                            <motion.div 
-                                className="absolute left-3.5 top-[17px] w-3.5 h-3.5 pointer-events-none flex items-center justify-center"
-                                animate={isGuideLineVisible ? {
-                                    x: [0, -4, 0],
-                                    opacity: [0.45, 0.85, 0.45],
-                                } : {
-                                    x: 0,
-                                    opacity: 0.45,
-                                }}
-                                transition={isGuideLineVisible ? {
-                                    duration: 1.5,
-                                    repeat: Infinity,
-                                    ease: "easeInOut",
-                                } : undefined}
-                            >
-                                <div
-                                    ref={trackEndIconRef}
-                                    style={{ 
-                                        color: isDaylight ? '#000000' : '#ffffff',
-                                    }}
-                                    className="w-full h-full flex items-center justify-center"
-                                >
-                                    <Command size={14} aria-hidden="true" />
-                                </div>
-                            </motion.div>
-
-                            {/* Track Fill */}
+                        {canSlideOpenCommandPalette && (
                             <div
-                                ref={trackFillRef}
                                 style={{
-                                    width: '48px',
+                                    width: '96px',
+                                    transition: 'opacity 200ms ease-out',
                                 }}
-                                className={`absolute right-0 top-0 bottom-0 rounded-full pointer-events-none ${
-                                    isDaylight ? 'bg-black/10' : 'bg-white/10'
+                                className={`absolute right-0 top-0 h-12 rounded-full border z-0 ${
+                                    showSecondary
+                                        ? 'opacity-100'
+                                        : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                                } ${
+                                    isDragging
+                                        ? 'pointer-events-none'
+                                        : showSecondary
+                                            ? 'pointer-events-auto'
+                                            : 'pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto'
+                                } ${
+                                    isDaylight
+                                        ? 'border-black/10 bg-black/5'
+                                        : 'border-white/10 bg-white/5'
                                 }`}
-                            />
-                        </div>
+                            >
+                                {/* Single-pointer command palette button at the left end of the track (WCAG 2.5.7) */}
+                                <button
+                                    type="button"
+                                    data-panel-handle-command-palette=""
+                                    aria-label={commandPaletteLabel}
+                                    title={commandPaletteLabel}
+                                    onPointerDown={(event) => {
+                                        event.stopPropagation();
+                                    }}
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        onOpenCommandPalette?.();
+                                    }}
+                                    className={`absolute left-0 top-0 z-10 flex h-12 w-12 items-center justify-center rounded-full border-none bg-transparent transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-accent,currentColor)] ${
+                                        isDragging
+                                            ? 'pointer-events-none'
+                                            : showSecondary
+                                                ? 'pointer-events-auto cursor-pointer'
+                                                : 'pointer-events-none group-hover:pointer-events-auto group-hover:cursor-pointer group-focus-within:pointer-events-auto group-focus-within:cursor-pointer'
+                                    }`}
+                                >
+                                    <motion.div
+                                        className="w-3.5 h-3.5 pointer-events-none flex items-center justify-center"
+                                        animate={isGuideLineVisible ? {
+                                            x: [0, -4, 0],
+                                            opacity: [0.45, 0.85, 0.45],
+                                        } : {
+                                            x: 0,
+                                            opacity: showSecondary ? 0.75 : 0.45,
+                                        }}
+                                        transition={isGuideLineVisible ? {
+                                            duration: 1.5,
+                                            repeat: Infinity,
+                                            ease: 'easeInOut',
+                                        } : undefined}
+                                    >
+                                        <div
+                                            ref={trackEndIconRef}
+                                            style={{
+                                                color: isDaylight ? '#000000' : '#ffffff',
+                                            }}
+                                            className="w-full h-full flex items-center justify-center"
+                                        >
+                                            <Command size={14} aria-hidden="true" />
+                                        </div>
+                                    </motion.div>
+                                </button>
+
+                                {/* Track Fill */}
+                                <div
+                                    ref={trackFillRef}
+                                    style={{
+                                        width: '48px',
+                                    }}
+                                    className={`absolute right-0 top-0 bottom-0 rounded-full pointer-events-none ${
+                                        isDaylight ? 'bg-black/10' : 'bg-white/10'
+                                    }`}
+                                />
+                            </div>
+                        )}
 
                         <button
                             ref={toggleButtonRef}

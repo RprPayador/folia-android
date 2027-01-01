@@ -2128,7 +2128,8 @@ export default {
     "syncProgress": "Dimuat {{loaded}} / {{total}}",
     "syncInterrupted": "Pemuatan terputus",
     "syncInterruptedProgress": "Terputus di {{loaded}} / {{total}}",
-    "syncFailedHint": "Beberapa lagu gagal dimuat ({{error}}). Klik untuk melanjutkan dari titik terakhir"
+    "syncFailedHint": "Beberapa lagu gagal dimuat ({{error}}). Klik untuk melanjutkan dari titik terakhir",
+    "removeTrack": "Hapus lagu"
   },
   "search": {
     "placeholder": "Cari lagu...",

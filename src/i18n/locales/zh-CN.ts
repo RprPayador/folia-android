@@ -2128,7 +2128,8 @@ export default {
     "syncProgress": "已加载 {{loaded}} / {{total}}",
     "syncInterrupted": "加载中断",
     "syncInterruptedProgress": "加载中断 {{loaded}} / {{total}}",
-    "syncFailedHint": "还有歌曲没加载成功（{{error}}）。点击从中断处继续加载"
+    "syncFailedHint": "还有歌曲没加载成功（{{error}}）。点击从中断处继续加载",
+    "removeTrack": "移除曲目"
   },
   "search": {
     "placeholder": "搜索歌曲...",

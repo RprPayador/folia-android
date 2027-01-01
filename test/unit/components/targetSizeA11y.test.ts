@@ -4,8 +4,11 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { TFunction } from 'i18next';
 import PlayerControlLayoutEditor from '@/components/modal/settings/pages/player/PlayerControlLayoutEditor';
+import { PolaroidCard } from '@/library/suites/grid/shared/PolaroidCard';
 import { usePlayerChromeSettingsStore } from '@/stores/usePlayerChromeSettingsStore';
+import type { Theme } from '@/types';
 
 // test/unit/components/targetSizeA11y.test.ts
 // Verifies WCAG 2.2 SC 2.5.8 target size hit-area expansion contracts across PlayerControlLayoutEditor,
@@ -108,5 +111,94 @@ describe('CSS 24x24px target size contracts (WCAG 2.5.8)', () => {
         expect(androidCss).toMatch(/html\[data-android-app='true'\]\s+\.lattice-tools-lights-toggle\s*\{[^}]*min-height:\s*44px;/s);
         expect(androidCss).toMatch(/html\[data-android-app='true'\]\s+\.lattice-tools-help-trigger\s*\{[^}]*width:\s*44px;[^}]*min-height:\s*44px;/s);
         expect(androidCss).toMatch(/@media\s*\(max-width:\s*344px\)\s*\{[\s\S]*?\.lattice-tools-quick\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(44px,\s*1fr\)\);/s);
+    });
+
+    it('expands scratchpad comments timeline mark hit box to 24x24px with ::before visual tick', () => {
+        const commentsCss = readRepoFile('src/components/app/scratchpad/comments.css');
+        expect(commentsCss).toMatch(/\.scratchpad-comments-timeline\s*\{[^}]*height:\s*24px;/s);
+        expect(commentsCss).toMatch(/\.scratchpad-comments-timeline-track\s*\{[^}]*top:\s*11px;/s);
+        expect(commentsCss).toMatch(/\.scratchpad-comments-timeline-mark\s*\{[^}]*top:\s*0;[^}]*width:\s*24px;[^}]*height:\s*24px;[^}]*margin-left:\s*-12px;/s);
+        expect(commentsCss).toMatch(/\.scratchpad-comments-timeline-mark::before\s*\{[^}]*width:\s*3px;[^}]*height:\s*14px;/s);
+        expect(commentsCss).toMatch(/\.scratchpad-comments-timeline-now\s*\{[^}]*top:\s*8px;/s);
+    });
+});
+
+describe('PolaroidCard and Grid3D target size & hover popover contracts (WCAG 2.5.8 / 1.4.13)', () => {
+    const theme: Theme = {
+        name: 'Test',
+        backgroundColor: '#111111',
+        primaryColor: '#ffffff',
+        accentColor: '#3366ff',
+        secondaryColor: '#999999',
+        fontStyle: 'sans',
+        animationIntensity: 'normal',
+    };
+
+    it('renders PolaroidCard editMetadataButton and openAlbum with >= 24x24px hit area classes in both layouts', () => {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        root = createRoot(container);
+
+        const onSelectAlbum = vi.fn();
+        const onEditLocalMetadata = vi.fn();
+        const t = ((key: string) => key) as unknown as TFunction;
+
+        for (const fullBleedCover of [true, false]) {
+            act(() => {
+                root!.render(React.createElement(PolaroidCard, {
+                    item: {
+                        id: 'track-1',
+                        name: 'Song Title',
+                        description: 'Artist A',
+                        rawTrack: {
+                            id: 'track-1',
+                            name: 'Song Title',
+                            artists: [{ id: 'artist-1', name: 'Artist A' }],
+                            album: { id: 'album-1', name: 'Album One' },
+                            durationMs: 180000,
+                        },
+                    },
+                    isDaylight: false,
+                    theme,
+                    onSelect: vi.fn(),
+                    onCenter: vi.fn(),
+                    mode: 'tracks',
+                    t,
+                    cardWidth: 220,
+                    cardHeight: 280,
+                    isFocused: true,
+                    fullBleedCover,
+                    onSelectArtist: vi.fn(),
+                    onSelectAlbum,
+                    onEditLocalMetadata,
+                }));
+            });
+
+            const editBtn = container.querySelector<HTMLButtonElement>('button[data-ponder="local-metadata-match"]');
+            expect(editBtn).not.toBeNull();
+            expect(editBtn?.className).toContain('h-6');
+            expect(editBtn?.className).toContain('w-6');
+            expect(editBtn?.className).toContain('min-h-6');
+            expect(editBtn?.className).toContain('min-w-6');
+            expect(editBtn?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+
+            const albumBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+                .find(btn => btn.textContent === 'Album One');
+            expect(albumBtn).not.toBeNull();
+            expect(albumBtn?.className).toContain('min-h-6');
+            expect(albumBtn?.className).toContain('min-w-6');
+        }
+    });
+
+    it('uses native >= 24x24px submit buttons for Grid3D search bars and hover-bridged Escape-dismissible scan popover', () => {
+        const grid3dSrc = readRepoFile('src/library/suites/grid/home/Grid3D.tsx');
+        const submitMatches = grid3dSrc.match(/type="submit"[\s\S]*?aria-label=\{t\('home\.searchButton'\)\}[\s\S]*?min-h-6 min-w-6[\s\S]*?<Search[^>]*aria-hidden="true"/g);
+        expect(submitMatches).toHaveLength(2);
+
+        expect(grid3dSrc).toContain('SCAN_POPOVER_CLOSE_GRACE_MS = 150');
+        expect(grid3dSrc).toContain('aria-expanded={scanDetailsExpanded}');
+        expect(grid3dSrc).toContain('aria-controls={scanProgressPopoverId}');
+        expect(grid3dSrc).toContain('className="absolute left-0 top-full z-40 pt-2"');
+        expect(grid3dSrc).toMatch(/event\.key === 'Escape' && !event\.isComposing/);
     });
 });

@@ -194,6 +194,8 @@ export default tseslint.config(
         rules: {
             // D446：非交互元素不直接绑定 onClick，改用原生 <button type="button"> 或 InteractiveSurface
             'dedicatus/no-static-element-interactions': 'error',
+            // D448：纯图标按钮必须提供无障碍名称（aria-label / aria-labelledby），或改用共享 IconButton
+            'dedicatus/icon-button-accessible-name': 'error',
             // 品牌名、产品名、协议名、单位不翻译（D443 是 warning，不阻断）
             'dedicatus/ui-literal-text': ['error', { allow: [
                 'Folia', 'Folium', 'Bravais', 'Lattice', 'Navidrome', 'OpenSubsonic', 'Subsonic', 'GitHub', 'OBS', 'Stage', 'Discord',

@@ -62,8 +62,9 @@ export const EntityTargetPicker = ({
                     onClick={onToggleMergeDirection}
                     className="mx-2 flex shrink-0 items-center justify-center rounded-full p-2 text-blue-500 transition-colors hover:bg-blue-500/20 active:bg-blue-500/30"
                     title={t('localMusic.switchMergeDirection')}
+                    aria-label={t('localMusic.switchMergeDirection')}
                 >
-                    <ArrowRight size={18} />
+                    <ArrowRight size={18} aria-hidden="true" />
                 </motion.button>
                 <div title={targetEntity.displayName} className={`min-w-0 flex-1 truncate transition-all duration-300 ${mergeIntoCurrent ? 'font-medium opacity-50 line-through decoration-2' : 'text-lg font-bold'}`}>
                     {targetEntity.displayName}

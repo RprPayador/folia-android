@@ -2852,9 +2852,6 @@
     }
   },
   "src/components/panelTab/shell/PanelHandle.tsx": {
-    "@stylistic/quotes": {
-      "count": 1
-    },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     }

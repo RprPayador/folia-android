@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useId, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Search, Loader2, Settings, Cable, X, Menu } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -51,6 +51,8 @@ import { buildTablistIds } from '../../../../hooks/useRovingTablist';
 // src/library/suites/grid/home/Grid3D.tsx
 // Glassmorphic interactive desktop home view replacing the legacy 3D carousel.
 // Supports cover sliding with auto-fading header controls and delegates GridView opening upward.
+
+const SCAN_POPOVER_CLOSE_GRACE_MS = 150;
 
 interface Grid3DProps {
     /** 在线账户 controller（宿主创建，见 LibraryHomeSurfaceProps）：登录按钮与右下角的切换器读它，换平台、登录、退出都在登录窗口里。 */
@@ -146,6 +148,7 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
 
     const { t, i18n } = useTranslation();
     const onlineTabsId = useId();
+    const scanProgressPopoverId = useId();
     const {
         isDaylight,
     } = useThemeSettingsStore(useShallow(state => ({
@@ -214,6 +217,52 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
     /** 紧凑档页签菜单的按钮：Esc 收起菜单后把焦点交回它，跟项目里其它下拉菜单一致。 */
     const compactTabsButtonRef = useRef<HTMLButtonElement>(null);
     const [scanDetailsExpanded, setScanDetailsExpanded] = useState(false);
+    const [scanDetailsPinned, setScanDetailsPinned] = useState(false);
+    const scanCloseTimerRef = useRef<number | undefined>(undefined);
+
+    const cancelScanDetailsHide = useCallback(() => {
+        window.clearTimeout(scanCloseTimerRef.current);
+        scanCloseTimerRef.current = undefined;
+    }, []);
+
+    const closeScanDetails = useCallback(() => {
+        cancelScanDetailsHide();
+        setScanDetailsExpanded(false);
+        setScanDetailsPinned(false);
+    }, [cancelScanDetailsHide]);
+
+    const scheduleScanDetailsHide = useCallback(() => {
+        window.clearTimeout(scanCloseTimerRef.current);
+        scanCloseTimerRef.current = window.setTimeout(() => {
+            scanCloseTimerRef.current = undefined;
+            setScanDetailsExpanded(false);
+        }, SCAN_POPOVER_CLOSE_GRACE_MS);
+    }, []);
+
+    useEffect(() => () => {
+        window.clearTimeout(scanCloseTimerRef.current);
+    }, []);
+
+    useEffect(() => {
+        if (!scanProgress?.active) {
+            closeScanDetails();
+        }
+    }, [scanProgress?.active, closeScanDetails]);
+
+    useEffect(() => {
+        if (!scanDetailsExpanded) return;
+        const handleEscape = (event: KeyboardEvent) => {
+            if (event.key === 'Escape' && !event.isComposing) {
+                event.preventDefault();
+                event.stopPropagation();
+                closeScanDetails();
+            }
+        };
+        window.addEventListener('keydown', handleEscape, true);
+        return () => {
+            window.removeEventListener('keydown', handleEscape, true);
+        };
+    }, [scanDetailsExpanded, closeScanDetails]);
     // 点开搜索框时贴在它下面的历史：数据是 useSearchNavigationStore 的 searchHistory，由 submitSearch 记。
     const [isSearchHistoryOpen, setIsSearchHistoryOpen] = useState(false);
     const [searchHistoryActiveIndex, setSearchHistoryActiveIndex] = useState(-1);
@@ -648,12 +697,38 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                         {scanProgress?.active && (
                             <div
                                 className="relative ml-3"
-                                onMouseEnter={() => setScanDetailsExpanded(true)}
-                                onMouseLeave={() => setScanDetailsExpanded(false)}
+                                onMouseEnter={() => {
+                                    cancelScanDetailsHide();
+                                    setScanDetailsExpanded(true);
+                                }}
+                                onMouseLeave={() => {
+                                    if (!scanDetailsPinned) {
+                                        scheduleScanDetailsHide();
+                                    }
+                                }}
+                                onFocus={() => {
+                                    cancelScanDetailsHide();
+                                    setScanDetailsExpanded(true);
+                                }}
+                                onBlur={(event) => {
+                                    if (!event.currentTarget.contains(event.relatedTarget)) {
+                                        closeScanDetails();
+                                    }
+                                }}
                             >
                                 <button
-                                    onClick={() => setScanDetailsExpanded(prev => !prev)}
-                                    className="relative rounded-full p-px transition-all"
+                                    type="button"
+                                    aria-expanded={scanDetailsExpanded}
+                                    aria-controls={scanProgressPopoverId}
+                                    onClick={() => {
+                                        cancelScanDetailsHide();
+                                        setScanDetailsPinned(prev => {
+                                            const next = !prev;
+                                            setScanDetailsExpanded(next);
+                                            return next;
+                                        });
+                                    }}
+                                    className="relative rounded-full p-px transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-accent,currentColor)]"
                                     style={{
                                         background: `conic-gradient(from -90deg, ${isDaylight ? (theme?.accentColor || 'rgba(17,24,39,0.92)') : 'rgba(255,255,255,0.98)'} 0deg ${scanProgressPercent * 3.6}deg, ${isDaylight ? 'rgba(24,24,27,0.16)' : 'rgba(255,255,255,0.14)'} ${scanProgressPercent * 3.6}deg 360deg)`,
                                         borderRadius: '999px'
@@ -671,33 +746,39 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                                 </button>
                                 <AnimatePresence>
                                     {scanDetailsExpanded && (
-                                        <motion.div
-                                            initial={{ opacity: 0, y: -6 }}
-                                            animate={{ opacity: 1, y: 0 }}
-                                            exit={{ opacity: 0, y: -6 }}
-                                            className={`absolute left-0 top-full mt-2 w-72 p-4 rounded-2xl border backdrop-blur-xl shadow-xl ${isDaylight ? 'bg-white/85 border-black/10 text-zinc-800' : 'bg-black/60 border-white/10 text-zinc-100'
-                                                }`}
+                                        <div
+                                            className="absolute left-0 top-full z-40 pt-2"
+                                            onMouseEnter={cancelScanDetailsHide}
                                         >
-                                            <div className="text-sm font-semibold truncate">
-                                                {t('options.scanningFolder', { folderName: scanProgress.folderName })}
-                                            </div>
-                                            <div className={`text-xs mt-1 ${isDaylight ? 'text-zinc-600' : 'text-zinc-300/70'}`}>
-                                                {t('options.scanProgressDesc')}
-                                            </div>
-                                            <div className="mt-3 flex items-center justify-between text-xs font-mono">
-                                                <span>{t('ui.progress')}</span>
-                                                <span>{Math.min(scanProgress.completedSongs, scanProgress.totalSongs)} / {scanProgress.totalSongs}</span>
-                                            </div>
-                                            <div className={`mt-2 w-full h-2 rounded-full overflow-hidden ${isDaylight ? 'bg-black/10' : 'bg-white/10'}`}>
-                                                <div
-                                                    className="h-full rounded-full transition-[width] duration-300 ease-out"
-                                                    style={{
-                                                        width: `${scanProgress.totalSongs > 0 ? (scanProgress.completedSongs / scanProgress.totalSongs) * 100 : 0}%`,
-                                                        backgroundColor: theme?.accentColor || 'var(--text-primary)'
-                                                    }}
-                                                />
-                                            </div>
-                                        </motion.div>
+                                            <motion.div
+                                                id={scanProgressPopoverId}
+                                                initial={{ opacity: 0, y: -6 }}
+                                                animate={{ opacity: 1, y: 0 }}
+                                                exit={{ opacity: 0, y: -6 }}
+                                                className={`w-72 p-4 rounded-2xl border backdrop-blur-xl shadow-xl ${isDaylight ? 'bg-white/85 border-black/10 text-zinc-800' : 'bg-black/60 border-white/10 text-zinc-100'
+                                                    }`}
+                                            >
+                                                <div className="text-sm font-semibold truncate">
+                                                    {t('options.scanningFolder', { folderName: scanProgress.folderName })}
+                                                </div>
+                                                <div className={`text-xs mt-1 ${isDaylight ? 'text-zinc-600' : 'text-zinc-300/70'}`}>
+                                                    {t('options.scanProgressDesc')}
+                                                </div>
+                                                <div className="mt-3 flex items-center justify-between text-xs font-mono">
+                                                    <span>{t('ui.progress')}</span>
+                                                    <span>{Math.min(scanProgress.completedSongs, scanProgress.totalSongs)} / {scanProgress.totalSongs}</span>
+                                                </div>
+                                                <div className={`mt-2 w-full h-2 rounded-full overflow-hidden ${isDaylight ? 'bg-black/10' : 'bg-white/10'}`}>
+                                                    <div
+                                                        className="h-full rounded-full transition-[width] duration-300 ease-out"
+                                                        style={{
+                                                            width: `${scanProgress.totalSongs > 0 ? (scanProgress.completedSongs / scanProgress.totalSongs) * 100 : 0}%`,
+                                                            backgroundColor: theme?.accentColor || 'var(--text-primary)'
+                                                        }}
+                                                    />
+                                                </div>
+                                            </motion.div>
+                                        </div>
                                     )}
                                 </AnimatePresence>
                             </div>
@@ -777,12 +858,16 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                             }}
                         >
                             {isSearchingActive ? (
-                                <Loader2 className="absolute left-3 top-1/2 w-4 h-4 animate-spin text-[color:var(--text-tertiary)] -mt-2" />
+                                <Loader2 className="absolute left-3 top-1/2 w-4 h-4 animate-spin text-[color:var(--text-tertiary)] -mt-2" aria-hidden="true" />
                             ) : (
-                                <Search
-                                    className="absolute left-3 top-1/2 -translate-y-1/2 text-[color:var(--text-tertiary)] w-4 h-4 cursor-pointer hover:text-[color:var(--text-primary)] transition-colors"
-                                    onClick={() => handleSearch()}
-                                />
+                                <button
+                                    type="submit"
+                                    aria-label={t('home.searchButton')}
+                                    title={t('home.searchButton')}
+                                    className="absolute left-1.5 top-1/2 flex h-7 w-7 min-h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full text-[color:var(--text-tertiary)] transition-colors hover:text-[color:var(--text-primary)] focus-visible:text-[color:var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-accent,currentColor)] cursor-pointer"
+                                >
+                                    <Search size={16} aria-hidden="true" />
+                                </button>
                             )}
                             <input
                                 ref={searchInputRef}
@@ -853,12 +938,16 @@ export const Grid3D: React.FC<Grid3DProps> = (props) => {
                             className={`relative h-10 w-full rounded-full ${inputBg} border border-white/10`}
                         >
                             {isSearchingActive ? (
-                                <Loader2 className="absolute left-3 top-1/2 w-4 h-4 animate-spin text-[color:var(--text-tertiary)] -mt-2" />
+                                <Loader2 className="absolute left-3 top-1/2 w-4 h-4 animate-spin text-[color:var(--text-tertiary)] -mt-2" aria-hidden="true" />
                             ) : (
-                                <Search
-                                    className="absolute left-3 top-1/2 -translate-y-1/2 text-[color:var(--text-tertiary)] w-4 h-4 cursor-pointer hover:text-[color:var(--text-primary)] transition-colors"
-                                    onClick={() => handleSearch()}
-                                />
+                                <button
+                                    type="submit"
+                                    aria-label={t('home.searchButton')}
+                                    title={t('home.searchButton')}
+                                    className="absolute left-1.5 top-1/2 flex h-7 w-7 min-h-6 min-w-6 -translate-y-1/2 items-center justify-center rounded-full text-[color:var(--text-tertiary)] transition-colors hover:text-[color:var(--text-primary)] focus-visible:text-[color:var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--text-accent,currentColor)] cursor-pointer"
+                                >
+                                    <Search size={16} aria-hidden="true" />
+                                </button>
                             )}
                             <input
                                 ref={searchInputRef}

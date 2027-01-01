@@ -7,6 +7,7 @@ import type { LibraryCatalogLinkHint } from '../../../core/suite/suite.contract'
 import { getSizedCoverUrl } from '../../../../utils/coverUrl';
 import { canResolveSongCatalogRef } from '../../../../services/onlineMusic/catalogRefs';
 import { resolveTrackArtistTargetId } from '../../../core/shared/trackLinks';
+import { IconButton } from '../../../../components/shared/IconButton';
 import type { GridPlaybackMark } from './useGridStayPlayback';
 
 // src/library/suites/grid/shared/polaroidCardParts.tsx
@@ -103,11 +104,18 @@ export const PolaroidCardUnavailableBadge: React.FC<{ label: string }> = ({ labe
  * Edit-mode delete affordance. `AnimatePresence` stays mounted and the button is the conditional
  * child, so leaving edit mode still plays the exit animation instead of cutting the button away.
  */
-export const PolaroidCardRemoveButton: React.FC<{ show: boolean; onRemove?: () => void }> = ({ show, onRemove }) => (
+export const PolaroidCardRemoveButton: React.FC<{
+    show: boolean;
+    ariaLabel: string;
+    onRemove?: () => void;
+}> = ({ show, ariaLabel, onRemove }) => (
     <AnimatePresence>
         {show && (
             <motion.button
                 key="delete-btn"
+                type="button"
+                aria-label={ariaLabel}
+                title={ariaLabel}
                 initial={{ scale: 0, opacity: 0 }}
                 animate={{ scale: 1, opacity: 1 }}
                 exit={{ scale: 0, opacity: 0 }}
@@ -117,7 +125,7 @@ export const PolaroidCardRemoveButton: React.FC<{ show: boolean; onRemove?: () =
                 }}
                 className="absolute top-2 right-2 w-7 h-7 rounded-full bg-red-500 hover:bg-red-600 text-white flex items-center justify-center shadow-lg border border-white/20 z-[60] active:scale-90 transition-transform cursor-pointer"
             >
-                <X size={14} className="stroke-[3]" />
+                <X size={14} className="stroke-[3]" aria-hidden="true" />
             </motion.button>
         )}
     </AnimatePresence>
@@ -216,7 +224,9 @@ export const PolaroidCardActions: React.FC<{
             </button>
         )}
         {mode === 'tracks' && onAddQueue && !isUnavailable && !isEditMode && (
-            <button
+            <IconButton
+                aria-label={t('navidrome.addToQueue')}
+                mirrorTitle
                 onClick={(e) => {
                     e.stopPropagation();
                     onAddQueue();
@@ -226,10 +236,9 @@ export const PolaroidCardActions: React.FC<{
                     pointerEvents: 'var(--queue-pe, auto)' as React.CSSProperties['pointerEvents'],
                 }}
                 className="w-9 h-9 rounded-full bg-zinc-800/10 dark:bg-zinc-100/10 hover:bg-zinc-900 hover:text-zinc-100 dark:hover:bg-zinc-100 dark:hover:text-zinc-900 text-current flex items-center justify-center transition-colors shadow-sm pointer-events-auto"
-                title={t('navidrome.addToQueue')}
             >
-                <Plus size={15} />
-            </button>
+                <Plus size={15} aria-hidden="true" />
+            </IconButton>
         )}
     </div>
 );

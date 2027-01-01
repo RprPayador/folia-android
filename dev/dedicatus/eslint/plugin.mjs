@@ -1106,6 +1106,146 @@ const noStaticElementInteractions = {
     },
 };
 
+const buttonElementNameOf = nameNode => {
+    if (nameNode?.type === 'JSXIdentifier' && nameNode.name === 'button') return 'button';
+    if (nameNode?.type === 'JSXMemberExpression'
+        && nameNode.object?.type === 'JSXIdentifier'
+        && nameNode.object.name === 'motion'
+        && nameNode.property?.type === 'JSXIdentifier'
+        && nameNode.property.name === 'button') {
+        return 'motion.button';
+    }
+    return null;
+};
+
+const hasAccessibleNameAttr = openingElement => {
+    for (const attr of openingElement.attributes) {
+        if (attr.type === 'JSXSpreadAttribute') return true;
+        if (attr.type !== 'JSXAttribute' || attr.name?.type !== 'JSXIdentifier') continue;
+        const name = attr.name.name;
+        if (name === 'aria-hidden' && isAriaHiddenTrue(attr)) return true;
+        if (name === 'aria-label' || name === 'aria-labelledby') {
+            if (attr.value?.type === 'Literal' && typeof attr.value.value === 'string' && attr.value.value.trim().length > 0) {
+                return true;
+            }
+            if (attr.value?.type === 'JSXExpressionContainer') {
+                const expr = attr.value.expression;
+                if (expr.type === 'JSXEmptyExpression') continue;
+                if (expr.type === 'Literal' && (expr.value === '' || expr.value === null || expr.value === undefined)) continue;
+                if (expr.type === 'Identifier' && expr.name === 'undefined') continue;
+                return true;
+            }
+        }
+    }
+    return false;
+};
+
+/**
+ * D448：仅包含图标（lucide-react 图标或 <svg>）的 <button> 与 <motion.button> 必须提供无障碍名称
+ * （aria-label 或 aria-labelledby），或改用共享的 IconButton。含可见文本或展开属性的按钮不报误报。
+ */
+const iconButtonAccessibleName = {
+    meta: {
+        type: 'problem',
+        docs: { description: '纯图标按钮必须提供无障碍名称（D448）' },
+        schema: [],
+        messages: {
+            missingLabel: 'D448：纯图标 <{{element}}> 缺少无障碍名称，请改用共享 IconButton 或补充 aria-label / aria-labelledby。',
+        },
+    },
+    create(context) {
+        const lucideIcons = new Set();
+        const lucideNamespaces = new Set();
+
+        const isIconElement = jsxNode => {
+            const name = jsxNode.openingElement?.name;
+            if (name?.type === 'JSXIdentifier') {
+                return lucideIcons.has(name.name) || name.name === 'svg';
+            }
+            if (name?.type === 'JSXMemberExpression' && name.object?.type === 'JSXIdentifier') {
+                return lucideNamespaces.has(name.object.name);
+            }
+            return false;
+        };
+
+        const inspectExpression = expr => {
+            if (!expr || expr.type === 'JSXEmptyExpression') return { hasIcon: false, onlyIcons: true };
+            if (expr.type === 'Literal') {
+                const empty = expr.value === null || expr.value === false || expr.value === '';
+                return { hasIcon: false, onlyIcons: empty };
+            }
+            if (expr.type === 'Identifier' && expr.name === 'undefined') {
+                return { hasIcon: false, onlyIcons: true };
+            }
+            if (expr.type === 'JSXElement') {
+                return isIconElement(expr)
+                    ? { hasIcon: true, onlyIcons: true }
+                    : { hasIcon: false, onlyIcons: false };
+            }
+            if (expr.type === 'JSXFragment') {
+                return inspectChildren(expr.children);
+            }
+            if (expr.type === 'ConditionalExpression') {
+                const left = inspectExpression(expr.consequent);
+                const right = inspectExpression(expr.alternate);
+                return { hasIcon: left.hasIcon || right.hasIcon, onlyIcons: left.onlyIcons && right.onlyIcons };
+            }
+            if (expr.type === 'LogicalExpression') {
+                if (expr.operator === '&&') return inspectExpression(expr.right);
+                const left = inspectExpression(expr.left);
+                const right = inspectExpression(expr.right);
+                return { hasIcon: left.hasIcon || right.hasIcon, onlyIcons: left.onlyIcons && right.onlyIcons };
+            }
+            return { hasIcon: false, onlyIcons: false };
+        };
+
+        const inspectChildren = children => {
+            let hasIcon = false;
+            for (const child of children) {
+                if (child.type === 'JSXText') {
+                    if (child.value.trim().length > 0) return { hasIcon: false, onlyIcons: false };
+                } else if (child.type === 'JSXElement') {
+                    if (!isIconElement(child)) return { hasIcon: false, onlyIcons: false };
+                    hasIcon = true;
+                } else if (child.type === 'JSXFragment') {
+                    const nested = inspectChildren(child.children);
+                    if (!nested.onlyIcons) return { hasIcon: false, onlyIcons: false };
+                    hasIcon = hasIcon || nested.hasIcon;
+                } else if (child.type === 'JSXExpressionContainer') {
+                    const nested = inspectExpression(child.expression);
+                    if (!nested.onlyIcons) return { hasIcon: false, onlyIcons: false };
+                    hasIcon = hasIcon || nested.hasIcon;
+                } else {
+                    return { hasIcon: false, onlyIcons: false };
+                }
+            }
+            return { hasIcon, onlyIcons: true };
+        };
+
+        return {
+            ImportDeclaration(node) {
+                if (node.source?.value !== 'lucide-react') return;
+                for (const spec of node.specifiers) {
+                    if (spec.type === 'ImportSpecifier' && spec.local?.type === 'Identifier') {
+                        lucideIcons.add(spec.local.name);
+                    } else if (spec.type === 'ImportNamespaceSpecifier' && spec.local?.type === 'Identifier') {
+                        lucideNamespaces.add(spec.local.name);
+                    }
+                }
+            },
+            JSXElement(node) {
+                const element = buttonElementNameOf(node.openingElement.name);
+                if (!element) return;
+                if (hasAccessibleNameAttr(node.openingElement)) return;
+                const result = inspectChildren(node.children);
+                if (result.hasIcon && result.onlyIcons) {
+                    context.report({ node: node.openingElement, messageId: 'missingLabel', data: { element } });
+                }
+            },
+        };
+    },
+};
+
 export default {
     meta: { name: 'dedicatus' },
     rules: {
@@ -1122,5 +1262,6 @@ export default {
         'effect-cleanup': effectCleanup,
         'ui-literal-text': uiLiteralText,
         'no-static-element-interactions': noStaticElementInteractions,
+        'icon-button-accessible-name': iconButtonAccessibleName,
     },
 };

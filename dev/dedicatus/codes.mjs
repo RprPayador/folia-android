@@ -88,6 +88,7 @@ export const CODES = {
     D445: { name: '自建按词分割器', level: 'error' },
     D446: { name: '非交互元素直接绑定 onClick', level: 'error' },
     D447: { name: 'Playwright 测试中使用 waitForTimeout 固定延时', level: 'error' },
+    D448: { name: '纯图标按钮缺少无障碍名称', level: 'error' },
     D490: { name: '其他严格规则', level: 'error' },
     // no-unnecessary-condition：一半是对的（必填的 prop 写 ?.()），一半是防运行环境（navigator.mediaDevices?.、import.meta.env?.），只提醒
     D491: { name: '多余的条件判断', level: 'warning' },
@@ -141,6 +142,7 @@ export const ESLINT_RULE_CODES = {
     'dedicatus/window-rebuild-handoff': 'D610',
     'dedicatus/error-text-in-ui': 'D444',
     'dedicatus/no-static-element-interactions': 'D446',
+    'dedicatus/icon-button-accessible-name': 'D448',
     '@eslint-community/eslint-comments/require-description': 'D421',
     '@stylistic/indent': 'D430',
     '@stylistic/quotes': 'D431',
