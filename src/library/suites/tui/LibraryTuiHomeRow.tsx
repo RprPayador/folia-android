@@ -23,6 +23,7 @@ export type LibraryTuiHomeRowProps = {
     rows: LibraryDirectoryRow<LibraryTuiDirectoryEntry>[];
     /** 筛选、隐藏视图之后的条目（树节点的选中状态按它算）。 */
     displayItems: LibraryTuiDirectoryEntry[];
+    optionIdPrefix: string;
     focusedRow: number;
     selectedIds: ReadonlySet<string>;
     hiddenIds: ReadonlySet<string>;
@@ -41,6 +42,8 @@ export type LibraryTuiHomeRowProps = {
     onToggleHidden?: (item: LibraryTuiDirectoryEntry) => void;
 };
 
+const LIBRARY_TUI_HOME_ROW_COLUMNS = 'grid-cols-[minmax(0,1fr)_10ch]';
+const LIBRARY_TUI_HOME_MAIN_COLUMNS = 'grid-cols-[2ch_2ch_minmax(0,3fr)_9ch_6ch_minmax(0,2fr)]';
 const cell = 'truncate whitespace-pre';
 
 const selectionMark = (row: LibraryDirectoryRow<LibraryTuiDirectoryEntry>, props: LibraryTuiHomeRowProps): string => {
@@ -52,7 +55,7 @@ const selectionMark = (row: LibraryDirectoryRow<LibraryTuiDirectoryEntry>, props
 };
 
 const LibraryTuiHomeRow = (props: RowComponentProps<LibraryTuiHomeRowProps>): React.ReactElement | null => {
-    const { index, style, rows, focusedRow, hiddenIds, accentBackground, accentColor, typeLabel, onFocusRow, onActivateRow, onToggleHidden } = props;
+    const { index, style, rows, optionIdPrefix, focusedRow, hiddenIds, accentBackground, accentColor, typeLabel, onFocusRow, onActivateRow, onToggleHidden } = props;
     const row = rows[index];
     if (!row) return null;
 
@@ -71,30 +74,35 @@ const LibraryTuiHomeRow = (props: RowComponentProps<LibraryTuiHomeRowProps>): Re
 
     return (
         <div
-            role="option"
-            aria-selected={isFocused}
-            data-tui-home-row={index}
-            data-tui-home-key={row.key}
-            data-library-entry={item ? String(item.id) : undefined}
-            data-tui-hidden={hidden || undefined}
             style={{
                 ...style,
                 backgroundColor: isFocused ? accentBackground : undefined,
                 opacity: hidden || ignored ? 0.5 : row.kind === 'node' ? 0.75 : undefined,
             }}
-            onClick={() => onFocusRow(index)}
-            onDoubleClick={() => onActivateRow(index)}
-            className={`grid cursor-default select-none ${LIBRARY_TUI_HOME_COLUMNS} items-center gap-x-3 px-4 text-[13px]`}
+            className={`grid cursor-default select-none ${LIBRARY_TUI_HOME_ROW_COLUMNS} items-center gap-x-3 px-4 text-[13px]`}
         >
-            <span style={{ color: isFocused ? accentColor : undefined }}>{isFocused ? '>' : ' '}</span>
-            <span style={{ color: accentColor }}>{selectionMark(row, props)}</span>
-            <span className={`${cell} ${ignored ? 'line-through' : ''}`}>
-                {`${indent}${fold}${name}`}
-                {hidden ? <span className="opacity-70">{`  (${props.hiddenLabel})`}</span> : null}
-            </span>
-            <span className={`${cell} opacity-60`}>{typeLabel(item ? item.type : 'folder')}</span>
-            <span className="tabular-nums opacity-60">{trackCount ?? ''}</span>
-            <span className={`${cell} opacity-55`}>{description}</span>
+            <div
+                id={`${optionIdPrefix}-${index}`}
+                role="option"
+                aria-selected={isFocused}
+                data-tui-home-row={index}
+                data-tui-home-key={row.key}
+                data-library-entry={item ? String(item.id) : undefined}
+                data-tui-hidden={hidden || undefined}
+                onClick={() => onFocusRow(index)}
+                onDoubleClick={() => onActivateRow(index)}
+                className={`grid min-w-0 ${LIBRARY_TUI_HOME_MAIN_COLUMNS} items-center gap-x-3`}
+            >
+                <span style={{ color: isFocused ? accentColor : undefined }}>{isFocused ? '>' : ' '}</span>
+                <span style={{ color: accentColor }}>{selectionMark(row, props)}</span>
+                <span className={`${cell} ${ignored ? 'line-through' : ''}`}>
+                    {`${indent}${fold}${name}`}
+                    {hidden ? <span className="opacity-70">{`  (${props.hiddenLabel})`}</span> : null}
+                </span>
+                <span className={`${cell} opacity-60`}>{typeLabel(item ? item.type : 'folder')}</span>
+                <span className="tabular-nums opacity-60">{trackCount ?? ''}</span>
+                <span className={`${cell} opacity-55`}>{description}</span>
+            </div>
             <span>
                 {hideable && onToggleHidden && item ? (
                     <button

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { LyricLineRuleDraft } from '../../../utils/lyrics/lyricLineRules';
 import { Popover } from '../settings/kit';
@@ -31,28 +31,52 @@ interface LyricRuleSuggestProps {
 
 const LyricRuleSuggest: React.FC<LyricRuleSuggestProps> = ({ anchorRef, open, suggestions, stats, hasLibrary, onAdd, onClose }) => {
     const { t } = useTranslation();
+    const titleId = useId();
     const [chosen, setChosen] = useState(0);
+    const radioRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
     useEffect(() => {
         if (open) setChosen(0);
     }, [open, suggestions]);
 
+    const activeIndex = suggestions.length > 0 ? Math.min(chosen, suggestions.length - 1) : -1;
+
+    const moveChosen = (delta: 1 | -1) => {
+        if (suggestions.length === 0) return;
+        const current = activeIndex >= 0 ? activeIndex : 0;
+        const next = (current + delta + suggestions.length) % suggestions.length;
+        setChosen(next);
+        radioRefs.current[next]?.focus();
+    };
+
+    const handleRadioKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+            event.preventDefault();
+            moveChosen(1);
+        } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+            event.preventDefault();
+            moveChosen(-1);
+        }
+    };
+
     return (
-        <Popover anchorRef={anchorRef} open={open} onClose={onClose} side="under" align="start" role="dialog" className="w-[400px] max-w-full p-2">
+        <Popover anchorRef={anchorRef} open={open} onClose={onClose} side="under" align="start" role="dialog" aria-labelledby={titleId} className="w-[400px] max-w-full p-2">
             <div className="flex items-baseline justify-between gap-3 px-2 pb-2 pt-1">
-                <h4 className="text-[13px] font-semibold">{t('lyricFilter.suggestTitle')}</h4>
+                <h4 id={titleId} className="text-[13px] font-semibold">{t('lyricFilter.suggestTitle')}</h4>
                 <span className="text-xs text-[color:var(--st-t3)]">{t('lyricFilter.suggestNote')}</span>
             </div>
-            <div role="radiogroup" className="space-y-0.5">
+            <div role="radiogroup" aria-labelledby={titleId} onKeyDown={handleRadioKeyDown} className="space-y-0.5">
                 {suggestions.map((suggestion, index) => {
                     const ruleStats = stats(suggestion.id);
-                    const isChosen = index === chosen;
+                    const isChosen = index === activeIndex;
                     return (
                         <button
                             key={suggestion.id}
+                            ref={element => { radioRefs.current[index] = element; }}
                             type="button"
                             role="radio"
                             aria-checked={isChosen}
+                            tabIndex={isChosen ? 0 : -1}
                             onClick={() => setChosen(index)}
                             className={`st-t-fast grid w-full grid-cols-[18px_minmax(0,1fr)] gap-x-2.5 rounded-lg px-2 py-2 text-left transition-colors ${isChosen ? 'bg-[var(--st-fill)]' : 'hover:bg-[var(--st-fill)]'}`}
                         >
@@ -74,9 +98,9 @@ const LyricRuleSuggest: React.FC<LyricRuleSuggestProps> = ({ anchorRef, open, su
                 <SheetButton onClick={onClose}>{t('ui.cancel')}</SheetButton>
                 <SheetButton
                     variant="primary"
-                    disabled={!suggestions[chosen]}
+                    disabled={activeIndex < 0 || !suggestions[activeIndex]}
                     onClick={() => {
-                        const suggestion = suggestions[chosen];
+                        const suggestion = activeIndex >= 0 ? suggestions[activeIndex] : undefined;
                         if (suggestion) onAdd(suggestion.draft);
                     }}
                 >

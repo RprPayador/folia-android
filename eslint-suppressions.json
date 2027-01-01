@@ -2599,11 +2599,6 @@
       "count": 1
     }
   },
-  "src/components/modal/lyric-filter/LyricRuleSuggest.tsx": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    }
-  },
   "src/components/modal/lyric-filter/buildLyricFilterPreviewModel.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1

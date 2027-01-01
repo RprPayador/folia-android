@@ -1,3 +1,4 @@
+import type React from 'react';
 import { useEffect, useRef } from 'react';
 import { hasBlockingWindow, shouldYieldTabToSkipLink } from '../../../utils/keyboardTargets';
 
@@ -17,6 +18,13 @@ const isEditableTarget = (target: EventTarget | null) => (
 const isControlTarget = (target: EventTarget | null) => (
     target instanceof HTMLElement && Boolean(target.closest('button, a[href]'))
 );
+
+const isInsideListbox = (target: EventTarget | null, listbox: HTMLElement | null | undefined) => (
+    target instanceof HTMLElement && Boolean(listbox?.contains(target))
+);
+
+/** 焦点落在列表行尾操作按钮上时仍可继续移动活动行、并把 DOM 焦点归还给 listbox 的导航键。 */
+const LIST_NAVIGATION_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
 
 /** 处理一次按键的公共守卫；返回 false 时这次按键不归 TUI。 */
 const claimsKey = (event: KeyboardEvent) => !isEditableTarget(event.target) && !hasBlockingWindow();
@@ -68,6 +76,7 @@ type LibraryTuiDirectoryKeys = {
     isPromptOpen: boolean;
     rowCount: number;
     pageSize: number;
+    listboxRef?: React.RefObject<HTMLElement | null>;
     moveFocus: (resolve: (current: number) => number) => void;
     /** ←：折叠，已折叠或不可折叠时回到上一级。 */
     onCollapse: () => void;
@@ -102,7 +111,10 @@ export const useLibraryTuiDirectoryKeys = (handlers: LibraryTuiDirectoryKeys) =>
                 current.onEscape();
                 return;
             }
-            if (current.isPromptOpen || isControlTarget(event.target)) return;
+            if (current.isPromptOpen) return;
+            const inControl = isControlTarget(event.target);
+            const inListboxControl = inControl && isInsideListbox(event.target, current.listboxRef?.current);
+            if (inControl && (!inListboxControl || !LIST_NAVIGATION_KEYS.has(event.key))) return;
 
             const last = Math.max(current.rowCount - 1, 0);
             const clamp = (index: number) => Math.max(0, Math.min(index, last));
@@ -151,6 +163,9 @@ export const useLibraryTuiDirectoryKeys = (handlers: LibraryTuiDirectoryKeys) =>
                 default:
                     return;
             }
+            if (inListboxControl) {
+                current.listboxRef?.current?.focus({ preventScroll: true });
+            }
             event.preventDefault();
         };
 
@@ -162,6 +177,7 @@ export const useLibraryTuiDirectoryKeys = (handlers: LibraryTuiDirectoryKeys) =>
 type LibraryTuiAccountListKeys = {
     isActive: boolean;
     rowCount: number;
+    listboxRef?: React.RefObject<HTMLElement | null>;
     moveFocus: (resolve: (current: number) => number) => void;
     /** Enter：选焦点平台（切换或登录）。 */
     onSelect: () => void;
@@ -188,7 +204,9 @@ export const useLibraryTuiAccountListKeys = (handlers: LibraryTuiAccountListKeys
                 current.onEscape();
                 return;
             }
-            if (isControlTarget(event.target)) return;
+            const inControl = isControlTarget(event.target);
+            const inListboxControl = inControl && isInsideListbox(event.target, current.listboxRef?.current);
+            if (inControl && (!inListboxControl || !LIST_NAVIGATION_KEYS.has(event.key))) return;
             const last = Math.max(current.rowCount - 1, 0);
             const clamp = (index: number) => Math.max(0, Math.min(index, last));
             switch (event.key) {
@@ -198,9 +216,11 @@ export const useLibraryTuiAccountListKeys = (handlers: LibraryTuiAccountListKeys
                 case 'ArrowUp':
                     current.moveFocus(index => clamp(index - 1));
                     break;
+                case 'PageUp':
                 case 'Home':
                     current.moveFocus(() => 0);
                     break;
+                case 'PageDown':
                 case 'End':
                     current.moveFocus(() => last);
                     break;
@@ -214,6 +234,9 @@ export const useLibraryTuiAccountListKeys = (handlers: LibraryTuiAccountListKeys
                     break;
                 default:
                     return;
+            }
+            if (inListboxControl) {
+                current.listboxRef?.current?.focus({ preventScroll: true });
             }
             event.preventDefault();
         };
