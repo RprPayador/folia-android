@@ -179,6 +179,42 @@ describe('Android Activity recreation snapshot & system bar restoration', () => 
                 manualImmersiveOverride: null,
             }))).toBeNull();
 
+            expect(parseAndroidUiSessionSnapshot(JSON.stringify({
+                version: 1,
+                activeSection: 'folia',
+                activeTab: 'playlists',
+                selectedCollection: null,
+                stageStyle: 'auto',
+                manualImmersiveOverride: null,
+                useClassicGrid: 'true',
+            }))).toBeNull();
+            expect(parseAndroidUiSessionSnapshot(JSON.stringify({
+                version: 1,
+                activeSection: 'folia',
+                activeTab: 'playlists',
+                selectedCollection: null,
+                stageStyle: 'auto',
+                manualImmersiveOverride: null,
+                useClassicGrid: null,
+            }))).toBeNull();
+            // Legacy v1 snapshot without useClassicGrid defaults safely to false.
+            expect(parseAndroidUiSessionSnapshot(JSON.stringify({
+                version: 1,
+                activeSection: 'folia',
+                activeTab: 'albums',
+                selectedCollection: null,
+                stageStyle: 'split',
+                manualImmersiveOverride: true,
+            }))).toEqual({
+                version: 1,
+                activeSection: 'folia',
+                activeTab: 'albums',
+                selectedCollection: null,
+                stageStyle: 'split',
+                manualImmersiveOverride: true,
+                useClassicGrid: false,
+            });
+
             expect(parseAndroidNavSessionSnapshot('{bad-json', 'player')).toBeNull();
             expect(parseAndroidNavSessionSnapshot(null, 'player')).toEqual({ version: 1, view: 'player' });
             expect(parseAndroidNavSessionSnapshot(
@@ -188,12 +224,26 @@ describe('Android Activity recreation snapshot & system bar restoration', () => 
             localStorage.setItem(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY, '{corrupted');
             expect(restoreAndroidUiSessionSnapshot()).toBeNull();
             expect(localStorage.getItem(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY)).toBeNull();
+
+            localStorage.setItem(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY, JSON.stringify({
+                version: 1,
+                activeSection: 'folia',
+                activeTab: 'playlists',
+                selectedCollection: null,
+                stageStyle: 'auto',
+                manualImmersiveOverride: null,
+                useClassicGrid: 1,
+            }));
+            expect(restoreAndroidUiSessionSnapshot()).toBeNull();
+            expect(localStorage.getItem(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY)).toBeNull();
         });
 
         it('persists UI snapshot only on Android runtime and not on Web runtime', () => {
             // Web runtime: mutations must not write Android session snapshot.
             useAndroidUiStore.getState().setActiveSection('local');
+            useAndroidUiStore.getState().setUseClassicGrid(true);
             expect(localStorage.getItem(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY)).toBeNull();
+            useAndroidUiStore.getState().setUseClassicGrid(false);
 
             // Android runtime: mutations persist sanitized snapshot.
             fakeNative = createFakeFoliaAndroidPlugin();
@@ -203,6 +253,7 @@ describe('Android Activity recreation snapshot & system bar restoration', () => 
             useAndroidUiStore.getState().setSelectedCollection(sampleCollection);
             useAndroidUiStore.getState().setStageStyle('fullscreen');
             useAndroidUiStore.getState().setManualImmersiveOverride(false);
+            useAndroidUiStore.getState().setUseClassicGrid(true);
 
             const parsed = parseAndroidUiSessionSnapshot(localStorage.getItem(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY));
             expect(parsed).toEqual({
@@ -222,6 +273,7 @@ describe('Android Activity recreation snapshot & system bar restoration', () => 
                 },
                 stageStyle: 'fullscreen',
                 manualImmersiveOverride: false,
+                useClassicGrid: true,
             });
             clearAndroidUiSessionSnapshot();
             clearAndroidNavSessionSnapshot();
@@ -262,6 +314,7 @@ describe('Android Activity recreation snapshot & system bar restoration', () => 
                 selectedCollection: null,
                 stageStyle: 'split',
                 manualImmersiveOverride: true,
+                useClassicGrid: true,
             }));
 
             const harness = mountNav();
@@ -271,6 +324,7 @@ describe('Android Activity recreation snapshot & system bar restoration', () => 
             expect(useAndroidUiStore.getState().activeSection).toBe('streaming');
             expect(useAndroidUiStore.getState().stageStyle).toBe('auto');
             expect(useAndroidUiStore.getState().manualImmersiveOverride).toBeNull();
+            expect(useAndroidUiStore.getState().useClassicGrid).toBe(false);
             expect(harness.getNav().localMusicState.activeRow).toBe(0);
             expect(localStorage.getItem(ANDROID_UI_SESSION_SNAPSHOT_STORAGE_KEY)).toBeNull();
         });
@@ -290,6 +344,7 @@ describe('Android Activity recreation snapshot & system bar restoration', () => 
                 selectedCollection: sampleCollection,
                 stageStyle: 'fullscreen',
                 manualImmersiveOverride: false,
+                useClassicGrid: true,
             }));
 
             const harness = mountNav();
@@ -302,6 +357,7 @@ describe('Android Activity recreation snapshot & system bar restoration', () => 
             expect(useAndroidUiStore.getState().activeTab).toBe('recommended');
             expect(useAndroidUiStore.getState().stageStyle).toBe('fullscreen');
             expect(useAndroidUiStore.getState().manualImmersiveOverride).toBe(false);
+            expect(useAndroidUiStore.getState().useClassicGrid).toBe(true);
             expect(useAndroidUiStore.getState().selectedCollection?.id).toBe('pl-100');
         });
 
