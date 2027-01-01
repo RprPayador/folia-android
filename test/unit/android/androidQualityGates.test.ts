@@ -135,6 +135,22 @@ describe('checkDetektBaseline', () => {
         expect(parsed.total).toBe(MAX_DETEKT_BASELINE_ISSUES);
         expect(parsed.total).toBeLessThanOrEqual(MAX_DETEKT_BASELINE_ISSUES);
 
+        expect(HIGH_RISK_RULES).toEqual(
+            expect.arrayContaining([
+                'TooGenericExceptionCaught',
+                'EmptyFunctionBlock',
+                'TooGenericExceptionThrown',
+            ]),
+        );
+        expect(HIGH_RISK_RULE_CEILINGS).toMatchObject({
+            TooGenericExceptionCaught: 55,
+            EmptyFunctionBlock: 15,
+            TooGenericExceptionThrown: 14,
+        });
+        expect(parsed.byRule.TooGenericExceptionCaught).toBe(HIGH_RISK_RULE_CEILINGS.TooGenericExceptionCaught);
+        expect(parsed.byRule.EmptyFunctionBlock).toBe(HIGH_RISK_RULE_CEILINGS.EmptyFunctionBlock);
+        expect(parsed.byRule.TooGenericExceptionThrown).toBe(HIGH_RISK_RULE_CEILINGS.TooGenericExceptionThrown);
+
         const evaluation = evaluateDetektBaseline({
             current: parsed,
             maxIssues: MAX_DETEKT_BASELINE_ISSUES,
@@ -175,51 +191,74 @@ describe('checkDetektBaseline', () => {
         expect(ceilingEval.violations[0]).toContain('exceeding ceiling 510');
     });
 
-    it('blocks high-risk rule growth even when low-risk entries decrease and total stays flat', () => {
-        const base = {
-            total: 510,
-            byRule: {
-                LongMethod: 107,
-                SwallowedException: 4,
-                ThrowingExceptionFromFinally: 1,
-                ImplicitDefaultLocale: 1,
-                UnsafeCallOnNullableType: 0,
-            },
-        };
-        const swappedToHighRisk = {
-            total: 510,
-            byRule: {
-                LongMethod: 106,
-                SwallowedException: 5,
-                ThrowingExceptionFromFinally: 1,
-                ImplicitDefaultLocale: 1,
-                UnsafeCallOnNullableType: 0,
-            },
-        };
+    it.each([
+        ['SwallowedException', 4],
+        ['TooGenericExceptionCaught', 55],
+        ['EmptyFunctionBlock', 15],
+        ['TooGenericExceptionThrown', 14],
+    ] as const)(
+        'blocks %s growth even when low-risk entries decrease and total stays flat',
+        (targetRule, baseCount) => {
+            const base = {
+                total: MAX_DETEKT_BASELINE_ISSUES,
+                byRule: {
+                    LongMethod: 107,
+                    SwallowedException: 4,
+                    ThrowingExceptionFromFinally: 1,
+                    ImplicitDefaultLocale: 1,
+                    UnsafeCallOnNullableType: 0,
+                    TooGenericExceptionCaught: 55,
+                    EmptyFunctionBlock: 15,
+                    TooGenericExceptionThrown: 14,
+                },
+            };
+            const swappedToHighRisk = {
+                total: MAX_DETEKT_BASELINE_ISSUES,
+                byRule: {
+                    ...base.byRule,
+                    LongMethod: 106,
+                    [targetRule]: baseCount + 1,
+                },
+            };
 
-        const evaluation = evaluateDetektBaseline({
-            current: swappedToHighRisk,
-            maxIssues: 510,
-            base,
-            baseRef: 'origin/main',
-            highRiskRules: HIGH_RISK_RULES,
-            highRiskCeilings: HIGH_RISK_RULE_CEILINGS,
-        });
-        expect(evaluation.ok).toBe(false);
-        expect(evaluation.violations.some(v => v.includes('SwallowedException'))).toBe(true);
-        expect(evaluation.highRiskViolations.some(v => v.rule === 'SwallowedException' && v.delta === 1)).toBe(true);
+            const evaluation = evaluateDetektBaseline({
+                current: swappedToHighRisk,
+                maxIssues: MAX_DETEKT_BASELINE_ISSUES,
+                base,
+                baseRef: 'origin/main',
+                highRiskRules: HIGH_RISK_RULES,
+                highRiskCeilings: HIGH_RISK_RULE_CEILINGS,
+            });
+            expect(evaluation.ok).toBe(false);
+            expect(evaluation.violations.some(v => v.includes(targetRule))).toBe(true);
+            expect(
+                evaluation.highRiskViolations.some(
+                    v => v.rule === targetRule && v.delta === 1 && v.source === 'base',
+                ),
+            ).toBe(true);
+            expect(
+                evaluation.highRiskViolations.some(
+                    v => v.rule === targetRule && v.delta === 1 && v.source === 'ceiling',
+                ),
+            ).toBe(true);
 
-        const noBaseEval = evaluateDetektBaseline({
-            current: swappedToHighRisk,
-            maxIssues: 510,
-            base: null,
-            baseRef: null,
-            highRiskRules: HIGH_RISK_RULES,
-            highRiskCeilings: HIGH_RISK_RULE_CEILINGS,
-        });
-        expect(noBaseEval.ok).toBe(false);
-        expect(noBaseEval.violations[0]).toContain('SwallowedException');
-    });
+            const noBaseEval = evaluateDetektBaseline({
+                current: swappedToHighRisk,
+                maxIssues: MAX_DETEKT_BASELINE_ISSUES,
+                base: null,
+                baseRef: null,
+                highRiskRules: HIGH_RISK_RULES,
+                highRiskCeilings: HIGH_RISK_RULE_CEILINGS,
+            });
+            expect(noBaseEval.ok).toBe(false);
+            expect(noBaseEval.violations[0]).toContain(targetRule);
+            expect(
+                noBaseEval.highRiskViolations.some(
+                    v => v.rule === targetRule && v.delta === 1 && v.source === 'ceiling',
+                ),
+            ).toBe(true);
+        },
+    );
 
     it('detects additions placed under <ManuallySuppressedIssues>', () => {
         const baseXml = `<?xml version="1.0" ?>

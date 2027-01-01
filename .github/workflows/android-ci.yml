@@ -26,8 +26,8 @@ jobs:
     name: Android test & build
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     # 与 pr-unit-tests.yml 分工：前端单测、Android 原生单测与 :app:lintDebug 在 pr-unit-tests.yml 中执行；
-    # 本工作流负责真实离线 Web 构建、Capacitor Android 同步、Debug/Release（含 R8 混淆与资源压缩）APK 组装、
-    # :app:lintVitalRelease 检查与 Release APK 资产完整性校验。
+    # 本工作流负责真实离线 Web 构建、Capacitor Android 同步、Debug/Release（含 R8 混淆与资源压缩）APK 与 AAB 组装、
+    # :app:lintVitalRelease 检查与 Release APK/AAB 产物完整性校验。
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -94,13 +94,22 @@ jobs:
       - name: Build Android Debug APK
         run: node dev/android/gradle.mjs assembleDebug
 
-      - name: Build Android Release APK (R8) & run Lint Vital
+      - name: Build Android Release APK & AAB (R8) & run Lint Vital
         env:
           FOLIA_ANDROID_SIGN_RELEASE_WITH_DEBUG: 'true'
-        run: node dev/android/gradle.mjs assembleRelease :app:lintVitalRelease
+        run: node dev/android/gradle.mjs assembleRelease :app:bundleRelease :app:lintVitalRelease
 
       - name: Verify Release APK web assets & R8 bridge symbols
         run: node dev/android/verifyReleaseApk.mjs
+
+      - name: Verify Release AAB artifact
+        run: |
+          AAB_PATH="android/app/build/outputs/bundle/release/app-release.aab"
+          if [ ! -s "$AAB_PATH" ]; then
+            echo "Release AAB artifact missing or empty: $AAB_PATH" >&2
+            exit 1
+          fi
+          ls -lh "$AAB_PATH"
 
       - name: Upload Release Lint reports & R8 mapping on failure
         if: failure()
