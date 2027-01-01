@@ -199,7 +199,9 @@ export const useAndroidSystemBarsAndBack = ({
         void plugin.getImmersiveMode()
             .then(state => {
                 if (cancelled) return;
-                requestedImmersiveRef.current = state.immersive;
+                requestedImmersiveRef.current = typeof state.immersiveRequested === 'boolean'
+                    ? state.immersiveRequested
+                    : state.immersive;
                 applySystemBarsState(state);
                 setIsNativeStateRead(true);
             })

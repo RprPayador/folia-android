@@ -367,6 +367,68 @@ describe('useAndroidNativeBridge state machines', () => {
             expect(fakeNative.plugin.setImmersiveMode).toHaveBeenCalledWith({ enabled: true });
         });
 
+        it('sends setImmersiveMode(false) on multi-window Touch Home when native immersiveRequested is true', async () => {
+            fakeNative = createFakeFoliaAndroidPlugin({
+                initialImmersiveState: {
+                    immersive: false,
+                    immersiveRequested: true,
+                    statusBarVisible: true,
+                    navigationBarVisible: true,
+                },
+            });
+            fakeNative.install();
+
+            const harness = mountBridge({ currentView: 'home' });
+            await harness.render();
+
+            expect(fakeNative.plugin.getImmersiveMode).toHaveBeenCalledTimes(1);
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenCalledTimes(1);
+            expect(fakeNative.plugin.setImmersiveMode).toHaveBeenCalledWith({ enabled: false });
+            expect(document.documentElement.getAttribute('data-android-immersive')).toBe('false');
+        });
+
+        it('deduplicates multi-window immersive view when immersiveRequested is true and falls back when omitted', async () => {
+            // 1) Multi-window player: effective immersive=false, immersiveRequested=true, shouldImmerse=true -> deduplicated.
+            fakeNative = createFakeFoliaAndroidPlugin({
+                initialImmersiveState: {
+                    immersive: false,
+                    immersiveRequested: true,
+                    statusBarVisible: true,
+                    navigationBarVisible: true,
+                },
+            });
+            fakeNative.install();
+
+            const playerHarness = mountBridge({ currentView: 'player' });
+            await playerHarness.render();
+
+            expect(fakeNative.plugin.setImmersiveMode).not.toHaveBeenCalled();
+            expect(document.documentElement.getAttribute('data-android-immersive')).toBe('false');
+
+            // Unmount and verify legacy native shell omitting immersiveRequested falls back to state.immersive.
+            act(() => {
+                root.unmount();
+            });
+            fakeNative.restore();
+            resetAndroidDocumentRootStyles();
+            root = createRoot(container);
+
+            fakeNative = createFakeFoliaAndroidPlugin({
+                getImmersiveMode: () => Promise.resolve({
+                    immersive: false,
+                    statusBarVisible: true,
+                    navigationBarVisible: true,
+                }),
+            });
+            fakeNative.install();
+
+            const homeHarness = mountBridge({ currentView: 'home' });
+            await homeHarness.render();
+
+            expect(fakeNative.plugin.setImmersiveMode).not.toHaveBeenCalled();
+            expect(document.documentElement.getAttribute('data-android-immersive')).toBe('false');
+        });
+
         it('clamps negative insets to 0px, ignores NaN/Infinity, and skips redundant DOM writes', async () => {
             fakeNative = createFakeFoliaAndroidPlugin({
                 initialSafeAreaInsets: {

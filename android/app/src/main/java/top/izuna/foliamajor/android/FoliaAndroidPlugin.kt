@@ -382,6 +382,9 @@ class FoliaAndroidPlugin : Plugin() {
     internal var systemBarsStateOverride: (() -> SystemBarsState)?
         get() = systemBridgeHandler.systemBarsStateOverride
         set(value) { systemBridgeHandler.systemBarsStateOverride = value }
+    internal var immersiveRequestedOverride: (() -> Boolean)?
+        get() = systemBridgeHandler.immersiveRequestedOverride
+        set(value) { systemBridgeHandler.immersiveRequestedOverride = value }
     internal var setImmersiveModeOverride: ((Boolean, (SystemBarsState) -> Unit) -> Unit)?
         get() = systemBridgeHandler.setImmersiveModeOverride
         set(value) { systemBridgeHandler.setImmersiveModeOverride = value }

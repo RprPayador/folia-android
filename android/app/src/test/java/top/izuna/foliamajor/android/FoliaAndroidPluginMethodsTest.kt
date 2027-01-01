@@ -534,6 +534,62 @@ class FoliaAndroidPluginMethodsTest {
     }
 
     @Test
+    fun getImmersiveModeReportsRequestedSeparatelyInMultiWindowAndFallsBackToEffectiveState() {
+        val plugin = newInlineMainPlugin()
+        try {
+            // 1) Default fallback without host or overrides: immersive and immersiveRequested both false.
+            val defaultCall = CapturingPluginCall("getImmersiveMode")
+            plugin.getImmersiveMode(defaultCall)
+            val defaultPayload = defaultCall.resolvedData.get()
+            assertEquals(false, defaultPayload?.getBoolean("immersive"))
+            assertEquals(false, defaultPayload?.getBoolean("immersiveRequested"))
+            assertEquals(true, defaultPayload?.getBoolean("statusBarVisible"))
+            assertEquals(true, defaultPayload?.getBoolean("navigationBarVisible"))
+
+            // 2) Multi-window degraded state: effective immersive is false while immersiveRequested is true.
+            val multiWindowDegradedState = SystemBarsState(
+                insets = SafeInsetsDp(top = 0, right = 0, bottom = 0, left = 0),
+                immersive = false,
+                statusBarVisible = true,
+                navigationBarVisible = true,
+                isInMultiWindowMode = true,
+            )
+            plugin.systemBarsStateOverride = { multiWindowDegradedState }
+            plugin.immersiveRequestedOverride = { true }
+
+            val multiWindowCall = CapturingPluginCall("getImmersiveMode")
+            plugin.getImmersiveMode(multiWindowCall)
+            val multiWindowPayload = multiWindowCall.resolvedData.get()
+            assertEquals(false, multiWindowPayload?.getBoolean("immersive"))
+            assertEquals(true, multiWindowPayload?.getBoolean("immersiveRequested"))
+            assertEquals(true, multiWindowPayload?.getBoolean("statusBarVisible"))
+            assertEquals(true, multiWindowPayload?.getBoolean("navigationBarVisible"))
+
+            // 3) Without immersiveRequestedOverride (and no bound MainActivity), falls back to state.immersive.
+            plugin.immersiveRequestedOverride = null
+            val fallbackFalseCall = CapturingPluginCall("getImmersiveMode")
+            plugin.getImmersiveMode(fallbackFalseCall)
+            assertEquals(false, fallbackFalseCall.resolvedData.get()?.getBoolean("immersive"))
+            assertEquals(false, fallbackFalseCall.resolvedData.get()?.getBoolean("immersiveRequested"))
+
+            plugin.systemBarsStateOverride = {
+                multiWindowDegradedState.copy(
+                    immersive = true,
+                    statusBarVisible = false,
+                    navigationBarVisible = false,
+                    isInMultiWindowMode = false,
+                )
+            }
+            val fallbackTrueCall = CapturingPluginCall("getImmersiveMode")
+            plugin.getImmersiveMode(fallbackTrueCall)
+            assertEquals(true, fallbackTrueCall.resolvedData.get()?.getBoolean("immersive"))
+            assertEquals(true, fallbackTrueCall.resolvedData.get()?.getBoolean("immersiveRequested"))
+        } finally {
+            plugin.handleOnDestroy()
+        }
+    }
+
+    @Test
     fun getLaunchContextAndInitScriptExposeRestoredFromSavedStateSignal() {
         val plugin = newInlineMainPlugin()
         try {

@@ -92,6 +92,7 @@ export interface AndroidSystemBarsState extends AndroidSafeAreaInsets {
 
 export interface AndroidImmersiveModeState {
     immersive: boolean;
+    immersiveRequested?: boolean;
     statusBarVisible: boolean;
     navigationBarVisible: boolean;
 }
