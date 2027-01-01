@@ -28,6 +28,8 @@ internal class MainActivityIntentState {
 
     var immersiveRequested: Boolean = false
     var lightSystemBarsRequested: Boolean = false
+    var savedThemeModeWireValue: String? = null
+    var savedSystemIsDaylight: Boolean? = null
     var notificationPermissionRequested: Boolean = false
 
     /**
@@ -63,6 +65,12 @@ internal class MainActivityIntentState {
     fun saveToBundle(outState: Bundle) {
         outState.putBoolean(KEY_IMMERSIVE_REQUESTED, immersiveRequested)
         outState.putBoolean(KEY_LIGHT_SYSTEM_BARS, lightSystemBarsRequested)
+        savedThemeModeWireValue?.takeIf { it.isNotBlank() }?.let {
+            outState.putString(KEY_SAVED_THEME_MODE, it)
+        }
+        savedSystemIsDaylight?.let {
+            outState.putBoolean(KEY_SAVED_SYSTEM_IS_DAYLIGHT, it)
+        }
         outState.putBoolean(KEY_NOTIFICATION_PERMISSION_REQUESTED, notificationPermissionRequested)
         outState.putStringArrayList(KEY_CONSUMED_INTENT_FINGERPRINTS, exportFingerprints())
     }
@@ -71,6 +79,12 @@ internal class MainActivityIntentState {
         if (savedInstanceState == null) return
         immersiveRequested = savedInstanceState.getBoolean(KEY_IMMERSIVE_REQUESTED, immersiveRequested)
         lightSystemBarsRequested = savedInstanceState.getBoolean(KEY_LIGHT_SYSTEM_BARS, lightSystemBarsRequested)
+        savedThemeModeWireValue = savedInstanceState.getString(KEY_SAVED_THEME_MODE)?.takeIf { it.isNotBlank() }
+        savedSystemIsDaylight = if (savedInstanceState.containsKey(KEY_SAVED_SYSTEM_IS_DAYLIGHT)) {
+            savedInstanceState.getBoolean(KEY_SAVED_SYSTEM_IS_DAYLIGHT)
+        } else {
+            null
+        }
         notificationPermissionRequested = savedInstanceState.getBoolean(
             KEY_NOTIFICATION_PERMISSION_REQUESTED,
             notificationPermissionRequested,
@@ -86,17 +100,22 @@ internal class MainActivityIntentState {
         }
     }
 
-    fun saveToMap(): Map<String, Any> = linkedMapOf(
+    fun saveToMap(): Map<String, Any> = linkedMapOf<String, Any>(
         KEY_IMMERSIVE_REQUESTED to immersiveRequested,
         KEY_LIGHT_SYSTEM_BARS to lightSystemBarsRequested,
         KEY_NOTIFICATION_PERMISSION_REQUESTED to notificationPermissionRequested,
         KEY_CONSUMED_INTENT_FINGERPRINTS to exportFingerprints(),
-    )
+    ).apply {
+        savedThemeModeWireValue?.takeIf { it.isNotBlank() }?.let { put(KEY_SAVED_THEME_MODE, it) }
+        savedSystemIsDaylight?.let { put(KEY_SAVED_SYSTEM_IS_DAYLIGHT, it) }
+    }
 
     fun restoreFromMap(saved: Map<String, Any?>?) {
         if (saved == null) return
         (saved[KEY_IMMERSIVE_REQUESTED] as? Boolean)?.let { immersiveRequested = it }
         (saved[KEY_LIGHT_SYSTEM_BARS] as? Boolean)?.let { lightSystemBarsRequested = it }
+        savedThemeModeWireValue = (saved[KEY_SAVED_THEME_MODE] as? String)?.takeIf { it.isNotBlank() }
+        savedSystemIsDaylight = saved[KEY_SAVED_SYSTEM_IS_DAYLIGHT] as? Boolean
         (saved[KEY_NOTIFICATION_PERMISSION_REQUESTED] as? Boolean)?.let { notificationPermissionRequested = it }
         @Suppress("UNCHECKED_CAST")
         val savedFingerprints = saved[KEY_CONSUMED_INTENT_FINGERPRINTS] as? List<String>
@@ -134,6 +153,8 @@ internal class MainActivityIntentState {
 
         internal const val KEY_IMMERSIVE_REQUESTED = "folia_immersive_requested"
         internal const val KEY_LIGHT_SYSTEM_BARS = "folia_light_system_bars"
+        internal const val KEY_SAVED_THEME_MODE = "folia_saved_theme_mode"
+        internal const val KEY_SAVED_SYSTEM_IS_DAYLIGHT = "folia_saved_system_is_daylight"
         internal const val KEY_NOTIFICATION_PERMISSION_REQUESTED = "folia_notification_permission_requested"
         internal const val KEY_CONSUMED_INTENT_FINGERPRINTS = "folia_consumed_intent_fingerprints"
 

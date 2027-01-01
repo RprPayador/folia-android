@@ -186,4 +186,129 @@ class MainActivityThemeHostDelegateTest {
         assertEquals(EdgeToEdgeWindowPolicy.resolveSurfaceBackgroundColorInt(true), color)
         assertTrue(logs.any { it.level == "D" && it.message.contains("folia_window_background") })
     }
+
+    @Test
+    fun documentStartThemeScriptRegistersOnAttachReplacesOnThemeAndUiModeChangeAndDetachesCleanly() {
+        val prefs = InMemorySharedPreferences()
+        var currentSystemUiMode = Configuration.UI_MODE_NIGHT_NO
+        val registeredScripts = mutableListOf<String>()
+        val removedIndices = mutableListOf<Int>()
+        val fallbackScripts = mutableListOf<String>()
+
+        val delegate = MainActivityThemeHostDelegate(
+            sharedPreferencesProvider = { prefs },
+            activityUiModeProvider = { currentSystemUiMode },
+            globalSystemUiModeProvider = { currentSystemUiMode },
+            applicationUiModeProvider = { currentSystemUiMode },
+            uiModeManagerProvider = { null },
+            sdkIntProvider = { 34 },
+            onLightSystemBarsChanged = {},
+            onApplyWindowAppearance = {},
+            onNotifyActiveLoginDialog = {},
+            runOnUiThread = { it.run() },
+            isHostDestroyedOrFinishing = { false },
+            dispatchSystemThemeChanged = {},
+            applyAppCompatNightModeOverride = {},
+            applyUiModeManagerNightModeOverride = {},
+        )
+
+        delegate.initializeOnCreate()
+        delegate.attachWebViewThemeSyncHost(
+            WebViewThemeScriptSyncHost(
+                isDocumentStartScriptSupported = { true },
+                registerDocumentStartScript = { script ->
+                    val index = registeredScripts.size
+                    registeredScripts.add(script)
+                    DocumentStartScriptRemover { removedIndices.add(index) }
+                },
+                evaluateScriptFallback = { fallbackScripts.add(it) },
+            ),
+        )
+
+        // 冷启动 attach 立即注册当前浅色快照并补发首屏脚本。
+        assertEquals(1, registeredScripts.size)
+        assertTrue(registeredScripts[0].contains("window.__foliaSystemTheme="))
+        assertTrue(registeredScripts[0].contains("\"mode\":\"system\""))
+        assertTrue(registeredScripts[0].contains("\"effectiveIsDaylight\":true"))
+        assertEquals(1, fallbackScripts.size)
+        assertTrue(removedIndices.isEmpty())
+
+        // 支持 DOCUMENT_START_SCRIPT 时，页面生命周期回调不应重复走 fallback 补发。
+        delegate.pushSystemThemeFallbackIfNeeded()
+        assertEquals(1, fallbackScripts.size)
+
+        // 运行期切换主题模式 -> 移除旧 ScriptHandler 并注册最新快照。
+        delegate.setNativeThemeMode("dark")
+        assertEquals(listOf(0), removedIndices)
+        assertEquals(2, registeredScripts.size)
+        assertTrue(registeredScripts[1].contains("\"mode\":\"dark\""))
+        assertTrue(registeredScripts[1].contains("\"effectiveIsDaylight\":false"))
+        assertEquals(1, fallbackScripts.size)
+
+        // 切回 SYSTEM 且系统 uiMode 切换为夜间 -> 再次移除旧句柄并重注册最新快照。
+        currentSystemUiMode = Configuration.UI_MODE_NIGHT_YES
+        delegate.setNativeThemeMode("system")
+        assertEquals(listOf(0, 1), removedIndices)
+        assertEquals(3, registeredScripts.size)
+        assertTrue(registeredScripts[2].contains("\"mode\":\"system\""))
+        assertTrue(registeredScripts[2].contains("\"systemIsDaylight\":false"))
+        assertTrue(registeredScripts[2].contains("\"effectiveIsDaylight\":false"))
+
+        // 后台恢复或配置变更触发系统 uiMode 切换（即使 applyWindowAppearance=false）-> 刷新句柄。
+        currentSystemUiMode = Configuration.UI_MODE_NIGHT_NO
+        delegate.syncSystemThemeWithCurrentOsUiMode(applyWindowAppearance = false)
+        assertEquals(listOf(0, 1, 2), removedIndices)
+        assertEquals(4, registeredScripts.size)
+        assertTrue(registeredScripts[3].contains("\"systemIsDaylight\":true"))
+        assertTrue(registeredScripts[3].contains("\"effectiveIsDaylight\":true"))
+
+        // 销毁解绑时移除当前活跃句柄。
+        delegate.detachWebViewThemeSyncHost()
+        assertEquals(listOf(0, 1, 2, 3), removedIndices)
+    }
+
+    @Test
+    fun legacyWebViewWithoutDocumentStartScriptFallsBackToLifecycleEvaluation() {
+        val prefs = InMemorySharedPreferences()
+        val fallbackScripts = mutableListOf<String>()
+        var registerCalls = 0
+
+        val delegate = MainActivityThemeHostDelegate(
+            sharedPreferencesProvider = { prefs },
+            activityUiModeProvider = { Configuration.UI_MODE_NIGHT_NO },
+            globalSystemUiModeProvider = { Configuration.UI_MODE_NIGHT_NO },
+            applicationUiModeProvider = { Configuration.UI_MODE_NIGHT_NO },
+            uiModeManagerProvider = { null },
+            sdkIntProvider = { 28 },
+            onLightSystemBarsChanged = {},
+            onApplyWindowAppearance = {},
+            onNotifyActiveLoginDialog = {},
+            runOnUiThread = { it.run() },
+            isHostDestroyedOrFinishing = { false },
+            dispatchSystemThemeChanged = {},
+            applyAppCompatNightModeOverride = {},
+            applyUiModeManagerNightModeOverride = {},
+        )
+
+        delegate.initializeOnCreate()
+        delegate.attachWebViewThemeSyncHost(
+            WebViewThemeScriptSyncHost(
+                isDocumentStartScriptSupported = { false },
+                registerDocumentStartScript = {
+                    registerCalls += 1
+                    DocumentStartScriptRemover {}
+                },
+                evaluateScriptFallback = { fallbackScripts.add(it) },
+            ),
+        )
+
+        assertEquals(0, registerCalls)
+        assertEquals(1, fallbackScripts.size)
+        assertTrue(fallbackScripts[0].contains("\"effectiveIsDaylight\":true"))
+
+        // 不支持 DOCUMENT_START_SCRIPT 时，生命周期回调补发当前快照。
+        delegate.pushSystemThemeFallbackIfNeeded()
+        assertEquals(2, fallbackScripts.size)
+        assertTrue(fallbackScripts[1].contains("\"effectiveIsDaylight\":true"))
+    }
 }

@@ -173,6 +173,40 @@ internal class SystemThemeStateTracker(
             val detail = snapshot.toJsonObject().toString()
             return "(function(){var d=$detail;window.$WEB_STATE_GLOBAL=d;window.dispatchEvent(new CustomEvent('$WEB_EVENT_NAME',{detail:d}));})();"
         }
+
+        /**
+         * 判定 Activity `onCreate` 初始系统栏图标极性（true = 浅色背景深色图标）。
+         *
+         * 冷启动直接使用当前主题快照的 `effectiveIsDaylight`；从 `savedInstanceState` 重建时，
+         * 若旧状态缺失主题指纹、主题模式已变化，或处于 `SYSTEM` 模式且系统深浅色极性已变化，
+         * 则优先采用最新 `initialThemeSnapshot.effectiveIsDaylight`，仅在模式与系统极性均未变时
+         * 保留前端曾显式请求的 `savedLightSystemBarsRequested`。
+         */
+        fun resolveInitialLightSystemBars(
+            isRestoredFromSavedState: Boolean,
+            initialThemeSnapshot: SystemThemeSnapshot,
+            savedLightSystemBarsRequested: Boolean,
+            savedThemeModeWireValue: String?,
+            savedSystemIsDaylight: Boolean?,
+        ): Boolean {
+            if (!isRestoredFromSavedState) {
+                return initialThemeSnapshot.effectiveIsDaylight
+            }
+            val savedMode = savedThemeModeWireValue
+                ?.takeIf { it.isNotBlank() }
+                ?.let { NativeThemeMode.fromWireValue(it) }
+                ?: return initialThemeSnapshot.effectiveIsDaylight
+            if (savedSystemIsDaylight == null) {
+                return initialThemeSnapshot.effectiveIsDaylight
+            }
+            val modeUnchanged = savedMode == initialThemeSnapshot.mode
+            val systemPolarityUnchanged = savedSystemIsDaylight == initialThemeSnapshot.systemIsDaylight
+            return if (modeUnchanged && (initialThemeSnapshot.mode != NativeThemeMode.SYSTEM || systemPolarityUnchanged)) {
+                savedLightSystemBarsRequested
+            } else {
+                initialThemeSnapshot.effectiveIsDaylight
+            }
+        }
     }
 
     private var currentMode: NativeThemeMode = initialMode

@@ -1,6 +1,7 @@
 package top.izuna.foliamajor.android
 
 import android.content.res.Configuration
+import androidx.webkit.WebViewFeature
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -355,5 +356,195 @@ class SystemThemeStateTest {
         val resolvedFallback = activity.readResolvedSystemUiMode(Configuration.UI_MODE_NIGHT_NO)
         assertFalse(resolvedFallback.fromGlobalSystemResources)
         assertEquals(Configuration.UI_MODE_NIGHT_NO, resolvedFallback.uiMode)
+    }
+
+    @Test
+    fun resolvesInitialLightSystemBarsAcrossColdStartAndSavedStateRecreation() {
+        val systemLight = SystemThemeStateTracker.buildSnapshot(NativeThemeMode.SYSTEM, systemIsDaylight = true)
+        val systemDark = SystemThemeStateTracker.buildSnapshot(NativeThemeMode.SYSTEM, systemIsDaylight = false)
+        val manualLight = SystemThemeStateTracker.buildSnapshot(NativeThemeMode.LIGHT, systemIsDaylight = false)
+
+        // 1. 冷启动直接使用最新主题快照的 effectiveIsDaylight。
+        assertTrue(
+            SystemThemeStateTracker.resolveInitialLightSystemBars(
+                isRestoredFromSavedState = false,
+                initialThemeSnapshot = systemLight,
+                savedLightSystemBarsRequested = false,
+                savedThemeModeWireValue = "system",
+                savedSystemIsDaylight = true,
+            ),
+        )
+
+        // 2. 重建且处于 SYSTEM 模式，后台系统从暗色切为浅色 -> 采用最新 effectiveIsDaylight (true)。
+        assertTrue(
+            SystemThemeStateTracker.resolveInitialLightSystemBars(
+                isRestoredFromSavedState = true,
+                initialThemeSnapshot = systemLight,
+                savedLightSystemBarsRequested = false,
+                savedThemeModeWireValue = "system",
+                savedSystemIsDaylight = false,
+            ),
+        )
+
+        // 3. 重建且处于 SYSTEM 模式，后台系统从浅色切为暗色 -> 采用最新 effectiveIsDaylight (false)。
+        assertFalse(
+            SystemThemeStateTracker.resolveInitialLightSystemBars(
+                isRestoredFromSavedState = true,
+                initialThemeSnapshot = systemDark,
+                savedLightSystemBarsRequested = true,
+                savedThemeModeWireValue = "system",
+                savedSystemIsDaylight = true,
+            ),
+        )
+
+        // 4. 重建且旧保存状态缺失极性指纹 -> 采用最新 effectiveIsDaylight。
+        assertTrue(
+            SystemThemeStateTracker.resolveInitialLightSystemBars(
+                isRestoredFromSavedState = true,
+                initialThemeSnapshot = systemLight,
+                savedLightSystemBarsRequested = false,
+                savedThemeModeWireValue = null,
+                savedSystemIsDaylight = null,
+            ),
+        )
+
+        // 5. 重建且处于 SYSTEM 模式、系统极性未变化 -> 保留前端显式请求的 lightSystemBarsRequested。
+        assertFalse(
+            SystemThemeStateTracker.resolveInitialLightSystemBars(
+                isRestoredFromSavedState = true,
+                initialThemeSnapshot = systemLight,
+                savedLightSystemBarsRequested = false,
+                savedThemeModeWireValue = "system",
+                savedSystemIsDaylight = true,
+            ),
+        )
+
+        // 6. 重建且主题模式发生变化 -> 采用最新 effectiveIsDaylight。
+        assertTrue(
+            SystemThemeStateTracker.resolveInitialLightSystemBars(
+                isRestoredFromSavedState = true,
+                initialThemeSnapshot = manualLight,
+                savedLightSystemBarsRequested = false,
+                savedThemeModeWireValue = "dark",
+                savedSystemIsDaylight = false,
+            ),
+        )
+
+        // 7. 重建且手动模式未变化 -> 保留前端显式请求的 lightSystemBarsRequested。
+        assertFalse(
+            SystemThemeStateTracker.resolveInitialLightSystemBars(
+                isRestoredFromSavedState = true,
+                initialThemeSnapshot = manualLight,
+                savedLightSystemBarsRequested = false,
+                savedThemeModeWireValue = "light",
+                savedSystemIsDaylight = true,
+            ),
+        )
+    }
+
+    @Test
+    fun intentStatePersistsAndRestoresThemePolarityFingerprintAndHandlesLegacyMap() {
+        val original = MainActivityIntentState().apply {
+            lightSystemBarsRequested = true
+            savedThemeModeWireValue = NativeThemeMode.SYSTEM.wireValue
+            savedSystemIsDaylight = false
+        }
+        val savedMap = original.saveToMap()
+        val restored = MainActivityIntentState()
+        restored.restoreFromMap(savedMap)
+        assertTrue(restored.lightSystemBarsRequested)
+        assertEquals("system", restored.savedThemeModeWireValue)
+        assertEquals(false, restored.savedSystemIsDaylight)
+
+        // 旧版保存状态不含主题指纹字段时，应恢复为 null。
+        val legacyRestored = MainActivityIntentState()
+        legacyRestored.restoreFromMap(
+            mapOf(
+                MainActivityIntentState.KEY_LIGHT_SYSTEM_BARS to true,
+            ),
+        )
+        assertTrue(legacyRestored.lightSystemBarsRequested)
+        assertNull(legacyRestored.savedThemeModeWireValue)
+        assertNull(legacyRestored.savedSystemIsDaylight)
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun webViewDarkeningPolicyFollowsAlgorithmicDarkeningThenLegacyForceDarkFallback() {
+        assertEquals(
+            WebViewDarkeningGuardAction.DISABLE_ALGORITHMIC_DARKENING,
+            MainActivity.resolveWebViewDarkeningGuardAction(
+                isAlgorithmicDarkeningSupported = true,
+                isLegacyForceDarkSupported = true,
+            ),
+        )
+        assertEquals(
+            WebViewDarkeningGuardAction.DISABLE_LEGACY_FORCE_DARK,
+            MainActivity.resolveWebViewDarkeningGuardAction(
+                isAlgorithmicDarkeningSupported = false,
+                isLegacyForceDarkSupported = true,
+            ),
+        )
+        assertEquals(
+            WebViewDarkeningGuardAction.NONE,
+            MainActivity.resolveWebViewDarkeningGuardAction(
+                isAlgorithmicDarkeningSupported = false,
+                isLegacyForceDarkSupported = false,
+            ),
+        )
+
+        val activity = allocateJvmStub(MainActivity::class.java)
+
+        var algorithmicCalls = 0
+        var legacyForceDarkCalls = 0
+        val actionModern = activity.applyWebViewDarkeningPolicy(
+            settings = null,
+            isFeatureSupported = { it == WebViewFeature.ALGORITHMIC_DARKENING || it == WebViewFeature.FORCE_DARK },
+            disableAlgorithmicDarkening = { algorithmicCalls += 1 },
+            disableLegacyForceDark = { legacyForceDarkCalls += 1 },
+        )
+        assertEquals(WebViewDarkeningGuardAction.DISABLE_ALGORITHMIC_DARKENING, actionModern)
+        assertEquals(1, algorithmicCalls)
+        assertEquals(0, legacyForceDarkCalls)
+
+        val actionLegacy = activity.applyWebViewDarkeningPolicy(
+            settings = null,
+            isFeatureSupported = { it == WebViewFeature.FORCE_DARK },
+            disableAlgorithmicDarkening = { algorithmicCalls += 1 },
+            disableLegacyForceDark = { legacyForceDarkCalls += 1 },
+        )
+        assertEquals(WebViewDarkeningGuardAction.DISABLE_LEGACY_FORCE_DARK, actionLegacy)
+        assertEquals(1, algorithmicCalls)
+        assertEquals(1, legacyForceDarkCalls)
+
+        val actionNone = activity.applyWebViewDarkeningPolicy(
+            settings = null,
+            isFeatureSupported = { false },
+            disableAlgorithmicDarkening = { algorithmicCalls += 1 },
+            disableLegacyForceDark = { legacyForceDarkCalls += 1 },
+        )
+        assertEquals(WebViewDarkeningGuardAction.NONE, actionNone)
+        assertEquals(1, algorithmicCalls)
+        assertEquals(1, legacyForceDarkCalls)
+    }
+
+    @Test
+    fun v29StylesDisablesForceDarkWithoutBreakingBaseStylesOrCutoutInheritance() {
+        val resDir = resolveAndroidResDir()
+        val baseStyles = File(resDir, "values/styles.xml")
+        val v29Styles = File(resDir, "values-v29/styles.xml")
+
+        assertTrue("values-v29/styles.xml must exist", v29Styles.isFile)
+        val baseContent = baseStyles.readText()
+        val v29Content = v29Styles.readText()
+
+        assertFalse(
+            "values/styles.xml must not declare API 29+ android:forceDarkAllowed (minSdk=24 UnusedAttribute)",
+            baseContent.contains("android:forceDarkAllowed"),
+        )
+        assertTrue(v29Content.contains("""name="Base.AppTheme""""))
+        assertTrue(v29Content.contains("""parent="Theme.AppCompat.DayNight.NoActionBar""""))
+        assertTrue(v29Content.contains("""<item name="android:forceDarkAllowed">false</item>"""))
+        assertTrue(v29Content.contains("@color/folia_window_background"))
     }
 }

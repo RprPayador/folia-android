@@ -27,6 +27,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.getcapacitor.BridgeActivity
@@ -42,6 +43,12 @@ import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+
+internal enum class WebViewDarkeningGuardAction {
+    DISABLE_ALGORITHMIC_DARKENING,
+    DISABLE_LEGACY_FORCE_DARK,
+    NONE,
+}
 
 /**
  * Folia Android MainActivity:
@@ -69,6 +76,15 @@ class MainActivity : BridgeActivity() {
             previouslyUsable = previouslyUsable,
             currentlyUsable = currentlyUsable,
         )
+
+        internal fun resolveWebViewDarkeningGuardAction(
+            isAlgorithmicDarkeningSupported: Boolean,
+            isLegacyForceDarkSupported: Boolean,
+        ): WebViewDarkeningGuardAction = when {
+            isAlgorithmicDarkeningSupported -> WebViewDarkeningGuardAction.DISABLE_ALGORITHMIC_DARKENING
+            isLegacyForceDarkSupported -> WebViewDarkeningGuardAction.DISABLE_LEGACY_FORCE_DARK
+            else -> WebViewDarkeningGuardAction.NONE
+        }
     }
 
     private val systemBarsTracker = SystemBarsStateTracker()
@@ -221,11 +237,13 @@ class MainActivity : BridgeActivity() {
         val initialPermissionGranted = hasNotificationPermission()
         lastNotificationPermissionGranted = initialPermissionGranted
         lastNotificationsUsable = areNotificationsUsable(runtimePermissionGranted = initialPermissionGranted)
-        val initialLightBars = if (isRestoredFromSavedState) {
-            intentState.lightSystemBarsRequested
-        } else {
-            initialThemeSnapshot.effectiveIsDaylight
-        }
+        val initialLightBars = SystemThemeStateTracker.resolveInitialLightSystemBars(
+            isRestoredFromSavedState = isRestoredFromSavedState,
+            initialThemeSnapshot = initialThemeSnapshot,
+            savedLightSystemBarsRequested = intentState.lightSystemBarsRequested,
+            savedThemeModeWireValue = intentState.savedThemeModeWireValue,
+            savedSystemIsDaylight = intentState.savedSystemIsDaylight,
+        )
         systemBarsTracker.setLightSystemBars(initialLightBars)
 
         configureEdgeToEdge()
@@ -238,8 +256,11 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        val currentThemeSnapshot = requireThemeHostDelegate().snapshot()
         intentState.immersiveRequested = immersiveRequested
         intentState.lightSystemBarsRequested = lightSystemBarsRequested
+        intentState.savedThemeModeWireValue = currentThemeSnapshot.mode.wireValue
+        intentState.savedSystemIsDaylight = currentThemeSnapshot.systemIsDaylight
         intentState.notificationPermissionRequested = notificationPermissionRequested
         intentState.saveToBundle(outState)
         super.onSaveInstanceState(outState)
@@ -788,6 +809,71 @@ class MainActivity : BridgeActivity() {
         webView.isHorizontalScrollBarEnabled = false
     }
 
+    internal fun applyWebViewDarkeningPolicy(
+        settings: WebSettings?,
+        isFeatureSupported: (String) -> Boolean = WebViewFeature::isFeatureSupported,
+        disableAlgorithmicDarkening: (WebSettings?) -> Unit = ::disableWebViewAlgorithmicDarkening,
+        disableLegacyForceDark: (WebSettings?) -> Unit = ::disableLegacyWebViewForceDark,
+    ): WebViewDarkeningGuardAction {
+        val supportsAlgorithmicDarkening = isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
+        val supportsLegacyForceDark = !supportsAlgorithmicDarkening &&
+            isLegacyForceDarkFeatureSupported(isFeatureSupported)
+        val action = resolveWebViewDarkeningGuardAction(
+            isAlgorithmicDarkeningSupported = supportsAlgorithmicDarkening,
+            isLegacyForceDarkSupported = supportsLegacyForceDark,
+        )
+        runCatching {
+            when (action) {
+                WebViewDarkeningGuardAction.DISABLE_ALGORITHMIC_DARKENING -> disableAlgorithmicDarkening(settings)
+                WebViewDarkeningGuardAction.DISABLE_LEGACY_FORCE_DARK -> disableLegacyForceDark(settings)
+                WebViewDarkeningGuardAction.NONE -> Unit
+            }
+        }.onFailure { err ->
+            logMainDebug("[configureWebView] Failed to apply WebView darkening policy action=$action", err)
+        }
+        return action
+    }
+
+    private fun disableWebViewAlgorithmicDarkening(settings: WebSettings?) {
+        val target = settings ?: return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(target, false)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isLegacyForceDarkFeatureSupported(isFeatureSupported: (String) -> Boolean): Boolean =
+        isFeatureSupported(WebViewFeature.FORCE_DARK)
+
+    @Suppress("DEPRECATION")
+    private fun disableLegacyWebViewForceDark(settings: WebSettings?) {
+        val target = settings ?: return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+            WebSettingsCompat.setForceDark(target, WebSettingsCompat.FORCE_DARK_OFF)
+        }
+    }
+
+    private fun attachWebViewThemeDocumentStartSync(webView: WebView) {
+        requireThemeHostDelegate().attachWebViewThemeSyncHost(
+            WebViewThemeScriptSyncHost(
+                isDocumentStartScriptSupported = {
+                    WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+                },
+                registerDocumentStartScript = { script ->
+                    if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                        val handler = WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
+                        DocumentStartScriptRemover { handler.remove() }
+                    } else {
+                        null
+                    }
+                },
+                evaluateScriptFallback = { script ->
+                    webView.post { webView.evaluateJavascript(script, null) }
+                },
+            ),
+        )
+    }
+
     private fun injectLaunchContextIntoWebView(webView: WebView) {
         val script = AndroidLaunchContextPolicy.buildWebSyncScript(getLaunchContextSnapshot())
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -813,7 +899,9 @@ class MainActivity : BridgeActivity() {
             builtInZoomControls = false
             displayZoomControls = false
         }
+        applyWebViewDarkeningPolicy(webView.settings)
         applyWebViewRendererPriority(webView)
+        attachWebViewThemeDocumentStartSync(webView)
         injectLaunchContextIntoWebView(webView)
         bridge.webViewClient = FoliaBridgeWebViewClient(
             bridge = bridge,
@@ -825,15 +913,18 @@ class MainActivity : BridgeActivity() {
             onPageReloadStarted = {
                 handlePageReloadStarted()
                 pushLaunchContextToWebView()
+                requireThemeHostDelegate().pushSystemThemeFallbackIfNeeded()
             },
             onPageCommitVisibleCallback = {
                 splashHoldController.markWebViewReady()
                 pushLaunchContextToWebView()
+                requireThemeHostDelegate().pushSystemThemeFallbackIfNeeded()
             },
             onPageReady = {
                 webViewPageLoaded = true
                 splashHoldController.markWebViewReady()
                 pushLaunchContextToWebView()
+                requireThemeHostDelegate().pushSystemThemeFallbackIfNeeded()
                 systemBarsTracker.markPageReloaded()
                 systemBarsTracker.consumePendingSync()?.let { pushSystemBarsStateToWebView(it) }
                 requireFoldablePostureDelegate().onPageReady()
@@ -1243,6 +1334,7 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onDestroy() {
+        themeHostDelegate?.detachWebViewThemeSyncHost()
         networkHostDelegate?.unregisterDataSaverReceiver()
         networkHostDelegate?.unregisterNetworkCallback()
         externalAudioStagingExecutor.shutdownNow()
