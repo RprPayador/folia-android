@@ -800,7 +800,6 @@ describe('the audio address of a local file and of a Navidrome song', () => {
 
         expect(watch.take()).toEqual([
             'wait local file l3 | song=L1 key=local:l1',
-            'wait cover asset l3',
             'wait local lyrics l3#1 | song=L1 key=local:l1',
             'retire blob:l1',
             'lyrics=null | song=L1 key=local:l3',
@@ -809,6 +808,7 @@ describe('the audio address of a local file and of a Navidrome song', () => {
             'audio=blob:l3 key=local:l3 blobRef=blob:l3 fetchedAt=777',
             'wait cover cache cover_local_l3',
             'queue=[L3] key=local:l3',
+            'wait cover asset l3',
             'cover=cached:https://cover.test/l3 key=local:l3',
             'wait local lyrics l3#2 | song=L3 key=local:l3',
             'song~L3 key=local:l3',

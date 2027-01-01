@@ -27,23 +27,23 @@ import {
 // URL that was there before.
 
 /**
- * A local file: its audio behind a fresh blob URL, and its library record with the cover asset
- * made if it had none. null when the file cannot be read.
+ * A local file: its audio behind a fresh blob URL, returned immediately without waiting on
+ * embedded cover extraction (handled asynchronously after playback starts). null when the file
+ * cannot be read.
  * The caller owns `blobUrl`: it plays it, or hands it to `retireBlobUrl`.
  */
 export const loadLocalSongAudio = async (localSong: LocalSong) => {
     const blobUrl = await getAudioFromLocalSong(localSong);
     if (!blobUrl) return null;
-    const preparedSong = await ensureLocalSongCoverAsset(localSong);
     return {
         blobUrl,
-        localSong: preparedSong,
+        localSong,
         /**
          * The copy that took the place of this file's audio earlier in this session (a transcode of
          * a format the browser cannot play), if it was made from the file as it is now.
          */
         recoveredCopy: (songKey: string) => (
-            getPlaybackRepresentationForRevision(songKey, buildLocalSourceRevision(preparedSong))
+            getPlaybackRepresentationForRevision(songKey, buildLocalSourceRevision(localSong))
         ),
     };
 };

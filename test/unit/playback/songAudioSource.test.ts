@@ -57,11 +57,11 @@ beforeEach(() => {
 });
 
 describe('the audio of a local file', () => {
-    it('is a blob URL of the file, with the record after its cover asset was asked for', async () => {
+    it('is a blob URL of the file, returned without blocking on cover asset extraction', async () => {
         const audio = await loadLocalSongAudio(localFile);
 
-        expect(env.asked).toEqual(['file l1', 'cover asset l1']);
-        expect(audio).toMatchObject({ blobUrl: 'blob:l1', localSong: { id: 'l1', localCoverAssetId: 'asset' } });
+        expect(env.asked).toEqual(['file l1']);
+        expect(audio).toMatchObject({ blobUrl: 'blob:l1', localSong: localFile });
     });
 
     it('is nothing when the file cannot be read, and the cover asset is not asked for', async () => {
