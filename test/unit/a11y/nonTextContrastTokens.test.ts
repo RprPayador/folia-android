@@ -254,3 +254,196 @@ describe('Android surface WCAG 2.2 SC 1.4.11 contrast tokens and shape cues', ()
         expect(getContrastRatio(compositeOver(hexToRgb(daylightInk), 0.74, hexToRgb(daylightBg)), daylightBg)).toBeGreaterThanOrEqual(4.5);
     });
 });
+
+describe('Settings kit daylight semantic colors (WCAG 2.2 SC 1.4.3)', () => {
+    it('calibrates daylight --st-ok/--st-warn/--st-err to >= 4.5:1 across surfaces and 13%-16% semantic tints while keeping dark mode unchanged', () => {
+        const daylight = settingsTokens(true) as Record<string, string>;
+        const dark = settingsTokens(false) as Record<string, string>;
+
+        expect(daylight['--st-ok']).toBe('#0f6e3f');
+        expect(daylight['--st-warn']).toBe('#8a5200');
+        expect(daylight['--st-err']).toBe('#b32626');
+
+        // Dark mode semantic tokens remain unchanged.
+        expect(dark['--st-ok']).toBe('#56c98d');
+        expect(dark['--st-warn']).toBe('#e3a949');
+        expect(dark['--st-err']).toBe('#ef6f6f');
+
+        const surfaces = [
+            ['--st-card', daylight['--st-card']],
+            ['--st-win', daylight['--st-win']],
+            ['--st-pv', daylight['--st-pv']],
+            ['--st-side', daylight['--st-side']],
+        ] as const;
+
+        const semanticTokens = [
+            ['--st-ok', daylight['--st-ok']],
+            ['--st-warn', daylight['--st-warn']],
+            ['--st-err', daylight['--st-err']],
+        ] as const;
+
+        for (const [tokenName, fgHex] of semanticTokens) {
+            for (const [surfaceName, bgHex] of surfaces) {
+                expect(
+                    getContrastRatio(fgHex, bgHex),
+                    `daylight ${tokenName} on ${surfaceName}`,
+                ).toBeGreaterThanOrEqual(4.5);
+            }
+        }
+
+        // Same-color semantic tint backgrounds over --st-win (SetupChecklist 16%/14%, FormLogin 13%).
+        const winRgb = hexToRgb(daylight['--st-win']);
+        const tintCases = [
+            { name: '--st-ok on 16% tint', fgHex: daylight['--st-ok'], alpha: 0.16 },
+            { name: '--st-warn on 16% tint', fgHex: daylight['--st-warn'], alpha: 0.16 },
+            { name: '--st-err on 14% tint', fgHex: daylight['--st-err'], alpha: 0.14 },
+            { name: '--st-err on 13% tint', fgHex: daylight['--st-err'], alpha: 0.13 },
+        ] as const;
+
+        for (const { name, fgHex, alpha } of tintCases) {
+            const tintedBg = compositeOver(hexToRgb(fgHex), alpha, winRgb);
+            expect(getContrastRatio(fgHex, tintedBg), `daylight ${name}`).toBeGreaterThanOrEqual(4.5);
+        }
+    });
+});
+
+describe('Desktop remote floating window contrast tokens and active tab indicator (WCAG 2.2 SC 1.4.1, 1.4.3, 1.4.11)', () => {
+    const remoteCss = readFileSync(path.resolve(process.cwd(), 'src/components/remote/remote.css'), 'utf8');
+    const sheetCss = readFileSync(path.resolve(process.cwd(), 'src/components/remote/RemoteSheet.css'), 'utf8');
+    const queueCss = readFileSync(path.resolve(process.cwd(), 'src/components/remote/RemoteQueue.css'), 'utf8');
+    const sheetTsx = readFileSync(path.resolve(process.cwd(), 'src/components/remote/RemoteSheet.tsx'), 'utf8');
+
+    const extractBlock = (css: string, headerPattern: RegExp): { index: number; body: string } => {
+        const match = headerPattern.exec(css);
+        expect(match, `Missing CSS block matching ${headerPattern.source}`).not.toBeNull();
+        return { index: match?.index ?? -1, body: match?.[1] ?? '' };
+    };
+
+    const extractInkAlpha = (block: string, varName: string): number => {
+        const match = block.match(new RegExp(`${varName}:\\s*rgba\\(var\\(--remote-ink\\),\\s*([\\d.]+)\\);`));
+        expect(match, `Missing ${varName} rgba(var(--remote-ink), ...) declaration`).not.toBeNull();
+        return Number(match?.[1] ?? 0);
+    };
+
+    const extractHexVar = (block: string, varName: string): string => {
+        const match = block.match(new RegExp(`${varName}:\\s*(#[0-9a-fA-F]{6});`));
+        expect(match, `Missing ${varName} hex declaration`).not.toBeNull();
+        return match?.[1] ?? '#000000';
+    };
+
+    it('defines dark, light, and cover/transparent contrast tokens in consistent cascade order and meets WCAG AA', () => {
+        const defaultBlock = extractBlock(remoteCss, /\.remote-window\s*\{([^}]*)\}/);
+        const lightBlock = extractBlock(remoteCss, /\.remote-window\[data-theme='light'\]\s*\{([^}]*)\}/);
+        const coverTransparentBlock = extractBlock(
+            remoteCss,
+            /\.remote-window\[data-bg='cover'\],\s*\.remote-window\[data-bg='transparent'\]\s*\{([^}]*)\}/,
+        );
+
+        // Cascade order: default < [data-theme='light'] < [data-bg='cover'], [data-bg='transparent'].
+        expect(defaultBlock.index).toBeLessThan(lightBlock.index);
+        expect(lightBlock.index).toBeLessThan(coverTransparentBlock.index);
+
+        const thumbMatch = sheetCss.match(/\.remote-switch__track::after\s*\{[^}]*background:\s*rgba\(var\(--remote-ink\),\s*([\d.]+)\);/s);
+        expect(thumbMatch).not.toBeNull();
+        const thumbAlpha = Number(thumbMatch?.[1] ?? 0);
+
+        const darkInk: Rgb = [255, 255, 255];
+        const lightInk: Rgb = [17, 17, 22];
+
+        for (const [label, block] of [
+            ['default dark', defaultBlock.body],
+            ['cover/transparent', coverTransparentBlock.body],
+        ] as const) {
+            const mutedAlpha = extractInkAlpha(block, '--remote-ink-muted');
+            const switchOffAlpha = extractInkAlpha(block, '--remote-ink-switch-off');
+            const errorHex = extractHexVar(block, '--remote-error');
+            const trackBgAlpha = extractInkAlpha(block, '--remote-track-off-bg');
+            const trackBorderAlpha = extractInkAlpha(block, '--remote-track-off-border');
+
+            for (const surface of ['#18181c', '#111114']) {
+                const surfaceRgb = hexToRgb(surface);
+                expect(
+                    getContrastRatio(compositeOver(darkInk, mutedAlpha, surfaceRgb), surface),
+                    `${label} --remote-ink-muted on ${surface}`,
+                ).toBeGreaterThanOrEqual(4.5);
+                expect(
+                    getContrastRatio(compositeOver(darkInk, switchOffAlpha, surfaceRgb), surface),
+                    `${label} --remote-ink-switch-off on ${surface}`,
+                ).toBeGreaterThanOrEqual(4.5);
+                expect(
+                    getContrastRatio(errorHex, surface),
+                    `${label} --remote-error on ${surface}`,
+                ).toBeGreaterThanOrEqual(4.5);
+                expect(
+                    getContrastRatio(compositeOver(darkInk, trackBorderAlpha, surfaceRgb), surface),
+                    `${label} --remote-track-off-border on ${surface}`,
+                ).toBeGreaterThanOrEqual(3.0);
+
+                const trackBgHex = compositeOver(darkInk, trackBgAlpha, surfaceRgb);
+                const thumbHex = compositeOver(darkInk, thumbAlpha, hexToRgb(trackBgHex));
+                expect(
+                    getContrastRatio(thumbHex, trackBgHex),
+                    `${label} off-state switch thumb on ${surface}`,
+                ).toBeGreaterThanOrEqual(3.0);
+            }
+        }
+
+        const lightMutedAlpha = extractInkAlpha(lightBlock.body, '--remote-ink-muted');
+        const lightSwitchOffAlpha = extractInkAlpha(lightBlock.body, '--remote-ink-switch-off');
+        const lightErrorHex = extractHexVar(lightBlock.body, '--remote-error');
+        const lightTrackBgAlpha = extractInkAlpha(lightBlock.body, '--remote-track-off-bg');
+        const lightTrackBorderAlpha = extractInkAlpha(lightBlock.body, '--remote-track-off-border');
+
+        for (const surface of ['#f3f2ee', '#fbfaf8', '#ffffff']) {
+            const surfaceRgb = hexToRgb(surface);
+            expect(
+                getContrastRatio(compositeOver(lightInk, lightMutedAlpha, surfaceRgb), surface),
+                `light --remote-ink-muted on ${surface}`,
+            ).toBeGreaterThanOrEqual(4.5);
+            expect(
+                getContrastRatio(compositeOver(lightInk, lightSwitchOffAlpha, surfaceRgb), surface),
+                `light --remote-ink-switch-off on ${surface}`,
+            ).toBeGreaterThanOrEqual(4.5);
+            expect(
+                getContrastRatio(lightErrorHex, surface),
+                `light --remote-error on ${surface}`,
+            ).toBeGreaterThanOrEqual(4.5);
+            expect(
+                getContrastRatio(compositeOver(lightInk, lightTrackBorderAlpha, surfaceRgb), surface),
+                `light --remote-track-off-border on ${surface}`,
+            ).toBeGreaterThanOrEqual(3.0);
+
+            const trackBgHex = compositeOver(lightInk, lightTrackBgAlpha, surfaceRgb);
+            const thumbHex = compositeOver(lightInk, thumbAlpha, hexToRgb(trackBgHex));
+            expect(
+                getContrastRatio(thumbHex, trackBgHex),
+                `light off-state switch thumb on ${surface}`,
+            ).toBeGreaterThanOrEqual(3.0);
+        }
+    });
+
+    it('wires RemoteSheet.css and RemoteQueue.css to semantic contrast tokens and adds a non-color active tab underline', () => {
+        expect(sheetCss).toMatch(/\.remote-row__label\s*\{[^}]*color:\s*var\(--remote-ink-muted\);/s);
+        expect(sheetCss).toMatch(/\.remote-row__note\s*\{[^}]*color:\s*var\(--remote-ink-muted\);/s);
+        expect(sheetCss).toMatch(/\.remote-field__times\s*\{[^}]*color:\s*var\(--remote-ink-muted\);/s);
+        expect(sheetCss).toMatch(/\.remote-switch\s*\{[^}]*color:\s*var\(--remote-ink-switch-off\);/s);
+        expect(sheetCss).toMatch(/\.remote-row__note--error\s*\{[^}]*color:\s*var\(--remote-error\);/s);
+        expect(sheetCss).toMatch(/\.remote-sheet__error\s*\{[^}]*color:\s*var\(--remote-error\);/s);
+        expect(sheetCss).toMatch(/\.remote-action--alert\s*\{[^}]*color:\s*var\(--remote-error\);/s);
+        expect(sheetCss).toMatch(/\.remote-switch__track\s*\{[^}]*background:\s*var\(--remote-track-off-bg\);[^}]*box-shadow:\s*inset 0 0 0 1px var\(--remote-track-off-border\);/s);
+
+        // Active tab button gets a non-color bottom underline without touching ::after 24px hit area or view === 'size' <span>.
+        expect(sheetCss).toMatch(/button\.remote-sheet__tab\[data-on='true'\]\s*\{[^}]*box-shadow:\s*inset 0 -2px 0 rgba\(var\(--remote-ink\),\s*0\.96\);/s);
+        expect(sheetCss).toMatch(/\.remote-sheet__tab::after\s*\{[^}]*min-width:\s*24px;[^}]*height:\s*max\(100%,\s*24px\);/s);
+
+        expect(queueCss).toMatch(/\.remote-queue-search input::placeholder\s*\{[^}]*color:\s*var\(--remote-ink-muted\);/s);
+        expect(queueCss).toMatch(/\.remote-queue-note\s*\{[^}]*color:\s*var\(--remote-ink-muted\);/s);
+        expect(queueCss).toMatch(/\.remote-queue-song__position\s*\{[^}]*color:\s*var\(--remote-ink-muted\);/s);
+        expect(queueCss).toMatch(/\.remote-queue-song__artist\s*\{[^}]*color:\s*var\(--remote-ink-muted\);/s);
+
+        // Export tab data-on is unified with view === 'export' so it stays aligned with aria-selected.
+        expect(sheetTsx).toContain("data-on={view === 'export'}");
+        expect(sheetTsx).not.toContain("data-on={tab === 'export'}");
+        expect(sheetTsx).toContain('<span className="remote-sheet__tab" data-on="true">{t(\'remote.rowSize\')}</span>');
+    });
+});

@@ -69,6 +69,10 @@
   color: rgba(var(--remote-ink), 0.96);
 }
 
+button.remote-sheet__tab[data-on='true'] {
+  box-shadow: inset 0 -2px 0 rgba(var(--remote-ink), 0.96);
+}
+
 .remote-rows {
   position: absolute;
   left: 22px;
@@ -96,7 +100,7 @@
   padding-right: 10px;
   font-size: 11.5px;
   white-space: nowrap;
-  color: rgba(var(--remote-ink), 0.46);
+  color: var(--remote-ink-muted);
 }
 
 .remote-row__label--trailing {
@@ -115,11 +119,11 @@
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  color: rgba(var(--remote-ink), 0.46);
+  color: var(--remote-ink-muted);
 }
 
 .remote-row__note--error {
-  color: #ff5d73;
+  color: var(--remote-error);
 }
 
 .remote-sheet__error {
@@ -132,7 +136,7 @@
   white-space: nowrap;
   font-size: 11px;
   line-height: 16px;
-  color: #ff5d73;
+  color: var(--remote-error);
 }
 
 .remote-seg {
@@ -206,7 +210,7 @@
   margin-right: 24px;
   font-size: 11.5px;
   white-space: nowrap;
-  color: rgba(var(--remote-ink), 0.5);
+  color: var(--remote-ink-switch-off);
   transition: color 140ms ease-out;
 }
 
@@ -234,8 +238,9 @@
   width: 26px;
   height: 15px;
   border-radius: 8px;
-  background: rgba(var(--remote-ink), 0.16);
-  transition: background-color 160ms ease-out;
+  background: var(--remote-track-off-bg);
+  box-shadow: inset 0 0 0 1px var(--remote-track-off-border);
+  transition: background-color 160ms ease-out, box-shadow 160ms ease-out;
 }
 
 .remote-switch__track::after {
@@ -246,12 +251,13 @@
   width: 11px;
   height: 11px;
   border-radius: 50%;
-  background: rgba(var(--remote-ink), 0.62);
+  background: rgba(var(--remote-ink), 0.72);
   transition: left 160ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 160ms ease-out;
 }
 
 .remote-switch[data-on='true'] .remote-switch__track {
   background: rgba(var(--remote-ink), 0.94);
+  box-shadow: none;
 }
 
 .remote-switch[data-on='true'] .remote-switch__track::after {
@@ -340,7 +346,7 @@
   width: 18px;
   text-align: center;
   font-size: 11.5px;
-  color: rgba(var(--remote-ink), 0.46);
+  color: var(--remote-ink-muted);
 }
 
 .remote-sheet__status {
@@ -429,5 +435,5 @@
 }
 
 .remote-action--alert {
-  color: #f87171;
+  color: var(--remote-error);
 }
