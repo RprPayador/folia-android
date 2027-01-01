@@ -15,6 +15,7 @@ exports[`store contract > keeps every localStorage key the stores read or write 
   "cadenza_tuning",
   "cadenze_tuning",
   "cappella_tuning",
+  "character_key_shortcut_mode",
   "claddagh_tuning",
   "classic_tuning",
   "close_to_tray",

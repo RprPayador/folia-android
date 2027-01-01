@@ -27,6 +27,7 @@ const GRIDS: SettingsGroupDef = { id: 'gridActionButton', titleKey: 'options.set
 const O = {
     pinned: option(PALETTE, 'pinnedCommandSlots', 'options.pinnedCommands'),
     shortcut: option(PALETTE, 'customShortcut', 'options.customShortcut', { hideOnAndroid: true }),
+    characterKeyShortcutMode: option(PALETTE, 'characterKeyShortcutMode', 'options.characterKeyShortcutMode', { hideOnAndroid: true }),
     slideTarget: option(GRIDS, 'gridSlideTarget', 'options.gridSlideTarget', { available: isGridLibraryActive, hideOnAndroid: true }),
     paletteHotkey: option(GRIDS, 'gridPaletteHotkey', 'options.gridPaletteHotkey', { hideOnAndroid: true }),
 };
@@ -44,10 +45,12 @@ const InteractionPage: React.FC = () => {
     const interaction = useInteractionSettingsStore(useShallow(state => ({
         slideTarget: state.gridActionButtonSlideTarget,
         paletteHotkey: state.gridCommandPaletteHotkey,
+        characterKeyShortcutMode: state.characterKeyShortcutMode,
         shortcutLetter: state.customShortcutLetter,
         shortcutCommandId: state.customShortcutCommandId,
         setSlideTarget: state.setGridActionButtonSlideTarget,
         setPaletteHotkey: state.handleToggleGridCommandPaletteHotkey,
+        setCharacterKeyShortcutMode: state.setCharacterKeyShortcutMode,
         setShortcutLetter: state.setCustomShortcutLetter,
         setShortcutCommandId: state.setCustomShortcutCommandId,
     })));
@@ -105,6 +108,26 @@ const InteractionPage: React.FC = () => {
                             value={interaction.shortcutCommandId ?? ''}
                             options={shortcutCommandOptions}
                             onChange={value => interaction.setShortcutCommandId(value || null)}
+                        />
+                    </Row>
+                )}
+                {!isAndroid && (
+                    <Row
+                        option={O.characterKeyShortcutMode}
+                        hint={interaction.characterKeyShortcutMode === 'disabled'
+                            ? t('options.characterKeyShortcutModeDisabledDesc', { modifier: PRIMARY_MODIFIER_LABEL })
+                            : interaction.characterKeyShortcutMode === 'require-modifier'
+                                ? t('options.characterKeyShortcutModeRequireModifierDesc', { modifier: PRIMARY_MODIFIER_LABEL })
+                                : t('options.characterKeyShortcutModeEnabledDesc')}
+                    >
+                        <Segmented
+                            value={interaction.characterKeyShortcutMode}
+                            options={[
+                                { value: 'enabled', label: t('options.characterKeyShortcutModeEnabled') },
+                                { value: 'require-modifier', label: t('options.characterKeyShortcutModeRequireModifier') },
+                                { value: 'disabled', label: t('options.characterKeyShortcutModeDisabled') },
+                            ]}
+                            onChange={interaction.setCharacterKeyShortcutMode}
                         />
                     </Row>
                 )}

@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
 import type { PanelTab } from '../components/UnifiedPanel';
-import { hasBlockingWindow } from '../utils/keyboardTargets';
+import { effectiveKeyCode, hasBlockingWindow, isTextEntryTarget } from '../utils/keyboardTargets';
 
 // src/hooks/usePlayerPanelTabShortcut.ts
-// Cycles through the tabs that are currently available in the open player panel.
+// Cycles through the tabs that are currently available in the open player panel using Alt+[ / Alt+].
+// Bare Tab / Shift+Tab is left to native focus order; focused tablist buttons use ArrowLeft / ArrowRight / Home / End.
 
 type UsePlayerPanelTabShortcutParams = {
     isOpen: boolean;
@@ -42,17 +43,28 @@ export const usePlayerPanelTabShortcut = ({
 
         const handleKeyDown = (event: KeyboardEvent) => {
             if (
-                event.key !== 'Tab'
+                !event.altKey
                 || event.ctrlKey
-                || event.altKey
                 || event.metaKey
+                || event.shiftKey
                 || event.repeat
+                || isTextEntryTarget(event.target)
                 || hasBlockingWindow()
             ) {
                 return;
             }
 
-            const nextTab = resolveCycledPanelTab(currentTab, availableTabs, event.shiftKey ? -1 : 1);
+            const code = effectiveKeyCode(event);
+            const direction: 1 | -1 | null = code === 'BracketLeft'
+                ? -1
+                : code === 'BracketRight'
+                    ? 1
+                    : null;
+            if (!direction) {
+                return;
+            }
+
+            const nextTab = resolveCycledPanelTab(currentTab, availableTabs, direction);
             if (!nextTab) {
                 return;
             }

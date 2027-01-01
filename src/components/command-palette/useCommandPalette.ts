@@ -19,7 +19,7 @@ import { usePlayerControlSlotSuggestionStore } from '../floating-player/playerCo
 import { createSlotSuggestionCandidateTracker, type PaletteSessionSource } from '../floating-player/slotSuggestionCandidateTracker';
 
 // src/components/command-palette/useCommandPalette.ts
-import { effectiveKeyCode, hasOpenSheet, isCommandPaletteShortcut, isTextEntryTarget } from '../../utils/keyboardTargets';
+import { effectiveKeyCode, hasOpenSheet, isCommandPaletteShortcut, isTextEntryTarget, matchesCharacterShortcut } from '../../utils/keyboardTargets';
 
 // Manages palette state, keyboard opening, and selected autocomplete item.
 
@@ -538,12 +538,16 @@ export const useCommandPalette = ({
             // The listener's own shortcut. First, like the other modifier entries, and resolved
             // through the same function the settings picker uses — a binding the picker would
             // refuse cannot fire from a value left in storage.
+            const matchesCustomShortcutKey = customShortcutLetter !== null && (
+                effectiveKeyCode(event) === `Key${customShortcutLetter.toUpperCase()}`
+                || event.key.toLowerCase() === customShortcutLetter
+            );
             if (customShortcutCommand
                 && event.altKey
                 && !isPrimaryModifierPressed(event)
                 && !isSecondaryModifierPressed(event)
                 && !event.shiftKey
-                && event.key.toLowerCase() === customShortcutLetter
+                && matchesCustomShortcutKey
                 && isCommandPaletteCommandEnabled(customShortcutCommand, readContext())
             ) {
                 if (isBlocked) {
@@ -567,7 +571,8 @@ export const useCommandPalette = ({
                 return;
             }
 
-            // Read the active filter owner lazily; only needed for bare-key and filter dispatch.
+            // Read the active filter owner and character-key policy lazily; only needed for bare-key and filter dispatch.
+            const characterKeyShortcutMode = useInteractionSettingsStore.getState().characterKeyShortcutMode;
             const liveFilter = (contextRef.current ? contextRef.current.scope.filter : useAppViewStore.getState().commandFilter);
             const liveOwnsBareKeys = !liveFilter;
             const liveFilterCommand = liveFilter
@@ -577,7 +582,9 @@ export const useCommandPalette = ({
             // A surface that reads typed characters gets them, whatever they are. This is the home
             // grids' type-to-filter, except that the palette now holds the input — which is what
             // lets one command, one box and one keyword list serve all three of them.
-            if (liveFilterCommand && !isOpen && !event.ctrlKey && !event.altKey && !event.metaKey && !isTextEntryTarget(event.target)) {
+            // Only active when single-character shortcuts are enabled; in `disabled` or `require-modifier`
+            // modes, bare typing must not hijack input — users can still open filter via Ctrl/Cmd+K or the UI.
+            if (characterKeyShortcutMode === 'enabled' && liveFilterCommand && !isOpen && !event.ctrlKey && !event.altKey && !event.metaKey && !isTextEntryTarget(event.target)) {
                 // A surface that draws its own input (the bravais seam) takes the typing itself; the palette only
                 // keeps the keys it owns outright (`:` and the opt-in `s`, below).
                 const ownInput = liveFilter?.ownInput;
@@ -633,6 +640,22 @@ export const useCommandPalette = ({
             // Ctrl+P on Windows/Linux and Cmd+P on macOS. Availability is honoured here too, or a
             // hotkey would still reach a command the current state has withdrawn — the queue's
             // ctrl+p during Personal FM, say.
+            const isColonKey = (effectiveKeyCode(event) === 'Semicolon' && event.shiftKey) || event.key === ':';
+            const colonCommand = isColonKey ? OPEN_HOTKEY_INDEX.get(openHotkeyStroke({ key: ':' })) : undefined;
+            if (
+                colonCommand
+                && matchesCharacterShortcut(event, characterKeyShortcutMode, { allowShift: true, checkBlockingWindow: false })
+                && isCommandPaletteCommandEnabled(colonCommand, readContext())
+            ) {
+                if (isBlocked) {
+                    return;
+                }
+
+                event.preventDefault();
+                invokeCommand(colonCommand);
+                return;
+            }
+
             const stroke = openHotkeyStroke({
                 key: event.key,
                 ctrl: isPrimaryModifierPressed(event),
@@ -643,6 +666,10 @@ export const useCommandPalette = ({
                 ? strokeCommand
                 : undefined;
             if (hotkeyCommand) {
+                const isBareCharacterHotkey = !hotkeyCommand.openHotkey?.ctrl && !hotkeyCommand.openHotkey?.alt;
+                if (isBareCharacterHotkey && !matchesCharacterShortcut(event, characterKeyShortcutMode, { allowShift: true, checkBlockingWindow: false })) {
+                    return;
+                }
                 const needsIdleFocus = !hotkeyCommand.openHotkey?.ctrl;
                 if (isBlocked || (needsIdleFocus && !liveOwnsBareKeys) || (needsIdleFocus && isTextEntryTarget(event.target))) {
                     return;
@@ -656,13 +683,13 @@ export const useCommandPalette = ({
             if (effectiveKeyCode(event) !== 'KeyS') {
                 return;
             }
-            if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) {
+            if (!matchesCharacterShortcut(event, characterKeyShortcutMode, { checkBlockingWindow: false })) {
                 return;
             }
-            if (isTextEntryTarget(event.target)) {
+            if (isBlocked) {
                 return;
             }
-            if (!liveOwnsBareKeys || isBlocked) {
+            if (characterKeyShortcutMode === 'enabled' && !liveOwnsBareKeys) {
                 return;
             }
 

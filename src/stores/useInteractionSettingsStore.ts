@@ -7,13 +7,17 @@
 // screen — and because the settings section that shows it is its own section for the same reason.
 
 import { create } from 'zustand';
+import type { CharacterKeyShortcutMode } from '../utils/keyboardTargets';
 import { getStoredBoolean, getStoredString, removeStoredKey, setStoredBoolean, setStoredString } from './storagePrimitives';
+
+export type { CharacterKeyShortcutMode };
 
 /** What the grid action button's leftward slide reaches. */
 export type GridActionButtonSlideTarget = 'filter' | 'command-palette';
 
 const SLIDE_TARGET_KEY = 'grid_action_button_slide_target';
 const PALETTE_HOTKEY_KEY = 'grid_command_palette_hotkey';
+const CHARACTER_KEY_SHORTCUT_MODE_KEY = 'character_key_shortcut_mode';
 const QUEUE_PALETTE_KEEP_OPEN_KEY = 'queue_palette_keep_open';
 const VISUALIZER_PICKER_KEEP_OPEN_KEY = 'visualizer_picker_keep_open';
 const CUSTOM_SHORTCUT_LETTER_KEY = 'custom_shortcut_letter';
@@ -61,6 +65,14 @@ const readSlideTarget = (): GridActionButtonSlideTarget => (
     getStoredString(SLIDE_TARGET_KEY, 'filter') === 'command-palette' ? 'command-palette' : 'filter'
 );
 
+const readCharacterKeyShortcutMode = (): CharacterKeyShortcutMode => {
+    const stored = getStoredString(CHARACTER_KEY_SHORTCUT_MODE_KEY, 'enabled');
+    if (stored === 'require-modifier' || stored === 'disabled') {
+        return stored;
+    }
+    return 'enabled';
+};
+
 /** Stored empty means "unset"; a single lower-case letter is the only other legal value. */
 const readShortcutLetter = (): string | null => {
     const stored = getStoredString(CUSTOM_SHORTCUT_LETTER_KEY, '').toLowerCase();
@@ -104,6 +116,8 @@ export type InteractionSettingsState = {
      * listener who wants the other meaning is the one who should have to ask for it.
      */
     gridCommandPaletteHotkey: boolean;
+    /** Policy for single-character shortcuts (`enabled`, `require-modifier`, or `disabled`). */
+    characterKeyShortcutMode: CharacterKeyShortcutMode;
     /** Keep the queue surface and its query after choosing a song. */
     queuePaletteKeepOpen: boolean;
     /** Keep the visualizer picker open after choosing a mode, so modes can be tried one after another. */
@@ -121,6 +135,7 @@ export type InteractionSettingsState = {
 
     setGridActionButtonSlideTarget: (target: GridActionButtonSlideTarget) => void;
     handleToggleGridCommandPaletteHotkey: (enable: boolean) => void;
+    setCharacterKeyShortcutMode: (mode: CharacterKeyShortcutMode) => void;
     setQueuePaletteKeepOpen: (enable: boolean) => void;
     setVisualizerPickerKeepOpen: (enable: boolean) => void;
     setCustomShortcutLetter: (letter: string | null) => void;
@@ -132,6 +147,7 @@ export type InteractionSettingsState = {
 export const useInteractionSettingsStore = create<InteractionSettingsState>((set) => ({
     gridActionButtonSlideTarget: readSlideTarget(),
     gridCommandPaletteHotkey: getStoredBoolean(PALETTE_HOTKEY_KEY, false),
+    characterKeyShortcutMode: readCharacterKeyShortcutMode(),
     queuePaletteKeepOpen: getStoredBoolean(QUEUE_PALETTE_KEEP_OPEN_KEY, false),
     visualizerPickerKeepOpen: getStoredBoolean(VISUALIZER_PICKER_KEEP_OPEN_KEY, false),
     customShortcutLetter: readShortcutLetter(),
@@ -146,6 +162,10 @@ export const useInteractionSettingsStore = create<InteractionSettingsState>((set
     handleToggleGridCommandPaletteHotkey: (enable) => {
         setStoredBoolean(PALETTE_HOTKEY_KEY, enable);
         set({ gridCommandPaletteHotkey: enable });
+    },
+    setCharacterKeyShortcutMode: (mode) => {
+        setStoredString(CHARACTER_KEY_SHORTCUT_MODE_KEY, mode);
+        set({ characterKeyShortcutMode: mode });
     },
     setQueuePaletteKeepOpen: (enable) => {
         setStoredBoolean(QUEUE_PALETTE_KEEP_OPEN_KEY, enable);

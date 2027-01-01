@@ -1,7 +1,8 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { useInteractionSettingsStore } from '../../../stores/useInteractionSettingsStore';
 import { usePonderStore } from '../../../stores/usePonderStore';
 import type { PonderTargetId } from '../../../types/ponder';
-import { effectiveKeyCode, hasBlockingWindow, isTextEntryTarget } from '../../../utils/keyboardTargets';
+import { effectiveKeyCode, hasBlockingWindow, matchesCharacterShortcut } from '../../../utils/keyboardTargets';
 import type { PonderHoldProgressRefs } from './ponderHoldProgress';
 import { usePonderHold } from './usePonderHold';
 import { useTextEntryFocus } from './useTextEntryFocus';
@@ -31,36 +32,40 @@ export const usePonderHoldToEnter = ({
     cellRef,
 }: PonderHoldRefs): boolean => {
     const hoveredTargetId = usePonderStore(state => state.hoveredTargetId);
+    const characterKeyShortcutMode = useInteractionSettingsStore(state => state.characterKeyShortcutMode);
+    const customShortcutLetter = useInteractionSettingsStore(state => state.customShortcutLetter);
+    const customShortcutCommandId = useInteractionSettingsStore(state => state.customShortcutCommandId);
     const heldTargetRef = useRef<PonderTargetId | null>(null);
     const isTyping = useTextEntryFocus();
+    const isBlockedByCustomShortcut = characterKeyShortcutMode === 'require-modifier'
+        && customShortcutLetter === 'g'
+        && Boolean(customShortcutCommandId);
+    const isShortcutAvailable = characterKeyShortcutMode !== 'disabled' && !isBlockedByCustomShortcut;
 
     useEffect(() => {
-        if (hoveredTargetId) {
+        if (hoveredTargetId && isShortcutAvailable) {
             // 提示一出现就把教程层那个 chunk 预热，400ms 按满时通常已经就绪。
             void import('../PonderStage');
         }
-    }, [hoveredTargetId]);
+    }, [hoveredTargetId, isShortcutAvailable]);
 
     usePonderHold({
-        enabled: Boolean(hoveredTargetId),
-        resetKey: hoveredTargetId,
+        enabled: Boolean(hoveredTargetId) && isShortcutAvailable,
+        resetKey: `${hoveredTargetId ?? ''}:${characterKeyShortcutMode}`,
         accepts: event => {
-            if (effectiveKeyCode(event) !== 'KeyG' || event.isComposing) {
+            if (effectiveKeyCode(event) !== 'KeyG') {
                 return false;
             }
-            if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) {
-                return false;
-            }
-            // 可教学性看「悬停到的元素」，是否在打字看「焦点元素」，两者分开判断。焦点在接收文字的
-            // 东西上时（命令面板开着时它的搜索框一直如此）这个键是它的；下面返回的 !isTyping 让胶囊
-            // 这时也不出现。
-            if (isTextEntryTarget(event.target)) {
+            if (!matchesCharacterShortcut(event, characterKeyShortcutMode, { checkBlockingWindow: false })) {
                 return false;
             }
             const insideBlocking = Boolean(hoveredElementRef.current?.closest(BLOCKING_WINDOW_SELECTOR));
             return insideBlocking || !hasBlockingWindow();
         },
-        releasedBy: event => effectiveKeyCode(event) === 'KeyG',
+        releasedBy: event => (
+            effectiveKeyCode(event) === 'KeyG'
+            || (characterKeyShortcutMode === 'require-modifier' && event.key === 'Alt')
+        ),
         onPress: () => {
             heldTargetRef.current = hoveredTargetId;
         },
@@ -74,7 +79,7 @@ export const usePonderHoldToEnter = ({
         refs: { wipeRef, labelRef, holdLabelRef, cellRef },
     });
 
-    return Boolean(hoveredTargetId) && !isTyping;
+    return Boolean(hoveredTargetId) && isShortcutAvailable && !isTyping;
 };
 
 export default usePonderHoldToEnter;
