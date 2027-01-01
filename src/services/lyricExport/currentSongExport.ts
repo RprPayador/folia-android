@@ -11,7 +11,7 @@ import type { FoliaLyricDocumentSource } from '../../utils/lyrics/foliaLyricDocu
 import { judgeLyricsForExport } from '../../utils/lyrics/exportableLyrics';
 import { isPureMusicLyricText } from '../../utils/lyrics/pureMusic';
 import { loadOnlineLyricsState, resolveOnlineLyrics, resolveOnlineLyricsPureMusic } from '../../utils/onlineLyricsState';
-import { getLocalSongs } from '../db';
+import { getLocalSongResult } from '../db';
 import { getSongCacheWithLegacyMigration } from '../onlineMusic/resourceCache';
 import { applyUserAdjustments } from './applyUserAdjustments';
 import { getLocalLyricExportPath, isMatchedPureMusic } from './collectLocalLyrics';
@@ -65,7 +65,9 @@ const readLocalLyrics = async (
     priority: LocalLyricsPriority,
 ): Promise<{ raw: RawLyrics | null; localPath?: string }> => {
     if (!isLocalPlaybackSong(song)) return { raw: null };
-    const localSong = (await getLocalSongs()).find(entry => entry.id === song.localRef.songId);
+    const localSongResult = await getLocalSongResult(song.localRef.songId);
+    if (!localSongResult.ok) throw localSongResult.error;
+    const localSong = localSongResult.song;
     if (!localSong) return { raw: null };
     const resolved = await resolveLocalSongLyrics(localSong, priority);
     return {

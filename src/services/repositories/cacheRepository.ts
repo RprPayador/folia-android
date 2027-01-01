@@ -1,5 +1,5 @@
 import type { Table } from 'dexie';
-import { isBeatGridKey, isDrumHitsKey, isVocalEnvelopeKey } from '../analysis/beatGridKeys';
+import { ANALYSIS_CACHE_KEY_PREFIXES } from '../analysis/beatGridKeys';
 import {
   appDatabase,
   LEGACY_LOCAL_AUDIO_CACHE_CLEANUP_MARKER_KEY,
@@ -39,25 +39,106 @@ const CACHE_TABLE_NAMES: CacheTableName[] = [
   'metadata_cache',
 ];
 
+const ONLINE_PROVIDER_CACHE_PREFIX = 'online_provider_';
+
+const MEDIA_CACHE_PREFIXES = [
+  'audio_',
+  'cover_',
+] as const;
+
+const METADATA_CACHE_PREFIXES = [
+  'automix_profile_',
+  'volume_balance_',
+  ...ANALYSIS_CACHE_KEY_PREFIXES,
+  'lyric_',
+  'theme_',
+  'replayGain_',
+  'audioLevel_',
+  'playlist_tracks_',
+  'playlist_detail_',
+] as const;
+
+const prefixesOverlap = (a: string, b: string): boolean => a.startsWith(b) || b.startsWith(a);
+
 export const getCacheTableName = (key: string): CacheTableName => {
-  if (USER_CACHE_KEYS.has(key) || (key.startsWith('online_provider_') && key.includes('_user_'))) return 'user_cache';
+  if (USER_CACHE_KEYS.has(key) || (key.startsWith(ONLINE_PROVIDER_CACHE_PREFIX) && key.includes('_user_'))) return 'user_cache';
   if (key === 'last_song' || key === 'last_queue' || key === 'last_theme') return 'api_cache';
-  if (key.startsWith('audio_') || key.startsWith('cover_')) return 'media_cache';
+  if (MEDIA_CACHE_PREFIXES.some(prefix => key.startsWith(prefix))) return 'media_cache';
   if (
-    key.startsWith('automix_profile_') ||
-    key.startsWith('volume_balance_') ||
-    isBeatGridKey(key) ||
-    isDrumHitsKey(key) ||
-    isVocalEnvelopeKey(key) ||
-    key.startsWith('lyric_') ||
-    key.startsWith('theme_') ||
-    key.startsWith('replayGain_') ||
-    key.startsWith('audioLevel_') ||
-    key.startsWith('playlist_tracks_') ||
-    key.startsWith('playlist_detail_') ||
-    (key.startsWith('online_provider_') && (key.includes('_playlist_tracks_') || key.includes('_playlist_detail_')))
+    METADATA_CACHE_PREFIXES.some(prefix => key.startsWith(prefix)) ||
+    (key.startsWith(ONLINE_PROVIDER_CACHE_PREFIX) && (key.includes('_playlist_tracks_') || key.includes('_playlist_detail_')))
   ) return 'metadata_cache';
   return 'api_cache';
+};
+
+/**
+ * Resolves the minimal ordered set of cache tables that can hold keys starting with `prefix`.
+ * Always includes `api_cache` first (both as the fallback table and to retain legacy rows written
+ * before a prefix was routed elsewhere, preserving the "later table wins" override order).
+ */
+export const resolveCacheTablesForPrefix = (prefix: string): CacheTableName[] => {
+  const tables: CacheTableName[] = ['api_cache'];
+  const matchesUserCache =
+    prefixesOverlap(prefix, ONLINE_PROVIDER_CACHE_PREFIX) ||
+    Array.from(USER_CACHE_KEYS).some(key => key.startsWith(prefix));
+  if (matchesUserCache) tables.push('user_cache');
+
+  if (MEDIA_CACHE_PREFIXES.some(knownPrefix => prefixesOverlap(prefix, knownPrefix))) {
+    tables.push('media_cache');
+  }
+
+  const matchesMetadataCache =
+    prefixesOverlap(prefix, ONLINE_PROVIDER_CACHE_PREFIX) ||
+    METADATA_CACHE_PREFIXES.some(knownPrefix => prefixesOverlap(prefix, knownPrefix));
+  if (matchesMetadataCache) tables.push('metadata_cache');
+
+  return tables;
+};
+
+/** Resolves the union of candidate cache tables for `prefixes` in canonical `CACHE_TABLE_NAMES` order. */
+export const resolveCacheTablesForPrefixes = (prefixes: readonly string[]): CacheTableName[] => {
+  if (prefixes.length === 0) return [];
+  const included = new Set<CacheTableName>();
+  for (const prefix of prefixes) {
+    for (const tableName of resolveCacheTablesForPrefix(prefix)) {
+      included.add(tableName);
+    }
+  }
+  return CACHE_TABLE_NAMES.filter(tableName => included.has(tableName));
+};
+
+const groupPrefixesByTable = (
+  prefixes: readonly string[],
+  explicitTableNames?: readonly CacheTableName[],
+): Map<CacheTableName, string[]> => {
+  const byTable = new Map<CacheTableName, string[]>();
+  const uniquePrefixes = Array.from(new Set(prefixes));
+  if (uniquePrefixes.length === 0) return byTable;
+
+  if (explicitTableNames !== undefined) {
+    for (const tableName of explicitTableNames) {
+      if (!byTable.has(tableName)) {
+        byTable.set(tableName, uniquePrefixes);
+      }
+    }
+    return byTable;
+  }
+
+  const perTableSet = new Map<CacheTableName, string[]>();
+  for (const prefix of uniquePrefixes) {
+    for (const tableName of resolveCacheTablesForPrefix(prefix)) {
+      const list = perTableSet.get(tableName);
+      if (list) list.push(prefix);
+      else perTableSet.set(tableName, [prefix]);
+    }
+  }
+  for (const tableName of CACHE_TABLE_NAMES) {
+    const list = perTableSet.get(tableName);
+    if (list && list.length > 0) {
+      byTable.set(tableName, list);
+    }
+  }
+  return byTable;
 };
 
 /**
@@ -312,11 +393,47 @@ export const readCacheEntry = async <T>(key: string): Promise<T | null> => {
   return legacy.data as T;
 };
 
-// Only the rows with the prefix are read. It used to load every row of every table and filter them
-// on the page, which on a used install is the same tens of megabytes counting the cache reads; the
-// theme sync asks for one prefix this way.
-export const readCacheEntriesByPrefix = <T>(prefix: string) =>
-  readCacheEntriesByKey<T>(key => key.startsWith(prefix));
+const readTableRowsInChunks = async (
+  table: Table<StoredCacheEntry, string>,
+  keys: readonly string[],
+): Promise<StoredCacheEntry[]> => {
+  const rows: StoredCacheEntry[] = [];
+  for (let start = 0; start < keys.length; start += ROWS_PER_READ) {
+    if (start > 0) await new Promise(resolve => setTimeout(resolve, 0));
+    const read = await table.bulkGet(keys.slice(start, start + ROWS_PER_READ));
+    read.forEach(row => { if (row) rows.push(row); });
+  }
+  return rows;
+};
+
+const collectNormalizedCacheEntries = <T>(
+  perTableRows: readonly StoredCacheEntry[][],
+): Array<CacheEntryRecord<T>> => {
+  const byKey = new Map<string, CacheEntryRecord<T>>();
+  perTableRows.flat().forEach(entry => {
+    byKey.set(entry.key, {
+      key: entry.key,
+      data: entry.data as T,
+      timestamp: typeof entry.timestamp === 'number' ? entry.timestamp : 0,
+    });
+  });
+  return Array.from(byKey.values());
+};
+
+// Only the rows with the prefix are read, routed to candidate tables via `startsWith` primary-key range queries.
+export const readCacheEntriesByPrefix = async <T>(
+  prefix: string,
+  tableNames?: CacheTableName[],
+): Promise<Array<CacheEntryRecord<T>>> => {
+  const targetTables = tableNames ?? resolveCacheTablesForPrefix(prefix);
+  if (targetTables.length === 0) return [];
+  const perTable = await Promise.all(targetTables.map(async name => {
+    const table = getTable(name);
+    const keys = (await table.where('key').startsWith(prefix).primaryKeys()).map(String);
+    return readTableRowsInChunks(table, keys);
+  }));
+  return collectNormalizedCacheEntries<T>(perTable);
+};
 
 /**
  * Reads only the entries whose key passes `predicate`, listing primary keys first so rows that
@@ -332,11 +449,12 @@ const ROWS_PER_READ = 50;
 /** Reads only primary keys matching `prefix` from the target tables without deserializing values. */
 export const readCacheKeysByPrefix = async (
   prefix: string,
-  tableNames: CacheTableName[] = CACHE_TABLE_NAMES,
+  tableNames?: CacheTableName[],
 ): Promise<string[]> => {
-  if (tableNames.length === 0) return [];
+  const targetTables = tableNames ?? resolveCacheTablesForPrefix(prefix);
+  if (targetTables.length === 0) return [];
   const perTable = await Promise.all(
-    tableNames.map(name => getTable(name).where('key').startsWith(prefix).primaryKeys()),
+    targetTables.map(name => getTable(name).where('key').startsWith(prefix).primaryKeys()),
   );
   return Array.from(new Set(perTable.flat().map(String)));
 };
@@ -439,29 +557,27 @@ export const readCacheEntriesByKey = async <T>(
   const perTable = await Promise.all(tableNames.map(async name => {
     const table = getTable(name);
     const keys = (await table.toCollection().primaryKeys()).map(String).filter(predicate);
-    const rows: StoredCacheEntry[] = [];
-    for (let start = 0; start < keys.length; start += ROWS_PER_READ) {
-      if (start > 0) await new Promise(resolve => setTimeout(resolve, 0));
-      const read = await table.bulkGet(keys.slice(start, start + ROWS_PER_READ));
-      read.forEach(row => { if (row) rows.push(row); });
-    }
-    return rows;
+    return readTableRowsInChunks(table, keys);
   }));
-  const byKey = new Map<string, { key: string; data: T; timestamp: number }>();
-  perTable.flat().forEach(entry => {
-    byKey.set(entry.key, {
-      key: entry.key,
-      data: entry.data as T,
-      timestamp: typeof entry.timestamp === 'number' ? entry.timestamp : 0,
-    });
-  });
-  return Array.from(byKey.values());
+  return collectNormalizedCacheEntries<T>(perTable);
 };
 
-export const getCacheKeysByPrefix = async (prefixes: string[]): Promise<string[]> => {
-  if (prefixes.length === 0) return [];
-  const entries = await Promise.all(CACHE_TABLE_NAMES.map(name => getTable(name).toCollection().primaryKeys()));
-  return Array.from(new Set(entries.flat().map(String).filter(key => prefixes.some(prefix => key.startsWith(prefix)))));
+export const getCacheKeysByPrefix = async (
+  prefixes: string[],
+  tableNames?: CacheTableName[],
+): Promise<string[]> => {
+  const prefixesByTable = groupPrefixesByTable(prefixes, tableNames);
+  if (prefixesByTable.size === 0) return [];
+  const perTable = await Promise.all(
+    Array.from(prefixesByTable.entries(), async ([name, tablePrefixes]) => {
+      const table = getTable(name);
+      const matched = await Promise.all(
+        tablePrefixes.map(prefix => table.where('key').startsWith(prefix).primaryKeys()),
+      );
+      return matched.flat().map(String);
+    }),
+  );
+  return Array.from(new Set(perTable.flat()));
 };
 
 export const removeCacheEntries = async (keys: string[]): Promise<void> => {
@@ -471,8 +587,24 @@ export const removeCacheEntries = async (keys: string[]): Promise<void> => {
   });
 };
 
-export const removeCacheEntriesByPrefix = async (prefixes: string[]): Promise<void> => {
-  await removeCacheEntries(await getCacheKeysByPrefix(prefixes));
+export const removeCacheEntriesByPrefix = async (
+  prefixes: string[],
+  tableNames?: CacheTableName[],
+): Promise<void> => {
+  const prefixesByTable = groupPrefixesByTable(prefixes, tableNames);
+  const targetTables = Array.from(prefixesByTable.keys());
+  if (targetTables.length === 0) return;
+  await appDatabase.transaction('rw', targetTables, async () => {
+    await Promise.all(
+      targetTables.map(async name => {
+        const table = getTable(name);
+        const tablePrefixes = prefixesByTable.get(name) ?? [];
+        await Promise.all(
+          tablePrefixes.map(prefix => table.where('key').startsWith(prefix).delete()),
+        );
+      }),
+    );
+  });
 };
 
 export const removeCacheEntry = async (key: string): Promise<void> => {
