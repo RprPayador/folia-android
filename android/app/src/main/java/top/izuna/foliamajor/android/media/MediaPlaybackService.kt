@@ -46,6 +46,7 @@ import top.izuna.foliamajor.android.MainActivity
 import top.izuna.foliamajor.android.R
 import top.izuna.foliamajor.android.SdkIntProvider
 import top.izuna.foliamajor.android.isAtLeastSdk
+import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
@@ -521,6 +522,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         internal fun isInlineArtworkDataUrl(url: String?): Boolean =
             MediaArtworkLoader.isInlineArtworkDataUrl(url)
 
+        internal fun isLocalCoverAssetPath(url: String?): Boolean =
+            MediaArtworkLoader.isLocalCoverAssetPath(url)
+
         internal fun decodeInlineArtworkDataUrl(url: String?): ByteArray? =
             MediaArtworkLoader.decodeInlineArtworkDataUrl(url)
 
@@ -977,6 +981,14 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             null
         }
     }
+    private val localCoverStoreLazy = lazy<AndroidLocalCoverStore?> {
+        try {
+            val appCtx = applicationContext ?: return@lazy null
+            AndroidLocalCoverStore.create(appCtx)
+        } catch (_: Exception) {
+            null
+        }
+    }
     private val recentPlaybackStoreLazy = lazy<RecentPlaybackStore?> {
         try {
             val appCtx = applicationContext ?: return@lazy null
@@ -1052,6 +1064,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             extraDispatchersForCancel = {
                 if (artworkClientLazy.isInitialized()) listOf(artworkClientLazy.value.dispatcher) else emptyList()
             },
+            localCoverStore = { localCoverStore() },
+            decodeBitmapFile = { file -> decodeSampledArtworkFile(file) },
         )
     }
 
@@ -1073,6 +1087,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             grantArtworkUriReadPermission = { pkg, uri -> grantArtworkUriReadPermission(pkg, uri) },
             resolveActionLabel = { resId, fallback -> resolveActionLabel(resId, fallback) },
             resolveQuantityLabel = { resId, qty, fallback -> resolveQuantityLabel(resId, qty, fallback) },
+            localCoverStore = { localCoverStore() },
         )
     }
 
@@ -1135,6 +1150,21 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         }
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    }
+
+    internal open fun decodeSampledArtworkFile(file: File): Bitmap? {
+        if (!file.isFile || file.length() <= 0L) return null
+        val path = file.absolutePath
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sampleSize = 1
+        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+        while (maxDim / sampleSize > 512) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return BitmapFactory.decodeFile(path, decodeOpts)
     }
 
     internal fun cancelActiveArtworkCall() {
@@ -1947,6 +1977,8 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     }
 
     internal open fun mediaArtworkCache(): MediaArtworkCache? = mediaArtworkCacheLazy.value
+
+    internal open fun localCoverStore(): AndroidLocalCoverStore? = localCoverStoreLazy.value
 
     internal open fun recentPlaybackStore(): RecentPlaybackStore? = recentPlaybackStoreLazy.value
 
@@ -2791,7 +2823,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             currentCoverUrl = cleanCoverUrl
             currentArtwork = null
             currentResolvedArtworkUri = ""
-            if (isInlineArtworkDataUrl(cleanCoverUrl)) {
+            if (isLocalCoverAssetPath(cleanCoverUrl)) {
+                loadLocalCoverAsync(cleanCoverUrl)
+            } else if (isInlineArtworkDataUrl(cleanCoverUrl)) {
                 decodeInlineArtworkAsync(cleanCoverUrl)
             } else if (cleanCoverUrl.isNotBlank() && isAllowedArtworkUrl(cleanCoverUrl)) {
                 fetchArtworkAsync(cleanCoverUrl)
@@ -3104,6 +3138,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
 
     internal fun cancelQueueArtworkPrefetches() {
         artworkLoader.cancelQueueArtworkPrefetches()
+    }
+
+    private fun loadLocalCoverAsync(path: String) {
+        artworkLoader.loadLocalCoverAsync(path)
     }
 
     private fun decodeInlineArtworkAsync(url: String) {
@@ -3461,6 +3499,9 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         cancelInFlightArtworkRequests()
         if (inlineArtworkExecutorLazy.isInitialized()) {
             inlineArtworkExecutorLazy.value.shutdownNow()
+        }
+        if (localCoverStoreLazy.isInitialized()) {
+            localCoverStoreLazy.value?.close()
         }
         stateSyncCoordinator.invalidatePending()
         if (stateSyncExecutorLazy.isInitialized()) {

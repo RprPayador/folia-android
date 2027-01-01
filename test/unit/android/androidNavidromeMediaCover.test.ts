@@ -9,7 +9,9 @@ import {
     buildAndroidMediaQueuePayload,
     createBoundedInlineCoverCache,
     getAndroidInlineCoverCacheKey,
+    isNativeReadableAndroidLocalCoverUrl,
     MAX_INLINE_COVER_DATA_URL_LENGTH,
+    normalizeAndroidNativeLocalCoverUrl,
     resolveAndroidLocalCoverDataUrl,
     sanitizeAndroidCoverUrlForLog,
     selectAdjacentInlineCoverTargets,
@@ -75,6 +77,25 @@ const makeOnlineSong = (index: number): SongResult => ({
     durationMs: 185000,
     sourceRef: { kind: 'online', providerId: 'netease', mediaId: `netease-${index}` },
 });
+
+const makeLocalCoverSong = (index: number, options: { encoded?: boolean; query?: string } = {}): SongResult => {
+    const hex = index.toString(16).padStart(2, '0').repeat(32);
+    const assetId = options.encoded ? `sha256%3A${hex}` : `sha256:${hex}`;
+    const query = options.query ?? '?size=1024';
+    return {
+        id: `local-song-${index}`,
+        name: `Local Track ${index}`,
+        artists: [{ id: 0, name: `Local Artist ${index}` }],
+        album: {
+            id: 0,
+            name: `Local Album ${index}`,
+            coverUrl: `/__folia_cover/${assetId}${query}`,
+        },
+        durationMs: 200000,
+        isLocal: true,
+        sourceRef: { kind: 'local', mediaId: `local-song-${index}` },
+    } as SongResult;
+};
 
 const makeImageResponse = (
     bytes: Uint8Array<ArrayBuffer> = TINY_JPEG_BYTES,
@@ -298,6 +319,60 @@ describe('mediaResolution Navidrome inline cover helpers', () => {
         const dataUrl = await resolveAndroidLocalCoverDataUrl(naviUrl);
         expect(dataUrl.startsWith('data:image/jpeg;base64,')).toBe(true);
         expect(dataUrl.length).toBeLessThanOrEqual(MAX_INLINE_COVER_DATA_URL_LENGTH);
+    });
+
+    it('classifies valid /__folia_cover/sha256:<64-hex> paths as native-readable and excludes them from inline encoding', () => {
+        const digest = 'a'.repeat(64);
+        const canonicalPath = `/__folia_cover/sha256:${digest}`;
+        const localSong = makeLocalCoverSong(1);
+
+        expect(normalizeAndroidNativeLocalCoverUrl(canonicalPath)).toBe(canonicalPath);
+        expect(normalizeAndroidNativeLocalCoverUrl(`${canonicalPath}?size=512`)).toBe(canonicalPath);
+        expect(normalizeAndroidNativeLocalCoverUrl(`/__folia_cover/sha256%3A${digest}?size=1024`)).toBe(canonicalPath);
+        expect(isNativeReadableAndroidLocalCoverUrl(`${canonicalPath}?size=512`)).toBe(true);
+
+        // Regression guard: content-addressed /__folia_cover/ paths must NEVER trigger WebView inline encoding.
+        expect(shouldInlineAndroidCoverUrl(canonicalPath, localSong)).toBe(false);
+        expect(shouldInlineAndroidCoverUrl(`${canonicalPath}?size=1024`, localSong)).toBe(false);
+        expect(shouldInlineAndroidCoverUrl(`/__folia_cover/sha256%3A${digest}?size=512`, localSong)).toBe(false);
+
+        // Invalid or traversal /__folia_cover/ paths must be rejected by native-readable matcher.
+        expect(normalizeAndroidNativeLocalCoverUrl('/__folia_cover/')).toBeNull();
+        expect(normalizeAndroidNativeLocalCoverUrl('/__folia_cover/../secret.bin')).toBeNull();
+        expect(normalizeAndroidNativeLocalCoverUrl(`/__folia_cover/sha256:${'A'.repeat(64)}`)).toBeNull();
+        expect(normalizeAndroidNativeLocalCoverUrl(`/__folia_cover/sha256%253A${digest}`)).toBeNull();
+        expect(normalizeAndroidNativeLocalCoverUrl('/__folia_cover/abc.jpg')).toBeNull();
+
+        // /__folia_local_media and blob: keep existing inline fallback.
+        expect(shouldInlineAndroidCoverUrl('/__folia_local_media?id=1', localSong)).toBe(true);
+        expect(shouldInlineAndroidCoverUrl('blob:https://localhost/cover-2', localSong)).toBe(true);
+    });
+
+    it('passes normalized /__folia_cover/<assetId> paths directly in buildAndroidMediaQueuePayload and skips them in selectAdjacentInlineCoverTargets', () => {
+        const localTracks = Array.from({ length: 7 }, (_, idx) => makeLocalCoverSong(idx + 1, {
+            encoded: idx % 2 === 0,
+            query: idx % 2 === 0 ? '?size=1024' : '?size=512',
+        }));
+        const navidromeTrack = makeNavidromeSong(99);
+        const onlineTrack = makeOnlineSong(100);
+        const mixedQueue: SongResult[] = [...localTracks, navidromeTrack, onlineTrack];
+
+        const targets = selectAdjacentInlineCoverTargets(mixedQueue, localTracks[5]);
+        // Only the Navidrome track should be queued for WebView inline transcoding.
+        expect(targets.map(item => item.mediaId)).toEqual(['navidrome:nv-99']);
+
+        const queuePayload = buildAndroidMediaQueuePayload(mixedQueue, localTracks[3], 'Unknown');
+        expect(queuePayload).toHaveLength(9);
+        for (let idx = 0; idx < 7; idx += 1) {
+            const cover = queuePayload[idx]?.coverUrl ?? '';
+            expect(cover).toMatch(/^\/__folia_cover\/sha256:[0-9a-f]{64}$/);
+            expect(cover.length).toBe(86);
+            expect(cover).not.toContain('?');
+            expect(cover).not.toContain('data:image/');
+        }
+        // Navidrome track without cached inline stays empty; online track keeps https:// sized URL.
+        expect(queuePayload[7]?.coverUrl).toBe('');
+        expect(queuePayload[8]?.coverUrl).toMatch(/^https:\/\/p1\.music\.126\.net\//);
     });
 });
 
@@ -580,5 +655,53 @@ describe('useAndroidMediaStateSync Navidrome cover resolution & adjacent queue p
             isPlaying: false,
         });
         expect(pausedPayload).not.toHaveProperty('coverUrl');
+    });
+
+    it('passes 7-track local cover queue directly with zero WebView fetch/canvas calls and compact ~0.6 KB cover payload', async () => {
+        fakeNative = createFakeFoliaAndroidPlugin();
+        fakeNative.install();
+
+        const queue = Array.from({ length: 7 }, (_, idx) => makeLocalCoverSong(idx + 1, {
+            encoded: idx % 2 === 0,
+            query: '?size=1024',
+        }));
+        const currentSong = queue[3];
+        usePlaybackStore.setState({ currentSong, playQueue: queue });
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch');
+        const createElementSpy = vi.spyOn(document, 'createElement');
+
+        const harness = mountBridge({
+            currentSong,
+            cachedCoverUrl: currentSong.album.coverUrl ?? null,
+        });
+        await harness.render();
+
+        expect(fetchSpy).not.toHaveBeenCalled();
+        const canvasCalls = createElementSpy.mock.calls.filter(([tag]) => String(tag).toLowerCase() === 'canvas');
+        expect(canvasCalls).toHaveLength(0);
+
+        expect(fakeNative.plugin.updateMediaState).toHaveBeenCalledTimes(1);
+        const payload = getMediaStateCall(fakeNative.plugin.updateMediaState.mock.calls, 0);
+        expect(payload).toBeDefined();
+
+        const expectedCurrentCover = `/__folia_cover/sha256:${(4).toString(16).padStart(2, '0').repeat(32)}`;
+        expect(payload?.coverUrl).toBe(expectedCurrentCover);
+        expect(payload?.coverUrl?.length).toBe(86);
+
+        const queueItems = payload?.queue ?? [];
+        expect(queueItems).toHaveLength(7);
+        let totalCoverBytes = 0;
+        for (const item of queueItems) {
+            expect(item.coverUrl).toMatch(/^\/__folia_cover\/sha256:[0-9a-f]{64}$/);
+            expect(item.coverUrl).not.toContain('data:image/');
+            expect(item.coverUrl?.length).toBe(86);
+            totalCoverBytes += item.coverUrl?.length ?? 0;
+        }
+        // 7 x 86 bytes = 602 bytes (~0.6 KB), vs up to 7 x 192 KB (~1.34 MB) with legacy Base64 inlining.
+        expect(totalCoverBytes).toBe(7 * 86);
+        const serializedPayloadBytes = new TextEncoder().encode(JSON.stringify(payload)).length;
+        expect(serializedPayloadBytes).toBeLessThan(4096);
+        expect(JSON.stringify(payload)).not.toContain('data:image/');
     });
 });

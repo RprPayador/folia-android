@@ -149,6 +149,14 @@ class AndroidLocalCoverStore(
             }
             return parseAssetId(decoded)
         }
+
+        fun isValidLocalCoverPath(path: String?): Boolean =
+            decodeAssetIdFromPath(path?.trim()) != null
+
+        fun normalizeLocalCoverPath(path: String?): String? {
+            val parsed = decodeAssetIdFromPath(path?.trim()) ?: return null
+            return "$LOCAL_COVER_PATH_PREFIX${parsed.assetId}"
+        }
     }
 
     private val closed = AtomicBoolean(false)
@@ -248,6 +256,27 @@ class AndroidLocalCoverStore(
         val parsed = parseAssetId(assetId) ?: return null
         return withReadLock {
             readDescriptorLocked(parsed)
+        }
+    }
+
+    /**
+     * Resolves a strictly validated `/__folia_cover/sha256:<64-hex>` path to a confined read-only
+     * binary image file under `rootDir`, preferring an existing WebP thumbnail of
+     * [preferredThumbnailSize] and falling back to the original `dataFile`.
+     */
+    fun resolveCoverFileForPath(path: String, preferredThumbnailSize: Int = 512): File? {
+        val parsed = decodeAssetIdFromPath(path.trim()) ?: return null
+        val validThumbSize = preferredThumbnailSize.takeIf { it in ALLOWED_THUMBNAIL_SIZES }
+        return withReadLock {
+            val descriptor = readDescriptorLocked(parsed) ?: return@withReadLock null
+            if (validThumbSize != null) {
+                val thumbFile = thumbnailFileFor(descriptor.digest, validThumbSize)
+                if (thumbFile != null && thumbFile.isFile && thumbFile.length() > 0L) {
+                    return@withReadLock thumbFile
+                }
+            }
+            val dataFile = descriptor.dataFile
+            if (dataFile.isFile && dataFile.length() > 0L) dataFile else null
         }
     }
 

@@ -3,6 +3,7 @@ package top.izuna.foliamajor.android.media
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
 
 data class RecentPlaybackTrack(
     val mediaId: String,
@@ -65,16 +66,23 @@ internal class RecentPlaybackStore(
             inlineCoverPersister: ((String) -> String?)? = null,
         ): String {
             val trimmed = url.trim()
-            if (trimmed.isEmpty()) return ""
-            if (MediaArtworkCache.isValidCacheKey(trimmed)) return trimmed
-            if (trimmed.startsWith("data:", ignoreCase = true)) {
-                if (!MediaPlaybackService.isInlineArtworkDataUrl(trimmed)) return ""
-                val persistedKey = inlineCoverPersister?.invoke(trimmed)
-                    ?: MediaArtworkCache.buildInlineCacheKeyFromDataUrl(trimmed)
-                return if (MediaArtworkCache.isValidCacheKey(persistedKey)) persistedKey!! else ""
+            return when {
+                trimmed.isEmpty() -> ""
+                trimmed.startsWith(AndroidLocalCoverStore.LOCAL_COVER_PATH_PREFIX) ->
+                    AndroidLocalCoverStore.normalizeLocalCoverPath(trimmed).orEmpty()
+                MediaArtworkCache.isValidCacheKey(trimmed) -> trimmed
+                trimmed.startsWith("data:", ignoreCase = true) -> {
+                    if (!MediaPlaybackService.isInlineArtworkDataUrl(trimmed)) {
+                        ""
+                    } else {
+                        val persistedKey = inlineCoverPersister?.invoke(trimmed)
+                            ?: MediaArtworkCache.buildInlineCacheKeyFromDataUrl(trimmed)
+                        if (MediaArtworkCache.isValidCacheKey(persistedKey)) persistedKey!! else ""
+                    }
+                }
+                trimmed.length > MAX_PERSISTED_COVER_URL_CHARS -> ""
+                else -> trimmed
             }
-            if (trimmed.length > MAX_PERSISTED_COVER_URL_CHARS) return ""
-            return trimmed
         }
 
         internal fun buildFallbackMediaId(title: String, artist: String, album: String): String =

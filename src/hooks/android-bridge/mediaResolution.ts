@@ -42,10 +42,51 @@ export const normalizeAndroidShuffleMode = (value: unknown): AndroidMediaShuffle
     value === 'all' ? 'all' : 'none'
 );
 
+const NATIVE_LOCAL_COVER_PATH_PREFIX = '/__folia_cover/';
+const NATIVE_LOCAL_COVER_ASSET_ID_REGEX = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * Validates and normalizes a content-addressed `/__folia_cover/sha256:<64-hex>` path
+ * (accepting optional `%3A` encoding and query parameters such as `?size=512`) into a
+ * query-free canonical relative path readable directly by native `AndroidLocalCoverStore`.
+ */
+export const normalizeAndroidNativeLocalCoverUrl = (rawUrl: string): string | null => {
+    const trimmed = rawUrl.trim();
+    if (!trimmed.startsWith(NATIVE_LOCAL_COVER_PATH_PREFIX)) return null;
+    const queryIndex = trimmed.indexOf('?');
+    const hashIndex = trimmed.indexOf('#');
+    let pathEnd = trimmed.length;
+    if (queryIndex >= 0 && queryIndex < pathEnd) pathEnd = queryIndex;
+    if (hashIndex >= 0 && hashIndex < pathEnd) pathEnd = hashIndex;
+    const rawSegment = trimmed.slice(NATIVE_LOCAL_COVER_PATH_PREFIX.length, pathEnd);
+    if (!rawSegment || rawSegment.includes('/') || rawSegment.includes('\\') || rawSegment.includes('..')) {
+        return null;
+    }
+    let decodedSegment = rawSegment;
+    if (rawSegment.includes('%')) {
+        try {
+            decodedSegment = decodeURIComponent(rawSegment);
+        } catch {
+            return null;
+        }
+    }
+    if (decodedSegment.includes('/') || decodedSegment.includes('\\') || decodedSegment.includes('..')) {
+        return null;
+    }
+    if (!NATIVE_LOCAL_COVER_ASSET_ID_REGEX.test(decodedSegment)) {
+        return null;
+    }
+    return `${NATIVE_LOCAL_COVER_PATH_PREFIX}${decodedSegment}`;
+};
+
+export const isNativeReadableAndroidLocalCoverUrl = (rawUrl: string): boolean => (
+    normalizeAndroidNativeLocalCoverUrl(rawUrl) !== null
+);
+
 export const isLocalAndroidCoverUrl = (rawUrl: string): boolean => (
-    rawUrl.startsWith('/__folia_cover/')
-    || rawUrl.startsWith('/__folia_local_media')
+    rawUrl.startsWith('/__folia_local_media')
     || rawUrl.startsWith('blob:')
+    || (rawUrl.startsWith(NATIVE_LOCAL_COVER_PATH_PREFIX) && !isNativeReadableAndroidLocalCoverUrl(rawUrl))
 );
 
 export const isValidInlineAndroidCoverDataUrl = (value: string): boolean => (
@@ -112,6 +153,7 @@ export const shouldInlineAndroidCoverUrl = (
 ): boolean => {
     const trimmed = rawCover.trim();
     if (!trimmed || SUPPORTED_INLINE_COVER_PREFIX.test(trimmed)) return false;
+    if (isNativeReadableAndroidLocalCoverUrl(trimmed)) return false;
     if (isLocalAndroidCoverUrl(trimmed)) return true;
     const parsed = parseHttpOrHttpsUrl(trimmed);
     if (!parsed) return false;
@@ -379,10 +421,13 @@ export const buildAndroidMediaQueuePayload = (
         if (!mediaId || seen.has(mediaId)) continue;
         seen.add(mediaId);
         const rawCover = (getSongCoverUrl(song) || '').trim();
+        const nativeLocalCoverPath = normalizeAndroidNativeLocalCoverUrl(rawCover);
         const queueIndex = startIndex + offset;
         const isWithinInlineWindow = Math.abs(queueIndex - inlineAnchorIndex) <= inlineWindowRadius;
         let coverUrl = '';
-        if (isValidInlineAndroidCoverDataUrl(rawCover)) {
+        if (nativeLocalCoverPath) {
+            coverUrl = nativeLocalCoverPath;
+        } else if (isValidInlineAndroidCoverDataUrl(rawCover)) {
             if (isWithinInlineWindow) {
                 coverUrl = rawCover;
             }

@@ -25,6 +25,7 @@ import {
     fingerprintAndroidCoverValue,
     getAndroidInlineCoverCacheKey,
     isValidInlineAndroidCoverDataUrl,
+    normalizeAndroidNativeLocalCoverUrl,
     resolveAndroidLocalCoverDataUrl,
     resolveSongMediaId,
     resolveTrackRequiresNetwork,
@@ -165,11 +166,14 @@ export const useAndroidMediaStateSync = ({
 
         const navidromeServerUrl = getNavidromeConfig()?.serverUrl ?? null;
         const rawCover = (cachedCoverUrl || getSongCoverUrl(currentSong) || '').trim();
+        const nativeLocalCoverPath = normalizeAndroidNativeLocalCoverUrl(rawCover);
         const currentCoverCacheKey = getAndroidInlineCoverCacheKey(rawCover);
         // Share the 600px player/Monet/expanded-poster bucket so song switches avoid an extra 512px fetch/decode.
         let resolvedCoverUrl = '';
         let needsCurrentCoverResolve = false;
-        if (isValidInlineAndroidCoverDataUrl(rawCover)) {
+        if (nativeLocalCoverPath) {
+            resolvedCoverUrl = nativeLocalCoverPath;
+        } else if (isValidInlineAndroidCoverDataUrl(rawCover)) {
             resolvedCoverUrl = rawCover;
         } else if (shouldInlineAndroidCoverUrl(rawCover, currentSong, navidromeServerUrl)) {
             const cachedInline = currentCoverCacheKey ? inlineCoverCache.get(currentCoverCacheKey) : undefined;

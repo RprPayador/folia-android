@@ -471,6 +471,65 @@ class AndroidLocalCoverStoreTest {
     }
 
     @Test
+    fun resolveCoverFileForPathPrefers512ThumbnailFallsBackToOriginalAndRejectsInvalidOrMetadataPaths() {
+        val thumbPayload = "derived-webp-512-direct".toByteArray(StandardCharsets.UTF_8)
+        AndroidLocalCoverStore(
+            rootDir = tempDir,
+            thumbnailGenerator = { _, size ->
+                if (size == 512) LocalCoverThumbnailResult(thumbPayload, "image/webp") else null
+            },
+        ).use { store ->
+            val stored = store.write(validAssetIdA, sampleBytes, "image/jpeg")
+            val digestA = "a".repeat(64)
+            val plainPath = "/__folia_cover/sha256:$digestA"
+            val encodedPath = "/__folia_cover/sha256%3A$digestA"
+
+            // Before 512 thumbnail exists, falls back to original binary dataFile (never .json or .tmp).
+            val fallbackFile = store.resolveCoverFileForPath(plainPath)
+            assertNotNull(fallbackFile)
+            assertEquals(stored.dataFile.canonicalPath, fallbackFile!!.canonicalPath)
+            assertFalse(fallbackFile.name.endsWith(".json"))
+            assertFalse(fallbackFile.name.endsWith(".tmp"))
+
+            // Trigger 512 thumbnail generation and wait for completion.
+            store.handleRequest(encodedPath, "GET", "size=512", null).stream?.close()
+            assertTrue("Timed out awaiting 512 thumbnail", store.awaitPendingThumbnails(5_000L))
+
+            // Once 512 WebP thumbnail exists, resolveCoverFileForPath prefers it for both plain and encoded paths.
+            val preferredFromPlain = store.resolveCoverFileForPath(plainPath)
+            val preferredFromEncoded = store.resolveCoverFileForPath(encodedPath)
+            val expectedThumb = File(tempDir, "$digestA.bin.512.webp").canonicalFile
+            assertNotNull(preferredFromPlain)
+            assertEquals(expectedThumb.path, preferredFromPlain!!.canonicalPath)
+            assertEquals(expectedThumb.path, preferredFromEncoded?.canonicalPath)
+            assertArrayEquals(thumbPayload, preferredFromPlain.readBytes())
+
+            // Requesting an ungenerated thumbnail size (1024) falls back to original dataFile.
+            val fallback1024 = store.resolveCoverFileForPath(plainPath, preferredThumbnailSize = 1024)
+            assertEquals(stored.dataFile.canonicalPath, fallback1024?.canonicalPath)
+
+            // Missing asset returns null.
+            assertNull(store.resolveCoverFileForPath("/__folia_cover/$validAssetIdB"))
+
+            // Invalid, traversal, uppercase, query-bearing, or metadata-looking paths return null.
+            val rejectedPaths = listOf(
+                "",
+                "/__folia_cover/",
+                "/__folia_cover/..",
+                "/__folia_cover/../$digestA.bin",
+                "/__folia_cover/$digestA.json",
+                "/__folia_cover/sha256:${"A".repeat(64)}",
+                "/__folia_cover/sha256%253A$digestA",
+                "/__folia_cover/sha256:$digestA?size=512",
+                "https://p1.music.126.net/cover.jpg",
+            )
+            for (badPath in rejectedPaths) {
+                assertNull("Expected null for invalid path: $badPath", store.resolveCoverFileForPath(badPath))
+            }
+        }
+    }
+
+    @Test
     fun pluginLocalCoverHandlerExecutesCrudOnBackgroundIoExecutor() {
         val runtime = PluginBridgeRuntime()
         val store = AndroidLocalCoverStore(rootDir = tempDir)
