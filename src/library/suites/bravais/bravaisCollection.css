@@ -90,7 +90,6 @@
 /* 首页窄缝（120px）：一行更矮、字小一号；匹配数另起一行靠右。 */
 .bravais-seam-filter-field.is-home .bravais-seam-filter-line { height: 30px; gap: 6px; }
 .bravais-seam .bravais-seam-filter-field.is-home .bravais-seam-filter-line input { font-size: 12px; }
-.bravais-seam-filter-field.is-home .bravais-seam-filter-clear { width: 20px; height: 20px; }
 .bravais-seam-filter-count-line { display: flex; justify-content: flex-end; padding-top: 4px; }
 
 /* 书脊上的「过滤中」图标（点它把缝临时展开、焦点进输入位）。 */

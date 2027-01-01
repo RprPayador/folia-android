@@ -180,7 +180,7 @@
 .remote-wash-shade {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(9, 9, 13, 0.46) 0%, rgba(9, 9, 13, 0.7) 100%);
+  background: linear-gradient(180deg, rgba(9, 9, 13, 0.72) 0%, rgba(9, 9, 13, 0.7) 100%);
 }
 
 /* Transparent: no card. The idle type (in the sleeve or not) stands on what is behind the window

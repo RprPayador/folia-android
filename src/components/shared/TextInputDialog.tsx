@@ -7,6 +7,8 @@ interface TextInputDialogProps {
     isOpen: boolean;
     title: string;
     description?: string;
+    inputLabel?: string;
+    inputAriaLabel?: string;
     placeholder?: string;
     confirmLabel?: string;
     initialValue?: string;
@@ -19,6 +21,8 @@ const TextInputDialog: React.FC<TextInputDialogProps> = ({
     isOpen,
     title,
     description,
+    inputLabel,
+    inputAriaLabel,
     placeholder,
     confirmLabel,
     initialValue = '',
@@ -27,8 +31,11 @@ const TextInputDialog: React.FC<TextInputDialogProps> = ({
     onConfirm,
 }) => {
     const { t } = useTranslation();
+    const inputId = React.useId();
+    const descriptionId = React.useId();
     const [value, setValue] = React.useState(initialValue);
     const [isSubmitting, setIsSubmitting] = React.useState(false);
+    const resolvedInputLabel = inputLabel ?? inputAriaLabel ?? placeholder ?? title;
 
     React.useEffect(() => {
         if (isOpen) {
@@ -59,6 +66,7 @@ const TextInputDialog: React.FC<TextInputDialogProps> = ({
             isDaylight={isDaylight}
             title={title}
             description={description}
+            descriptionId={description ? descriptionId : undefined}
             footer={(
                 <>
                     <SheetButton onClick={onClose} disabled={isSubmitting}>
@@ -70,11 +78,19 @@ const TextInputDialog: React.FC<TextInputDialogProps> = ({
                 </>
             )}
         >
+            <label
+                htmlFor={inputId}
+                className={inputLabel ? 'mb-1.5 block text-[12px] font-medium text-[color:var(--st-t2)]' : 'sr-only'}
+            >
+                {resolvedInputLabel}
+            </label>
             <input
                 // The sheet puts focus here when it opens.
                 data-autofocus
+                id={inputId}
                 type="text"
                 value={value}
+                aria-describedby={description ? descriptionId : undefined}
                 onChange={(event) => setValue(event.target.value)}
                 onKeyDown={(event) => {
                     if (event.key === 'Enter') {

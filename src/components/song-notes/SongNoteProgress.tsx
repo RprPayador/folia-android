@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import React, { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
@@ -29,6 +29,7 @@ import './songNotes.css';
 // 模组的 progressLayers 也挂在 ProgressBar 上；刻痕是本体直接画的，不走 mod registry。
 
 const ANDROID_PIN_DRAWER_BOTTOM_GAP_PX = 12;
+const DESKTOP_TIP_CLOSE_GRACE_MS = 160;
 
 /** 为挂到 document.body 的 Android 浮层透传当前生效主题变量；缺少主题上下文时按明暗模式隔离默认底色与墨色。 */
 const buildAndroidPortalThemeVars = (theme: Theme | undefined, isDaylight: boolean): CSSProperties => {
@@ -147,6 +148,8 @@ export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onS
     const marks = useMemo(() => timelineMarks(comments, duration), [comments, duration]);
     // 悬停 / 聚焦（桌面）或首次轻触预览（Android）的那个点：只在进出/切换时变，不随播放进度变。小纸条挂在 body 上。
     const [tip, setTip] = useState<{ id: string; rect: DOMRect } | null>(null);
+    const tipId = useId();
+    const closeTimerRef = useRef<number | undefined>(undefined);
     const groupRef = useRef<HTMLDivElement>(null);
     const tipRef = useRef<HTMLDivElement>(null);
     const isDaylight = useThemeSettingsStore(state => state.isDaylight);
@@ -162,9 +165,42 @@ export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onS
     const tipMark = tip ? marks.find(mark => mark.id === tip.id) : undefined;
     const tipVisible = Boolean(tip && tipMark && !disabled);
 
+    const cancelHide = useCallback(() => {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = undefined;
+    }, []);
+
+    const hideNow = useCallback(() => {
+        cancelHide();
+        setTip(null);
+    }, [cancelHide]);
+
+    const scheduleHide = useCallback(() => {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = window.setTimeout(() => {
+            closeTimerRef.current = undefined;
+            setTip(null);
+        }, DESKTOP_TIP_CLOSE_GRACE_MS);
+    }, []);
+
+    useEffect(() => cancelHide, [cancelHide]);
+
     useAndroidBackDismiss(android && tipVisible, () => {
         setTip(null);
     });
+
+    // 桌面端预览气泡打开时支持按 Escape 关闭且不移走键盘焦点（WCAG 2.2 SC 1.4.13）。
+    useEffect(() => {
+        if (android || !tipVisible) return undefined;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape' || event.isComposing) return;
+            event.preventDefault();
+            event.stopPropagation();
+            hideNow();
+        };
+        window.addEventListener('keydown', onKeyDown, true);
+        return () => window.removeEventListener('keydown', onKeyDown, true);
+    }, [android, tipVisible, hideNow]);
 
     // Android 端预览气泡打开时，点页面空白处收起。
     useEffect(() => {
@@ -181,8 +217,10 @@ export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onS
     }, [android, tipVisible]);
 
     if (marks.length === 0) return null;
-    const show = (id: string) => (event: React.SyntheticEvent<HTMLButtonElement>) => setTip({ id, rect: event.currentTarget.getBoundingClientRect() });
-    const hide = () => setTip(null);
+    const show = (id: string) => (event: React.SyntheticEvent<HTMLButtonElement>) => {
+        cancelHide();
+        setTip({ id, rect: event.currentTarget.getBoundingClientRect() });
+    };
     const handleMarkClick = (mark: (typeof marks)[number], event: React.MouseEvent<HTMLButtonElement>) => {
         event.stopPropagation();
         if (!android) {
@@ -215,24 +253,30 @@ export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onS
 
     return (
         <div ref={groupRef} className={`song-note-marks${android ? ' is-android' : ''}`} aria-label={t('songNotes.timeline')} role="group">
-            {marks.map(mark => (
-                <button
-                    key={mark.id}
-                    type="button"
-                    className={`song-note-mark${android && tip?.id === mark.id ? ' is-previewing' : ''}`}
-                    style={{ left: `${(mark.ratio * 100).toFixed(3)}%` }}
-                    disabled={disabled}
-                    aria-label={`${t('songNotes.seekTo', { at: formatNoteAt(mark.at) })}${mark.text ? ` · ${mark.text}` : ''}`}
-                    aria-expanded={android ? tip?.id === mark.id : undefined}
-                    onPointerEnter={android ? undefined : show(mark.id)}
-                    onPointerLeave={android ? undefined : hide}
-                    onFocus={android ? undefined : show(mark.id)}
-                    onBlur={android ? undefined : hide}
-                    // 卡在按下上：不让进度条下面那根拖动条接走这一下。
-                    onPointerDown={event => event.stopPropagation()}
-                    onClick={event => handleMarkClick(mark, event)}
-                />
-            ))}
+            {marks.map(mark => {
+                const formattedAt = formatNoteAt(mark.at);
+                const ariaLabel = `${t('songNotes.seekTo', { at: formattedAt })}${mark.text ? ` · ${mark.text}` : ''}`;
+                const duplicatesLabel = ariaLabel.includes(formattedAt) && (!mark.text || ariaLabel.includes(mark.text));
+                return (
+                    <button
+                        key={mark.id}
+                        type="button"
+                        className={`song-note-mark${android && tip?.id === mark.id ? ' is-previewing' : ''}`}
+                        style={{ left: `${(mark.ratio * 100).toFixed(3)}%` }}
+                        disabled={disabled}
+                        aria-label={ariaLabel}
+                        aria-describedby={!android && tipVisible && tip?.id === mark.id && !duplicatesLabel ? tipId : undefined}
+                        aria-expanded={android ? tip?.id === mark.id : undefined}
+                        onPointerEnter={android ? undefined : show(mark.id)}
+                        onPointerLeave={android ? undefined : scheduleHide}
+                        onFocus={android ? undefined : show(mark.id)}
+                        onBlur={android ? undefined : hideNow}
+                        // 卡在按下上：不让进度条下面那根拖动条接走这一下。
+                        onPointerDown={event => event.stopPropagation()}
+                        onClick={event => handleMarkClick(mark, event)}
+                    />
+                );
+            })}
             {/* 进度条失效（定位模式等）时点收不到 pointerleave：不再画小签，免得留在屏幕上。换了歌 tipMark 就找不到了，也不画。 */}
             {tip && tipMark && !disabled && createPortal(
                 android ? (
@@ -269,8 +313,11 @@ export const SongNoteMarks: React.FC<SongNoteMarksProps> = memo(({ duration, onS
                     </div>
                 ) : (
                     <span
+                        id={tipId}
+                        role="tooltip"
                         className={`song-note-mark-tip ${capsuleGlassClass(isDaylight)}`}
-                        aria-hidden="true"
+                        onPointerEnter={cancelHide}
+                        onPointerLeave={scheduleHide}
                         style={{
                             ...desktopPortalThemeVars,
                             ...capsuleGlassStyle(isDaylight),

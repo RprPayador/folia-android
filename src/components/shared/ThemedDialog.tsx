@@ -7,6 +7,7 @@ interface ThemedDialogProps {
     isDaylight?: boolean;
     title: string;
     description?: string;
+    descriptionId?: string;
     headerActions?: React.ReactNode;
     children?: React.ReactNode;
     footer?: React.ReactNode;
@@ -33,6 +34,7 @@ const ThemedDialog: React.FC<ThemedDialogProps> = ({
     isDaylight = false,
     title,
     description,
+    descriptionId,
     headerActions,
     children,
     footer,
@@ -58,7 +60,7 @@ const ThemedDialog: React.FC<ThemedDialogProps> = ({
         {description && (
             // pre-line so a description can break where its meaning does rather
             // than wherever the width happens to run out.
-            <p className="mb-3.5 shrink-0 whitespace-pre-line text-[13px] leading-[21px] text-[color:var(--st-t2)] last:mb-0">{description}</p>
+            <p id={descriptionId} className="mb-3.5 shrink-0 whitespace-pre-line text-[13px] leading-[21px] text-[color:var(--st-t2)] last:mb-0">{description}</p>
         )}
         {children}
     </Sheet>

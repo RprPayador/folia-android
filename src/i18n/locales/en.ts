@@ -5449,6 +5449,7 @@ export default {
     "noArtistsFound": "No artists found",
     "noPlaylistsFound": "No playlists yet",
     "editPlaylist": "Edit Playlist",
+    "renameCollectionTitle": "Rename playlist or collection",
     "finishEditing": "Finish Editing",
     "deletePlaylist": "Delete Playlist",
     "deletePlaylistMessage": "Only the playlist is deleted; its songs are not affected. This cannot be undone.",
