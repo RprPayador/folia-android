@@ -277,6 +277,75 @@ describe('useAndroidSystemBarsAndBack', () => {
         expect(setImmersiveMock).toHaveBeenCalledTimes(3);
     });
 
+    it('clears stale native immersiveRequested on multi-window Touch Home while keeping effective DOM attribute false', async () => {
+        const fake = createFakeFoliaAndroidPlugin({
+            initialImmersiveState: {
+                immersive: false,
+                immersiveRequested: true,
+                statusBarVisible: true,
+                navigationBarVisible: true,
+            },
+        });
+        const runtime = createAndroidBridgeRuntime(fake.plugin as unknown as FoliaAndroidNativePlugin);
+        const refs = createAndroidBridgeSharedRefs();
+
+        barsHarness = createSubhookMountHarness(useAndroidSystemBarsAndBack);
+        await barsHarness.mount(createBaseSystemBarsParams({
+            runtime,
+            refs,
+            currentView: 'home',
+            useClassicGrid: false,
+        }));
+
+        expect(fake.plugin.getImmersiveMode).toHaveBeenCalledTimes(1);
+        expect(fake.plugin.setImmersiveMode).toHaveBeenCalledTimes(1);
+        expect(fake.plugin.setImmersiveMode).toHaveBeenCalledWith({ enabled: false });
+        expect(document.documentElement.getAttribute('data-android-immersive')).toBe('false');
+    });
+
+    it('deduplicates multi-window immersive views and falls back to state.immersive when immersiveRequested is omitted', async () => {
+        // 1) Multi-window immersive view (player): immersive=false, immersiveRequested=true, shouldImmerse=true -> no redundant call.
+        const multiWindowPlayerFake = createFakeFoliaAndroidPlugin({
+            initialImmersiveState: {
+                immersive: false,
+                immersiveRequested: true,
+                statusBarVisible: true,
+                navigationBarVisible: true,
+            },
+        });
+        barsHarness = createSubhookMountHarness(useAndroidSystemBarsAndBack);
+        await barsHarness.mount(createBaseSystemBarsParams({
+            runtime: createAndroidBridgeRuntime(multiWindowPlayerFake.plugin as unknown as FoliaAndroidNativePlugin),
+            refs: createAndroidBridgeSharedRefs(),
+            currentView: 'player',
+        }));
+
+        expect(multiWindowPlayerFake.plugin.setImmersiveMode).not.toHaveBeenCalled();
+        expect(document.documentElement.getAttribute('data-android-immersive')).toBe('false');
+
+        await barsHarness.unmount();
+        barsHarness = null;
+        resetAndroidDocumentRootStyles();
+
+        // 2) Legacy native payload without immersiveRequested -> falls back to state.immersive.
+        const legacyFake = createFakeFoliaAndroidPlugin({
+            getImmersiveMode: () => Promise.resolve({
+                immersive: true,
+                statusBarVisible: false,
+                navigationBarVisible: false,
+            }),
+        });
+        barsHarness = createSubhookMountHarness(useAndroidSystemBarsAndBack);
+        await barsHarness.mount(createBaseSystemBarsParams({
+            runtime: createAndroidBridgeRuntime(legacyFake.plugin as unknown as FoliaAndroidNativePlugin),
+            refs: createAndroidBridgeSharedRefs(),
+            currentView: 'player',
+        }));
+
+        expect(legacyFake.plugin.setImmersiveMode).not.toHaveBeenCalled();
+        expect(document.documentElement.getAttribute('data-android-immersive')).toBe('true');
+    });
+
     it('logs structured warnings for system bar, keep-screen-on, and back interception rejections and routes back fallbacks', async () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
         const barErr = new Error('bar appearance failed');

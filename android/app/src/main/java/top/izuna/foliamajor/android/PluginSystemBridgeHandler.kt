@@ -47,6 +47,7 @@ internal class PluginSystemBridgeHandler(
 ) {
     internal var getLaunchContextOverride: (() -> AndroidLaunchContextSnapshot)? = null
     var isRestoredFromSavedStateOverride: (() -> Boolean)? = null
+    var immersiveRequestedOverride: (() -> Boolean)? = null
     companion object {
         const val BACKGROUND_BROWSER_EVENT = "folia-android-background"
         const val SYSTEM_THEME_CHANGED_BROWSER_EVENT = SystemThemeStateTracker.WEB_EVENT_NAME
@@ -279,8 +280,10 @@ internal class PluginSystemBridgeHandler(
     fun getImmersiveMode(call: PluginCall) {
         val act = runtime.resolveActivity() as? MainActivity
         val state = systemBarsStateOverride?.invoke() ?: act?.currentSystemBarsState ?: SystemBarsState.DEFAULT
+        val immersiveRequested = immersiveRequestedOverride?.invoke() ?: act?.immersiveRequested ?: state.immersive
         val result = JSObject().apply {
             put("immersive", state.immersive)
+            put("immersiveRequested", immersiveRequested)
             put("statusBarVisible", state.statusBarVisible)
             put("navigationBarVisible", state.navigationBarVisible)
         }
