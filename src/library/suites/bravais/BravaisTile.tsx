@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
+import React, { memo, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { WallTitle } from '../../../components/wall/WallTitle';
 import { useWallPosterArtwork } from '../../../components/wall/useWallPosterArtwork';
 import { parseWallSlotKey } from '../../../components/wall/wallSlots';
@@ -23,6 +23,7 @@ import { useBravaisArtistTone } from './bravaisArtistTone';
 import { noteCoverFlightSource } from './bravaisCoverFlight';
 import { BRAVAIS_ALBUM_MOSAIC_PX, mosaicPlacement, shardPlacement, useBravaisCoverSpots } from './bravaisAlbumWall';
 import { resolveBravaisTileForm } from './bravaisTileForm';
+import { resolveBravaisTileA11y } from './bravaisTileA11y';
 import './bravaisTileKinds.css';
 import { getWaveStagger, WALL_WAVE_IN_MS, WALL_WAVE_LIFT, WALL_WAVE_OUT_MS } from './bravaisWallWave';
 
@@ -88,6 +89,8 @@ type BravaisTileProps = {
     linked?: boolean;
     /** 处于「管理隐藏」视图时才渲染隐藏眼睛按钮，避免常规浏览为每张歌单卡挂载不可见的 SVG 与 useTranslation。 */
     managingHidden?: boolean;
+    /** 仅显示正在播放的歌曲序号（#930）：非当前歌曲的序号角标在 CSS 中隐藏，不纳入可访问名称。 */
+    badgeCurrentOnly?: boolean;
     pixelScale: number;
     /** 换层转场降级成淡入淡出（bravaisMotion）。 */
     reducedMotion: boolean;
@@ -161,6 +164,7 @@ function BravaisTile({
     queued,
     linked = false,
     managingHidden = false,
+    badgeCurrentOnly = false,
     pixelScale,
     reducedMotion,
     entrance = null,
@@ -168,6 +172,7 @@ function BravaisTile({
     handlers,
 }: BravaisTileProps) {
     countRender('BravaisTile');
+    const tileIdPrefix = useId();
     const faceRef = useRef<HTMLElement>(null);
     const target: BravaisTileFace = { item, kind, seeThrough };
     const [shown, setShown] = useState<BravaisTileFace>(target);
@@ -333,6 +338,14 @@ function BravaisTile({
         };
     }, []);
     const isCurrent = Boolean(display && nowPlayingKey && display.key === nowPlayingKey);
+    const tileA11y = resolveBravaisTileA11y({
+        idPrefix: tileIdPrefix,
+        item: display,
+        isHeading,
+        isExpanded,
+        isCurrent,
+        badgeCurrentOnly,
+    });
     const form = display ? resolveBravaisTileForm(display) : 'poster';
     const isStack = form === 'stack';
     const isPortrait = form === 'portrait';
@@ -419,7 +432,7 @@ function BravaisTile({
                 style={display && !face.seeThrough && !isHeading ? { backgroundImage: cover } : undefined}
                 data-bravais-art={art?.mode}
                 role={display && !isHeading ? (isExpanded ? 'group' : 'button') : undefined}
-                aria-label={display ? `${display.title} · ${display.subtitle}${display.trackCountLabel ? ` · ${display.trackCountLabel}` : ''}` : undefined}
+                aria-labelledby={tileA11y?.labelledBy}
                 aria-expanded={isTrack ? isExpanded : undefined}
                 tabIndex={-1}
                 onMouseDown={isWindow ? preventFocus : undefined}
@@ -428,10 +441,10 @@ function BravaisTile({
             >
                 {display && isHeading && (
                     <>
-                        <BravaisTileBadge item={display} current={false} />
+                        <BravaisTileBadge id={tileA11y?.badgeId} item={display} current={false} />
                         <span className="lattice-poster-copy">
-                            {display.title && <WallTitle title={display.title} expanded={false} targetPosterWidth={rect.width} maxLines={2} />}
-                            {display.subtitle && <small title={display.subtitleHint}>{display.subtitle}</small>}
+                            {display.title && <WallTitle id={tileA11y?.titleId} title={display.title} expanded={false} targetPosterWidth={rect.width} maxLines={2} />}
+                            {display.subtitle && <small id={tileA11y?.subtitleId} title={display.subtitleHint}>{display.subtitle}</small>}
                         </span>
                     </>
                 )}
@@ -461,7 +474,7 @@ function BravaisTile({
                             </span>
                         )}
                         <span className="lattice-poster-shade" />
-                        <BravaisTileBadge item={display} current={isCurrent} />
+                        <BravaisTileBadge id={tileA11y?.badgeId} item={display} current={isCurrent} hidden={tileA11y?.badgeHidden} />
                         {((managingHidden && display.hideable) || display.selected) && (
                             <BravaisTileMarks
                                 item={display}
@@ -475,6 +488,7 @@ function BravaisTile({
                                 queued={queued}
                                 current={isCurrent}
                                 titleWidth={rect.width}
+                                titleId={tileA11y?.titleId}
                                 actions={handlers}
                             />
                         ) : (
@@ -484,13 +498,17 @@ function BravaisTile({
                             )}
                             <span className="lattice-poster-copy">
                                 <WallTitle
+                                    id={tileA11y?.titleId}
                                     title={display.title}
                                     expanded={false}
                                     targetPosterWidth={rect.width}
                                     variant={isPortrait ? form : undefined}
                                 />
-                                {display.subtitle && <small title={display.subtitleHint}>{display.subtitle}</small>}
+                                {display.subtitle && <small id={tileA11y?.subtitleId} title={display.subtitleHint}>{display.subtitle}</small>}
                             </span>
+                            {tileA11y?.showTrackCountSrOnly && display.trackCountLabel && (
+                                <span id={tileA11y.trackCountId} className="sr-only">{display.trackCountLabel}</span>
+                            )}
                             </>
                         )}
                         {/* Natural DOM paint order above copy/badge avoids extra z-index stacking contexts per tile. */}

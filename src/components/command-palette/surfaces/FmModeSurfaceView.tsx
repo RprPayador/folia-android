@@ -54,14 +54,14 @@ const FmModeSurfaceView: React.FC<FmModeSurfaceViewProps> = ({
 
     if (matches.length === 0) {
         return (
-            <div className="flex h-full flex-col items-center justify-center gap-2 px-6 py-12 text-center opacity-50">
+            <div className="flex h-full flex-col items-center justify-center gap-2 px-6 py-12 text-center text-[color:var(--text-tertiary)]">
                 <Radio size={26} />
                 <div className="text-sm">{t('commandPalette.empty', 'No matching command')}</div>
             </div>
         );
     }
 
-    const mutedText = isDaylight ? 'text-black/45' : 'text-white/45';
+    const mutedText = 'text-[color:var(--text-tertiary)]';
     const idleBg = isDaylight ? 'hover:bg-black/[0.06]' : 'hover:bg-white/[0.08]';
     const activeBg = isDaylight ? 'bg-black/[0.08]' : 'bg-white/[0.12]';
 
@@ -73,7 +73,7 @@ const FmModeSurfaceView: React.FC<FmModeSurfaceViewProps> = ({
                         <Radio size={22} style={{ color: theme.accentColor }} />
                         <div>
                             <div className="text-sm font-medium">{getPersonalFmPickerTitle(catalog)}</div>
-                            <div className="mt-0.5 text-xs opacity-50">
+                            <div className="mt-0.5 text-xs text-[color:var(--text-tertiary)]">
                                 {t('commandPalette.fmModeHint', 'Pick a scene to switch straight into scene mode')}
                             </div>
                         </div>

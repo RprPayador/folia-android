@@ -40,6 +40,8 @@ export type BravaisSeamSubscribe = {
 export type BravaisSeamDaily = {
     label: string;
     ariaLabel: string;
+    previousLabel: string;
+    nextLabel: string;
     disabled: boolean;
     onPrevious?: () => void;
     onNext?: () => void;

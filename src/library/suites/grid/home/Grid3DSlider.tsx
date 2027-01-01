@@ -813,7 +813,7 @@ export const Grid3DSlider: React.FC<Grid3DSliderProps> = ({
                             </div>
                         ))
                     ) : items.length === 0 ? (
-                        <div className="opacity-40 text-sm font-sans flex items-center justify-center w-[20vw] shrink-0 text-center">
+                        <div className="text-[color:var(--text-tertiary)] text-sm font-sans flex items-center justify-center w-[20vw] shrink-0 text-center">
                             {emptyMessage || t('ui.noItemsFound')}
                         </div>
                     ) : (
@@ -882,14 +882,14 @@ export const Grid3DSlider: React.FC<Grid3DSliderProps> = ({
                                                 </h3>
                                                 {secondaryText && (
                                                     <p
-                                                        className={`text-xs opacity-50 max-w-full mt-1 font-medium ${folderPath ? 'line-clamp-2 break-words' : 'truncate'}`}
+                                                        className={`text-xs text-[color:var(--text-tertiary)] max-w-full mt-1 font-medium ${folderPath ? 'line-clamp-2 break-words' : 'truncate'}`}
                                                         title={folderPath || undefined}
                                                     >
                                                         {secondaryText}
                                                     </p>
                                                 )}
                                                 {summaryText && (
-                                                    <p className="text-[10px] leading-snug opacity-45 mt-2 line-clamp-2">
+                                                    <p className="text-[10px] leading-snug text-[color:var(--text-tertiary)] mt-2 line-clamp-2">
                                                         {summaryText}
                                                     </p>
                                                 )}
@@ -916,7 +916,7 @@ export const Grid3DSlider: React.FC<Grid3DSliderProps> = ({
                     <h3 className="font-bold text-2xl truncate max-w-xl mx-auto" style={{ color: 'var(--text-primary)' }}>
                         {focusedDisplayName}
                     </h3>
-                    <p className="text-xs opacity-50 font-mono mt-1" style={{ color: 'var(--text-secondary)' }}>
+                    <p className="text-xs font-mono mt-1" style={{ color: 'var(--text-secondary)' }}>
                         {focusedItem.trackCount !== undefined ? `${focusedItem.trackCount} ${t('playlist.tracks') || 'songs'}` : ''}
                         {focusedSecondaryText ? ` • ${focusedSecondaryText}` : ''}
                     </p>

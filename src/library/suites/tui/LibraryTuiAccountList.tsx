@@ -128,7 +128,7 @@ const LibraryTuiAccountList: React.FC<LibraryTuiAccountListProps> = ({ account, 
                                     {providerDisplayName(t, provider)}
                                 </span>
                                 <span className="truncate opacity-70" data-tui-account-status>{statusOf(provider, t)}</span>
-                                <span className="truncate text-[12px] opacity-50">{actionLabel}</span>
+                                <span className="truncate text-[12px] text-[color:var(--text-tertiary)]">{actionLabel}</span>
                             </div>
                             <span className="text-right">
                                 {showLogout ? (
@@ -149,7 +149,7 @@ const LibraryTuiAccountList: React.FC<LibraryTuiAccountListProps> = ({ account, 
                     );
                 })}
             </div>
-            <div className="shrink-0 border-t border-current/10 px-4 py-1 text-[11px] opacity-50" data-tui-accounts-hints>{hints}</div>
+            <div className="shrink-0 border-t border-current/10 px-4 py-1 text-[11px] text-[color:var(--text-tertiary)]" data-tui-accounts-hints>{hints}</div>
         </div>
     );
 };

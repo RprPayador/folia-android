@@ -285,11 +285,7 @@ const NowPlayingToast: React.FC<NowPlayingToastProps> = ({
                                 一行是自己淡入淡出换掉的，不跟着进场动画走。
                                 高度写死成和 leading 一样的 10px：mode="wait" 换字的中途这一行是
                                 空的，不占住高度的话歌名会往上跳一下再落回来。 */}
-                            <div
-                                className={`h-[10px] text-[9px] font-semibold uppercase leading-[10px] tracking-[0.14em] select-none ${
-                                    isDaylight ? 'text-black/45' : 'text-white/45'
-                                }`}
-                            >
+                            <div className="h-[10px] text-[9px] font-semibold uppercase leading-[10px] tracking-[0.14em] select-none text-[color:var(--text-tertiary)]">
                                 <AnimatePresence mode="wait" initial={false}>
                                     <motion.span
                                         key={label}
@@ -304,11 +300,7 @@ const NowPlayingToast: React.FC<NowPlayingToastProps> = ({
                                 </AnimatePresence>
                             </div>
                             <div className="truncate text-[13px] font-bold leading-4">{shown.title}</div>
-                            <div
-                                className={`truncate text-[11px] font-medium leading-[14px] ${
-                                    isDaylight ? 'text-black/55' : 'text-white/50'
-                                }`}
-                            >
+                            <div className="truncate text-[11px] font-medium leading-[14px] text-[color:var(--text-tertiary)]">
                                 {shown.artist || t('player.unknownArtist')}
                             </div>
                         </motion.div>

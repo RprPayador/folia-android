@@ -121,7 +121,7 @@ const RemoteSheet: React.FC<RemoteSheetProps> = ({
                         <button
                             type="button"
                             {...roving.getTabProps('export')}
-                            data-on={tab === 'export'}
+                            data-on={view === 'export'}
                             className="remote-sheet__tab"
                             onClick={() => selectTab('export')}
                         >

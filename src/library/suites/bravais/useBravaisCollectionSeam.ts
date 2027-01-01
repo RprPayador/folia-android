@@ -189,6 +189,8 @@ export const useBravaisCollectionSeam = (input: BravaisCollectionSeamInput) => {
         return {
             label: mutation.dailyDate || t('home.todayRecommendations'),
             ariaLabel: t('home.recommendationDate'),
+            previousLabel: t('home.previousRecommendationDay'),
+            nextLabel: t('home.nextRecommendationDay'),
             disabled: isLoading,
             onPrevious: !styleShown && index + 1 < dates.length ? setDate(dates[index + 1]) : undefined,
             onNext: !styleShown && index > 0 ? setDate(dates[index - 1]) : undefined,
