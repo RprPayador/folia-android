@@ -163,4 +163,142 @@ describe('Bodian library adapter', () => {
         });
         await expect(bodianLibrary.getLikedSongIds!('100')).rejects.toMatchObject({ code: 'invalid-response' });
     });
+
+    it('fetches multi-page collected playlists concurrently with dedup, bounded concurrency, lower latency, and 60s cache reuse', async () => {
+        const total = 900;
+        const pageLatencyMs = 20;
+        const makeCollected = (offset: number, count: number) => Array.from({ length: count }, (_, idx) => {
+            // Inject a duplicate on page 2 (same sourceType + id as item 1 on page 1) to verify deduplication.
+            const rawId = offset === 100 && idx === 0 ? 1 : offset + idx + 1;
+            return { id: rawId, name: `Collected ${rawId}`, sourceType: 4 };
+        });
+
+        let inFlight = 0;
+        let maxInFlight = 0;
+        request.mockImplementation(async (_op: string, params?: Record<string, unknown>) => {
+            const offset = typeof params?.offset === 'number' ? params.offset : 0;
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            const waitMs = offset === 0 ? pageLatencyMs : pageLatencyMs + Math.floor((total - offset) / 100) * 2;
+            await new Promise(resolve => setTimeout(resolve, waitMs));
+            inFlight -= 1;
+            return {
+                liked: offset === 0 ? { id: 9001, name: '喜欢', sourceType: 5, isFond: 1 } : {},
+                owned: offset === 0 ? { playLists: [{ id: 9002, name: '自建', sourceType: 1 }] } : {},
+                collected: { playLists: makeCollected(offset, Math.min(100, total - offset)), total },
+            };
+        });
+
+        const startedAt = performance.now();
+        const firstPage = await bodianLibrary.getUserPlaylists('100', 50, 0);
+        const elapsedMs = performance.now() - startedAt;
+
+        expect(maxInFlight).toBeGreaterThan(1);
+        expect(maxInFlight).toBeLessThanOrEqual(4);
+        // 9 pages serially at >= 20ms each would take >= 180ms; 1 probe + 2 concurrent batches of 4 stays well below.
+        expect(elapsedMs).toBeLessThan(150);
+        // 1 liked + 1 owned + 900 collected - 1 duplicate = 901 unique playlists.
+        expect(firstPage.total).toBe(901);
+        expect(firstPage.items[0].id).toBe('9001');
+        expect(firstPage.items[1].id).toBe('9002');
+        expect(firstPage.items[2].id).toBe('1');
+
+        const callsAfterFirst = request.mock.calls.length;
+        expect(callsAfterFirst).toBe(9);
+
+        // Subsequent offset > 0 within 60s reuses the cached snapshot without issuing network requests.
+        const laterPage = await bodianLibrary.getUserPlaylists('100', 50, 851);
+        expect(request).toHaveBeenCalledTimes(callsAfterFirst);
+        expect(laterPage.items).toHaveLength(50);
+        expect(laterPage.items[laterPage.items.length - 1].id).toBe('900');
+        expect(laterPage.hasMore).toBe(false);
+    });
+
+    it('falls back to serial pagination when a mixed collected page is empty and jumps cursor non-uniformly', async () => {
+        const requestedOffsets: number[] = [];
+        const makeCollected = (startId: number, count: number) => Array.from(
+            { length: count },
+            (_, idx) => ({ id: startId + idx, name: `P${startId + idx}`, sourceType: 4 }),
+        );
+
+        request.mockImplementation(async (_op: string, params?: Record<string, unknown>) => {
+            const offset = typeof params?.offset === 'number' ? params.offset : 0;
+            requestedOffsets.push(offset);
+            if (offset === 0) {
+                return {
+                    liked: {},
+                    owned: { playLists: [] },
+                    collected: { playLists: makeCollected(1, 100), total: 600, bodianPagination: { nextOffset: 100, hasMore: true } },
+                };
+            }
+            if (offset === 100) {
+                // Album-only mixed page: empty playLists but cursor jumps non-uniformly to 260.
+                return {
+                    liked: {},
+                    owned: { playLists: [] },
+                    collected: { playLists: [], total: 600, bodianPagination: { nextOffset: 260, hasMore: true } },
+                };
+            }
+            if (offset === 260) {
+                return {
+                    liked: {},
+                    owned: { playLists: [] },
+                    collected: { playLists: makeCollected(261, 20), total: 600, bodianPagination: { nextOffset: 280, hasMore: false } },
+                };
+            }
+            // Speculative concurrent pages (200/300/400) that may be in flight before offset=100 stops them.
+            return {
+                liked: {},
+                owned: { playLists: [] },
+                collected: { playLists: makeCollected(offset + 1, 100), total: 600, bodianPagination: { nextOffset: offset + 100, hasMore: true } },
+            };
+        });
+
+        const result = await bodianLibrary.getUserPlaylists('100', 200, 0);
+        expect(requestedOffsets).toContain(260);
+        expect(result.total).toBe(120);
+        expect(result.items.slice(0, 100).map(item => item.id)).toEqual(Array.from({ length: 100 }, (_, i) => String(i + 1)));
+        expect(result.items.slice(100).map(item => item.id)).toEqual(Array.from({ length: 20 }, (_, i) => String(261 + i)));
+    });
+
+    it('stops at the hard 20-page limit when an abnormal playlist cursor keeps advancing', async () => {
+        const requestedOffsets: number[] = [];
+        request.mockImplementation(async (_op: string, params?: Record<string, unknown>) => {
+            const offset = typeof params?.offset === 'number' ? params.offset : 0;
+            requestedOffsets.push(offset);
+            return {
+                liked: {},
+                owned: { playLists: [] },
+                collected: {
+                    playLists: [],
+                    bodianPagination: { nextOffset: offset + 100, hasMore: true },
+                },
+            };
+        });
+
+        const serialCapped = await bodianLibrary.getUserPlaylists('100', 50, 0);
+        expect(serialCapped.items).toEqual([]);
+        expect(requestedOffsets).toHaveLength(20);
+
+        // Concurrent path with huge total also respects the 20-page cap.
+        request.mockReset();
+        clearBodianLibraryCache();
+        requestedOffsets.length = 0;
+        request.mockImplementation(async (_op: string, params?: Record<string, unknown>) => {
+            const offset = typeof params?.offset === 'number' ? params.offset : 0;
+            requestedOffsets.push(offset);
+            return {
+                liked: {},
+                owned: { playLists: [] },
+                collected: {
+                    playLists: Array.from({ length: 100 }, (_, idx) => ({ id: offset + idx + 1, name: `C${offset + idx + 1}`, sourceType: 4 })),
+                    total: 5000,
+                },
+            };
+        });
+
+        const concurrentCapped = await bodianLibrary.getUserPlaylists('100', 50, 0);
+        expect(concurrentCapped.total).toBe(2000);
+        expect(requestedOffsets).toHaveLength(20);
+    });
 });
