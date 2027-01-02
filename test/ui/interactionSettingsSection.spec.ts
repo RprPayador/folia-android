@@ -230,4 +230,3 @@ test('toggles characterKeyShortcutMode across all three states and persists acro
         storedMode: 'require-modifier',
     });
 });
-
