@@ -524,47 +524,6 @@ export const useAudioSettingsStore = create<AudioSettingsState>((set, get) => ({
     },
 }));
 
-/**
- * The AudioSettings half of the former settings snapshot, for the surfaces that
- * legitimately edit this whole domain at once. Ordinary consumers select one field instead.
- */
-export const selectAudioSettingsSnapshot = (state: AudioSettingsState) => ({
-    audioQuality: state.audioQuality,
-    enableMediaCache: state.enableMediaCache,
-    mediaCacheLimitGb: state.mediaCacheLimitGb,
-    queueAddBehavior: state.queueAddBehavior,
-    autoPlayOnLaunch: state.autoPlayOnLaunch,
-    enableTranscodeFallback: state.enableTranscodeFallback,
-    playbackReportEnabled: state.playbackReportEnabled,
-    playbackFadeEnabled: state.playbackFadeEnabled,
-    autoSkipUnplayable: state.autoSkipUnplayable,
-    shuffleRoundNoRepeat: state.shuffleRoundNoRepeat,
-    audioOutputDeviceId: state.audioOutputDeviceId,
-    audioEqualizerSettings: state.audioEqualizerSettings,
-    isAudioEqualizerOpen: state.isAudioEqualizerOpen,
-    volume: state.volume,
-    isMuted: state.isMuted,
-    loopMode: state.loopMode,
-    setAudioQuality: state.setAudioQuality,
-    handleToggleMediaCache: state.handleToggleMediaCache,
-    handleSetMediaCacheLimitGb: state.handleSetMediaCacheLimitGb,
-    handleSetQueueAddBehavior: state.handleSetQueueAddBehavior,
-    handleToggleAutoPlayOnLaunch: state.handleToggleAutoPlayOnLaunch,
-    handleToggleTranscodeFallback: state.handleToggleTranscodeFallback,
-    handleSetPlaybackReport: state.handleSetPlaybackReport,
-    handleTogglePlaybackFade: state.handleTogglePlaybackFade,
-    handleToggleAutoSkipUnplayable: state.handleToggleAutoSkipUnplayable,
-    handleToggleShuffleRoundNoRepeat: state.handleToggleShuffleRoundNoRepeat,
-    handleSetAudioOutputDeviceId: state.handleSetAudioOutputDeviceId,
-    handleSetAudioEqualizerSettings: state.handleSetAudioEqualizerSettings,
-    handleApplyAudioSoundPreset: state.handleApplyAudioSoundPreset,
-    openAudioEqualizer: state.openAudioEqualizer,
-    closeAudioEqualizer: state.closeAudioEqualizer,
-    handleSetVolume: state.handleSetVolume,
-    handleToggleMute: state.handleToggleMute,
-    handleToggleLoopMode: state.handleToggleLoopMode,
-});
-
 // Module-level handles for the assembly layer; actions need no subscription, so importing them
 // where they are used keeps App.tsx out of the chain (see setStatusMessage).
 export const handleSetVolume = (val: number) => useAudioSettingsStore.getState().handleSetVolume(val);

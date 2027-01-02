@@ -62,31 +62,3 @@ export const useVisualizerAssetStore = create<VisualizerAssetState>((set) => ({
     setMonetPortraitImage: (image) => set({ monetPortraitImage: image }),
     setIsLoadingMonetPortraitImage: (loading) => set({ isLoadingMonetPortraitImage: loading }),
 }));
-
-/** The asset half of the former settings snapshot, for the settings surfaces that edit them. */
-export const selectVisualizerAssetSnapshot = (state: VisualizerAssetState) => ({
-    cappellaCustomAvatarImages: state.cappellaCustomAvatarImages,
-    cappellaCustomEmojiImages: state.cappellaCustomEmojiImages,
-    isLoadingCappellaCustomAvatarPack: state.isLoadingCappellaCustomAvatarPack,
-    isLoadingCappellaCustomEmojiPack: state.isLoadingCappellaCustomEmojiPack,
-    isLoadingMonetBackgroundImage: state.isLoadingMonetBackgroundImage,
-    isLoadingMonetPortraitImage: state.isLoadingMonetPortraitImage,
-    monetBackgroundImage: state.monetBackgroundImage,
-    monetPortraitImage: state.monetPortraitImage,
-    setCappellaCustomAvatarImages: state.setCappellaCustomAvatarImages,
-    setCappellaCustomEmojiImages: state.setCappellaCustomEmojiImages,
-    setIsLoadingCappellaCustomAvatarPack: state.setIsLoadingCappellaCustomAvatarPack,
-    setIsLoadingCappellaCustomEmojiPack: state.setIsLoadingCappellaCustomEmojiPack,
-    setIsLoadingMonetBackgroundImage: state.setIsLoadingMonetBackgroundImage,
-    setIsLoadingMonetPortraitImage: state.setIsLoadingMonetPortraitImage,
-    setMonetBackgroundImage: state.setMonetBackgroundImage,
-    setMonetPortraitImage: state.setMonetPortraitImage,
-    setStoredCappellaAvatarPack: state.setStoredCappellaAvatarPack,
-    setStoredCappellaEmojiPack: state.setStoredCappellaEmojiPack,
-    setStoredMonetBackgroundImage: state.setStoredMonetBackgroundImage,
-    setStoredMonetPortraitImage: state.setStoredMonetPortraitImage,
-    storedCappellaAvatarPack: state.storedCappellaAvatarPack,
-    storedCappellaEmojiPack: state.storedCappellaEmojiPack,
-    storedMonetBackgroundImage: state.storedMonetBackgroundImage,
-    storedMonetPortraitImage: state.storedMonetPortraitImage,
-});

@@ -6,7 +6,6 @@
 // lyrics look rather than which lyrics are chosen.
 
 import { create } from 'zustand';
-import { getLyricStaffPatternError } from '../utils/lyrics/staffCredits';
 import { legacyLyricFilterSetting, readLyricLineRules, storedLyricLineRules, type LyricLineRule } from '../utils/lyrics/lyricLineRules';
 import i18n from '../i18n/config';
 import { type LocalLyricsPriority, type LyricProviderSource } from '../types';
@@ -243,32 +242,3 @@ export const useLyricSettingsStore = create<LyricSettingsState>((set, get) => ({
         });
     },
 }));
-
-/** The lyric-sourcing half of the former settings snapshot. */
-export const selectLyricSettingsSnapshot = (state: LyricSettingsState) => ({
-    autoUseBestLyric: state.autoUseBestLyric,
-    preferredAlternativeLyricSource: state.preferredAlternativeLyricSource,
-    keepProviderWordTiming: state.keepProviderWordTiming,
-    localLyricsPriority: state.localLyricsPriority,
-    localLyricFormatOrder: state.localLyricFormatOrder,
-    globalLyricTimelineOffsetMs: state.globalLyricTimelineOffsetMs,
-    lyricLineRules: state.lyricLineRules,
-    lyricStaffPolicy: state.lyricStaffPolicy,
-    lyricStaffMinDwellSeconds: state.lyricStaffMinDwellSeconds,
-    lyricStaffAbsorbMode: state.lyricStaffAbsorbMode,
-    lyricStaffPattern: state.lyricStaffPattern,
-    autoAiLyricSegmentation: state.autoAiLyricSegmentation,
-    handleToggleAutoUseBestLyric: state.handleToggleAutoUseBestLyric,
-    handleSetPreferredAlternativeLyricSource: state.handleSetPreferredAlternativeLyricSource,
-    handleToggleKeepProviderWordTiming: state.handleToggleKeepProviderWordTiming,
-    handleSetLocalLyricsPriority: state.handleSetLocalLyricsPriority,
-    handleSetLocalLyricFormatOrder: state.handleSetLocalLyricFormatOrder,
-    handleSetGlobalLyricTimelineOffsetMs: state.handleSetGlobalLyricTimelineOffsetMs,
-    handleSetLyricLineRules: state.handleSetLyricLineRules,
-    handleSetLyricStaffPolicy: state.handleSetLyricStaffPolicy,
-    handleSetLyricStaffMinDwellSeconds: state.handleSetLyricStaffMinDwellSeconds,
-    handleSetLyricStaffAbsorbMode: state.handleSetLyricStaffAbsorbMode,
-    handleSetLyricStaffPattern: state.handleSetLyricStaffPattern,
-    handleToggleAutoAiLyricSegmentation: state.handleToggleAutoAiLyricSegmentation,
-    lyricStaffPatternError: getLyricStaffPatternError(state.lyricStaffPattern),
-});

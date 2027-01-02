@@ -124,22 +124,3 @@ export const useAutomixSettingsStore = create<AutomixSettingsState>((set, get) =
         set({ transitionAnimationCard: enable });
     },
 }));
-
-/**
- * The AutomixSettings half of the former settings snapshot, for the surfaces that
- * legitimately edit this whole domain at once. Ordinary consumers select one field instead.
- */
-export const selectAutomixSettingsSnapshot = (state: AutomixSettingsState) => ({
-    automixEnabled: state.automixEnabled,
-    transitionMode: state.transitionMode,
-    crossfadeMaxSec: state.crossfadeMaxSec,
-    transitionPerformance: state.transitionPerformance,
-    transitionAnimation: state.transitionAnimation,
-    transitionAnimationCard: state.transitionAnimationCard,
-    handleToggleAutomix: state.handleToggleAutomix,
-    handleSetTransitionMode: state.handleSetTransitionMode,
-    handleSetCrossfadeMaxSec: state.handleSetCrossfadeMaxSec,
-    handleToggleTransitionPerformance: state.handleToggleTransitionPerformance,
-    handleToggleTransitionAnimation: state.handleToggleTransitionAnimation,
-    handleToggleTransitionAnimationCard: state.handleToggleTransitionAnimationCard,
-});

@@ -7,7 +7,7 @@ import type { ThemeCacheSongKey } from '../../../services/themeCache';
 import type { VisualizerSettingsSection } from '../../../stores/useSettingsModalStore';
 import VisPlayground from '../../visualizer/window/VisPlayground';
 import { useVisualizerTunings } from '../../visualizer/useVisualizerTunings';
-import { backgroundTuningConfig } from '../../visualizer/tuningRegistry';
+import { backgroundTuningConfig, getBackgroundTunings } from '../../visualizer/tuningRegistry';
 import ThemePark from '../ThemePark';
 import SceneWindow from '../../scenes/settings/SceneWindow';
 import LyricFilterSettingsModal from '../LyricFilterSettingsModal';
@@ -15,17 +15,47 @@ import type { LyricFilterDraft } from '../LyricFilterSettingsModal';
 import GlobalLyricOffsetModal from './GlobalLyricOffsetModal';
 import { AiHelpPromptModal } from '../AiHelpPromptModal';
 import ReleaseNotesDialog from '../ReleaseNotesDialog';
-import { selectVisualizerSettingsSnapshot, useVisualizerSettingsStore } from '../../../stores/useVisualizerSettingsStore';
-import { selectVisualizerAssetSnapshot, useVisualizerAssetStore } from '../../../stores/useVisualizerAssetStore';
-import { selectLyricSettingsSnapshot, useLyricSettingsStore } from '../../../stores/useLyricSettingsStore';
-import { selectTypographySettingsSnapshot, useTypographySettingsStore } from '../../../stores/useTypographySettingsStore';
-import { selectPlayerChromeSettingsSnapshot, usePlayerChromeSettingsStore } from '../../../stores/usePlayerChromeSettingsStore';
-import { selectThemeSettingsSnapshot, useThemeSettingsStore } from '../../../stores/useThemeSettingsStore';
+import { useVisualizerSettingsStore, type VisualizerSettingsState } from '../../../stores/useVisualizerSettingsStore';
+import { useVisualizerAssetStore } from '../../../stores/useVisualizerAssetStore';
+import { useLyricSettingsStore } from '../../../stores/useLyricSettingsStore';
+import { useTypographySettingsStore } from '../../../stores/useTypographySettingsStore';
+import { usePlayerChromeSettingsStore } from '../../../stores/usePlayerChromeSettingsStore';
+import { useThemeSettingsStore } from '../../../stores/useThemeSettingsStore';
 
 // Renders the 8 nested subviews owned by SettingsModal and isolates visualizer/typography/lyric store subscriptions to subview boundaries.
 
 // The mods window (installed mods and the market), loaded when it is first opened.
 const ModsWindow = lazy(() => import('../../../mods/market/ModsWindow'));
+
+type SubviewVisualizerState = Pick<
+    VisualizerSettingsState,
+    | 'visualizerMode'
+    | 'visualizerOpacity'
+    | 'visualizerBackgroundMode'
+    | 'backgroundOpacity'
+    | 'disableVisualizerVignette'
+    | 'disableVisualizerGeometricBackground'
+    | 'urlBackgroundList'
+    | 'urlBackgroundSelectedId'
+> & Record<string, unknown>;
+
+const selectSubviewVisualizerState = (state: VisualizerSettingsState): SubviewVisualizerState => {
+    const record = state as unknown as Record<string, unknown>;
+    const selected: SubviewVisualizerState = {
+        visualizerMode: state.visualizerMode,
+        visualizerOpacity: state.visualizerOpacity,
+        visualizerBackgroundMode: state.visualizerBackgroundMode,
+        backgroundOpacity: state.backgroundOpacity,
+        disableVisualizerVignette: state.disableVisualizerVignette,
+        disableVisualizerGeometricBackground: state.disableVisualizerGeometricBackground,
+        urlBackgroundList: state.urlBackgroundList,
+        urlBackgroundSelectedId: state.urlBackgroundSelectedId,
+    };
+    for (const tuning of getBackgroundTunings()) {
+        selected[tuning.settingsKey] = record[tuning.settingsKey];
+    }
+    return selected;
+};
 
 interface VisPlaygroundSubviewProps {
     theme?: Theme;
@@ -40,12 +70,12 @@ const VisPlaygroundSubview: React.FC<VisPlaygroundSubviewProps> = ({
     initialVisualizerSection,
     onClose,
 }) => {
-    const {
-        useCoverColorBg,
-        staticMode,
-        handleToggleCoverColorBg: onToggleCoverColorBg,
-    } = useThemeSettingsStore(useShallow(selectThemeSettingsSnapshot));
-    const { transparentPlayerBackground } = usePlayerChromeSettingsStore(useShallow(selectPlayerChromeSettingsSnapshot));
+    const { useCoverColorBg, staticMode } = useThemeSettingsStore(useShallow(state => ({
+        useCoverColorBg: state.useCoverColorBg,
+        staticMode: state.staticMode,
+    })));
+    const onToggleCoverColorBg = useThemeSettingsStore(state => state.handleToggleCoverColorBg);
+    const transparentPlayerBackground = usePlayerChromeSettingsStore(state => state.transparentPlayerBackground);
     const {
         lyricsCustomFontFamily,
         lyricsCustomFontLabel,
@@ -68,33 +98,39 @@ const VisPlaygroundSubview: React.FC<VisPlaygroundSubviewProps> = ({
         subtitleFontWeight,
         subtitleFontFamily,
         subtitleFontFallbackFamilies,
-        handleToggleHidePlayerTranslationSubtitle: onToggleHidePlayerTranslationSubtitle,
-        handleToggleShowSubtitleTranslation: onToggleShowSubtitleTranslation,
-        handleSetSubtitleContentMode: onSubtitleContentModeChange,
-        handleSetSubtitleOverlayLayout: onSubtitleOverlayLayoutChange,
-        handleSetSubtitleOverlayOpacity: setSubtitleOverlayOpacity,
-        handleToggleSubtitleOverlayBackground: onToggleSubtitleOverlayBackground,
-        handleToggleSubtitleUpcomingLyricsBlur: onToggleSubtitleUpcomingLyricsBlur,
-        handleToggleShowHarmonySubtitle: onToggleShowHarmonySubtitle,
-        handleToggleHarmonySubtitleBackground: onToggleHarmonySubtitleBackground,
-        handleSetLyricsFontStyle: onLyricsFontStyleChange,
-        handleSetLyricsFontScale: onLyricsFontScaleChange,
-        handleSetSubtitleFontScale: onSubtitleFontScaleChange,
-        handleSetLyricsFontWeight: onLyricsFontWeightChange,
-        handleSetLyricsCustomFont: onLyricsCustomFontChange,
-        handleUploadLyricsCustomFont: onLyricsCustomFontUpload,
-        handleSetLyricsFontFallbackFamilies: onLyricsFontFallbackFamiliesChange,
-        handleSetSubtitleFontInheritsLyrics: onSubtitleFontInheritsLyricsChange,
-        handleSetSubtitleFontStyle: onSubtitleFontStyleChange,
-        handleSetSubtitleFontWeight: onSubtitleFontWeightChange,
-        handleSetSubtitleFontFamily: onSubtitleFontFamilyChange,
-        handleSetSubtitleFontFallbackFamilies: onSubtitleFontFallbackFamiliesChange,
-    } = useTypographySettingsStore(useShallow(selectTypographySettingsSnapshot));
-    const visualizerSettings = useVisualizerSettingsStore(useShallow(selectVisualizerSettingsSnapshot));
+    } = useTypographySettingsStore(useShallow(state => ({
+        lyricsCustomFontFamily: state.lyricsCustomFont?.family ?? null,
+        lyricsCustomFontLabel: state.lyricsCustomFont?.label ?? null,
+        hidePlayerTranslationSubtitle: state.hidePlayerTranslationSubtitle,
+        showSubtitleTranslation: state.showSubtitleTranslation,
+        subtitleContentMode: state.subtitleContentMode,
+        subtitleOverlayLayout: state.subtitleOverlayLayout,
+        subtitleOverlayOpacity: state.subtitleOverlayOpacity,
+        subtitleOverlayBackground: state.subtitleOverlayBackground,
+        subtitleUpcomingLyricsBlur: state.subtitleUpcomingLyricsBlur,
+        showHarmonySubtitle: state.showHarmonySubtitle,
+        harmonySubtitleBackground: state.harmonySubtitleBackground,
+        lyricsFontStyle: state.lyricsFontStyle,
+        lyricsFontScale: state.lyricsFontScale,
+        subtitleFontScale: state.subtitleFontScale,
+        lyricsFontWeight: state.lyricsFontWeight,
+        lyricsFontFallbackFamilies: state.lyricsFontFallbackFamilies,
+        subtitleFontInheritsLyrics: state.subtitleFontInheritsLyrics,
+        subtitleFontStyle: state.subtitleFontStyle,
+        subtitleFontWeight: state.subtitleFontWeight,
+        subtitleFontFamily: state.subtitleFontFamily,
+        subtitleFontFallbackFamilies: state.subtitleFontFallbackFamilies,
+    })));
+    const typographyActions = useTypographySettingsStore.getState();
+    const visualizerSettings = useVisualizerSettingsStore(useShallow(selectSubviewVisualizerState));
+    const visualizerActions = useVisualizerSettingsStore.getState();
     const {
         monetBackgroundImage,
         isLoadingMonetBackgroundImage,
-    } = useVisualizerAssetStore(useShallow(selectVisualizerAssetSnapshot));
+    } = useVisualizerAssetStore(useShallow(state => ({
+        monetBackgroundImage: state.monetBackgroundImage,
+        isLoadingMonetBackgroundImage: state.isLoadingMonetBackgroundImage,
+    })));
 
     return (
         <VisPlayground
@@ -121,23 +157,23 @@ const VisPlaygroundSubview: React.FC<VisPlaygroundSubviewProps> = ({
                 },
             }}
             backgroundActions={{
-                onModeChange: visualizerSettings.handleSetVisualizerBackgroundMode,
+                onModeChange: visualizerActions.handleSetVisualizerBackgroundMode,
                 common: {
                     onCoverColorChange: onToggleCoverColorBg,
-                    onOpacityChange: visualizerSettings.handleSetBackgroundOpacity,
-                    onDisableVignetteChange: visualizerSettings.handleToggleDisableVisualizerVignette,
-                    onDisableGeometricChange: visualizerSettings.handleToggleDisableVisualizerGeometricBackground,
+                    onOpacityChange: visualizerActions.handleSetBackgroundOpacity,
+                    onDisableVignetteChange: visualizerActions.handleToggleDisableVisualizerVignette,
+                    onDisableGeometricChange: visualizerActions.handleToggleDisableVisualizerGeometricBackground,
                 },
                 customImage: {
-                    onUpload: visualizerSettings.handleUploadMonetBackgroundImage,
-                    onClear: visualizerSettings.handleClearMonetBackgroundImage,
+                    onUpload: visualizerActions.handleUploadMonetBackgroundImage,
+                    onClear: visualizerActions.handleClearMonetBackgroundImage,
                     isLoading: isLoadingMonetBackgroundImage,
                 },
                 url: {
-                    onAdd: visualizerSettings.handleAddUrlBackgroundItem,
-                    onUpdate: visualizerSettings.handleUpdateUrlBackgroundItem,
-                    onDelete: visualizerSettings.handleDeleteUrlBackgroundItem,
-                    onSelect: visualizerSettings.handleSetUrlBackgroundSelectedId,
+                    onAdd: visualizerActions.handleAddUrlBackgroundItem,
+                    onUpdate: visualizerActions.handleUpdateUrlBackgroundItem,
+                    onDelete: visualizerActions.handleDeleteUrlBackgroundItem,
+                    onSelect: visualizerActions.handleSetUrlBackgroundSelectedId,
                 },
             }}
             hideTranslationSubtitle={hidePlayerTranslationSubtitle}
@@ -161,29 +197,29 @@ const VisPlaygroundSubview: React.FC<VisPlaygroundSubviewProps> = ({
             subtitleFontWeight={subtitleFontWeight}
             subtitleFontFamily={subtitleFontFamily}
             subtitleFontFallbackFamilies={subtitleFontFallbackFamilies}
-            onFontStyleChange={onLyricsFontStyleChange}
-            onFontScaleChange={onLyricsFontScaleChange}
-            onSubtitleFontScaleChange={onSubtitleFontScaleChange}
-            onFontWeightChange={onLyricsFontWeightChange}
-            onCustomFontChange={onLyricsCustomFontChange}
-            onUploadCustomFont={onLyricsCustomFontUpload}
-            onFontFallbackFamiliesChange={onLyricsFontFallbackFamiliesChange}
-            onSubtitleFontInheritsLyricsChange={onSubtitleFontInheritsLyricsChange}
-            onSubtitleFontStyleChange={onSubtitleFontStyleChange}
-            onSubtitleFontWeightChange={onSubtitleFontWeightChange}
-            onSubtitleFontFamilyChange={onSubtitleFontFamilyChange}
-            onSubtitleFontFallbackFamiliesChange={onSubtitleFontFallbackFamiliesChange}
-            onVisualizerModeChange={visualizerSettings.handleSetVisualizerMode}
-            onVisualizerOpacityChange={visualizerSettings.handleSetVisualizerOpacity}
-            onToggleHideTranslationSubtitle={onToggleHidePlayerTranslationSubtitle}
-            onToggleShowSubtitleTranslation={onToggleShowSubtitleTranslation}
-            onSubtitleContentModeChange={onSubtitleContentModeChange}
-            onSubtitleOverlayLayoutChange={onSubtitleOverlayLayoutChange}
-            onSubtitleOverlayOpacityChange={setSubtitleOverlayOpacity}
-            onToggleSubtitleOverlayBackground={onToggleSubtitleOverlayBackground}
-            onToggleSubtitleUpcomingLyricsBlur={onToggleSubtitleUpcomingLyricsBlur}
-            onToggleShowHarmonySubtitle={onToggleShowHarmonySubtitle}
-            onToggleHarmonySubtitleBackground={onToggleHarmonySubtitleBackground}
+            onFontStyleChange={typographyActions.handleSetLyricsFontStyle}
+            onFontScaleChange={typographyActions.handleSetLyricsFontScale}
+            onSubtitleFontScaleChange={typographyActions.handleSetSubtitleFontScale}
+            onFontWeightChange={typographyActions.handleSetLyricsFontWeight}
+            onCustomFontChange={typographyActions.handleSetLyricsCustomFont}
+            onUploadCustomFont={typographyActions.handleUploadLyricsCustomFont}
+            onFontFallbackFamiliesChange={typographyActions.handleSetLyricsFontFallbackFamilies}
+            onSubtitleFontInheritsLyricsChange={typographyActions.handleSetSubtitleFontInheritsLyrics}
+            onSubtitleFontStyleChange={typographyActions.handleSetSubtitleFontStyle}
+            onSubtitleFontWeightChange={typographyActions.handleSetSubtitleFontWeight}
+            onSubtitleFontFamilyChange={typographyActions.handleSetSubtitleFontFamily}
+            onSubtitleFontFallbackFamiliesChange={typographyActions.handleSetSubtitleFontFallbackFamilies}
+            onVisualizerModeChange={visualizerActions.handleSetVisualizerMode}
+            onVisualizerOpacityChange={visualizerActions.handleSetVisualizerOpacity}
+            onToggleHideTranslationSubtitle={typographyActions.handleToggleHidePlayerTranslationSubtitle}
+            onToggleShowSubtitleTranslation={typographyActions.handleToggleShowSubtitleTranslation}
+            onSubtitleContentModeChange={typographyActions.handleSetSubtitleContentMode}
+            onSubtitleOverlayLayoutChange={typographyActions.handleSetSubtitleOverlayLayout}
+            onSubtitleOverlayOpacityChange={typographyActions.handleSetSubtitleOverlayOpacity}
+            onToggleSubtitleOverlayBackground={typographyActions.handleToggleSubtitleOverlayBackground}
+            onToggleSubtitleUpcomingLyricsBlur={typographyActions.handleToggleSubtitleUpcomingLyricsBlur}
+            onToggleShowHarmonySubtitle={typographyActions.handleToggleShowHarmonySubtitle}
+            onToggleHarmonySubtitleBackground={typographyActions.handleToggleHarmonySubtitleBackground}
             onClose={onClose}
         />
     );
@@ -204,10 +240,10 @@ const ThemeParkSubview: React.FC<ThemeParkSubviewProps> = ({
     onSaveAiTheme,
     onClose,
 }) => {
-    const {
-        useCoverColorBg,
-        staticMode,
-    } = useThemeSettingsStore(useShallow(selectThemeSettingsSnapshot));
+    const { useCoverColorBg, staticMode } = useThemeSettingsStore(useShallow(state => ({
+        useCoverColorBg: state.useCoverColorBg,
+        staticMode: state.staticMode,
+    })));
     const {
         showSubtitleTranslation,
         subtitleContentMode,
@@ -216,15 +252,28 @@ const ThemeParkSubview: React.FC<ThemeParkSubviewProps> = ({
         lyricsFontScale,
         lyricsFontWeight,
         lyricsCustomFontFamily,
-    } = useTypographySettingsStore(useShallow(selectTypographySettingsSnapshot));
-    const visualizerSettings = useVisualizerSettingsStore(useShallow(selectVisualizerSettingsSnapshot));
+    } = useTypographySettingsStore(useShallow(state => ({
+        showSubtitleTranslation: state.showSubtitleTranslation,
+        subtitleContentMode: state.subtitleContentMode,
+        subtitleOverlayLayout: state.subtitleOverlayLayout,
+        lyricsFontStyle: state.lyricsFontStyle,
+        lyricsFontScale: state.lyricsFontScale,
+        lyricsFontWeight: state.lyricsFontWeight,
+        lyricsCustomFontFamily: state.lyricsCustomFont?.family ?? null,
+    })));
+    const visualizerSettings = useVisualizerSettingsStore(useShallow(selectSubviewVisualizerState));
     const visualizerTunings = useVisualizerTunings();
     const {
         cappellaCustomEmojiImages,
         cappellaCustomAvatarImages,
         monetBackgroundImage,
         monetPortraitImage,
-    } = useVisualizerAssetStore(useShallow(selectVisualizerAssetSnapshot));
+    } = useVisualizerAssetStore(useShallow(state => ({
+        cappellaCustomEmojiImages: state.cappellaCustomEmojiImages,
+        cappellaCustomAvatarImages: state.cappellaCustomAvatarImages,
+        monetBackgroundImage: state.monetBackgroundImage,
+        monetPortraitImage: state.monetPortraitImage,
+    })));
 
     return (
         <ThemePark
@@ -262,6 +311,52 @@ const ThemeParkSubview: React.FC<ThemeParkSubviewProps> = ({
             onSaveCustomTheme={onSaveCustomTheme}
             onSaveAiTheme={onSaveAiTheme}
             onClose={onClose}
+        />
+    );
+};
+
+interface LyricFilterSettingsSubviewProps {
+    isDaylight: boolean;
+    currentSongTitle?: string | null;
+    loadLyricFilterPreview: () => Promise<LyricData | null>;
+    onClose: () => void;
+    onSave: (draft: LyricFilterDraft) => Promise<void> | void;
+}
+
+const LyricFilterSettingsSubview: React.FC<LyricFilterSettingsSubviewProps> = ({
+    isDaylight,
+    currentSongTitle,
+    loadLyricFilterPreview,
+    onClose,
+    onSave,
+}) => {
+    const {
+        lyricLineRules,
+        lyricStaffPolicy,
+        lyricStaffMinDwellSeconds,
+        lyricStaffAbsorbMode,
+        lyricStaffPattern,
+    } = useLyricSettingsStore(useShallow(state => ({
+        lyricLineRules: state.lyricLineRules,
+        lyricStaffPolicy: state.lyricStaffPolicy,
+        lyricStaffMinDwellSeconds: state.lyricStaffMinDwellSeconds,
+        lyricStaffAbsorbMode: state.lyricStaffAbsorbMode,
+        lyricStaffPattern: state.lyricStaffPattern,
+    })));
+
+    return (
+        <LyricFilterSettingsModal
+            isOpen
+            isDaylight={isDaylight}
+            currentSongTitle={currentSongTitle}
+            initialRules={lyricLineRules}
+            initialStaffPolicy={lyricStaffPolicy}
+            initialStaffMinDwellSeconds={lyricStaffMinDwellSeconds}
+            initialStaffAbsorbMode={lyricStaffAbsorbMode}
+            initialStaffPattern={lyricStaffPattern}
+            loadPreviewLyrics={loadLyricFilterPreview}
+            onClose={onClose}
+            onSave={onSave}
         />
     );
 };
@@ -326,95 +421,81 @@ export const SettingsModalSubviews: React.FC<SettingsModalSubviewsProps> = ({
     onCloseGlobalLyricOffset,
     onCloseAiHelpPrompt,
     onCloseReleaseNotes,
-}) => {
-    const {
-        lyricLineRules,
-        lyricStaffPolicy,
-        lyricStaffMinDwellSeconds,
-        lyricStaffAbsorbMode,
-        lyricStaffPattern,
-    } = useLyricSettingsStore(useShallow(selectLyricSettingsSnapshot));
+}) => (
+    <>
+        <AnimatePresence>
+            {showVisPlayground && (
+                <VisPlaygroundSubview
+                    theme={theme}
+                    isDaylight={isDaylight}
+                    initialVisualizerSection={initialVisualizerSection}
+                    onClose={onCloseVisPlayground}
+                />
+            )}
+        </AnimatePresence>
+        <AnimatePresence>
+            {showThemePark && (
+                <ThemeParkSubview
+                    themeParkInitialTheme={themeParkInitialTheme}
+                    isDaylight={isDaylight}
+                    onSaveCustomTheme={(dualTheme) => {
+                        onSaveCustomTheme(dualTheme);
+                        onDismissThemePark();
+                    }}
+                    onSaveAiTheme={(dualTheme, song, songKey) => {
+                        onSaveAiTheme(dualTheme, song, songKey);
+                        onDismissThemePark();
+                    }}
+                    onClose={onCloseThemePark}
+                />
+            )}
+        </AnimatePresence>
+        <AnimatePresence>
+            {showSceneWindow && (
+                <SceneWindow
+                    isDaylight={isDaylight}
+                    theme={theme}
+                    onClose={onCloseSceneWindow}
+                />
+            )}
+        </AnimatePresence>
+        <AnimatePresence>
+            {showModsWindow && (
+                <Suspense fallback={null}>
+                    <ModsWindow
+                        isDaylight={isDaylight}
+                        theme={theme ?? null}
+                        onClose={onCloseModsWindow}
+                    />
+                </Suspense>
+            )}
+        </AnimatePresence>
 
-    return (
-        <>
-            <AnimatePresence>
-                {showVisPlayground && (
-                    <VisPlaygroundSubview
-                        theme={theme}
-                        isDaylight={isDaylight}
-                        initialVisualizerSection={initialVisualizerSection}
-                        onClose={onCloseVisPlayground}
-                    />
-                )}
-            </AnimatePresence>
-            <AnimatePresence>
-                {showThemePark && (
-                    <ThemeParkSubview
-                        themeParkInitialTheme={themeParkInitialTheme}
-                        isDaylight={isDaylight}
-                        onSaveCustomTheme={(dualTheme) => {
-                            onSaveCustomTheme(dualTheme);
-                            onDismissThemePark();
-                        }}
-                        onSaveAiTheme={(dualTheme, song, songKey) => {
-                            onSaveAiTheme(dualTheme, song, songKey);
-                            onDismissThemePark();
-                        }}
-                        onClose={onCloseThemePark}
-                    />
-                )}
-            </AnimatePresence>
-            <AnimatePresence>
-                {showSceneWindow && (
-                    <SceneWindow
-                        isDaylight={isDaylight}
-                        theme={theme}
-                        onClose={onCloseSceneWindow}
-                    />
-                )}
-            </AnimatePresence>
-            <AnimatePresence>
-                {showModsWindow && (
-                    <Suspense fallback={null}>
-                        <ModsWindow
-                            isDaylight={isDaylight}
-                            theme={theme ?? null}
-                            onClose={onCloseModsWindow}
-                        />
-                    </Suspense>
-                )}
-            </AnimatePresence>
-
-            <LyricFilterSettingsModal
-                isOpen={showLyricFilterSettings}
+        {showLyricFilterSettings && (
+            <LyricFilterSettingsSubview
                 isDaylight={isDaylight}
                 currentSongTitle={currentSongTitle}
-                initialRules={lyricLineRules}
-                initialStaffPolicy={lyricStaffPolicy}
-                initialStaffMinDwellSeconds={lyricStaffMinDwellSeconds}
-                initialStaffAbsorbMode={lyricStaffAbsorbMode}
-                initialStaffPattern={lyricStaffPattern}
-                loadPreviewLyrics={loadLyricFilterPreview}
+                loadLyricFilterPreview={loadLyricFilterPreview}
                 onClose={onCloseLyricFilterSettings}
                 onSave={onSaveLyricFilterPattern}
             />
-            <GlobalLyricOffsetModal
-                isOpen={showGlobalLyricOffset}
-                isDaylight={isDaylight}
-                lyrics={currentLyrics}
-                lyricCurrentTime={lyricCurrentTime}
-                onClose={onCloseGlobalLyricOffset}
-            />
-            <AiHelpPromptModal
-                isOpen={showAiHelpPrompt}
-                isDaylight={isDaylight}
-                onClose={onCloseAiHelpPrompt}
-            />
-            <ReleaseNotesDialog
-                isOpen={showReleaseNotes}
-                isDaylight={isDaylight}
-                onClose={onCloseReleaseNotes}
-            />
-        </>
-    );
-};
+        )}
+        <GlobalLyricOffsetModal
+            isOpen={showGlobalLyricOffset}
+            isDaylight={isDaylight}
+            lyrics={currentLyrics}
+            lyricCurrentTime={lyricCurrentTime}
+            onClose={onCloseGlobalLyricOffset}
+        />
+        <AiHelpPromptModal
+            isOpen={showAiHelpPrompt}
+            isDaylight={isDaylight}
+            onClose={onCloseAiHelpPrompt}
+        />
+        <ReleaseNotesDialog
+            isOpen={showReleaseNotes}
+            isDaylight={isDaylight}
+            onClose={onCloseReleaseNotes}
+        />
+    </>
+);
