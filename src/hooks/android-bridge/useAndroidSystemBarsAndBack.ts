@@ -162,7 +162,12 @@ export const useAndroidSystemBarsAndBack = ({
     // (an event from before a request that is still in flight), and trusting one would drop the next
     // request. Every change of the desired state is sent exactly once.
     const requestedImmersiveRef = useRef<boolean | null>(null);
-    const lastSyncedAppearanceRef = useRef<{ light: boolean; immersive: boolean; isOverlayOpen: boolean } | null>(
+    const lastSyncedAppearanceRef = useRef<{
+        light: boolean;
+        immersive: boolean;
+        isOverlayOpen: boolean;
+        isDaylight: boolean;
+    } | null>(
         (() => {
             if (!isAndroidRestoredFromSavedState()) return null;
             const launchContext = readAndroidLaunchContextGlobal();
@@ -177,6 +182,7 @@ export const useAndroidSystemBarsAndBack = ({
                 light: launchContext.lightSystemBarsRequested,
                 immersive: launchContext.immersiveRequested,
                 isOverlayOpen: false,
+                isDaylight,
             };
         })(),
     );
@@ -259,10 +265,16 @@ export const useAndroidSystemBarsAndBack = ({
                 && lastSynced.light === darkIcons
                 && lastSynced.immersive === shouldImmerse
                 && lastSynced.isOverlayOpen === isOverlayOpen
+                && lastSynced.isDaylight === isDaylight
             ) {
                 return;
             }
-            lastSyncedAppearanceRef.current = { light: darkIcons, immersive: shouldImmerse, isOverlayOpen };
+            lastSyncedAppearanceRef.current = {
+                light: darkIcons,
+                immersive: shouldImmerse,
+                isOverlayOpen,
+                isDaylight,
+            };
             void plugin.setSystemBarAppearance({ light: darkIcons }).catch((error: unknown) => {
                 lastSyncedAppearanceRef.current = null;
                 warnAndroidBridge('setSystemBarAppearance', error, { light: darkIcons });

@@ -200,9 +200,10 @@ class MainActivity : BridgeActivity() {
             activity = this,
             sdkIntProvider = ::safeSdkInt,
             webViewProvider = { bridge?.webView },
-            onLightSystemBarsChanged = { systemBarsTracker.setLightSystemBars(it) },
+            onLightSystemBarsChanged = { systemBarsTracker.setThemeDefaultLightSystemBars(it) },
             onApplyWindowAppearance = ::applySystemBarAppearanceToWindow,
             onNotifyActiveLoginDialog = { notifyActiveLoginDialogOfHostConfigChange(resources.configuration, isInMultiWindowMode) },
+            hasExplicitSystemBarPolarity = { systemBarsTracker.hasExplicitLightSystemBars() },
         ).also { themeHostDelegate = it }
 
     private fun requireFoldablePostureDelegate(): MainActivityFoldablePostureDelegate =
@@ -244,7 +245,7 @@ class MainActivity : BridgeActivity() {
             savedThemeModeWireValue = intentState.savedThemeModeWireValue,
             savedSystemIsDaylight = intentState.savedSystemIsDaylight,
         )
-        systemBarsTracker.setLightSystemBars(initialLightBars)
+        systemBarsTracker.setThemeDefaultLightSystemBars(initialLightBars)
 
         configureEdgeToEdge()
         configureWebView()
@@ -679,7 +680,7 @@ class MainActivity : BridgeActivity() {
             windowBackgroundColorProvider = { ContextCompat.getColor(this, R.color.folia_window_background) },
         )
 
-    private fun applyNativeSurfaceBackground(light: Boolean = resolveNativeSurfaceLight()) {
+    internal fun applyNativeSurfaceBackground(light: Boolean = resolveNativeSurfaceLight()) {
         val surfaceColor = resolveNativeSurfaceColorInt(light)
         val currentBackground = window.decorView.background as? ColorDrawable
         if (currentBackground?.color != surfaceColor) {
@@ -759,7 +760,7 @@ class MainActivity : BridgeActivity() {
      * so rotations, window focus changes, and immersive toggles never revert daylight icons back to white.
      */
     fun setSystemBarAppearance(light: Boolean) {
-        systemBarsTracker.setLightSystemBars(light)
+        systemBarsTracker.setExplicitLightSystemBars(light)
         runOnUiThread {
             applySystemBarAppearanceToWindow(light)
         }

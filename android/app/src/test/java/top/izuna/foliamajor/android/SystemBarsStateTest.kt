@@ -105,6 +105,32 @@ class SystemBarsStateTest {
     }
 
     @Test
+    fun explicitLightSystemBarsProtectsAgainstThemeDefaultWritesUntilPageReloaded() {
+        val tracker = SystemBarsStateTracker()
+        assertFalse(tracker.hasExplicitLightSystemBars())
+        assertFalse(tracker.isLightSystemBars())
+
+        // 冷启动阶段未显式接管：主题默认极性可正常写入。
+        assertTrue(tracker.setThemeDefaultLightSystemBars(true))
+        assertTrue(tracker.isLightSystemBars())
+        assertFalse(tracker.hasExplicitLightSystemBars())
+
+        // WebView 显式接管深色页面极性（light=false）后，主题默认写入不得覆写。
+        tracker.setExplicitLightSystemBars(false)
+        assertTrue(tracker.hasExplicitLightSystemBars())
+        assertFalse(tracker.isLightSystemBars())
+        assertFalse(tracker.setThemeDefaultLightSystemBars(true))
+        assertFalse(tracker.isLightSystemBars())
+
+        // 页面重载后重置显式标记，但保留当前极性值避免闪烁，随后主题默认写入恢复生效。
+        tracker.markPageReloaded()
+        assertFalse(tracker.hasExplicitLightSystemBars())
+        assertFalse(tracker.isLightSystemBars())
+        assertTrue(tracker.setThemeDefaultLightSystemBars(true))
+        assertTrue(tracker.isLightSystemBars())
+    }
+
+    @Test
     fun imeVisibleZeroesBottomSafeInsetAndRestoresOnClose() {
         val tracker = SystemBarsStateTracker()
 
