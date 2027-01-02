@@ -90,6 +90,46 @@ describe('checkLintBaseline', () => {
         expect(ceilingEval.violations[0]).toContain('exceeding ceiling 92');
     });
 
+    it('blocks per-rule-ID net growth even when total stays flat or decreases', () => {
+        const base = { total: 92, byId: { UseKtx: 56, UnusedResources: 7, MissingTranslation: 4 } };
+        const flatSwap = {
+            total: 92,
+            byId: { UseKtx: 55, UnusedResources: 8, MissingTranslation: 4 },
+        };
+
+        const flatSwapEval = evaluateLintBaseline({
+            current: flatSwap,
+            maxIssues: 92,
+            base,
+            baseRef: 'origin/main',
+        });
+        expect(flatSwapEval.ok).toBe(false);
+        expect(flatSwapEval.increasedIds).toEqual([
+            { id: 'UnusedResources', previous: 7, current: 8, delta: 1 },
+        ]);
+        expect(flatSwapEval.violations).toEqual([
+            'Lint issue "UnusedResources" grew by +1 compared to origin/main (7 -> 8).',
+        ]);
+
+        const decreasedTotalWithNewRule = {
+            total: 90,
+            byId: { UseKtx: 53, UnusedResources: 7, MissingTranslation: 4, Recycle: 1 },
+        };
+        const newRuleEval = evaluateLintBaseline({
+            current: decreasedTotalWithNewRule,
+            maxIssues: 92,
+            base,
+            baseRef: 'origin/main',
+        });
+        expect(newRuleEval.ok).toBe(false);
+        expect(newRuleEval.increasedIds).toEqual([
+            { id: 'Recycle', previous: 0, current: 1, delta: 1 },
+        ]);
+        expect(newRuleEval.violations).toEqual([
+            'Lint issue "Recycle" grew by +1 compared to origin/main (0 -> 1).',
+        ]);
+    });
+
     it('signals ratchet tightening when issue count drops below the ceiling', () => {
         const reduced = { total: 88, byId: { UseKtx: 52 } };
         const evaluation = evaluateLintBaseline({
@@ -143,10 +183,17 @@ describe('checkDetektBaseline', () => {
             ]),
         );
         expect(HIGH_RISK_RULE_CEILINGS).toMatchObject({
-            TooGenericExceptionCaught: 55,
-            EmptyFunctionBlock: 15,
+            SwallowedException: 0,
+            ThrowingExceptionFromFinally: 0,
+            ImplicitDefaultLocale: 0,
+            UnsafeCallOnNullableType: 0,
+            TooGenericExceptionCaught: 53,
+            EmptyFunctionBlock: 7,
             TooGenericExceptionThrown: 14,
         });
+        expect(parsed.byRule.SwallowedException || 0).toBe(0);
+        expect(parsed.byRule.ThrowingExceptionFromFinally || 0).toBe(0);
+        expect(parsed.byRule.ImplicitDefaultLocale || 0).toBe(0);
         expect(parsed.byRule.TooGenericExceptionCaught).toBe(HIGH_RISK_RULE_CEILINGS.TooGenericExceptionCaught);
         expect(parsed.byRule.EmptyFunctionBlock).toBe(HIGH_RISK_RULE_CEILINGS.EmptyFunctionBlock);
         expect(parsed.byRule.TooGenericExceptionThrown).toBe(HIGH_RISK_RULE_CEILINGS.TooGenericExceptionThrown);
@@ -192,9 +239,11 @@ describe('checkDetektBaseline', () => {
     });
 
     it.each([
-        ['SwallowedException', 4],
-        ['TooGenericExceptionCaught', 55],
-        ['EmptyFunctionBlock', 15],
+        ['SwallowedException', 0],
+        ['ThrowingExceptionFromFinally', 0],
+        ['ImplicitDefaultLocale', 0],
+        ['TooGenericExceptionCaught', 53],
+        ['EmptyFunctionBlock', 7],
         ['TooGenericExceptionThrown', 14],
     ] as const)(
         'blocks %s growth even when low-risk entries decrease and total stays flat',
@@ -202,13 +251,13 @@ describe('checkDetektBaseline', () => {
             const base = {
                 total: MAX_DETEKT_BASELINE_ISSUES,
                 byRule: {
-                    LongMethod: 107,
-                    SwallowedException: 4,
-                    ThrowingExceptionFromFinally: 1,
-                    ImplicitDefaultLocale: 1,
+                    LongMethod: 101,
+                    SwallowedException: 0,
+                    ThrowingExceptionFromFinally: 0,
+                    ImplicitDefaultLocale: 0,
                     UnsafeCallOnNullableType: 0,
-                    TooGenericExceptionCaught: 55,
-                    EmptyFunctionBlock: 15,
+                    TooGenericExceptionCaught: 53,
+                    EmptyFunctionBlock: 7,
                     TooGenericExceptionThrown: 14,
                 },
             };
@@ -216,7 +265,7 @@ describe('checkDetektBaseline', () => {
                 total: MAX_DETEKT_BASELINE_ISSUES,
                 byRule: {
                     ...base.byRule,
-                    LongMethod: 106,
+                    LongMethod: 100,
                     [targetRule]: baseCount + 1,
                 },
             };
@@ -294,11 +343,11 @@ describe('checkDetektBaseline', () => {
     });
 
     it('signals ratchet tightening when issue count drops below the ceiling', () => {
-        const reduced = { total: 500, byRule: { LongMethod: 97, SwallowedException: 4 } };
+        const reduced = { total: 450, byRule: { LongMethod: 93, SwallowedException: 0 } };
         const evaluation = evaluateDetektBaseline({
             current: reduced,
-            maxIssues: 510,
-            base: { total: 510, byRule: { LongMethod: 107, SwallowedException: 4 } },
+            maxIssues: MAX_DETEKT_BASELINE_ISSUES,
+            base: { total: MAX_DETEKT_BASELINE_ISSUES, byRule: { LongMethod: 101, SwallowedException: 0 } },
             baseRef: 'origin/main',
             highRiskCeilings: HIGH_RISK_RULE_CEILINGS,
         });

@@ -294,7 +294,7 @@ class ExternalAudioMediaProxyTest {
             override fun write(src: ByteBuffer?, position: Long): Int = 0
             override fun size(): Long = 16L
             override fun truncate(size: Long): FileChannel = this
-            override fun force(metaData: Boolean) {}
+            override fun force(metaData: Boolean) = Unit
             override fun transferTo(position: Long, count: Long, target: WritableByteChannel?): Long = 0L
             override fun transferFrom(src: ReadableByteChannel?, position: Long, count: Long): Long = 0L
             override fun map(mode: MapMode?, position: Long, size: Long): MappedByteBuffer {
@@ -306,7 +306,7 @@ class ExternalAudioMediaProxyTest {
             }
 
             override fun tryLock(position: Long, size: Long, shared: Boolean): FileLock? = null
-            override fun implCloseChannel() {}
+            override fun implCloseChannel() = Unit
         }
 
         // Case 1: position(startOffset) throws IOException -> FileInputStream must be closed and proxy returns 404

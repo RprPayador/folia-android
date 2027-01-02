@@ -194,6 +194,10 @@ class NeteaseBridge(
             } catch (_: Exception) {
                 value
             }
+
+        private fun rethrowIfVirtualMachineError(cause: Throwable?) {
+            if (cause is VirtualMachineError) throw cause
+        }
     }
 
     data class BridgeResponse(
@@ -909,13 +913,13 @@ class NeteaseBridge(
                     return firstError.get() ?: BridgeResponse(502, """{"code":502,"msg":"Playlist detail chunk cancelled"}""")
                 } catch (err: ExecutionException) {
                     cancelRemainingFutures()
-                    val cause = err.cause
-                    if (cause is VirtualMachineError) throw cause
+                    rethrowIfVirtualMachineError(err.cause)
+                    Log.w(TAG, "[NeteaseBridge] Playlist detail chunk execution failed", err)
                     return firstError.get() ?: BridgeResponse(
                         502,
                         JSONObject().apply {
                             put("code", 502)
-                            put("msg", (cause ?: err).javaClass.simpleName)
+                            put("msg", (err.cause ?: err).javaClass.simpleName)
                         }.toString(),
                     )
                 } catch (_: InterruptedException) {

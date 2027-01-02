@@ -75,7 +75,11 @@ export function evaluateLintBaseline({
             const prevCount = base.byId[id] || 0;
             const nextCount = current.byId[id] || 0;
             if (nextCount > prevCount) {
-                increasedIds.push({ id, previous: prevCount, current: nextCount, delta: nextCount - prevCount });
+                const delta = nextCount - prevCount;
+                increasedIds.push({ id, previous: prevCount, current: nextCount, delta });
+                violations.push(
+                    `Lint issue "${id}" grew by +${delta} compared to ${baseRef || 'base'} (${prevCount} -> ${nextCount}).`,
+                );
             }
         }
     }

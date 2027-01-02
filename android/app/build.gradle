@@ -97,11 +97,13 @@ android {
     }
     lint {
         abortOnError = true
+        warningsAsErrors = true
         checkDependencies = false
         baseline = file("lint-baseline.xml")
         textReport = true
         xmlReport = true
         fatal 'NewApi', 'InlinedApi', 'UnusedAttribute', 'ScopedStorage'
+        disable += 'NewerVersionAvailable'
     }
 }
 

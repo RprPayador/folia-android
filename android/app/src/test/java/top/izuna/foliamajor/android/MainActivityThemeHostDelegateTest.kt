@@ -30,8 +30,8 @@ class MainActivityThemeHostDelegateTest {
         override fun getFloat(key: String?, defValue: Float): Float = values[key] as? Float ?: defValue
         override fun getBoolean(key: String?, defValue: Boolean): Boolean = values[key] as? Boolean ?: defValue
         override fun contains(key: String?): Boolean = values.containsKey(key)
-        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
-        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
 
         override fun edit(): SharedPreferences.Editor {
             if (throwOnEdit) throw IllegalStateException("disk full")

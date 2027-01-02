@@ -12,6 +12,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.X509EncodedKeySpec
+import java.util.Locale
 import java.util.zip.GZIPInputStream
 import javax.crypto.Cipher
 import javax.crypto.Mac
@@ -347,7 +348,7 @@ object NeteaseCrypto {
         val bytes = MessageDigest.getInstance("MD5").digest(input.toByteArray(StandardCharsets.UTF_8))
         val sb = StringBuilder(bytes.size * 2)
         for (b in bytes) {
-            sb.append(String.format("%02x", b.toInt() and 0xff))
+            sb.append(String.format(Locale.US, "%02x", b.toInt() and 0xff))
         }
         return sb.toString()
     }
