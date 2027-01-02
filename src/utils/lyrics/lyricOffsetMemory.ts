@@ -1,3 +1,5 @@
+import { readStoredJson, setStoredJson } from '../../stores/storagePrimitives';
+
 // src/utils/lyrics/lyricOffsetMemory.ts
 // Per-song memory for the manual lyric-timeline offset (the "歌词时间轴偏移" control).
 //
@@ -33,34 +35,19 @@ const hydrate = (): Map<string, number> => {
         return cache;
     }
     cache = new Map();
-    if (typeof window === 'undefined') {
-        return cache;
-    }
-    try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-            const parsed = JSON.parse(raw) as Record<string, unknown>;
-            for (const [key, value] of Object.entries(parsed)) {
-                if (typeof value === 'number' && Number.isFinite(value) && value !== 0) {
-                    cache.set(key, value);
-                }
+    const parsed = readStoredJson(STORAGE_KEY);
+    if (parsed && typeof parsed === 'object') {
+        for (const [key, value] of Object.entries(parsed)) {
+            if (typeof value === 'number' && Number.isFinite(value) && value !== 0) {
+                cache.set(key, value);
             }
         }
-    } catch {
-        // Corrupt or blocked storage: start empty. Never throw into the render/playback path.
     }
     return cache;
 };
 
 const persist = (map: Map<string, number>): void => {
-    if (typeof window === 'undefined') {
-        return;
-    }
-    try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(map)));
-    } catch {
-        // Storage full or blocked: keep the in-memory value, silently skip persistence.
-    }
+    setStoredJson(STORAGE_KEY, Object.fromEntries(map));
 };
 
 /** Saved offset (ms) for this song, or 0 when none was ever set - identical to the old reset default. */

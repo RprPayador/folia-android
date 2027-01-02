@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { readStoredJson, setStoredJson } from '../../stores/storagePrimitives';
 import type { FoliumEntryKind } from './FoliumMountHost';
 
 // src/mods/runtime/status.ts
@@ -58,12 +59,8 @@ interface FoliumStatusState {
 }
 
 const readMuted = (): string[] => {
-    try {
-        const saved: unknown = JSON.parse(localStorage.getItem(MUTED_STORAGE_KEY) ?? '[]');
-        return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
-    } catch {
-        return [];
-    }
+    const saved = readStoredJson(MUTED_STORAGE_KEY);
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
 };
 
 export const useFoliumStatusStore = create<FoliumStatusState>((set) => ({
@@ -261,11 +258,7 @@ export const setFoliumFaultNoticeMuted = (modId: string, mute: boolean) => {
     }
     const mutedNotices = Array.from(muted);
     useFoliumStatusStore.setState({ mutedNotices });
-    try {
-        localStorage.setItem(MUTED_STORAGE_KEY, JSON.stringify(mutedNotices));
-    } catch {
-        // Quota or private mode: the choice holds for this run.
-    }
+    setStoredJson(MUTED_STORAGE_KEY, mutedNotices);
 };
 
 /**

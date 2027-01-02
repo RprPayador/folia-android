@@ -1,4 +1,5 @@
 import type { LibrarySuiteLayout } from '../../core/suite/suite.contract';
+import { removeSessionKey } from '../../../stores/storagePrimitives';
 import { gridViewStateStorageKey } from './shared/gridViewRestore';
 import { artistGridStateStorageKey } from './artist/ArtistGridView';
 
@@ -11,11 +12,7 @@ import { artistGridStateStorageKey } from './artist/ArtistGridView';
 export const gridLayout: LibrarySuiteLayout = {
     forget: (sessionKey) => {
         if (!sessionKey) return;
-        try {
-            sessionStorage.removeItem(gridViewStateStorageKey(sessionKey));
-            sessionStorage.removeItem(artistGridStateStorageKey(sessionKey));
-        } catch {
-            // sessionStorage 不可用（隐私模式等）：本来也没有记录可忘。
-        }
+        removeSessionKey(gridViewStateStorageKey(sessionKey));
+        removeSessionKey(artistGridStateStorageKey(sessionKey));
     },
 };

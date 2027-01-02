@@ -17,6 +17,7 @@
 // elsewhere the leak costs a few MB a day - too little to be worth any visual difference.
 
 import { getElectronBridge } from '../platform/runtime';
+import { readStoredString } from '../stores/storagePrimitives';
 
 export const GLOW_BLUR_QUANTIZE_STORAGE_KEY = 'visualizer_glow_blur_quantize';
 
@@ -31,12 +32,8 @@ const isLinuxRuntime = () => {
 
 /** The stored choice, or the platform default when the user never touched the switch. */
 export const readStoredGlowBlurQuantize = (): boolean => {
-    try {
-        const stored = localStorage.getItem(GLOW_BLUR_QUANTIZE_STORAGE_KEY);
-        if (stored === 'true' || stored === 'false') return stored === 'true';
-    } catch {
-        // Storage blocked: fall through to the default.
-    }
+    const stored = readStoredString(GLOW_BLUR_QUANTIZE_STORAGE_KEY);
+    if (stored === 'true' || stored === 'false') return stored === 'true';
     return isLinuxRuntime();
 };
 

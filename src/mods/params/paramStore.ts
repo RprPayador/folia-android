@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { readStoredJson, setStoredJson } from '../../stores/storagePrimitives';
 import type { FoliumSetting, FoliumSettingAccess, FoliumSettingValues } from '../folium/contract';
 import { filterFoliumParamPatch, isFoliumSecretParam, mergeFoliumParamValues } from './params';
 
@@ -66,13 +67,7 @@ export const normalizeFoliumParamsPayload = (raw: unknown): ParamsByScope => {
     return Object.fromEntries(Object.entries(raw).filter(([, value]) => isPlainObject(value))) as ParamsByScope;
 };
 
-const load = (): ParamsByScope => {
-    try {
-        return normalizeFoliumParamsPayload(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}'));
-    } catch {
-        return {};
-    }
-};
+const load = (): ParamsByScope => normalizeFoliumParamsPayload(readStoredJson(STORAGE_KEY) ?? {});
 
 /*
  * Debounced persistence: a slider drag calls set() on every tick, and a
@@ -94,11 +89,7 @@ export const flushFoliumParamsSave = () => {
     const snapshot = pendingSave;
     pendingSave = null;
     if (!snapshot || !persistenceEnabled) return;
-    try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
-    } catch {
-        // Quota/private-mode failures must not break a drag; values stay in memory.
-    }
+    setStoredJson(STORAGE_KEY, snapshot);
 };
 
 const save = (byScope: ParamsByScope) => {

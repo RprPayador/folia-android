@@ -1,5 +1,6 @@
 import { parseWallSlotKey } from '../../../components/wall/wallSlots';
-import { BRAVAIS_LAYOUT_STORAGE_PREFIX } from './entry';
+import { readSessionString, removeSessionKey, setSessionJson } from '../../../stores/storagePrimitives';
+import { BRAVAIS_LAYOUT_STORAGE_PREFIX, installBravaisLayoutForgetHook } from './entry';
 import { BRAVAIS_BLOCK_SHAPE, EXPLORE_BLOCK_SIZE, nearestShapeBoundaryX, nearestShapeBoundaryY, type BravaisWallShape } from './bravaisWallShape';
 
 // src/library/suites/bravais/bravaisLayoutMemory.ts
@@ -30,14 +31,6 @@ export const EMPTY_BRAVAIS_LAYOUT: BravaisLayoutRecord = {
     anchorX: null,
     startSlotKey: null,
     focusSlotKey: null,
-};
-
-const storage = (): Storage | null => {
-    try {
-        return typeof sessionStorage === 'undefined' ? null : sessionStorage;
-    } catch {
-        return null;
-    }
 };
 
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -81,13 +74,15 @@ export const fitBravaisLayoutToShape = (record: BravaisLayoutRecord, shape: Brav
 };
 
 export const readBravaisLayout = (sessionKey: string): BravaisLayoutRecord | null => (
-    parseBravaisLayoutRecord(storage()?.getItem(BRAVAIS_LAYOUT_STORAGE_PREFIX + sessionKey) ?? null)
+    parseBravaisLayoutRecord(readSessionString(BRAVAIS_LAYOUT_STORAGE_PREFIX + sessionKey))
 );
 
 export const writeBravaisLayout = (sessionKey: string, record: BravaisLayoutRecord) => {
-    try {
-        storage()?.setItem(BRAVAIS_LAYOUT_STORAGE_PREFIX + sessionKey, JSON.stringify(record));
-    } catch {
-        // 配额满了或被禁用：布局记忆只是锦上添花。
-    }
+    setSessionJson(BRAVAIS_LAYOUT_STORAGE_PREFIX + sessionKey, record);
 };
+
+export const forgetBravaisLayout = (sessionKey: string) => {
+    removeSessionKey(BRAVAIS_LAYOUT_STORAGE_PREFIX + sessionKey);
+};
+
+installBravaisLayoutForgetHook(forgetBravaisLayout);

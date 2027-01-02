@@ -7,7 +7,7 @@ import {
     saveManyToCache,
     saveToCache,
 } from '../db';
-import { removeStoredKey } from '../../stores/storagePrimitives';
+import { readStoredJson, removeStoredKey, setStoredJson } from '../../stores/storagePrimitives';
 import { sanitizeDualTheme } from '../themeSanitizer';
 import { getSyncConfig, isSyncConfigured, setSyncStatus } from './syncConfig';
 import {
@@ -109,8 +109,6 @@ export type ThemeSyncUploadResult = {
     skippedRemoteThemeScan: boolean;
 };
 
-const isBrowser = () => typeof window !== 'undefined';
-
 const getConfiguredSync = () => {
     const config = getSyncConfig();
     return isSyncConfigured(config) ? config : null;
@@ -124,30 +122,24 @@ const isRemoteNewer = (remoteUpdatedAt: string | null | undefined, localUpdatedA
 };
 
 const readThemeSyncWatermark = (): ThemeSyncWatermark | null => {
-    if (!isBrowser()) {
+    const raw = readStoredJson(THEME_SYNC_WATERMARK_KEY);
+    if (!raw || typeof raw !== 'object') {
+        return null;
+    }
+    const parsed = raw as Partial<ThemeSyncWatermark>;
+    if (typeof parsed.localRegistrySignature !== 'string') {
         return null;
     }
 
-    try {
-        const parsed = JSON.parse(window.localStorage.getItem(THEME_SYNC_WATERMARK_KEY) ?? 'null') as Partial<ThemeSyncWatermark> | null;
-        if (!parsed || typeof parsed.localRegistrySignature !== 'string') {
-            return null;
-        }
-
-        return {
-            remoteThemesUpdatedAt: typeof parsed.remoteThemesUpdatedAt === 'string' ? parsed.remoteThemesUpdatedAt : null,
-            remoteThemeCount: typeof parsed.remoteThemeCount === 'number' ? parsed.remoteThemeCount : -1,
-            localRegistrySignature: parsed.localRegistrySignature,
-        };
-    } catch {
-        return null;
-    }
+    return {
+        remoteThemesUpdatedAt: typeof parsed.remoteThemesUpdatedAt === 'string' ? parsed.remoteThemesUpdatedAt : null,
+        remoteThemeCount: typeof parsed.remoteThemeCount === 'number' ? parsed.remoteThemeCount : -1,
+        localRegistrySignature: parsed.localRegistrySignature,
+    };
 };
 
 const writeThemeSyncWatermark = (watermark: ThemeSyncWatermark) => {
-    if (isBrowser()) {
-        window.localStorage.setItem(THEME_SYNC_WATERMARK_KEY, JSON.stringify(watermark));
-    }
+    setStoredJson(THEME_SYNC_WATERMARK_KEY, watermark);
 };
 
 const clearThemeSyncWatermark = () => {

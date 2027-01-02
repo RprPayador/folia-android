@@ -47,6 +47,17 @@ export const installBravaisTransitionHook = <Name extends keyof BravaisTransitio
     };
 };
 
+type BravaisLayoutForgetHook = (sessionKey: string) => void;
+let layoutForgetHook: BravaisLayoutForgetHook | null = null;
+
+/** 装上布局记忆清理钩子（由 bravaisLayoutMemory 在加载时注册，避免 entry 直接碰 sessionStorage 或静态引入它）。 */
+export const installBravaisLayoutForgetHook = (hook: BravaisLayoutForgetHook): (() => void) => {
+    layoutForgetHook = hook;
+    return () => {
+        if (layoutForgetHook === hook) layoutForgetHook = null;
+    };
+};
+
 const BravaisStage = React.lazy(() => import('./BravaisStage'));
 const BravaisHome = React.lazy(() => import('./BravaisHome'));
 const BravaisCollection = React.lazy(() => import('./BravaisCollection'));
@@ -240,11 +251,7 @@ const bravais: LibrarySuiteManifest = {
     },
     layout: {
         forget: sessionKey => {
-            try {
-                sessionStorage.removeItem(BRAVAIS_LAYOUT_STORAGE_PREFIX + sessionKey);
-            } catch {
-                // sessionStorage 不可用：本来也没有记录。
-            }
+            layoutForgetHook?.(sessionKey);
         },
     },
 };

@@ -1,4 +1,5 @@
 import type { OnlineProviderId } from '../../types/onlineMusic';
+import { readStoredString, removeStoredKey, setStoredString } from '../../stores/storagePrimitives';
 import { getFromCache, saveToCache } from '../db';
 
 // src/services/onlineMusic/providerStorage.ts
@@ -35,22 +36,21 @@ export const readProviderSessionValue = (
     key: string,
     legacyKeys: string[] = [],
 ): string | null => {
-    if (typeof localStorage === 'undefined') return null;
     const namespacedKey = getProviderSessionKey(providerId, key);
-    const current = localStorage.getItem(namespacedKey);
+    const current = readStoredString(namespacedKey);
     if (current != null) return current;
 
     for (const legacyKey of legacyKeys) {
-        const legacy = localStorage.getItem(legacyKey);
+        const legacy = readStoredString(legacyKey);
         if (legacy == null) continue;
-        localStorage.setItem(namespacedKey, legacy);
+        setStoredString(namespacedKey, legacy);
         return legacy;
     }
     return null;
 };
 
 export const writeProviderSessionValue = (providerId: OnlineProviderId, key: string, value: string): void => {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(getProviderSessionKey(providerId, key), value);
+    setStoredString(getProviderSessionKey(providerId, key), value);
 };
 
 export const removeProviderSessionValue = (
@@ -58,7 +58,6 @@ export const removeProviderSessionValue = (
     key: string,
     legacyKeys: string[] = [],
 ): void => {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.removeItem(getProviderSessionKey(providerId, key));
-    legacyKeys.forEach(legacyKey => localStorage.removeItem(legacyKey));
+    removeStoredKey(getProviderSessionKey(providerId, key));
+    legacyKeys.forEach(legacyKey => removeStoredKey(legacyKey));
 };

@@ -6,9 +6,14 @@ import {
     getStoredBoolean,
     getStoredString,
     listStoredKeysStartingWith,
+    readSessionJson,
+    readSessionString,
     readStoredJson,
     readStoredString,
+    removeSessionKey,
     removeStoredKey,
+    setSessionJson,
+    setSessionString,
     setStoredBoolean,
     setStoredJson,
     setStoredString,
@@ -60,6 +65,7 @@ const createThrowingStorage = () => {
 
 describe('safe storage primitives and store module evaluation under storage errors', () => {
     const originalDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    const originalSessionDescriptor = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
 
     const installThrowingLocalStorage = () => {
         const throwing = createThrowingStorage();
@@ -70,11 +76,24 @@ describe('safe storage primitives and store module evaluation under storage erro
         return throwing;
     };
 
+    const installThrowingSessionStorage = () => {
+        const throwing = createThrowingStorage();
+        Object.defineProperty(window, 'sessionStorage', {
+            configurable: true,
+            value: throwing,
+        });
+        return throwing;
+    };
+
     afterEach(() => {
         if (originalDescriptor) {
             Object.defineProperty(window, 'localStorage', originalDescriptor);
         }
+        if (originalSessionDescriptor) {
+            Object.defineProperty(window, 'sessionStorage', originalSessionDescriptor);
+        }
         window.localStorage.clear();
+        window.sessionStorage.clear();
         vi.restoreAllMocks();
         vi.resetModules();
     });
@@ -104,6 +123,95 @@ describe('safe storage primitives and store module evaluation under storage erro
         expect(throwing.setItem).toHaveBeenCalled();
         expect(throwing.removeItem).toHaveBeenCalled();
     });
+
+    it('reads, writes, and removes sessionStorage safely in normal, malformed, missing, and throwing environments', () => {
+        expect(readSessionString('missing_session')).toBeNull();
+        expect(readSessionJson('missing_session_json')).toBeNull();
+
+        setSessionString('session_str', 'hello');
+        expect(readSessionString('session_str')).toBe('hello');
+        removeSessionKey('session_str');
+        expect(readSessionString('session_str')).toBeNull();
+
+        setSessionJson('session_json', { focusedIndex: 2, dragX: -12 });
+        expect(readSessionJson('session_json')).toEqual({ focusedIndex: 2, dragX: -12 });
+
+        window.sessionStorage.setItem('broken_session_json', '{bad');
+        const parseErrorSpy = vi.fn();
+        expect(readSessionJson('broken_session_json', parseErrorSpy)).toBeNull();
+        expect(parseErrorSpy).toHaveBeenCalledTimes(1);
+
+        const throwing = installThrowingSessionStorage();
+        expect(readSessionString('session_str')).toBeNull();
+        expect(readSessionJson('session_json')).toBeNull();
+        expect(() => setSessionString('session_str', 'v')).not.toThrow();
+        expect(() => setSessionJson('session_json', { a: 1 })).not.toThrow();
+        expect(() => removeSessionKey('session_str')).not.toThrow();
+        expect(throwing.getItem).toHaveBeenCalled();
+        expect(throwing.setItem).toHaveBeenCalled();
+        expect(throwing.removeItem).toHaveBeenCalled();
+
+        Object.defineProperty(window, 'sessionStorage', {
+            configurable: true,
+            get() {
+                throw new DOMException('sessionStorage denied', 'SecurityError');
+            },
+        });
+        expect(readSessionString('session_str')).toBeNull();
+        expect(readSessionJson('session_json')).toBeNull();
+        expect(() => setSessionString('session_str', 'v')).not.toThrow();
+        expect(() => setSessionJson('session_json', { a: 1 })).not.toThrow();
+        expect(() => removeSessionKey('session_str')).not.toThrow();
+    });
+
+    it('degrades Batch 1 migrated modules safely under SecurityError and QuotaExceededError', async () => {
+        installThrowingLocalStorage();
+        installThrowingSessionStorage();
+
+        const [
+            providerStorageMod,
+            sortStoreMod,
+            gridRestoreMod,
+            gridLayoutMod,
+            appearanceCodecMod,
+            frameRateLimiterMod,
+            themeSyncRegistryMod,
+            syncCoordinatorMod,
+            syncRepositoryMod,
+        ] = await Promise.all([
+            import('../../../src/services/onlineMusic/providerStorage'),
+            import('../../../src/library/core/directory/useLocalTrackSortStore'),
+            import('../../../src/library/suites/grid/shared/gridViewRestore'),
+            import('../../../src/library/suites/grid/gridLayout'),
+            import('../../../src/utils/appearanceCodec'),
+            import('../../../src/utils/frameRateLimiter'),
+            import('../../../src/services/sync/themeSyncRegistry'),
+            import('../../../src/services/sync/syncCoordinator'),
+            import('../../../src/services/sync/syncRepository'),
+        ]);
+
+        expect(providerStorageMod.readProviderSessionValue('netease', 'cookie', ['netease_cookie'])).toBeNull();
+        expect(() => providerStorageMod.writeProviderSessionValue('netease', 'cookie', 'v')).not.toThrow();
+        expect(() => providerStorageMod.removeProviderSessionValue('netease', 'cookie', ['netease_cookie'])).not.toThrow();
+
+        expect(sortStoreMod.useLocalTrackSortStore.getState().field).toBe('fileName');
+        expect(sortStoreMod.useLocalTrackSortStore.getState().direction).toBe('asc');
+        expect(() => sortStoreMod.useLocalTrackSortStore.getState().setField('albumTrack')).not.toThrow();
+        expect(() => sortStoreMod.useLocalTrackSortStore.getState().setDirection('desc')).not.toThrow();
+        expect(sortStoreMod.useLocalTrackSortStore.getState().field).toBe('albumTrack');
+        expect(sortStoreMod.useLocalTrackSortStore.getState().direction).toBe('desc');
+
+        expect(gridRestoreMod.readStoredGridViewState('folia_gridview_state:v2:test')).toBeNull();
+        expect(() => gridLayoutMod.gridLayout.forget('online:a:playlist:1')).not.toThrow();
+
+        expect(appearanceCodecMod.readSavedCustomTheme()).toBeUndefined();
+        expect(() => frameRateLimiterMod.installGlobalVisualizerFrameRateLimiter()).not.toThrow();
+        frameRateLimiterMod.restoreGlobalVisualizerFrameRateLimiter();
+
+        await expect(themeSyncRegistryMod.readThemeSyncRegistry()).resolves.toEqual({});
+        expect(typeof syncCoordinatorMod.pullRemoteVisualSettings).toBe('function');
+        expect(typeof syncRepositoryMod.fetchRemoteSyncState).toBe('function');
+    }, 15_000);
 
     it('allows importing all 5 target settings stores and startup hook when localStorage throws', async () => {
         const securityError = new DOMException('storage denied', 'SecurityError');

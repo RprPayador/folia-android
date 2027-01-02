@@ -5,6 +5,7 @@ import {
     type AudioEffectSettings,
 } from './audioEffects';
 import { AUDIO_SOUND_PRESETS, isAudioSoundPresetId, type AudioSoundPresetId } from './audioPresets';
+import { readStoredJson, setStoredJson } from '../stores/storagePrimitives';
 
 export type AudioEqualizerCustomSlot = {
     gains: number[];
@@ -263,28 +264,13 @@ export const areAudioEqualizerSettingsEqual = (left: AudioEqualizerSettings, rig
 );
 
 export const readStoredAudioEqualizerSettings = (): AudioEqualizerSettings => {
-    if (typeof window === 'undefined') {
+    const saved = readStoredJson(AUDIO_EQUALIZER_STORAGE_KEY);
+    if (!saved) {
         return resolveAudioEqualizerSettings(DEFAULT_AUDIO_EQUALIZER_SETTINGS);
     }
-
-    try {
-        const saved = window.localStorage.getItem(AUDIO_EQUALIZER_STORAGE_KEY);
-        if (!saved) {
-            return resolveAudioEqualizerSettings(DEFAULT_AUDIO_EQUALIZER_SETTINGS);
-        }
-        return resolveAudioEqualizerSettings(JSON.parse(saved));
-    } catch {
-        return resolveAudioEqualizerSettings(DEFAULT_AUDIO_EQUALIZER_SETTINGS);
-    }
+    return resolveAudioEqualizerSettings(saved);
 };
 
 export const writeStoredAudioEqualizerSettings = (settings: AudioEqualizerSettings) => {
-    if (typeof window === 'undefined') {
-        return;
-    }
-    try {
-        window.localStorage.setItem(AUDIO_EQUALIZER_STORAGE_KEY, JSON.stringify(settings));
-    } catch {
-        // Storage may be unavailable or full in restricted WebViews.
-    }
+    setStoredJson(AUDIO_EQUALIZER_STORAGE_KEY, settings);
 };

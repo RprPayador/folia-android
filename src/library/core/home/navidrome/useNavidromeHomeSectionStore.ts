@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { readStoredString, setStoredString } from '../../../../stores/storagePrimitives';
 import { DEFAULT_NAVIDROME_HOME_SECTION, isNavidromeHomeSection, type NavidromeHomeSection } from './navidromeHomeModel';
 
 // src/library/core/home/navidrome/useNavidromeHomeSectionStore.ts
@@ -8,22 +9,12 @@ import { DEFAULT_NAVIDROME_HOME_SECTION, isNavidromeHomeSection, type NavidromeH
 const NAVIDROME_LAST_SECTION_KEY = 'folia_navidrome_last_section';
 
 const readStoredSection = (): NavidromeHomeSection => {
-    if (typeof window === 'undefined') return DEFAULT_NAVIDROME_HOME_SECTION;
-    try {
-        const saved = localStorage.getItem(NAVIDROME_LAST_SECTION_KEY);
-        if (isNavidromeHomeSection(saved)) return saved;
-    } catch (e) {
-        console.warn('[NavidromeGrid3DView] Failed to restore navidrome last section:', e);
-    }
-    return DEFAULT_NAVIDROME_HOME_SECTION;
+    const saved = readStoredString(NAVIDROME_LAST_SECTION_KEY);
+    return isNavidromeHomeSection(saved) ? saved : DEFAULT_NAVIDROME_HOME_SECTION;
 };
 
 const writeStoredSection = (section: NavidromeHomeSection) => {
-    try {
-        localStorage.setItem(NAVIDROME_LAST_SECTION_KEY, section);
-    } catch (e) {
-        console.warn('[NavidromeGrid3DView] Failed to save navidrome last section:', e);
-    }
+    setStoredString(NAVIDROME_LAST_SECTION_KEY, section);
 };
 
 type NavidromeHomeSectionState = {

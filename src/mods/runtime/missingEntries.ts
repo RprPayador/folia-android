@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { hasVisualizerMode } from '@/components/visualizer/registry';
 import { hasVisualizerBackgroundMode } from '@/components/visualizer/backgrounds/registry';
 import { useVisualizerSettingsStore } from '@/stores/useVisualizerSettingsStore';
+import { readStoredString } from '@/stores/storagePrimitives';
 import { visualizersRegistry } from '../folium/registries/visualizers';
 import { backgroundsRegistry } from '../folium/registries/backgrounds';
 
@@ -19,12 +20,8 @@ const VISUALIZER_MODE_KEY = 'visualizer_mode';
 const BACKGROUND_MODE_KEY = 'visualizer_background_mode';
 
 const readSaved = (key: string): string | null => {
-    try {
-        const saved = localStorage.getItem(key);
-        return saved && saved.startsWith('mod:') ? saved : null;
-    } catch {
-        return null;
-    }
+    const saved = readStoredString(key);
+    return saved && saved.startsWith('mod:') ? saved : null;
 };
 
 /** `mod:<modid>:<name>` → `<modid>`. */

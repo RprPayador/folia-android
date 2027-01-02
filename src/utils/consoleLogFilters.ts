@@ -9,6 +9,7 @@
 // Storage follows the project convention (direct localStorage, snake_case key, never throws).
 
 import type { ConsoleLevel } from './consoleLogBuffer';
+import { readStoredJson, setStoredJson } from '../stores/storagePrimitives';
 
 const STORAGE_KEY = 'console_log_filters';
 
@@ -30,30 +31,19 @@ const EMPTY: ConsoleLogFilters = { hiddenScopes: [], hiddenLevels: [] };
  * working. Stored as a hidden-list, anything new shows up.
  */
 export const readConsoleLogFilters = (): ConsoleLogFilters => {
-    if (typeof window === 'undefined') return EMPTY;
-    try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return EMPTY;
-        const parsed = JSON.parse(raw) as Partial<ConsoleLogFilters>;
-        return {
-            hiddenScopes: Array.isArray(parsed.hiddenScopes)
-                ? parsed.hiddenScopes.filter((item): item is string => typeof item === 'string')
-                : [],
-            hiddenLevels: Array.isArray(parsed.hiddenLevels)
-                ? parsed.hiddenLevels.filter((item): item is ConsoleLevel => typeof item === 'string')
-                : [],
-        };
-    } catch {
-        // Corrupt or blocked storage: show everything, which is the state before this file existed.
-        return EMPTY;
-    }
+    const raw = readStoredJson(STORAGE_KEY);
+    if (!raw || typeof raw !== 'object') return EMPTY;
+    const parsed = raw as Partial<ConsoleLogFilters>;
+    return {
+        hiddenScopes: Array.isArray(parsed.hiddenScopes)
+            ? parsed.hiddenScopes.filter((item): item is string => typeof item === 'string')
+            : [],
+        hiddenLevels: Array.isArray(parsed.hiddenLevels)
+            ? parsed.hiddenLevels.filter((item): item is ConsoleLevel => typeof item === 'string')
+            : [],
+    };
 };
 
 export const writeConsoleLogFilters = (filters: ConsoleLogFilters): void => {
-    if (typeof window === 'undefined') return;
-    try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(filters));
-    } catch {
-        // Storage full or blocked: the filters still apply for this session, they just don't last.
-    }
+    setStoredJson(STORAGE_KEY, filters);
 };

@@ -2,6 +2,7 @@
 // Shared helpers and global RAF gate for optional visualizer frame throttling.
 
 import type { VisualizerFrameRate } from '../types';
+import { readStoredString } from '../stores/storagePrimitives';
 
 type AnimationFrameCallback = FrameRequestCallback;
 type RequestAnimationFrameFn = (callback: AnimationFrameCallback) => number;
@@ -190,7 +191,7 @@ export const installGlobalVisualizerFrameRateLimiter = (overrideFrameRate?: Visu
     }
 
     const initialFrameRate = overrideFrameRate
-        ?? parseVisualizerFrameRate(window.localStorage.getItem(VISUALIZER_FRAME_RATE_STORAGE_KEY));
+        ?? parseVisualizerFrameRate(readStoredString(VISUALIZER_FRAME_RATE_STORAGE_KEY));
     if (initialFrameRate === 'off') {
         restoreGlobalVisualizerFrameRateLimiter();
         return;
