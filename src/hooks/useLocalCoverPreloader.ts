@@ -13,6 +13,11 @@ const PRELOAD_TIMEOUT_MS = 15_000;
 const preloadedUrls = new Map<string, true>();
 const pendingUrls = new Map<string, Promise<void>>();
 
+export const resetLocalCoverPreloaderCacheForTest = (): void => {
+  preloadedUrls.clear();
+  pendingUrls.clear();
+};
+
 const rememberPreloadedUrl = (url: string): void => {
   preloadedUrls.delete(url);
   preloadedUrls.set(url, true);
