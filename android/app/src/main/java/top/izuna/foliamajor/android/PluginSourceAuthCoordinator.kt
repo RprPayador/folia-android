@@ -20,6 +20,7 @@ import top.izuna.foliamajor.android.source.SourceCredentialStatus
 import top.izuna.foliamajor.android.source.SourceExternalAppRegistry
 import top.izuna.foliamajor.android.source.SourceProxyPolicy
 import top.izuna.foliamajor.android.source.SourceProxyRequest
+import top.izuna.foliamajor.android.source.SourceWebLoginPolicy
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.util.Locale
 import java.util.concurrent.ExecutorService
@@ -219,7 +220,7 @@ internal class PluginSourceAuthCoordinator(
                     if (clearOverride != null) {
                         clearOverride.invoke(policy.sourceId)
                     } else {
-                        SourceWebViewLoginDialog.clearPolicyCookies(policy)
+                        SourceWebLoginPolicy.clearPolicyCookies(policy)
                     }
                     runtime.safeResolve(call, payload, "clearSourceAuth")
                 }
@@ -240,7 +241,7 @@ internal class PluginSourceAuthCoordinator(
             return
         }
         val safeInitialUrl = rawInitialUrl?.takeIf {
-            SourceWebViewLoginDialog.isVerificationUrlForSource(sourceId, it, proxy.registry)
+            SourceWebLoginPolicy.isVerificationUrlForSource(sourceId, it, proxy.registry)
         }
         val act = runtime.resolveActivity()
         if (act == null || act.isFinishing || act.isDestroyed) {
