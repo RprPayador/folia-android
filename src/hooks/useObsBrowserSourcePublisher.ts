@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { getElectronMethod, hasElectronMethod } from '../platform/runtime';
+import { PlayerState } from '../types';
 import type {
     CappellaAvatarImage,
     CappellaEmojiImage,
@@ -68,6 +69,43 @@ type UseObsBrowserSourcePublisherOptions = {
     hideTranslationSubtitle: boolean;
     seed: string | number;
 };
+
+type ObsCustomImages = {
+    cappellaEmoji: CappellaEmojiImage[];
+    cappellaAvatar: CappellaAvatarImage[];
+    monetBackground: MonetBackgroundImage | null;
+    monetPortrait: MonetPortraitImage | null;
+    temperaLayer: { id: string; name: string; url: string }[];
+};
+
+const EMPTY_OBS_CUSTOM_IMAGES: ObsCustomImages = {
+    cappellaEmoji: [],
+    cappellaAvatar: [],
+    monetBackground: null,
+    monetPortrait: null,
+    temperaLayer: [],
+};
+
+const hasObsCustomImages = (images: ObsCustomImages): boolean => (
+    images.cappellaEmoji.length > 0
+    || images.cappellaAvatar.length > 0
+    || images.monetBackground !== null
+    || images.monetPortrait !== null
+    || images.temperaLayer.length > 0
+);
+
+const buildSilentObsAudio = (): ObsBrowserSourceAudio => ({
+    audioPower: 0,
+    bands: {
+        bass: 0,
+        lowMid: 0,
+        mid: 0,
+        vocal: 0,
+        treble: 0,
+    },
+    spectrum: [],
+    sentAtMs: Date.now(),
+});
 
 const emptyObsStatus = (): ObsBrowserSourceStatus => ({
     enabled: false,
@@ -172,16 +210,16 @@ export const useObsBrowserSourcePublisher = ({
     const temperaLayerImages = visualizerTunings?.tempera?.layerImages;
     const [status, setStatus] = useState<ObsBrowserSourceStatus>(() => emptyObsStatus());
     const [inlinedCover, setInlinedCover] = useState<ObsInlinedCover | null>(null);
-    const [obsCustomImages, setObsCustomImages] = useState<{
-        cappellaEmoji: CappellaEmojiImage[];
-        cappellaAvatar: CappellaAvatarImage[];
-        monetBackground: MonetBackgroundImage | null;
-        monetPortrait: MonetPortraitImage | null;
-        temperaLayer: { id: string; name: string; url: string }[];
-    }>({ cappellaEmoji: [], cappellaAvatar: [], monetBackground: null, monetPortrait: null, temperaLayer: [] });
+    const [obsCustomImages, setObsCustomImages] = useState<ObsCustomImages>(EMPTY_OBS_CUSTOM_IMAGES);
     const isExternallyRendering = status.enabled && status.clientCount > 0;
+    const isPlaying = playerState === PlayerState.PLAYING;
+    const isExternallyRenderingRef = useRef(isExternallyRendering);
     const lastPublishedClockRef = useRef<ObsBrowserSourceClock | null>(null);
     const lastClockPublishMsRef = useRef(0);
+    const clockInFlightRef = useRef(false);
+    const clockPendingRef = useRef(false);
+    const audioInFlightRef = useRef(false);
+    const wasAudioPollingRef = useRef(false);
     const configPublicationTrackerRef = useRef(new ObsBrowserSourceConfigPublicationTracker());
 
     const refreshStatus = useCallback(async () => {
@@ -229,6 +267,11 @@ export const useObsBrowserSourcePublisher = ({
     const obsCoverUrl = resolvePublishedObsCoverUrl(coverUrl, inlinedCover);
 
     useEffect(() => {
+        if (!status.enabled) {
+            setObsCustomImages(prev => (hasObsCustomImages(prev) ? EMPTY_OBS_CUSTOM_IMAGES : prev));
+            return;
+        }
+
         let cancelled = false;
 
         void Promise.all([
@@ -246,16 +289,14 @@ export const useObsBrowserSourcePublisher = ({
         }).catch(error => {
             console.warn('[OBS] Failed to resolve custom images for browser source', error);
             if (!cancelled) {
-                setObsCustomImages({
-                    cappellaEmoji: [], cappellaAvatar: [], monetBackground: null, monetPortrait: null, temperaLayer: [],
-                });
+                setObsCustomImages(EMPTY_OBS_CUSTOM_IMAGES);
             }
         });
 
         return () => {
             cancelled = true;
         };
-    }, [background?.customImage, cappellaCustomAvatarImages, cappellaCustomEmojiImages, monetPortraitImage, temperaLayerImages]);
+    }, [background?.customImage, cappellaCustomAvatarImages, cappellaCustomEmojiImages, monetPortraitImage, status.enabled, temperaLayerImages]);
 
     const config = useMemo<ObsBrowserSourceConfig>(() => {
         const resolvedBackground = {
@@ -363,19 +404,52 @@ export const useObsBrowserSourcePublisher = ({
         sentAtMs: Date.now(),
     }), [audioBands, audioPower]);
 
-    const publishClock = useCallback(() => {
+    const publishClockRef = useRef<(explicit?: boolean) => void>(() => {});
+
+    const publishClock = useCallback((explicit = false) => {
         const publishObsBrowserSourceClock = getElectronMethod('publishObsBrowserSourceClock');
         if (!publishObsBrowserSourceClock) {
+            return;
+        }
+
+        if (clockInFlightRef.current) {
+            if (explicit) {
+                clockPendingRef.current = true;
+            }
             return;
         }
 
         const nextClock = buildClock();
         lastPublishedClockRef.current = nextClock;
         lastClockPublishMsRef.current = nextClock.sentAtMs;
-        void publishObsBrowserSourceClock(nextClock).catch(error => {
-            console.warn('[OBS] Failed to publish browser source clock', error);
-        });
+        clockInFlightRef.current = true;
+        void publishObsBrowserSourceClock(nextClock)
+            .catch(error => {
+                console.warn('[OBS] Failed to publish browser source clock', error);
+            })
+            .finally(() => {
+                clockInFlightRef.current = false;
+                if (clockPendingRef.current && isExternallyRenderingRef.current) {
+                    clockPendingRef.current = false;
+                    publishClockRef.current(false);
+                }
+            });
     }, [buildClock]);
+
+    useEffect(() => {
+        publishClockRef.current = publishClock;
+    }, [publishClock]);
+
+    useEffect(() => {
+        isExternallyRenderingRef.current = isExternallyRendering;
+        if (!isExternallyRendering) {
+            clockPendingRef.current = false;
+        }
+        return () => {
+            isExternallyRenderingRef.current = false;
+            clockPendingRef.current = false;
+        };
+    }, [isExternallyRendering]);
 
     useEffect(() => {
         const tracker = configPublicationTrackerRef.current;
@@ -403,10 +477,16 @@ export const useObsBrowserSourcePublisher = ({
             return;
         }
 
-        publishClock();
-        const intervalId = window.setInterval(publishClock, OBS_CLOCK_INTERVAL_MS);
+        publishClock(true);
+        if (!isPlaying) {
+            return;
+        }
+
+        const intervalId = window.setInterval(() => {
+            publishClock(false);
+        }, OBS_CLOCK_INTERVAL_MS);
         return () => window.clearInterval(intervalId);
-    }, [isExternallyRendering, publishClock]);
+    }, [isExternallyRendering, isPlaying, publishClock]);
 
     useEffect(() => {
         if (!isExternallyRendering) {
@@ -429,7 +509,7 @@ export const useObsBrowserSourcePublisher = ({
             const expectedTime = resolveObsBrowserSourceClockTime(lastClock, nowMs)
                 + (lastClock.lyricOffsetMs ?? 0) / 1000;
             if (Math.abs(nextTime - expectedTime) >= OBS_CLOCK_JUMP_THRESHOLD_SEC) {
-                publishClock();
+                publishClock(true);
             }
         });
     }, [currentTime, isExternallyRendering, publishClock]);
@@ -439,19 +519,46 @@ export const useObsBrowserSourcePublisher = ({
             ? getElectronMethod('publishObsBrowserSourceAudio')
             : null;
         if (!publishObsBrowserSourceAudio) {
+            wasAudioPollingRef.current = false;
             return;
         }
 
-        const publishAudio = () => {
-            void publishObsBrowserSourceAudio(buildAudio()).catch(error => {
-                console.warn('[OBS] Failed to publish browser source audio', error);
-            });
+        const publishAudioSnapshot = (payload: ObsBrowserSourceAudio, force = false) => {
+            if (audioInFlightRef.current && !force) {
+                return;
+            }
+
+            const ownsInFlight = !audioInFlightRef.current;
+            if (ownsInFlight) {
+                audioInFlightRef.current = true;
+            }
+
+            void publishObsBrowserSourceAudio(payload)
+                .catch(error => {
+                    console.warn('[OBS] Failed to publish browser source audio', error);
+                })
+                .finally(() => {
+                    if (ownsInFlight) {
+                        audioInFlightRef.current = false;
+                    }
+                });
         };
 
-        publishAudio();
-        const intervalId = window.setInterval(publishAudio, OBS_AUDIO_INTERVAL_MS);
+        if (!isPlaying) {
+            if (wasAudioPollingRef.current) {
+                wasAudioPollingRef.current = false;
+                publishAudioSnapshot(buildSilentObsAudio(), true);
+            }
+            return;
+        }
+
+        wasAudioPollingRef.current = true;
+        publishAudioSnapshot(buildAudio());
+        const intervalId = window.setInterval(() => {
+            publishAudioSnapshot(buildAudio());
+        }, OBS_AUDIO_INTERVAL_MS);
         return () => window.clearInterval(intervalId);
-    }, [buildAudio, isExternallyRendering]);
+    }, [buildAudio, isExternallyRendering, isPlaying]);
 
     return {
         obsBrowserSourceStatus: status,
