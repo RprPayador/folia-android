@@ -8734,7 +8734,7 @@
   },
   "src/utils/appPlaybackHelpers.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
+      "count": 1
     }
   },
   "src/utils/appStageHelpers.ts": {
