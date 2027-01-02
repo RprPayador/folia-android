@@ -1120,11 +1120,6 @@
       "count": 1
     }
   },
-  "sources/bodian/client/bodianLibrary.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    }
-  },
   "sources/bodian/client/bodianNormalize.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
