@@ -6057,9 +6057,6 @@
   },
   "src/hooks/useAudioOutputDevices.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 4
-    },
-    "dedicatus/restricted-apis": {
       "count": 3
     }
   },
@@ -6183,11 +6180,6 @@
     },
     "react-hooks/exhaustive-deps": {
       "count": 3
-    }
-  },
-  "src/hooks/useOneTimeHint.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/hooks/useOnlineSongMetadataHydration.ts": {
@@ -6547,11 +6539,6 @@
       "count": 1
     }
   },
-  "src/library/core/collection/useHiddenCollectionsStore.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 2
-    }
-  },
   "src/library/core/directory/directorySession.ts": {
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
@@ -6580,11 +6567,6 @@
       "count": 2
     }
   },
-  "src/library/core/directory/useLocalTrackSortStore.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 4
-    }
-  },
   "src/library/core/home/home.contract.ts": {
     "@typescript-eslint/no-invalid-void-type": {
       "count": 1
@@ -6605,11 +6587,6 @@
   },
   "src/library/core/home/navidrome/useLibraryHomeNavidrome.ts": {
     "@typescript-eslint/unbound-method": {
-      "count": 2
-    }
-  },
-  "src/library/core/home/navidrome/useNavidromeHomeSectionStore.ts": {
-    "dedicatus/restricted-apis": {
       "count": 2
     }
   },
@@ -6675,11 +6652,6 @@
     },
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
-    }
-  },
-  "src/library/core/suite/useLibrarySuiteStore.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/library/registry.ts": {
@@ -6904,9 +6876,6 @@
   "src/library/suites/bravais/bravaisLayoutMemory.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/library/suites/bravais/bravaisLook.ts": {
@@ -6922,9 +6891,6 @@
   "src/library/suites/bravais/bravaisPlayingCard.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/library/suites/bravais/bravaisProjection.ts": {
@@ -6958,11 +6924,6 @@
   "src/library/suites/bravais/describeBravaisTrack.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
-    }
-  },
-  "src/library/suites/bravais/entry.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 1
     }
   },
   "src/library/suites/bravais/useBravaisArtistLinks.ts": {
@@ -7054,9 +7015,6 @@
     "@typescript-eslint/unbound-method": {
       "count": 1
     },
-    "dedicatus/restricted-apis": {
-      "count": 3
-    },
     "dedicatus/ui-literal-text": {
       "count": 1
     },
@@ -7094,9 +7052,6 @@
       "count": 4
     },
     "dedicatus/log-module-prefix": {
-      "count": 1
-    },
-    "dedicatus/restricted-apis": {
       "count": 1
     },
     "react-hooks/exhaustive-deps": {
@@ -7139,11 +7094,6 @@
   "src/library/suites/grid/directory/GridMapBatchPanel.tsx": {
     "@stylistic/indent": {
       "count": 5
-    }
-  },
-  "src/library/suites/grid/gridLayout.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/library/suites/grid/home/DesktopGrid3DSurface.tsx": {
@@ -7212,12 +7162,6 @@
   "src/library/suites/grid/shared/gridViewRestore.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/library/suites/grid/shared/hexViewport.ts": {
@@ -7692,9 +7636,6 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
-    },
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/mods/params/params.ts": {
@@ -7780,11 +7721,6 @@
       "count": 2
     }
   },
-  "src/mods/runtime/missingEntries.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 1
-    }
-  },
   "src/mods/runtime/omni/hostOmni.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
@@ -7828,9 +7764,6 @@
   "src/mods/runtime/status.ts": {
     "@typescript-eslint/no-dynamic-delete": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/mods/runtime/visualizer/hostVisualizer.ts": {
@@ -7984,16 +7917,6 @@
       "count": 1
     }
   },
-  "src/services/androidAiClient.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 9
-    }
-  },
-  "src/services/androidSourceProxy.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 3
-    }
-  },
   "src/services/appDatabase.ts": {
     "@stylistic/indent": {
       "count": 82
@@ -8089,9 +8012,6 @@
   "src/services/beatFx/beatFxLive.ts": {
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/services/beatFx/beatFxSource.ts": {
@@ -8524,11 +8444,6 @@
       "count": 1
     }
   },
-  "src/services/onlineMusic/providerStorage.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 9
-    }
-  },
   "src/services/onlineMusic/songMetadata.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
@@ -8572,11 +8487,6 @@
     },
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 3
-    }
-  },
-  "src/services/ponder/loopShuffleHint.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/services/prefetchService.ts": {
@@ -8654,9 +8564,6 @@
   "src/services/sync/syncCoordinator.ts": {
     "@typescript-eslint/no-unused-vars": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/services/sync/syncFingerprint.ts": {
@@ -8665,11 +8572,6 @@
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 6
-    }
-  },
-  "src/services/sync/syncRepository.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/services/sync/themeSyncRegistry.ts": {
@@ -8681,9 +8583,6 @@
     },
     "@typescript-eslint/use-unknown-in-catch-callback-variable": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 3
     }
   },
   "src/services/temperaImageArchive.ts": {
@@ -8831,11 +8730,6 @@
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
-    }
-  },
-  "src/stores/usePlayingSongLocatorStore.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/stores/useScratchpadStore.ts": {
@@ -9021,11 +8915,6 @@
       "count": 1
     }
   },
-  "src/utils/appearanceCodec.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 1
-    }
-  },
   "src/utils/appearanceImportPlan.ts": {
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 2
@@ -9034,11 +8923,6 @@
   "src/utils/artistTopSongsQueue.ts": {
     "@typescript-eslint/no-invalid-void-type": {
       "count": 1
-    }
-  },
-  "src/utils/audioEqualizer.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/utils/blobGuards.ts": {
@@ -9062,14 +8946,6 @@
     },
     "@typescript-eslint/no-unnecessary-type-arguments": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 2
-    }
-  },
-  "src/utils/consoleLogFilters.ts": {
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/utils/coverPlaceholders.ts": {
@@ -9092,14 +8968,6 @@
       "count": 2
     },
     "dedicatus/log-module-prefix": {
-      "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 1
-    }
-  },
-  "src/utils/glowBlurQuantize.ts": {
-    "dedicatus/restricted-apis": {
       "count": 1
     }
   },
@@ -9318,9 +9186,6 @@
   "src/utils/lyrics/lyricOffsetMemory.ts": {
     "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
-    },
-    "dedicatus/restricted-apis": {
-      "count": 2
     }
   },
   "src/utils/lyrics/lyricSegmentationRecord.ts": {

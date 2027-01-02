@@ -1,3 +1,5 @@
+import { readSessionJson, removeSessionKey } from '../../../../stores/storagePrimitives';
+
 // src/library/suites/grid/shared/gridViewRestore.ts
 // 「这个网格恢复后会聚焦到哪张卡片」的唯一真源。
 //
@@ -32,15 +34,8 @@ export const gridViewStateStorageKey = (collectionIdentity: string): string => (
 /** 读网格的布局记录；读不到或格式不对时返回 null（并清掉坏记录）。 */
 export const readStoredGridViewState = (storageKey: string | null): Partial<StoredGridViewNavigationState> | null => {
     if (!storageKey) return null;
-    const raw = sessionStorage.getItem(storageKey);
-    if (!raw) return null;
-    try {
-        const parsed = JSON.parse(raw) as Partial<StoredGridViewNavigationState>;
-        return parsed && typeof parsed === 'object' ? parsed : null;
-    } catch {
-        sessionStorage.removeItem(storageKey);
-        return null;
-    }
+    const parsed = readSessionJson(storageKey, () => removeSessionKey(storageKey));
+    return parsed && typeof parsed === 'object' ? parsed : null;
 };
 
 /**

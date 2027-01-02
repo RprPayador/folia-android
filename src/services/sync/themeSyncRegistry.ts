@@ -7,7 +7,7 @@ import {
 import { createNeteaseSongIdFingerprint, createSongSyncFingerprint } from './syncFingerprint';
 import type { SyncedThemeSource } from './syncTypes';
 import { getPlaybackSongKey } from '../../utils/appPlaybackGuards';
-import { removeStoredKey } from '../../stores/storagePrimitives';
+import { readStoredString, removeStoredKey } from '../../stores/storagePrimitives';
 
 // src/services/sync/themeSyncRegistry.ts
 // Tracks local AI theme cache entries that can be safely mapped to remote sync fingerprints.
@@ -49,11 +49,7 @@ const parseRegistryRecord = (value: unknown): ThemeSyncRegistryRecord | null => 
 };
 
 const readLegacyThemeSyncRegistry = () => {
-    if (typeof window === 'undefined') {
-        return { raw: null, records: [] as ThemeSyncRegistryRecord[] };
-    }
-
-    const raw = window.localStorage.getItem(THEME_SYNC_REGISTRY_KEY);
+    const raw = readStoredString(THEME_SYNC_REGISTRY_KEY);
     if (!raw) {
         return { raw: null, records: [] as ThemeSyncRegistryRecord[] };
     }
@@ -95,10 +91,8 @@ const migrateLegacyThemeSyncRegistry = async () => {
     });
     await upsertThemeRegistryEntries(recordsToMigrate);
 
-    if (typeof window !== 'undefined'
-        && window.localStorage.getItem(THEME_SYNC_REGISTRY_KEY) === legacy.raw
-    ) {
-        window.localStorage.removeItem(THEME_SYNC_REGISTRY_KEY);
+    if (readStoredString(THEME_SYNC_REGISTRY_KEY) === legacy.raw) {
+        removeStoredKey(THEME_SYNC_REGISTRY_KEY);
     }
 };
 

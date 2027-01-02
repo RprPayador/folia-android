@@ -2,6 +2,7 @@ import { Lightbulb } from 'lucide-react';
 import i18n from '../../i18n/config';
 import { usePonderStore } from '../../stores/usePonderStore';
 import { setStatusMessage, useStatusMessageStore } from '../../stores/useStatusMessageStore';
+import { readStoredString, setStoredString } from '../../stores/storagePrimitives';
 
 // src/services/ponder/loopShuffleHint.ts
 // 连点循环按钮时的「想找随机播放吗」提示。
@@ -33,20 +34,12 @@ export const advanceLoopPressStreak = (
 };
 
 const readShownCount = (): number => {
-    try {
-        const value = Number(localStorage.getItem(HINT_COUNT_STORAGE_KEY));
-        return Number.isFinite(value) && value > 0 ? value : 0;
-    } catch {
-        return 0;
-    }
+    const value = Number(readStoredString(HINT_COUNT_STORAGE_KEY));
+    return Number.isFinite(value) && value > 0 ? value : 0;
 };
 
 const writeShownCount = (count: number) => {
-    try {
-        localStorage.setItem(HINT_COUNT_STORAGE_KEY, String(count));
-    } catch {
-        // 写不进去就只在本次会话里少弹：宁可多弹一次，也不让按钮因为存储失败出错。
-    }
+    setStoredString(HINT_COUNT_STORAGE_KEY, String(count));
 };
 
 let streak: LoopPressStreak = { count: 0, lastAt: -Infinity };

@@ -19,6 +19,13 @@ import { openAIEndpointOf } from '../utils/openAIEndpoint';
 import { parseAiThemeJsonInput, THEME_GENERATION_PROMPT_PREFIX } from '../utils/aiThemePrompts';
 import { applyStoredAnimationIntensityToDualTheme } from './themePreferences';
 import { sanitizeDualTheme } from './themeSanitizer';
+import {
+    readSessionJson,
+    readStoredJson,
+    removeSessionKey,
+    setSessionJson,
+    setStoredJson,
+} from '../stores/storagePrimitives';
 
 // Android AI client: stores non-secret provider config in localStorage and API keys in native
 // Android Keystore (AES-256-GCM) with explicit tab-scoped sessionStorage fallback in Web Preview.
@@ -64,33 +71,22 @@ const EMPTY_PREVIEW_SECRETS: PreviewSecretBag = {
 let memoryPreviewSecrets: PreviewSecretBag = { ...EMPTY_PREVIEW_SECRETS };
 
 const readPreviewSecrets = (): PreviewSecretBag => {
-    try {
-        if (typeof sessionStorage === 'undefined') return { ...memoryPreviewSecrets };
-        const raw = sessionStorage.getItem(PREVIEW_SESSION_KEYS_STORAGE_KEY);
-        if (!raw) return { ...memoryPreviewSecrets };
-        const parsed = JSON.parse(raw) as Partial<PreviewSecretBag>;
-        return {
-            GEMINI_API_KEY: typeof parsed.GEMINI_API_KEY === 'string' ? parsed.GEMINI_API_KEY : '',
-            OPENAI_API_KEY: typeof parsed.OPENAI_API_KEY === 'string' ? parsed.OPENAI_API_KEY : '',
-            OPENAI_API_KEY_ENDPOINT: typeof parsed.OPENAI_API_KEY_ENDPOINT === 'string' ? parsed.OPENAI_API_KEY_ENDPOINT : null,
-        };
-    } catch {
-        return { ...memoryPreviewSecrets };
-    }
+    const raw = readSessionJson(PREVIEW_SESSION_KEYS_STORAGE_KEY);
+    if (!raw || typeof raw !== 'object') return { ...memoryPreviewSecrets };
+    const parsed = raw as Partial<PreviewSecretBag>;
+    return {
+        GEMINI_API_KEY: typeof parsed.GEMINI_API_KEY === 'string' ? parsed.GEMINI_API_KEY : '',
+        OPENAI_API_KEY: typeof parsed.OPENAI_API_KEY === 'string' ? parsed.OPENAI_API_KEY : '',
+        OPENAI_API_KEY_ENDPOINT: typeof parsed.OPENAI_API_KEY_ENDPOINT === 'string' ? parsed.OPENAI_API_KEY_ENDPOINT : null,
+    };
 };
 
 const writePreviewSecrets = (next: PreviewSecretBag): void => {
     memoryPreviewSecrets = { ...next };
-    try {
-        if (typeof sessionStorage !== 'undefined') {
-            if (!next.GEMINI_API_KEY && !next.OPENAI_API_KEY) {
-                sessionStorage.removeItem(PREVIEW_SESSION_KEYS_STORAGE_KEY);
-            } else {
-                sessionStorage.setItem(PREVIEW_SESSION_KEYS_STORAGE_KEY, JSON.stringify(next));
-            }
-        }
-    } catch {
-        // Memory fallback already updated.
+    if (!next.GEMINI_API_KEY && !next.OPENAI_API_KEY) {
+        removeSessionKey(PREVIEW_SESSION_KEYS_STORAGE_KEY);
+    } else {
+        setSessionJson(PREVIEW_SESSION_KEYS_STORAGE_KEY, next);
     }
 };
 
@@ -106,26 +102,21 @@ export const isAndroidAiKeystoreBacked = (): boolean => Boolean(
 
 /** Reads non-secret Android AI provider preferences from localStorage. */
 export const readAndroidAiSettings = (): AndroidAiSettings => {
-    try {
-        if (typeof localStorage === 'undefined') return { ...DEFAULT_ANDROID_AI_SETTINGS };
-        const raw = localStorage.getItem(ANDROID_AI_SETTINGS_STORAGE_KEY);
-        if (!raw) return { ...DEFAULT_ANDROID_AI_SETTINGS };
-        const parsed = JSON.parse(raw) as Partial<AndroidAiSettings>;
-        const provider = parsed.AI_PROVIDER === 'openai' ? 'openai' : 'gemini';
-        return {
-            AI_PROVIDER: provider,
-            AI_PROVIDER_PRESET: typeof parsed.AI_PROVIDER_PRESET === 'string' ? parsed.AI_PROVIDER_PRESET : '',
-            GEMINI_API_MODEL: typeof parsed.GEMINI_API_MODEL === 'string' ? parsed.GEMINI_API_MODEL : '',
-            OPENAI_API_URL: typeof parsed.OPENAI_API_URL === 'string' ? parsed.OPENAI_API_URL : '',
-            OPENAI_API_MODEL: typeof parsed.OPENAI_API_MODEL === 'string' ? parsed.OPENAI_API_MODEL : '',
-            OPENAI_API_TEMPERATURE: typeof parsed.OPENAI_API_TEMPERATURE === 'string' && parsed.OPENAI_API_TEMPERATURE.trim()
-                ? parsed.OPENAI_API_TEMPERATURE.trim()
-                : DEFAULT_OPENAI_TEMPERATURE,
-            OPENAI_API_STREAM: parsed.OPENAI_API_STREAM === true,
-        };
-    } catch {
-        return { ...DEFAULT_ANDROID_AI_SETTINGS };
-    }
+    const raw = readStoredJson(ANDROID_AI_SETTINGS_STORAGE_KEY);
+    if (!raw || typeof raw !== 'object') return { ...DEFAULT_ANDROID_AI_SETTINGS };
+    const parsed = raw as Partial<AndroidAiSettings>;
+    const provider = parsed.AI_PROVIDER === 'openai' ? 'openai' : 'gemini';
+    return {
+        AI_PROVIDER: provider,
+        AI_PROVIDER_PRESET: typeof parsed.AI_PROVIDER_PRESET === 'string' ? parsed.AI_PROVIDER_PRESET : '',
+        GEMINI_API_MODEL: typeof parsed.GEMINI_API_MODEL === 'string' ? parsed.GEMINI_API_MODEL : '',
+        OPENAI_API_URL: typeof parsed.OPENAI_API_URL === 'string' ? parsed.OPENAI_API_URL : '',
+        OPENAI_API_MODEL: typeof parsed.OPENAI_API_MODEL === 'string' ? parsed.OPENAI_API_MODEL : '',
+        OPENAI_API_TEMPERATURE: typeof parsed.OPENAI_API_TEMPERATURE === 'string' && parsed.OPENAI_API_TEMPERATURE.trim()
+            ? parsed.OPENAI_API_TEMPERATURE.trim()
+            : DEFAULT_OPENAI_TEMPERATURE,
+        OPENAI_API_STREAM: parsed.OPENAI_API_STREAM === true,
+    };
 };
 
 /** Persists non-secret Android AI provider preferences (never writes API keys here). */
@@ -143,13 +134,7 @@ export const writeAndroidAiSettings = (patch: Partial<AndroidAiSettings>): Andro
         OPENAI_API_TEMPERATURE: String(merged.OPENAI_API_TEMPERATURE || DEFAULT_OPENAI_TEMPERATURE).trim() || DEFAULT_OPENAI_TEMPERATURE,
         OPENAI_API_STREAM: merged.OPENAI_API_STREAM === true,
     };
-    try {
-        if (typeof localStorage !== 'undefined') {
-            localStorage.setItem(ANDROID_AI_SETTINGS_STORAGE_KEY, JSON.stringify(next));
-        }
-    } catch {
-        // Storage quota or restricted preview mode.
-    }
+    setStoredJson(ANDROID_AI_SETTINGS_STORAGE_KEY, next);
     return next;
 };
 

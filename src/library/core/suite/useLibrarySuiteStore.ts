@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { readStoredString, setStoredString } from '../../../stores/storagePrimitives';
 import type { LibrarySuiteId } from './suite.contract';
 import { LIBRARY_SUITE_INITIAL_CHOICE } from './librarySuites';
 
@@ -14,21 +15,12 @@ import { LIBRARY_SUITE_INITIAL_CHOICE } from './librarySuites';
 const LIBRARY_SUITE_STORAGE_KEY = 'library_suite';
 
 const readStoredSuite = (): LibrarySuiteId | null => {
-    if (typeof window === 'undefined') return null;
-    try {
-        const stored = localStorage.getItem(LIBRARY_SUITE_STORAGE_KEY);
-        return stored ? stored : null;
-    } catch {
-        return null;
-    }
+    const stored = readStoredString(LIBRARY_SUITE_STORAGE_KEY);
+    return stored ? stored : null;
 };
 
 const writeStoredSuite = (suite: LibrarySuiteId) => {
-    try {
-        localStorage.setItem(LIBRARY_SUITE_STORAGE_KEY, suite);
-    } catch {
-        // Keep the choice for this session when storage is unavailable.
-    }
+    setStoredString(LIBRARY_SUITE_STORAGE_KEY, suite);
 };
 
 type LibrarySuiteState = {

@@ -17,6 +17,7 @@ import { getPlaybackSongKey } from '../../../../utils/appPlaybackGuards';
 import { GridLocateButton } from '../../../../components/app/playing-song-locator/GridLocateButton';
 import { usePlaybackStore } from '../../../../stores/usePlaybackStore';
 import { usePlayingSongLocatorStore } from '../../../../stores/usePlayingSongLocatorStore';
+import { setSessionJson } from '../../../../stores/storagePrimitives';
 import { answerLocateRequest, locatePlayingSongOnPage } from '../../../../components/app/playing-song-locator/playingSongLocator';
 import { resolveLocateStep } from '../../../../components/app/playing-song-locator/resolveLocateStep';
 import { useFoliaHexViewport } from '../shared/useFoliaHexViewport';
@@ -765,7 +766,7 @@ export const GridView: React.FC<GridViewProps> = ({
             dragY: dragY.get(),
         };
 
-        sessionStorage.setItem(navigationStorageKey, JSON.stringify(state));
+        setSessionJson(navigationStorageKey, state);
         useLibraryBrowseSessionStore.getState().setFocusedEntry(sessionKey, focusedEntryKey ?? null);
     }, [dragX, dragY, gridItems, navigationStorageKey, sessionKey]);
 

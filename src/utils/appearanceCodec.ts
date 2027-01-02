@@ -1,4 +1,5 @@
 import { normalizeNowPlayingCardPosition, type NowPlayingCardPosition } from './nowPlayingCardPosition';
+import { readStoredJson } from '../stores/storagePrimitives';
 import {
     DEFAULT_CLADDAGH_TUNING,
     DEFAULT_DIORAMA_TUNING,
@@ -1199,12 +1200,6 @@ export const decompressConfig = (str: string): AppearanceConfig => {
 };
 
 export const readSavedCustomTheme = (): DualTheme | undefined => {
-    if (typeof window === 'undefined') return undefined;
-    const saved = localStorage.getItem('custom_dual_theme');
-    if (!saved) return undefined;
-    try {
-        return JSON.parse(saved) as DualTheme;
-    } catch {
-        return undefined;
-    }
+    const saved = readStoredJson('custom_dual_theme');
+    return saved ? (saved as DualTheme) : undefined;
 };

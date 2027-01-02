@@ -1,4 +1,5 @@
 import { beatImpact, downbeatImpact } from '../../stores/motionSignals';
+import { readStoredString } from '../../stores/storagePrimitives';
 import { createBeatFxClockState, stepBeatFxClock, type BeatFxEvent } from './clock';
 import type { BeatFxSourceKind } from './beatFxSource';
 
@@ -51,13 +52,7 @@ declare global {
  */
 const READY_HOLD_MS = 1500;
 
-const readDebugFlag = (): boolean => {
-    try {
-        return typeof localStorage !== 'undefined' && localStorage.getItem('folia.dev.beatFxDebug') === '1';
-    } catch {
-        return false;
-    }
-};
+const readDebugFlag = (): boolean => readStoredString('folia.dev.beatFxDebug') === '1';
 
 const debug: BeatFxDebug | null = (import.meta.env.DEV || readDebugFlag())
     ? {
