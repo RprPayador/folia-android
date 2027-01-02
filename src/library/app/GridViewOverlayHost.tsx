@@ -591,9 +591,11 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
             const localAlbumName = localAlbumEntity.displayName;
             const localCoverUrl = albumCoverUrl;
             const albumSongs = link.songs;
+            const albumSongIds = albumSongs.map(song => song.id);
             const albumArtist = resolveLocalAlbumArtistDisplay(
-                albumSongs.map(song => song.id),
+                albumSongIds,
                 localLibraryCatalog,
+                catalogIndex,
             );
             handlePushCollection({
                 source: 'local',
@@ -604,7 +606,7 @@ const GridViewOverlayHost: React.FC<GridViewOverlayHostProps> = ({
                 coverUrl: localCoverUrl,
                 description: albumArtist,
                 albumArtist,
-                songIds: albumSongs.map(song => song.id),
+                songIds: albumSongIds,
             });
         }
     }, [handlePushCollection, surfaceProps.localSongs, localLibraryCatalog, selectedCollection, showCatalogUnavailable]);

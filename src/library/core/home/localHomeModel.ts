@@ -18,14 +18,21 @@ export type LocalCoverAssetUrlResolver = (assetId: string | undefined, size?: nu
 
 /** 一组本地歌的自动封面（最近加入、带封面的那首的封面）。集合封面对话框预览「恢复默认」后的样子也用它。 */
 export const getLocalCoverUrl = (songs: LocalSong[], coverAssetUrl: LocalCoverAssetUrlResolver): string | undefined => {
-    const sortedSongs = [...songs].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
-    const preferredSong = sortedSongs.find(song => {
-        const hasEmbeddedCover = Boolean(coverAssetUrl(song.localCoverAssetId));
-        if (song.useOnlineCover) {
-            return song.onlineMetadata?.coverUrl || hasEmbeddedCover;
+    let preferredSong: LocalSong | undefined;
+    let bestAddedAt = -Infinity;
+
+    for (const song of songs) {
+        const addedAt = song.addedAt || 0;
+        if (preferredSong && addedAt <= bestAddedAt) {
+            continue;
         }
-        return hasEmbeddedCover || song.onlineMetadata?.coverUrl;
-    });
+        const hasCover = Boolean(song.onlineMetadata?.coverUrl) || Boolean(coverAssetUrl(song.localCoverAssetId));
+        if (!hasCover) {
+            continue;
+        }
+        preferredSong = song;
+        bestAddedAt = addedAt;
+    }
 
     if (!preferredSong) return undefined;
 
@@ -99,50 +106,41 @@ export const buildLocalHomeGroups = (
         });
     }
 
-    const legacyAlbumList: LocalLibraryGroup[] = sortByName(Object.entries(albums).map(([key, songs]) => {
-        const firstSong = songs[0];
-        const albumName = firstSong?.onlineMetadata?.album?.name || firstSong?.importedMetadata.albumName || t('localMusic.unknownAlbum');
-        return {
-            type: 'album' as const,
-            name: albumName,
-            songs: sortLocalAlbumSongs(songs),
-            coverUrl: getLocalCoverUrlOf(songs),
-            id: `album-${key}`,
-            trackCount: songs.length,
-            description: firstSong?.onlineMetadata?.artists.map(artist => artist.name).join(', ')
-                || firstSong?.importedMetadata.artistNames.join(', ')
-                || t('localMusic.unknownArtist'),
-            albumId: typeof firstSong?.onlineMetadata?.albumId === 'number' ? firstSong.onlineMetadata.albumId : undefined,
-        };
-    }));
+    let entityAlbumList: LocalLibraryGroup[];
+    let entityArtistList: LocalLibraryGroup[];
 
-    const legacyArtistList: LocalLibraryGroup[] = sortByName(Object.entries(artists).map(([name, songs]) => ({
-        type: 'artist' as const,
-        name,
-        songs,
-        coverUrl: getLocalCoverUrlOf(songs),
-        id: `artist-${name}`,
-        trackCount: songs.length,
-        description: t('localMusic.artists'),
-    })));
-
-    const songsById = new Map(localSongs.map(song => [song.id, song]));
-    const assignmentsByEntityId = new Map<string, LocalSong[]>();
-    catalog?.assignments.forEach(assignment => {
-        const song = songsById.get(assignment.songId);
-        if (!song) return;
-        assignment.artistEntityIds.forEach(entityId => {
-            assignmentsByEntityId.set(entityId, [...(assignmentsByEntityId.get(entityId) || []), song]);
-        });
-        if (assignment.albumEntityId) {
-            assignmentsByEntityId.set(assignment.albumEntityId, [...(assignmentsByEntityId.get(assignment.albumEntityId) || []), song]);
+    if (catalog) {
+        const songsById = new Map<string, LocalSong>();
+        for (const song of localSongs) {
+            songsById.set(song.id, song);
         }
-    });
 
-    const entityAlbumList: LocalLibraryGroup[] = catalog
-        ? getActiveEntities(catalog.entities, 'album').flatMap(entity => {
-            const songs = assignmentsByEntityId.get(entity.id) || [];
-            return songs.length ? [{
+        const assignmentsByEntityId = new Map<string, LocalSong[]>();
+        const assignmentBySongId = new Map<string, LocalLibraryAssignment>();
+        const appendSongToEntity = (entityId: string, song: LocalSong) => {
+            const existing = assignmentsByEntityId.get(entityId);
+            if (existing) {
+                existing.push(song);
+            } else {
+                assignmentsByEntityId.set(entityId, [song]);
+            }
+        };
+
+        for (const assignment of catalog.assignments) {
+            assignmentBySongId.set(assignment.songId, assignment);
+            const song = songsById.get(assignment.songId);
+            if (!song) continue;
+            for (const entityId of assignment.artistEntityIds) {
+                appendSongToEntity(entityId, song);
+            }
+            if (assignment.albumEntityId) {
+                appendSongToEntity(assignment.albumEntityId, song);
+            }
+        }
+
+        entityAlbumList = getActiveEntities(catalog.entities, 'album').flatMap(entity => {
+            const songs = assignmentsByEntityId.get(entity.id);
+            return songs && songs.length > 0 ? [{
                 type: 'album' as const,
                 name: entity.displayName,
                 songs: sortLocalAlbumSongs(songs),
@@ -152,13 +150,11 @@ export const buildLocalHomeGroups = (
                 trackCount: songs.length,
                 description: t('localMusic.albums'),
             }] : [];
-        })
-        : legacyAlbumList;
+        });
 
-    const entityArtistList: LocalLibraryGroup[] = catalog
-        ? getActiveEntities(catalog.entities, 'artist').flatMap(entity => {
-            const songs = assignmentsByEntityId.get(entity.id) || [];
-            return songs.length ? [{
+        entityArtistList = getActiveEntities(catalog.entities, 'artist').flatMap(entity => {
+            const songs = assignmentsByEntityId.get(entity.id);
+            return songs && songs.length > 0 ? [{
                 type: 'artist' as const,
                 name: entity.displayName,
                 songs,
@@ -168,37 +164,69 @@ export const buildLocalHomeGroups = (
                 trackCount: songs.length,
                 description: t('localMusic.artists'),
             }] : [];
-        })
-        : legacyArtistList;
+        });
 
-    const assignmentBySongId = new Map(catalog?.assignments.map(assignment => [assignment.songId, assignment]));
-    const unknownAlbumSongs = catalog
-        ? localSongs.filter(song => !assignmentBySongId.get(song.id)?.albumEntityId)
-        : [];
-    const unknownArtistSongs = catalog
-        ? localSongs.filter(song => !(assignmentBySongId.get(song.id)?.artistEntityIds.length))
-        : [];
-    if (unknownAlbumSongs.length > 0) {
-        entityAlbumList.push({
-            type: 'album',
-            id: 'album-__unknown__',
-            name: t('localMusic.unknownAlbum'),
-            songs: sortLocalAlbumSongs(unknownAlbumSongs),
-            coverUrl: getLocalCoverUrlOf(unknownAlbumSongs),
-            trackCount: unknownAlbumSongs.length,
-            isVirtual: true,
-        });
-    }
-    if (unknownArtistSongs.length > 0) {
-        entityArtistList.push({
-            type: 'artist',
-            id: 'artist-__unknown__',
-            name: t('localMusic.unknownArtist'),
-            songs: unknownArtistSongs,
-            coverUrl: getLocalCoverUrlOf(unknownArtistSongs),
-            trackCount: unknownArtistSongs.length,
-            isVirtual: true,
-        });
+        const unknownAlbumSongs: LocalSong[] = [];
+        const unknownArtistSongs: LocalSong[] = [];
+        for (const song of localSongs) {
+            const assignment = assignmentBySongId.get(song.id);
+            if (!assignment?.albumEntityId) {
+                unknownAlbumSongs.push(song);
+            }
+            if (!assignment?.artistEntityIds.length) {
+                unknownArtistSongs.push(song);
+            }
+        }
+
+        if (unknownAlbumSongs.length > 0) {
+            entityAlbumList.push({
+                type: 'album',
+                id: 'album-__unknown__',
+                name: t('localMusic.unknownAlbum'),
+                songs: sortLocalAlbumSongs(unknownAlbumSongs),
+                coverUrl: getLocalCoverUrlOf(unknownAlbumSongs),
+                trackCount: unknownAlbumSongs.length,
+                isVirtual: true,
+            });
+        }
+        if (unknownArtistSongs.length > 0) {
+            entityArtistList.push({
+                type: 'artist',
+                id: 'artist-__unknown__',
+                name: t('localMusic.unknownArtist'),
+                songs: unknownArtistSongs,
+                coverUrl: getLocalCoverUrlOf(unknownArtistSongs),
+                trackCount: unknownArtistSongs.length,
+                isVirtual: true,
+            });
+        }
+    } else {
+        entityAlbumList = sortByName(Object.entries(albums).map(([key, songs]) => {
+            const firstSong = songs[0];
+            const albumName = firstSong?.onlineMetadata?.album?.name || firstSong?.importedMetadata.albumName || t('localMusic.unknownAlbum');
+            return {
+                type: 'album' as const,
+                name: albumName,
+                songs: sortLocalAlbumSongs(songs),
+                coverUrl: getLocalCoverUrlOf(songs),
+                id: `album-${key}`,
+                trackCount: songs.length,
+                description: firstSong?.onlineMetadata?.artists.map(artist => artist.name).join(', ')
+                    || firstSong?.importedMetadata.artistNames.join(', ')
+                    || t('localMusic.unknownArtist'),
+                albumId: typeof firstSong?.onlineMetadata?.albumId === 'number' ? firstSong.onlineMetadata.albumId : undefined,
+            };
+        }));
+
+        entityArtistList = sortByName(Object.entries(artists).map(([name, songs]) => ({
+            type: 'artist' as const,
+            name,
+            songs,
+            coverUrl: getLocalCoverUrlOf(songs),
+            id: `artist-${name}`,
+            trackCount: songs.length,
+            description: t('localMusic.artists'),
+        })));
     }
     const albumList = sortByName(entityAlbumList);
     const artistList = sortByName(entityArtistList);

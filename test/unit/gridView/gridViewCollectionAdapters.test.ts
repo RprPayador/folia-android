@@ -5,6 +5,7 @@ import {
     createOnlineGridViewCollection,
     refreshLocalGridViewCollection,
     resolveLocalAlbumArtistDisplay,
+    resolveLocalAlbumArtists,
     resolveLocalGridViewCoverSource,
     resolveLocalGridViewTracks,
 } from '../../../src/components/app/home/gridViewCollectionAdapters';
@@ -677,6 +678,101 @@ describe('gridViewCollectionAdapters', () => {
         expect(descriptor.aliases).toBeUndefined();
         expect(descriptor.trackCount).toBeUndefined();
         expect(descriptor.raw).toBe(explicitRaw);
+    });
+
+    it('resolves local album artists via O(K) assignmentsBySongId lookup, following redirects and preserving song order', () => {
+        const entities: LocalLibraryEntity[] = [
+            {
+                id: 'artist-old',
+                kind: 'artist',
+                displayName: 'Old Alias',
+                aliases: ['Old Alias'],
+                normalizedAliases: ['old alias'],
+                mergedInto: 'artist-canonical',
+                createdAt: 1,
+                updatedAt: 2,
+            },
+            {
+                id: 'artist-canonical',
+                kind: 'artist',
+                displayName: 'Canonical Artist',
+                aliases: ['Canonical Artist'],
+                normalizedAliases: ['canonical artist'],
+                createdAt: 1,
+                updatedAt: 2,
+            },
+            {
+                id: 'artist-second',
+                kind: 'artist',
+                displayName: 'Second Artist',
+                aliases: ['Second Artist'],
+                normalizedAliases: ['second artist'],
+                createdAt: 1,
+                updatedAt: 1,
+            },
+            {
+                id: 'album-entity',
+                kind: 'album',
+                displayName: 'Not An Artist',
+                aliases: ['Not An Artist'],
+                normalizedAliases: ['not an artist'],
+                createdAt: 1,
+                updatedAt: 1,
+            },
+        ];
+        let unrelatedReads = 0;
+        const unrelatedAssignment: LocalLibraryAssignment = {
+            songId: 'unrelated-song',
+            artistEntityIds: ['artist-second'],
+            artistOrigin: 'import',
+            albumOrigin: 'import',
+            updatedAt: 1,
+        };
+        Object.defineProperty(unrelatedAssignment, 'artistEntityIds', {
+            get() {
+                unrelatedReads += 1;
+                return ['artist-second'];
+            },
+            enumerable: true,
+        });
+        const assignments: LocalLibraryAssignment[] = [
+            unrelatedAssignment,
+            {
+                songId: 'song-1',
+                artistEntityIds: ['artist-old', 'album-entity'],
+                artistOrigin: 'import',
+                albumOrigin: 'import',
+                updatedAt: 1,
+            },
+            {
+                songId: 'song-2',
+                artistEntityIds: ['artist-canonical', 'artist-second'],
+                artistOrigin: 'import',
+                albumOrigin: 'import',
+                updatedAt: 1,
+            },
+        ];
+        const catalog = { entities, assignments };
+        const preparedIndex = localLibraryIndex.buildLocalLibraryIndex(entities, assignments);
+        const getSpy = vi.spyOn(preparedIndex.assignmentsBySongId, 'get');
+
+        const artists = resolveLocalAlbumArtists(['song-2', 'missing-song', 'song-1'], catalog, preparedIndex);
+
+        expect(artists).toEqual([
+            { id: 'artist-canonical', entityId: 'artist-canonical', name: 'Canonical Artist' },
+            { id: 'artist-second', entityId: 'artist-second', name: 'Second Artist' },
+        ]);
+        expect(getSpy).toHaveBeenCalledTimes(3);
+        expect(getSpy.mock.calls.map(([songId]) => songId)).toEqual(['song-2', 'missing-song', 'song-1']);
+        expect(unrelatedReads).toBe(0);
+
+        const buildSpy = vi.spyOn(localLibraryIndex, 'buildLocalLibraryIndex');
+        try {
+            expect(resolveLocalAlbumArtists([], catalog)).toEqual([]);
+            expect(buildSpy).not.toHaveBeenCalled();
+        } finally {
+            buildSpy.mockRestore();
+        }
     });
 });
 
