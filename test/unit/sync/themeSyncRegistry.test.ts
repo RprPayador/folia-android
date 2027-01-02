@@ -1,10 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getThemeRegistryEntries, upsertThemeRegistryEntries } from '@/services/db';
+import {
+    getThemeRegistryEntries,
+    getThemeRegistryEntriesByFingerprints,
+    getThemeRegistryEntry,
+    upsertThemeRegistryEntries,
+} from '@/services/db';
+import type { SongResult } from '@/types';
 
-// Verifies the one-time localStorage migration into the dedicated IndexedDB registry store.
+// Verifies the one-time localStorage migration and primary-key lookups in the dedicated IndexedDB registry store.
 
 vi.mock('@/services/db', () => ({
     getThemeRegistryEntries: vi.fn(),
+    getThemeRegistryEntry: vi.fn(),
+    getThemeRegistryEntriesByFingerprints: vi.fn(),
     upsertThemeRegistryEntries: vi.fn(),
 }));
 
@@ -31,14 +39,26 @@ const legacyRecord = {
     source: 'manual' as const,
 };
 
+const sampleSong: SongResult = {
+    id: 42,
+    name: 'Night Drive',
+    artists: [{ id: 1, name: 'Folia Band' }],
+    album: { id: 2, name: 'City Lights' },
+    durationMs: 210000,
+};
+
 describe('themeSyncRegistry migration', () => {
     const getEntriesMock = vi.mocked(getThemeRegistryEntries);
+    const getEntryMock = vi.mocked(getThemeRegistryEntry);
+    const getEntriesByFingerprintsMock = vi.mocked(getThemeRegistryEntriesByFingerprints);
     const upsertEntriesMock = vi.mocked(upsertThemeRegistryEntries);
     let localStorage: ReturnType<typeof createLocalStorageMock>;
 
     beforeEach(() => {
         vi.resetModules();
         getEntriesMock.mockReset();
+        getEntryMock.mockReset();
+        getEntriesByFingerprintsMock.mockReset();
         upsertEntriesMock.mockReset();
         localStorage = createLocalStorageMock();
         vi.stubGlobal('window', { localStorage });
@@ -87,5 +107,77 @@ describe('themeSyncRegistry migration', () => {
         await expect(readThemeSyncRegistry()).resolves.toEqual({});
 
         expect(localStorage.getItem(LEGACY_KEY)).toBe(raw);
+    });
+
+    it('migrates legacy localStorage before batch primary-key lookup without scanning on subsequent lookups', async () => {
+        localStorage.setItem(LEGACY_KEY, JSON.stringify({ [legacyRecord.fingerprint]: legacyRecord }));
+        getEntriesMock.mockResolvedValueOnce([]);
+        upsertEntriesMock.mockResolvedValue();
+        getEntriesByFingerprintsMock.mockResolvedValue(new Map([[legacyRecord.fingerprint, legacyRecord]]));
+
+        const { readThemeSyncRegistryRecordsByFingerprints } = await import('@/services/sync/themeSyncRegistry');
+        await expect(
+            readThemeSyncRegistryRecordsByFingerprints([legacyRecord.fingerprint, legacyRecord.fingerprint, '']),
+        ).resolves.toEqual({
+            [legacyRecord.fingerprint]: legacyRecord,
+        });
+
+        expect(upsertEntriesMock).toHaveBeenCalledWith([legacyRecord]);
+        expect(localStorage.getItem(LEGACY_KEY)).toBeNull();
+        expect(getEntriesByFingerprintsMock).toHaveBeenCalledWith([legacyRecord.fingerprint]);
+        expect(getEntriesMock).toHaveBeenCalledTimes(1);
+
+        await expect(
+            readThemeSyncRegistryRecordsByFingerprints([legacyRecord.fingerprint]),
+        ).resolves.toEqual({
+            [legacyRecord.fingerprint]: legacyRecord,
+        });
+        expect(getEntriesMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks existence via single primary-key lookup in registerThemeSyncRecordForSongIfMissing', async () => {
+        getEntryMock.mockResolvedValueOnce(legacyRecord);
+
+        const { registerThemeSyncRecordForSongIfMissing } = await import('@/services/sync/themeSyncRegistry');
+        await expect(registerThemeSyncRecordForSongIfMissing(sampleSong, 'manual')).resolves.toBeNull();
+
+        expect(getEntryMock).toHaveBeenCalledWith('netease:id:42');
+        expect(getEntriesMock).not.toHaveBeenCalled();
+        expect(upsertEntriesMock).not.toHaveBeenCalled();
+    });
+
+    it('registers a new sync record when single primary-key lookup misses', async () => {
+        getEntryMock.mockResolvedValueOnce(null);
+        upsertEntriesMock.mockResolvedValue();
+
+        const { registerThemeSyncRecordForSongIfMissing } = await import('@/services/sync/themeSyncRegistry');
+        const created = await registerThemeSyncRecordForSongIfMissing(sampleSong, 'manual');
+
+        expect(created).toMatchObject({
+            fingerprint: 'netease:id:42',
+            cacheKey: 'dual_theme_online:netease:42',
+            source: 'manual',
+        });
+        expect(getEntryMock).toHaveBeenCalledWith('netease:id:42');
+        expect(getEntriesMock).not.toHaveBeenCalled();
+        expect(upsertEntriesMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('degrades safely when indexedDB is unavailable or primary-key reads fail', async () => {
+        vi.stubGlobal('indexedDB', undefined);
+        const {
+            readThemeSyncRegistryRecord,
+            readThemeSyncRegistryRecordsByFingerprints,
+        } = await import('@/services/sync/themeSyncRegistry');
+
+        await expect(readThemeSyncRegistryRecord('netease:id:42')).resolves.toBeNull();
+        await expect(readThemeSyncRegistryRecordsByFingerprints(['netease:id:42'])).resolves.toEqual({});
+
+        vi.stubGlobal('indexedDB', {} as IDBFactory);
+        getEntryMock.mockRejectedValueOnce(new Error('idb failure'));
+        getEntriesByFingerprintsMock.mockRejectedValueOnce(new Error('idb bulk failure'));
+
+        await expect(readThemeSyncRegistryRecord('netease:id:42')).resolves.toBeNull();
+        await expect(readThemeSyncRegistryRecordsByFingerprints(['netease:id:42'])).resolves.toEqual({});
     });
 });

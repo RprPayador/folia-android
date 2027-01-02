@@ -39,6 +39,8 @@ import { clearSessionValues, putSessionValue, readSession } from './repositories
 import {
   clearThemeRegistryEntries,
   readThemeRegistryEntries,
+  readThemeRegistryEntriesByFingerprints,
+  readThemeRegistryEntry,
   replaceThemeRegistryEntries,
   writeThemeRegistryEntries,
 } from './repositories/themeRegistryRepository';
@@ -239,6 +241,8 @@ export const removeFromCache = async (key: string): Promise<void> => {
 };
 
 export const getThemeRegistryEntries = readThemeRegistryEntries;
+export const getThemeRegistryEntry = readThemeRegistryEntry;
+export const getThemeRegistryEntriesByFingerprints = readThemeRegistryEntriesByFingerprints;
 export const upsertThemeRegistryEntries = writeThemeRegistryEntries;
 export const clearThemeRegistry = clearThemeRegistryEntries;
 export const replaceThemeRegistry = replaceThemeRegistryEntries;

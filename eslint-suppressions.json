@@ -8420,9 +8420,6 @@
     }
   },
   "src/services/sync/themeSyncRegistry.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
     },
