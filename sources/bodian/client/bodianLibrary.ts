@@ -7,6 +7,9 @@ import { bodianError, requestBodian } from './bodianTransport';
 
 const BODIAN_LIKED_PAGE_SIZE = 100;
 const BODIAN_LIKED_FETCH_CONCURRENCY = 4;
+const BODIAN_PLAYLIST_PAGE_SIZE = 100;
+const BODIAN_PLAYLIST_MAX_PAGES = 20;
+const BODIAN_PLAYLIST_FETCH_CONCURRENCY = 4;
 
 const appendBodianLikedIds = (ids: Set<string>, list: unknown[]): boolean => {
     const previousCount = ids.size;
@@ -35,24 +38,98 @@ export function bodianCollectionItems(data: unknown, field: string): unknown[] {
 async function allPlaylists(userId: string): Promise<FoliumSourceCollection[]> {
     const items: FoliumSourceCollection[] = [];
     const seen = new Set<string>();
-    let offset = 0;
-    while (true) {
-        const data = bodianRecord(await requestBodian('user_playlists', { limit: 100, offset }));
-        if (offset === 0) {
-            const liked = asRecord(data.liked);
-            if (liked?.id) items.push(normalizeBodianCollection({ ...liked, isOwned: true, isLiked: true }));
-            items.push(...bodianCollectionItems(data.owned, 'playLists').map(raw => normalizeBodianCollection({ ...bodianRecord(raw), isOwned: true })));
-        }
-        const collected = bodianCollectionItems(data.collected, 'playLists').map(raw => normalizeBodianCollection({ ...bodianRecord(raw), isOwned: false }));
+
+    const parseCollectedPage = (data: ReturnType<typeof bodianRecord>, pageOffset: number) => {
+        const collected = bodianCollectionItems(data.collected, 'playLists')
+            .map(raw => normalizeBodianCollection({ ...bodianRecord(raw), isOwned: false }));
+        const collectedRecord = asRecord(data.collected);
+        const page = bodianPage(
+            collected,
+            collectedRecord?.total,
+            pageOffset,
+            BODIAN_PLAYLIST_PAGE_SIZE,
+            asBodianCursor(collectedRecord?.bodianPagination),
+        );
+        return { collected, page };
+    };
+
+    const fetchCollectedPage = async (pageOffset: number) => {
+        const data = bodianRecord(await requestBodian('user_playlists', { limit: BODIAN_PLAYLIST_PAGE_SIZE, offset: pageOffset }));
+        return parseCollectedPage(data, pageOffset);
+    };
+
+    const appendCollected = (collected: FoliumSourceCollection[]): boolean => {
         const previousCount = seen.size;
         collected.forEach(item => seen.add(`${readText(item.data?.source)}:${item.id}`));
         items.push(...collected);
-        const collectedRecord = asRecord(data.collected);
-        const page = bodianPage(collected, collectedRecord?.total, offset, 100, asBodianCursor(collectedRecord?.bodianPagination));
         // A mixed upstream page may contain only albums; its filtered playlist page is empty but still advances.
-        if (!page.hasMore || page.nextOffset <= offset || (collected.length > 0 && seen.size === previousCount)) break;
+        return collected.length === 0 || seen.size > previousCount;
+    };
+
+    const firstData = bodianRecord(await requestBodian('user_playlists', { limit: BODIAN_PLAYLIST_PAGE_SIZE, offset: 0 }));
+    const liked = asRecord(firstData.liked);
+    if (liked?.id) items.push(normalizeBodianCollection({ ...liked, isOwned: true, isLiked: true }));
+    items.push(...bodianCollectionItems(firstData.owned, 'playLists').map(raw => normalizeBodianCollection({ ...bodianRecord(raw), isOwned: true })));
+
+    const first = parseCollectedPage(firstData, 0);
+    const firstProgressed = appendCollected(first.collected);
+    let pagesFetched = 1;
+    let offset = first.page.nextOffset;
+    let finished = !first.page.hasMore || first.page.nextOffset <= 0 || !firstProgressed;
+
+    if (
+        !finished
+        && first.page.total !== undefined
+        && first.page.nextOffset === BODIAN_PLAYLIST_PAGE_SIZE
+        && pagesFetched < BODIAN_PLAYLIST_MAX_PAGES
+    ) {
+        const remainingOffsets: number[] = [];
+        for (
+            let next = BODIAN_PLAYLIST_PAGE_SIZE;
+            next < first.page.total && remainingOffsets.length < BODIAN_PLAYLIST_MAX_PAGES - pagesFetched;
+            next += BODIAN_PLAYLIST_PAGE_SIZE
+        ) {
+            remainingOffsets.push(next);
+        }
+        if (remainingOffsets.length > 0) {
+            const fetched = await fetchPagesConcurrently(
+                remainingOffsets,
+                pageOffset => fetchCollectedPage(pageOffset),
+                {
+                    concurrency: BODIAN_PLAYLIST_FETCH_CONCURRENCY,
+                    shouldStop: ({ collected, page }, pageOffset) => (
+                        collected.length === 0
+                        || !page.hasMore
+                        || page.nextOffset <= pageOffset
+                        || page.nextOffset !== pageOffset + BODIAN_PLAYLIST_PAGE_SIZE
+                    ),
+                },
+            );
+            for (let i = 0; i < fetched.pages.length; i += 1) {
+                const pageOffset = remainingOffsets[i];
+                const { collected, page } = fetched.pages[i];
+                pagesFetched += 1;
+                const progressed = appendCollected(collected);
+                if (!page.hasMore || page.nextOffset <= pageOffset || !progressed) {
+                    finished = true;
+                    break;
+                }
+                offset = page.nextOffset;
+                if (collected.length === 0 || page.nextOffset !== pageOffset + BODIAN_PLAYLIST_PAGE_SIZE) {
+                    break;
+                }
+            }
+        }
+    }
+
+    while (!finished && pagesFetched < BODIAN_PLAYLIST_MAX_PAGES) {
+        const { collected, page } = await fetchCollectedPage(offset);
+        pagesFetched += 1;
+        const progressed = appendCollected(collected);
+        if (!page.hasMore || page.nextOffset <= offset || !progressed) break;
         offset = page.nextOffset;
     }
+
     const unique = [...new Map(items.map(item => [`${readText(item.data?.source)}:${item.id}`, item])).values()];
     playlistPages.set(userId, { at: Date.now(), items: unique });
     return unique;

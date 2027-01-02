@@ -11,6 +11,7 @@ import type {
     FoliumText,
     FoliumSourceCatalog,
 } from '@folia/folium';
+import { fetchPagesConcurrently } from '@folia/folium-source-kit';
 import {
     fnMusicBridgeStatus,
     fnMusicCoverUrl,
@@ -184,17 +185,67 @@ export const fnMusicLibrary: FoliumSourceLibrary = {
         const ids: string[] = [];
         const PAGE = 100;
         const MAX_PAGES = 20;
+        const CONCURRENCY = 4;
         let complete = false;
+
+        const fetchPage = async (page: number) => {
+            const raw = record(await fnmusicRequest('/music/api/v1/favorite-track/list', { page, size: PAGE }));
+            const items = list(raw.list);
+            const pageIds = items
+                .map(entry => text(record(entry).trackGUID ?? record(entry).guid ?? record(entry).id ?? ''))
+                .filter(Boolean);
+            const rawTotal = Number(raw.total ?? 0);
+            const total = Number.isFinite(rawTotal) ? rawTotal : 0;
+            return { itemCount: items.length, pageIds, total };
+        };
+
         try {
-            for (let page = 1; page <= MAX_PAGES; page += 1) {
-                const raw = record(await fnmusicRequest('/music/api/v1/favorite-track/list', { page, size: PAGE }));
-                const items = list(raw.list);
-                ids.push(...items
-                    .map(entry => text(record(entry).trackGUID ?? record(entry).guid ?? record(entry).id ?? ''))
-                    .filter(Boolean));
-                const total = Number(raw.total ?? 0);
-                if (items.length < PAGE) { complete = true; break; }
-                if (total > 0 && ids.length >= total) { complete = true; break; }
+            const first = await fetchPage(1);
+            ids.push(...first.pageIds);
+            if (first.itemCount < PAGE || (first.total > 0 && ids.length >= first.total)) {
+                complete = true;
+            } else {
+                let nextPage = 2;
+                if (first.total > 0) {
+                    const targetLastPage = Math.min(MAX_PAGES, Math.ceil(first.total / PAGE));
+                    const remainingPages = Array.from(
+                        { length: Math.max(0, targetLastPage - 1) },
+                        (_, index) => index + 2,
+                    );
+                    if (remainingPages.length > 0) {
+                        const fetched = await fetchPagesConcurrently(
+                            remainingPages,
+                            page => fetchPage(page),
+                            {
+                                concurrency: CONCURRENCY,
+                                shouldStop: (result, pageNum) => {
+                                    const pageTotal = result.total > 0 ? result.total : first.total;
+                                    return result.itemCount < PAGE || (pageTotal > 0 && pageNum * PAGE >= pageTotal);
+                                },
+                            },
+                        );
+                        for (let i = 0; i < fetched.pages.length; i += 1) {
+                            const pageNum = remainingPages[i];
+                            const current = fetched.pages[i];
+                            ids.push(...current.pageIds);
+                            nextPage = pageNum + 1;
+                            const pageTotal = current.total > 0 ? current.total : first.total;
+                            if (current.itemCount < PAGE || (pageTotal > 0 && ids.length >= pageTotal)) {
+                                complete = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                for (let page = nextPage; !complete && page <= MAX_PAGES; page += 1) {
+                    const current = await fetchPage(page);
+                    ids.push(...current.pageIds);
+                    const pageTotal = current.total > 0 ? current.total : first.total;
+                    if (current.itemCount < PAGE || (pageTotal > 0 && ids.length >= pageTotal)) {
+                        complete = true;
+                        break;
+                    }
+                }
             }
         } catch (error) {
             // 日志交错误本体（栈/字段都在），不只 message。

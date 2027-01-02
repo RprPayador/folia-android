@@ -1,5 +1,5 @@
 // @builtin-sources
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fnMusicCoverUrl } from '../../../sources/fnmusic/client/fnmusicTransport';
 import { normalizeFnMusicSong } from '../../../sources/fnmusic/client/fnmusicProvider';
 import { answerFnMusicRequests, fnmusicProvider } from '../helpers/fnmusicSource';
@@ -151,6 +151,141 @@ describe('fnmusic library and catalog', () => {
         await expect(fnmusicProvider().library!.getLikedSongIds!('u')).resolves.toEqual({ ids: ['a', 'b'], whole: true });
         bridge.request.mockResolvedValueOnce({ ok: false, status: 500, error: { code: 'network', message: 'down' } });
         await expect(fnmusicProvider().library!.getLikedSongIds!('u')).resolves.toEqual({ ids: [], whole: false });
+    });
+
+    it('fetches multi-page liked songs concurrently in order with bounded concurrency and lower latency than serial', async () => {
+        const total = 900;
+        const pageLatencyMs = 20;
+        const makeItems = (page: number, count: number) => Array.from(
+            { length: count },
+            (_, idx) => ({ trackGUID: `song-${(page - 1) * 100 + idx + 1}` }),
+        );
+        let inFlight = 0;
+        let maxInFlight = 0;
+        bridge.request.mockImplementation(async (_op: string, payload?: unknown) => {
+            const req = payload as { params?: { page?: number } } | undefined;
+            const page = req?.params?.page ?? 1;
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            // Reverse delay on remaining pages to verify page-order preservation under out-of-order completion.
+            const waitMs = page === 1 ? pageLatencyMs : pageLatencyMs + (10 - page) * 2;
+            await new Promise(resolve => setTimeout(resolve, waitMs));
+            inFlight -= 1;
+            return { ok: true, data: { total, list: makeItems(page, 100) } };
+        });
+
+        const startedAt = performance.now();
+        const result = await fnmusicProvider().library!.getLikedSongIds!('u');
+        const elapsedMs = performance.now() - startedAt;
+
+        expect(maxInFlight).toBeGreaterThan(1);
+        expect(maxInFlight).toBeLessThanOrEqual(4);
+        // 9 pages serially at >= 20ms each would take >= 180ms; 1 probe + 2 concurrent batches of 4 stays well below.
+        expect(elapsedMs).toBeLessThan(150);
+        expect(result.whole).toBe(true);
+        expect(result.ids).toEqual(Array.from({ length: total }, (_, idx) => `song-${idx + 1}`));
+    });
+
+    it('stops dispatching later liked pages early when a short page is encountered', async () => {
+        const dispatchedPages: number[] = [];
+        const makeItems = (page: number, count: number) => Array.from(
+            { length: count },
+            (_, idx) => ({ trackGUID: `short-${(page - 1) * 100 + idx + 1}` }),
+        );
+        bridge.request.mockImplementation(async (_op: string, payload?: unknown) => {
+            const req = payload as { params?: { page?: number } } | undefined;
+            const page = req?.params?.page ?? 1;
+            dispatchedPages.push(page);
+            await new Promise(resolve => setTimeout(resolve, page === 3 ? 5 : 20));
+            if (page === 3) {
+                return { ok: true, data: { total: 1200, list: makeItems(page, 40) } };
+            }
+            return { ok: true, data: { total: 1200, list: makeItems(page, 100) } };
+        });
+
+        const result = await fnmusicProvider().library!.getLikedSongIds!('u');
+        expect(result.whole).toBe(true);
+        expect(result.ids).toHaveLength(240);
+        expect(result.ids[0]).toBe('short-1');
+        expect(result.ids[239]).toBe('short-240');
+        // After page 1, initial batch [2, 3, 4, 5] is dispatched; page 3 short-circuits before page 6+.
+        expect(dispatchedPages.every(page => page <= 5)).toBe(true);
+    });
+
+    it('caps liked songs at 20 pages and returns whole: false when total exceeds 20 pages', async () => {
+        const requestedPages: number[] = [];
+        bridge.request.mockImplementation(async (_op: string, payload?: unknown) => {
+            const req = payload as { params?: { page?: number } } | undefined;
+            const page = req?.params?.page ?? 1;
+            requestedPages.push(page);
+            return {
+                ok: true,
+                data: {
+                    total: 2500,
+                    list: Array.from({ length: 100 }, (_, idx) => ({ trackGUID: `cap-${(page - 1) * 100 + idx + 1}` })),
+                },
+            };
+        });
+
+        const result = await fnmusicProvider().library!.getLikedSongIds!('u');
+        expect(result.whole).toBe(false);
+        expect(result.ids).toHaveLength(2000);
+        expect(requestedPages).toHaveLength(20);
+        expect(Math.max(...requestedPages)).toBe(20);
+    });
+
+    it('falls back to serial pagination when total is missing or zero', async () => {
+        let inFlight = 0;
+        let maxInFlight = 0;
+        bridge.request.mockImplementation(async (_op: string, payload?: unknown) => {
+            const req = payload as { params?: { page?: number } } | undefined;
+            const page = req?.params?.page ?? 1;
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise(resolve => setTimeout(resolve, 5));
+            inFlight -= 1;
+            const count = page < 3 ? 100 : 25;
+            return {
+                ok: true,
+                data: {
+                    total: 0,
+                    list: Array.from({ length: count }, (_, idx) => ({ trackGUID: `serial-${(page - 1) * 100 + idx + 1}` })),
+                },
+            };
+        });
+
+        const result = await fnmusicProvider().library!.getLikedSongIds!('u');
+        expect(maxInFlight).toBe(1);
+        expect(result.whole).toBe(true);
+        expect(result.ids).toHaveLength(225);
+    });
+
+    it('returns partial ids with whole: false and warns when a middle concurrent page fails', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            bridge.request.mockImplementation(async (_op: string, payload?: unknown) => {
+                const req = payload as { params?: { page?: number } } | undefined;
+                const page = req?.params?.page ?? 1;
+                if (page === 3) {
+                    return { ok: false, status: 500, error: { code: 'network', message: 'boom' } };
+                }
+                return {
+                    ok: true,
+                    data: {
+                        total: 500,
+                        list: Array.from({ length: 100 }, (_, idx) => ({ trackGUID: `err-${(page - 1) * 100 + idx + 1}` })),
+                    },
+                };
+            });
+
+            const result = await fnmusicProvider().library!.getLikedSongIds!('u');
+            expect(result.whole).toBe(false);
+            expect(result.ids).toHaveLength(100);
+            expect(result.ids[0]).toBe('err-1');
+            expect(warnSpy).toHaveBeenCalledWith('[FnMusic] favorite-track/list failed:', expect.anything());
+        } finally {
+            warnSpy.mockRestore();
+        }
     });
 
     it('adds songs to a playlist and likes a song with the track guids', async () => {
