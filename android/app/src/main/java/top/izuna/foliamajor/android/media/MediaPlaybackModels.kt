@@ -150,6 +150,7 @@ internal data class MediaNotificationVisualKey(
     val hasDuration: Boolean,
     val ongoing: Boolean = isPlaying,
     val hasFallbackPrompt: Boolean = false,
+    val isBuffering: Boolean = false,
 )
 
 internal data class MediaKeyPress(

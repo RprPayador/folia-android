@@ -5198,4 +5198,80 @@ class MediaPlaybackServicePolicyTest {
             MediaPlaybackService.resetCloseDismissal()
         }
     }
+
+    @Test
+    fun bufferingNotificationRepostsOnPlayTransitionAndDispatchesToggleAsPause() {
+        val previousActionListener = MediaPlaybackService.actionListener
+        try {
+            MediaPlaybackService.resetCloseDismissal()
+            assertFalse(MediaPlaybackService.MANAGES_NATIVE_AUDIO_FOCUS)
+
+            val dispatchedActions = mutableListOf<String>()
+            MediaPlaybackService.actionListener = { action, _, _ -> dispatchedActions.add(action) }
+
+            val service = TestMediaPlaybackService().apply { elapsedRealtimeMs = 10_000L }
+            val bufferingSnap = MediaPlaybackStateSnapshot(
+                title = "Song A",
+                artist = "Artist A",
+                album = "Album A",
+                coverUrl = "",
+                isPlaying = false,
+                isBuffering = true,
+                durationMs = 180_000L,
+                positionMs = 0L,
+                mediaId = "song-a",
+            )
+            service.applyStateUpdate(bufferingSnap)
+            assertEquals(1, service.startForegroundCount)
+            assertEquals(0, service.notifyCount)
+            assertTrue(service.isPlaybackActive)
+            assertEquals(
+                MediaPlaybackService.ACTION_PAUSE,
+                service.buildNotificationLayoutSpec().actions[1].intentAction,
+            )
+            assertEquals(
+                android.R.drawable.ic_media_play,
+                MediaPlaybackService.resolveNotificationSmallIcon(service.isPlaybackActive),
+            )
+
+            // Steady-state buffering progress heartbeat must be deduplicated.
+            service.elapsedRealtimeMs = 11_000L
+            service.applyStateUpdate(bufferingSnap.copy(positionMs = 1_000L))
+            assertEquals(0, service.notifyCount)
+
+            // Transition from buffering to playing on the same track must repost notification once.
+            service.elapsedRealtimeMs = 12_000L
+            service.applyStateUpdate(bufferingSnap.copy(isPlaying = true, isBuffering = false, positionMs = 2_000L))
+            assertEquals(1, service.notifyCount)
+
+            // Steady-state playing progress heartbeat remains deduplicated.
+            service.elapsedRealtimeMs = 13_000L
+            service.applyStateUpdate(bufferingSnap.copy(isPlaying = true, isBuffering = false, positionMs = 3_000L))
+            assertEquals(1, service.notifyCount)
+
+            // Toggle while buffering must dispatch "pause" instead of "play".
+            service.elapsedRealtimeMs = 14_000L
+            service.applyStateUpdate(bufferingSnap.copy(positionMs = 3_000L))
+            service.handleControlAction("toggle")
+            assertEquals(listOf("pause"), dispatchedActions)
+
+            // Pure paused state uses ACTION_PLAY, ic_media_pause small icon, and toggle -> "play".
+            service.elapsedRealtimeMs = 25_000L
+            service.applyStateUpdate(bufferingSnap.copy(isPlaying = false, isBuffering = false, positionMs = 3_000L))
+            assertFalse(service.isPlaybackActive)
+            assertEquals(
+                MediaPlaybackService.ACTION_PLAY,
+                service.buildNotificationLayoutSpec().actions[1].intentAction,
+            )
+            assertEquals(
+                android.R.drawable.ic_media_pause,
+                MediaPlaybackService.resolveNotificationSmallIcon(service.isPlaybackActive),
+            )
+            service.handleControlAction("toggle")
+            assertEquals(listOf("pause", "play"), dispatchedActions)
+        } finally {
+            MediaPlaybackService.actionListener = previousActionListener
+            MediaPlaybackService.resetCloseDismissal()
+        }
+    }
 }

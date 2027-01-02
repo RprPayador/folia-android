@@ -244,7 +244,7 @@ export const useAndroidNativeEvents = ({
                     live.onPause();
                     break;
                 case 'toggle':
-                    if (live.playerState === PlayerState.PLAYING) {
+                    if (live.playerState === PlayerState.PLAYING || usePlaybackStore.getState().isLoadingToPlay) {
                         live.onPause();
                     } else {
                         refs.runPlayRef.current({ reconcileNativeOnFailure: true });

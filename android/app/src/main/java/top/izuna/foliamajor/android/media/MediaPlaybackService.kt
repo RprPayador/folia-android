@@ -2556,7 +2556,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             return
         }
         when (rawAction) {
-            "toggle" -> handleControlAction(if (isPlaying) "pause" else "play")
+            "toggle" -> handleControlAction(if (isPlaybackActive) "pause" else "play")
             "playFromSearch" -> {
                 val searchReq = requestedSearch ?: return
                 balResumeFallbackActive = false
@@ -3335,7 +3335,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             artist = currentArtist,
             album = currentAlbum,
             artwork = currentArtwork,
-            isPlaying = isPlaying,
+            isPlaying = isPlaybackActive,
             layout = buildNotificationLayoutSpec(),
             sessionToken = mediaSession.sessionToken,
             statusPrompt = if (foregroundPromotionFallbackPromptActive && !isPlaybackActive) {
