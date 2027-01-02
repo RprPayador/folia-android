@@ -290,11 +290,11 @@ describe('dedicatus baseline', () => {
     });
 
     it('enforces production suppression quotas for unsafe types and exhaustive-deps and reports under-quota headroom', () => {
-        expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.total).toBe(454);
-        expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byRule['@typescript-eslint/no-explicit-any']).toBe(89);
+        expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.total).toBe(453);
+        expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byRule['@typescript-eslint/no-explicit-any']).toBe(88);
         expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byRule['@typescript-eslint/no-unsafe-assignment']).toBe(100);
         expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byRule['@typescript-eslint/no-unsafe-return']).toBe(16);
-        expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byDir['src/']).toBe(391);
+        expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byDir['src/']).toBe(390);
         expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byDir['sync-server/src/']).toBe(0);
         expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byDir['packages/folium-source-kit/']).toBe(0);
         expect(PROD_SUPPRESSION_QUOTAS.exhaustiveDeps.total).toBe(119);
