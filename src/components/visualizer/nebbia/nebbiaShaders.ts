@@ -16,7 +16,7 @@ void main() { vUv = aPos * 0.5 + 0.5; vUv.y = 1.0 - vUv.y; gl_Position = vec4(aP
 
 // 窗外场景（nebbiaSceneGlsl.ts 或 nebbiaAquaGlsl.ts）读的 uniform，几个程序共用
 const sceneUniforms = (sceneGlsl: string) => /* glsl */ `precision highp float;
-uniform vec2 uRes, uSceneShift; uniform float uTime, uBus, uNeon;
+uniform vec2 uRes, uSceneShift; uniform float uTime, uBus, uNeon, uSnowNight, uSnowLight;
 uniform vec3 uSky0, uSky1, uLa, uLb, uLc;
 // 聚光灯：光源（远处楼底）、照到玻璃上的点、光斑半径，都在 scene 坐标；uSpotI 强度
 uniform vec2 uSpotSrc, uSpotSrc2, uSpotTgt; uniform float uSpotR, uSpotI;

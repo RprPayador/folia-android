@@ -128,6 +128,45 @@ vec3 neonLights(vec2 q, float b, float t) {
   return c;
 }
 ${NEBBIA_SPOT_GLSL}
+// 雪夜的地面：一层哑光的积雪，不是镜面。低频起伏加细颗粒，灯光只在雪上摊成软软的一团亮，不拉竖直光柱。
+vec3 snowGround(vec2 q, float b, float t) {
+  float n = vnoise(vec2(q.x * 5.0 + t * 0.03, q.y * 16.0));
+  float grain = vnoise(vec2(q.x * 90.0, q.y * 260.0));
+  vec3 base = mix(vec3(0.26, 0.32, 0.44), vec3(0.52, 0.60, 0.74), smoothstep(ROAD, 1.02, q.y));
+  return base * (0.86 + 0.2 * n + 0.07 * grain) * (0.75 + 0.25 * min(uSnowLight, 1.0));
+}
+float snowDisc(vec2 d, float r, float aa) { return 1.0 - smoothstep(r - aa, r + aa, length(d)); }
+// 路边一个雪人：三个雪球摞起来，煤球眼睛、胡萝卜鼻子、树枝手臂、主题色围巾；跟着街景往后退，隔着一段路一个。
+vec4 snowman(vec2 q, float b, float t) {
+  float aa = max(b, 0.0016);
+  float x = q.x + t * 0.22, cw = 1.9, c0 = floor(x / cw);
+  vec4 res = vec4(0.0);
+  for (float k = -1.0; k <= 1.0; k++) {
+    float n = c0 + k;
+    if (h1(n + 77.0) < 0.4) continue;
+    float sx = (n + 0.35 + 0.3 * h1(n + 3.0)) * cw;
+    float dx = x - sx;
+    if (abs(dx) > reach(0.11, aa)) continue;
+    vec2 d = vec2(dx, q.y - 0.94);
+    if (abs(d.y) > reach(0.2, aa)) continue;
+    float lo = snowDisc(d - vec2(0.0, -0.05), 0.050, aa);
+    float mid = snowDisc(d - vec2(0.0, -0.12), 0.037, aa);
+    float head = snowDisc(d - vec2(0.0, -0.175), 0.027, aa);
+    float body = max(max(lo, mid), head);
+    if (body <= 0.0) continue;
+    vec3 snow = vec3(0.90, 0.94, 1.0) * (0.82 + 0.18 * smoothstep(0.06, -0.04, d.y)) * (0.85 + 0.15 * min(uSnowLight, 1.0));
+    float arms = softBox(d - vec2(-0.058, -0.135), vec2(0.035, 0.0022), aa) + softBox(d - vec2(0.058, -0.135), vec2(0.035, 0.0022), aa);
+    float scarf = softBox(d - vec2(0.0, -0.155), vec2(0.030, 0.0055), aa);
+    float eyes = snowDisc(d - vec2(-0.009, -0.179), 0.0032, aa) + snowDisc(d - vec2(0.009, -0.179), 0.0032, aa);
+    float nose = softBox(d - vec2(0.015, -0.173), vec2(0.013, 0.003), aa);
+    vec3 col = mix(snow, vec3(0.16, 0.12, 0.09), clamp(arms, 0.0, 1.0));
+    col = mix(col, mix(uLa, SODIUM, 0.2), clamp(scarf, 0.0, 1.0));
+    col = mix(col, vec3(0.03, 0.04, 0.06), clamp(eyes, 0.0, 1.0));
+    col = mix(col, vec3(1.0, 0.52, 0.14), clamp(nose, 0.0, 1.0));
+    res = vec4(mix(res.rgb, col, body), max(res.a, body));
+  }
+  return res;
+}
 // 公交车侧窗外的雨夜街景：远处楼群慢、路灯中速、招牌和车灯快
 vec3 scene(vec2 q, float b) {
   float t = uTime * uBus;
@@ -158,16 +197,28 @@ vec3 scene(vec2 q, float b) {
     col += (neonLights(q, b, t) + uLa * 0.12 * exp(-abs(q.y - HZ + 0.1) * 5.0)) * uNeon;
     col += lampsSigns(q, b, t);
   }
-  // 湿路面和倒影（路面关掉时车灯也没有倒影）
+  // 湿路面和倒影（路面关掉时车灯也没有倒影）；雪夜是哑光的积雪和路边雪人
   float road = sceneryOn(SCN_ROAD) ? smoothstep(ROAD - aa, ROAD + aa, q.y) : 0.0;
-  col = mix(col, uSky0 * 0.5, road * 0.85);
-  // 倒影都乘 road，路面以上恰好是 0：直接跳过，画面不变，省掉屏上大半像素的两整套招牌、霓虹计算
-  if (road > 0.0 && lightsOn) {
-    vec2 qr = vec2(q.x, ROAD - (q.y - ROAD) * 0.55);
-    col += lampsSigns(qr, b + 0.012, t) * road * 0.35;
-    // 霓虹倒影：纵向压得更扁，所以在湿路面上拉成竖直的光柱（雨湖的倒影做法）
-    vec2 qn = vec2(q.x, HZ - (q.y - ROAD) * 0.22);
-    col += neonLights(qn, b + 0.008, t) * road * 0.45 * uNeon;
+  if (uSnowNight > 0.5) {
+    col = mix(col, snowGround(q, b, t), road * 0.92);
+    if (road > 0.0 && lightsOn) {
+      col += lampsSigns(vec2(q.x, 0.36), b + 0.05, t) * road * 0.5 * uSnowLight;
+      col += neonLights(vec2(q.x, HZ - 0.12), b + 0.05, t) * road * 0.3 * uNeon * uSnowLight;
+    }
+    if (road > 0.0) {
+      vec4 sm = snowman(q, b, t);
+      col = col * (1.0 - sm.a) + sm.rgb;
+    }
+  } else {
+    col = mix(col, uSky0 * 0.5, road * 0.85);
+    // 倒影都乘 road，路面以上恰好是 0：直接跳过，画面不变，省掉屏上大半像素的两整套招牌、霓虹计算
+    if (road > 0.0 && lightsOn) {
+      vec2 qr = vec2(q.x, ROAD - (q.y - ROAD) * 0.55);
+      col += lampsSigns(qr, b + 0.012, t) * road * 0.35;
+      // 霓虹倒影：纵向压得更扁，所以在湿路面上拉成竖直的光柱（雨湖的倒影做法）
+      vec2 qn = vec2(q.x, HZ - (q.y - ROAD) * 0.22);
+      col += neonLights(qn, b + 0.008, t) * road * 0.45 * uNeon;
+    }
   }
   // 车灯：同向车道尾灯（红），对向车道前灯（白），快速掠过拖出长影
   if (sceneryOn(SCN_CARS)) for (float lane = 0.0; lane < 2.0; lane++) {
@@ -186,7 +237,10 @@ vec3 scene(vec2 q, float b) {
         c0 = glowPt(vec2(xc - cx + 0.035, q.y - ly), 0.004, b, st) + glowPt(vec2(xc - cx - 0.035, q.y - ly), 0.004, b, st);
         col += lc * c0 * 2.2;
       }
-      if (rf) col += lc * glowPt(vec2(xc - cx, (q.y - ly) * 3.0 - 0.03), 0.02, b * 2.0, st) * road * 0.3;
+      if (rf) {
+        if (uSnowNight > 0.5) col += lc * glowPt(vec2(xc - cx, (q.y - ly) * 1.6 - 0.02), 0.022, b + 0.012, st) * road * 0.22 * uSnowLight;
+        else col += lc * glowPt(vec2(xc - cx, (q.y - ly) * 3.0 - 0.03), 0.02, b * 2.0, st) * road * 0.3;
+      }
     }
   }
   // 窗外的雨：相对车身的速度 = 往下落 + 往后（车往右开，窗外往左走），车越快越斜；停站时竖直落。

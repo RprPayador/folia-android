@@ -14,7 +14,7 @@ export type VisualizerModeLabelResolver = (
     t: (key: string) => string,
 ) => string;
 
-// 18 个内建模式的静态回退表，仅在纯单测环境尚未加载 registry.tsx 时兜底。
+// 19 个内建模式的静态回退表，仅在纯单测环境尚未加载 registry.tsx 时兜底。
 export const BUILTIN_VISUALIZER_MODE_LABELS: Partial<Record<VisualizerMode, VisualizerModeLabelSpec>> = {
     cadenza: { labelKey: 'ui.visualizerCadenze', labelFallback: 'Mindscape' },
     cappella: { labelKey: 'ui.visualizerCappella', labelFallback: 'Cappella' },
@@ -26,6 +26,7 @@ export const BUILTIN_VISUALIZER_MODE_LABELS: Partial<Record<VisualizerMode, Visu
     lumiere: { labelKey: 'ui.visualizerLumiere', labelFallback: '绘光' },
     machi: { labelKey: 'ui.visualizerMachi', labelFallback: '町景' },
     metaphor: { labelKey: 'ui.visualizerMetaphor', labelFallback: '隐喻' },
+    miro: { labelKey: 'ui.visualizerMiro', labelFallback: 'Miro' },
     monet: { labelKey: 'ui.visualizerMonet', labelFallback: 'Monet' },
     nebbia: { labelKey: 'ui.visualizerNebbia', labelFallback: '雾笺' },
     partita: { labelKey: 'ui.visualizerPartita', labelFallback: '云阶' },
