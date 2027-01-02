@@ -2005,7 +2005,7 @@
       "count": 1
     },
     "react-hooks/exhaustive-deps": {
-      "count": 3
+      "count": 2
     }
   },
   "src/components/app/playback/restore/useSessionRestoreController.ts": {

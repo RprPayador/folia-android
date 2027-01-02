@@ -59,39 +59,31 @@ export function useStageSnapshotBridge({
 }: UseStageSnapshotBridgeParams) {
     const activePlaybackContext = usePlaybackStore(state => state.activePlaybackContext);
     const currentSong = usePlaybackStore(state => state.currentSong);
-    const lyrics = usePlaybackStore(state => state.lyrics);
-    const cachedCoverUrl = usePlaybackStore(state => state.cachedCoverUrl);
-    const audioSrc = usePlaybackStore(state => state.audioSrc);
     const playQueue = usePlaybackStore(state => state.playQueue);
-    const isFmMode = usePlaybackStore(state => state.isFmMode);
-    const playerState = usePlaybackStore(state => state.playerState);
-    const duration = usePlaybackStore(state => state.duration);
-    const currentLineIndex = usePlaybackStore(state => state.currentLineIndex);
 
     const mainPlaybackSnapshotRef = useRef<RoutedPlaybackSnapshot | null>(null);
     const stagePlaybackSnapshotRef = useRef<PlaybackSnapshot | null>(null);
-    const lastKnownMainSongRef = useRef<SongResult | null>(null);
-    const lastKnownMainQueueRef = useRef<SongResult[]>([]);
 
     const buildPlaybackSnapshot = useCallback((): RoutedPlaybackSnapshot => {
         // On the HiFi route mpv sounds the song and the deck sits idle: the position is mpv's.
         // The external route is the same, with the provider's player in mpv's place.
+        const state = usePlaybackStore.getState();
         const onHifi = isHifiRoute();
         const onExternal = isExternalPlaybackSounding();
         return {
-            currentSong,
-            lyrics,
-            cachedCoverUrl,
-            audioSrc,
-            playQueue,
-            isFmMode,
-            playerState,
+            currentSong: state.currentSong,
+            lyrics: state.lyrics,
+            cachedCoverUrl: state.cachedCoverUrl,
+            audioSrc: state.audioSrc,
+            playQueue: state.playQueue,
+            isFmMode: state.isFmMode,
+            playerState: state.playerState,
             currentTime: onHifi ? getHifiPosition() : onExternal ? getExternalPosition() : audioRef.current?.currentTime ?? currentTime.get(),
-            duration,
-            currentLineIndex,
+            duration: state.duration,
+            currentLineIndex: state.currentLineIndex,
             route: onExternal ? 'external' : onHifi ? 'hifi' : 'web',
         };
-    }, [audioRef, audioSrc, cachedCoverUrl, currentLineIndex, currentSong, duration, isFmMode, lyrics, playQueue, playerState]);
+    }, [audioRef]);
 
     const applyPlaybackSnapshot = useCallback((snapshot: RoutedPlaybackSnapshot | null) => {
         const song = snapshot?.currentSong ?? null;
@@ -192,8 +184,6 @@ export function useStageSnapshotBridge({
         }
 
         mainPlaybackSnapshotRef.current = null;
-        lastKnownMainSongRef.current = null;
-        lastKnownMainQueueRef.current = [];
         clearPlaybackSurface();
     }, [audioRef, clearPlaybackSurface]);
 
@@ -221,12 +211,19 @@ export function useStageSnapshotBridge({
     }, []);
 
     useEffect(() => {
+        const snapshot = buildPlaybackSnapshot();
         if (activePlaybackContext === 'main') {
-            mainPlaybackSnapshotRef.current = buildPlaybackSnapshot();
-            lastKnownMainSongRef.current = currentSong;
-            lastKnownMainQueueRef.current = playQueue;
+            mainPlaybackSnapshotRef.current = {
+                ...snapshot,
+                currentSong,
+                playQueue,
+            };
         } else {
-            stagePlaybackSnapshotRef.current = buildPlaybackSnapshot();
+            stagePlaybackSnapshotRef.current = {
+                ...snapshot,
+                currentSong,
+                playQueue,
+            };
         }
     }, [activePlaybackContext, buildPlaybackSnapshot, currentSong, playQueue]);
 

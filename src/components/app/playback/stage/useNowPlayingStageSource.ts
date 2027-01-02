@@ -102,8 +102,6 @@ export function useNowPlayingStageSource({
     setIsLyricsLoading,
 }: UseNowPlayingStageSourceParams) {
     const activePlaybackContext = usePlaybackStore(state => state.activePlaybackContext);
-    const lyrics = usePlaybackStore(state => state.lyrics);
-    const currentLineIndex = usePlaybackStore(state => state.currentLineIndex);
 
     const [nowPlayingConnectionStatus, setNowPlayingConnectionStatus] = useState<NowPlayingConnectionStatus>('disabled');
     const [nowPlayingTrack, setNowPlayingTrack] = useState<NowPlayingTrackSnapshot | null>(null);
@@ -134,14 +132,12 @@ export function useNowPlayingStageSource({
     ) => boolean) | null>(null);
     const shouldPublishNowPlayingStateRef = useRef(false);
     const lastNowPlayingPauseStateRef = useRef(nowPlayingPaused);
-    const currentLineIndexRef = useRef(currentLineIndex);
 
     // nowPlayingPausedRef is not mirrored from state here: it is the latest pause state from Now Playing,
     // written by the provider callback even while the state is not published (stage not entered yet).
     // Mirroring the stale state on every render overwrote that value, so entering the stage published the
     // default "paused" and the stage stayed paused until Now Playing reported another pause change.
     // Every setNowPlayingPaused call writes the ref first.
-    currentLineIndexRef.current = currentLineIndex;
 
     const isNowPlayingStageActive = activePlaybackContext === 'stage' && stageSource === 'now-playing';
     const shouldPublishNowPlayingState = isDev || isNowPlayingStageActive;
@@ -198,22 +194,21 @@ export function useNowPlayingStageSource({
         setNowPlayingDebugInfo(nextValue);
     }, [isDev]);
 
-    const syncNowPlayingDisplaySurface = useCallback((timeSec: number, nextLyrics: LyricData | null = lyrics) => {
+    const syncNowPlayingDisplaySurface = useCallback((timeSec: number, nextLyrics: LyricData | null = usePlaybackStore.getState().lyrics) => {
         const durationSec = getNowPlayingDurationSec();
         const safeTime = clampNowPlayingTimeSec(timeSec, durationSec || timeSec);
         currentTime.set(safeTime);
 
+        const currentLineIndex = usePlaybackStore.getState().currentLineIndex;
         if (nextLyrics) {
             const foundIndex = findLatestActiveLineIndex(nextLyrics.lines, safeTime);
-            if (foundIndex !== currentLineIndexRef.current) {
-                currentLineIndexRef.current = foundIndex;
+            if (foundIndex !== currentLineIndex) {
                 setCurrentLineIndex(foundIndex);
             }
-        } else if (currentLineIndexRef.current !== -1) {
-            currentLineIndexRef.current = -1;
+        } else if (currentLineIndex !== -1) {
             setCurrentLineIndex(-1);
         }
-    }, [getNowPlayingDurationSec, lyrics]);
+    }, [getNowPlayingDurationSec]);
 
     const applyNowPlayingPreciseAnchor = useCallback((
         progressMs: number,
@@ -390,8 +385,7 @@ export function useNowPlayingStageSource({
             syncNowPlayingDisplaySurface(displayTimeSec, renderableLyrics);
         } else {
             const nextLineIndex = renderableLyrics ? findLatestActiveLineIndex(renderableLyrics.lines, displayTimeSec) : -1;
-            if (nextLineIndex !== currentLineIndexRef.current) {
-                currentLineIndexRef.current = nextLineIndex;
+            if (nextLineIndex !== usePlaybackStore.getState().currentLineIndex) {
                 setCurrentLineIndex(nextLineIndex);
             }
         }
