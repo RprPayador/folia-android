@@ -9,10 +9,34 @@ export interface LocalLibraryIndex {
   assignmentsBySongId: Map<string, LocalLibraryAssignment>;
 }
 
+const EMPTY_ASSIGNMENTS_KEY: readonly LocalLibraryAssignment[] = [];
+
+interface CachedLocalLibraryIndexEntry {
+  index: LocalLibraryIndex;
+  entitiesLength: number;
+  assignmentsLength: number;
+}
+
+const localLibraryIndexCache = new WeakMap<
+  LocalLibraryEntity[],
+  WeakMap<readonly LocalLibraryAssignment[], CachedLocalLibraryIndexEntry>
+>();
+
 export const buildLocalLibraryIndex = (
   entities: LocalLibraryEntity[],
-  assignments: LocalLibraryAssignment[] = [],
+  assignments?: LocalLibraryAssignment[],
 ): LocalLibraryIndex => {
+  const assignmentsKey: readonly LocalLibraryAssignment[] = assignments ?? EMPTY_ASSIGNMENTS_KEY;
+  let byAssignments = localLibraryIndexCache.get(entities);
+  const cached = byAssignments?.get(assignmentsKey);
+  if (
+    cached
+    && cached.entitiesLength === entities.length
+    && cached.assignmentsLength === assignmentsKey.length
+  ) {
+    return cached.index;
+  }
+
   const entitiesById = new Map<string, LocalLibraryEntity>();
   const entityIdsByAlias = new Map<string, string[]>();
   for (const entity of entities) {
@@ -28,14 +52,24 @@ export const buildLocalLibraryIndex = (
     }
   }
   const assignmentsBySongId = new Map<string, LocalLibraryAssignment>();
-  for (const assignment of assignments) {
+  for (const assignment of assignmentsKey) {
     assignmentsBySongId.set(assignment.songId, assignment);
   }
-  return {
+  const index: LocalLibraryIndex = {
     entitiesById,
     entityIdsByAlias,
     assignmentsBySongId,
   };
+  if (!byAssignments) {
+    byAssignments = new WeakMap<readonly LocalLibraryAssignment[], CachedLocalLibraryIndexEntry>();
+    localLibraryIndexCache.set(entities, byAssignments);
+  }
+  byAssignments.set(assignmentsKey, {
+    index,
+    entitiesLength: entities.length,
+    assignmentsLength: assignmentsKey.length,
+  });
+  return index;
 };
 
 export const followEntityRedirect = (

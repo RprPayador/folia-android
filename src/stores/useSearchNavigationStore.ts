@@ -308,15 +308,36 @@ const mapLocalSongToUnifiedSong = (
         preferOnlineMetadata: false,
     }), catalog, preparedIndex);
 
-// 本地曲库一次全筛完（总数就有了），但和在线一样一页一页交出去：只给这一页做展示映射，翻页从 offset 接着切。
-const searchLocalSongs = (
-    deps: SearchExecutorDeps,
-    query: string,
-    limit: number,
-    offset: number,
-): SearchExecutionResult => {
-    const lowerQuery = query.toLowerCase();
-    const matches = deps.localSongs.filter(song => {
+const LOCAL_SONG_SEARCH_CACHE_MAX_QUERIES = 32;
+
+interface LocalSongSearchCacheEntry {
+    length: number;
+    queries: Map<string, LocalSong[]>;
+}
+
+const localSongSearchMatchesCache = new WeakMap<LocalSong[], LocalSongSearchCacheEntry>();
+
+const getLocalSongSearchMatches = (
+    localSongs: LocalSong[],
+    lowerQuery: string,
+): LocalSong[] => {
+    let entry = localSongSearchMatchesCache.get(localSongs);
+    if (!entry) {
+        entry = { length: localSongs.length, queries: new Map<string, LocalSong[]>() };
+        localSongSearchMatchesCache.set(localSongs, entry);
+    } else if (entry.length !== localSongs.length) {
+        entry.length = localSongs.length;
+        entry.queries.clear();
+    }
+
+    const cached = entry.queries.get(lowerQuery);
+    if (cached) {
+        entry.queries.delete(lowerQuery);
+        entry.queries.set(lowerQuery, cached);
+        return cached;
+    }
+
+    const matches = localSongs.filter(song => {
         const title = song.title.toLowerCase();
         const artist = [
             ...song.importedMetadata.artistNames,
@@ -326,6 +347,27 @@ const searchLocalSongs = (
             .filter(Boolean).join(' ').toLowerCase();
         return title.includes(lowerQuery) || artist.includes(lowerQuery) || album.includes(lowerQuery);
     });
+
+    entry.queries.set(lowerQuery, matches);
+    if (entry.queries.size > LOCAL_SONG_SEARCH_CACHE_MAX_QUERIES) {
+        const oldestKey = entry.queries.keys().next().value;
+        if (oldestKey !== undefined) {
+            entry.queries.delete(oldestKey);
+        }
+    }
+
+    return matches;
+};
+
+// 本地曲库一次全筛完（总数就有了），但和在线一样一页一页交出去：只给这一页做展示映射，翻页从 offset 接着切。
+const searchLocalSongs = (
+    deps: SearchExecutorDeps,
+    query: string,
+    limit: number,
+    offset: number,
+): SearchExecutionResult => {
+    const lowerQuery = query.toLowerCase();
+    const matches = getLocalSongSearchMatches(deps.localSongs, lowerQuery);
     const nextOffset = Math.min(offset + limit, matches.length);
     const pageSongs = matches.slice(offset, nextOffset);
     const preparedIndex = pageSongs.length > 0 && deps.localLibraryCatalog

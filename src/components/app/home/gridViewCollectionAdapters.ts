@@ -158,21 +158,22 @@ export const resolveLocalAlbumArtists = (
     catalog: { entities: LocalLibraryEntity[]; assignments: LocalLibraryAssignment[]; },
     preparedIndex?: LocalLibraryIndex,
 ): { id: string; entityId: string; name: string }[] => {
+    if (songIds.length === 0) return [];
     const index = preparedIndex ?? buildLocalLibraryIndex(catalog.entities, catalog.assignments);
-    const songIdSet = new Set(songIds);
     const seenArtistIds = new Set<string>();
     const artists: { id: string; entityId: string; name: string }[] = [];
 
-    catalog.assignments.forEach(assignment => {
-        if (!songIdSet.has(assignment.songId)) return;
-        assignment.artistEntityIds.forEach(artistEntityId => {
+    for (const songId of songIds) {
+        const assignment = index.assignmentsBySongId.get(songId);
+        if (!assignment) continue;
+        for (const artistEntityId of assignment.artistEntityIds) {
             const activeArtistId = followEntityRedirect(artistEntityId, index.entitiesById);
             const artistEntity = activeArtistId ? index.entitiesById.get(activeArtistId) : undefined;
-            if (!artistEntity || artistEntity.kind !== 'artist' || seenArtistIds.has(artistEntity.id)) return;
+            if (!artistEntity || artistEntity.kind !== 'artist' || seenArtistIds.has(artistEntity.id)) continue;
             seenArtistIds.add(artistEntity.id);
             artists.push({ id: artistEntity.id, entityId: artistEntity.id, name: artistEntity.displayName });
-        });
-    });
+        }
+    }
 
     return artists;
 };

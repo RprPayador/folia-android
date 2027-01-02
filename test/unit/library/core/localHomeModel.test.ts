@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TFunction } from 'i18next';
 import type { LocalLibraryGroup, LocalSong } from '@/types';
+import type { LocalLibraryAssignment, LocalLibraryEntity } from '@/types/localLibrary';
 import type { FoliaPlaylist } from '@/types/foliaPlaylist';
 import { summaryOfFoliaPlaylist } from '../../helpers/foliaPlaylistSummary';
 
@@ -8,6 +9,7 @@ const localEntries = (songIds: string[]) => songIds.map(id => ({ key: `local:${i
 import {
     buildLocalHomeCards,
     buildLocalHomeGroups,
+    getLocalCoverUrl,
     localBatchSelectionType,
     localHomeSectionOfRow,
     LOCAL_HOME_SECTIONS,
@@ -50,6 +52,167 @@ describe('buildLocalHomeGroups', () => {
         const resolver = (assetId: string | undefined, size?: number) => (assetId ? `cover:${assetId}${size ? `@${size}` : ''}` : null);
         const groups = buildLocalHomeGroups(songs, t, undefined, resolver);
         expect(groups.folders.find(group => group.id === 'folder-A')?.coverUrl).toBe('cover:new@512');
+    });
+
+    it('aggregates multiple songs per catalog entity in place and collects unknown album/artist groups', () => {
+        const s1 = song('s1', 'A', { addedAt: 10, discNumber: 1, trackNumber: 2, localCoverAssetId: 'c1' });
+        const s2 = song('s2', 'A', { addedAt: 30, discNumber: 1, trackNumber: 1, localCoverAssetId: 'c2' });
+        const s3 = song('s3', 'B', { addedAt: 20 });
+        const entities: LocalLibraryEntity[] = [
+            {
+                id: 'album-1',
+                kind: 'album',
+                displayName: 'Debut Album',
+                aliases: ['Debut Album'],
+                normalizedAliases: ['debut album'],
+                createdAt: 1,
+                updatedAt: 1,
+            },
+            {
+                id: 'album-merged',
+                kind: 'album',
+                displayName: 'Merged Album',
+                aliases: ['Merged Album'],
+                normalizedAliases: ['merged album'],
+                mergedInto: 'album-1',
+                createdAt: 1,
+                updatedAt: 1,
+            },
+            {
+                id: 'artist-1',
+                kind: 'artist',
+                displayName: 'Main Artist',
+                aliases: ['Main Artist'],
+                normalizedAliases: ['main artist'],
+                createdAt: 1,
+                updatedAt: 1,
+            },
+            {
+                id: 'artist-2',
+                kind: 'artist',
+                displayName: 'Guest Artist',
+                aliases: ['Guest Artist'],
+                normalizedAliases: ['guest artist'],
+                createdAt: 1,
+                updatedAt: 1,
+            },
+        ];
+        const assignments: LocalLibraryAssignment[] = [
+            {
+                songId: 's1',
+                artistEntityIds: ['artist-1', 'artist-2'],
+                artistOrigin: 'import',
+                albumEntityId: 'album-1',
+                albumOrigin: 'import',
+                updatedAt: 1,
+            },
+            {
+                songId: 's2',
+                artistEntityIds: ['artist-1'],
+                artistOrigin: 'import',
+                albumEntityId: 'album-1',
+                albumOrigin: 'import',
+                updatedAt: 1,
+            },
+            {
+                songId: 'missing-song',
+                artistEntityIds: ['artist-1'],
+                artistOrigin: 'import',
+                albumEntityId: 'album-1',
+                albumOrigin: 'import',
+                updatedAt: 1,
+            },
+        ];
+        const resolver = (assetId: string | undefined, size?: number) => (assetId ? `cover:${assetId}${size ? `@${size}` : ''}` : null);
+
+        const groups = buildLocalHomeGroups([s1, s2, s3], t, { entities, assignments }, resolver);
+
+        expect(groups.albums.map(group => [group.id, group.songs.map(item => item.id), group.coverUrl, group.isVirtual ?? false])).toEqual([
+            ['album-1', ['s2', 's1'], 'cover:c2@512', false],
+            ['album-__unknown__', ['s3'], undefined, true],
+        ]);
+        expect(groups.artists.map(group => [group.id, group.songs.map(item => item.id), group.coverUrl, group.isVirtual ?? false])).toEqual([
+            ['artist-2', ['s1'], 'cover:c1@512', false],
+            ['artist-__unknown__', ['s3'], undefined, true],
+            ['artist-1', ['s1', 's2'], 'cover:c2@512', false],
+        ]);
+    });
+});
+
+describe('getLocalCoverUrl', () => {
+    const resolver = (assetId: string | undefined, size?: number) => (
+        assetId ? `cover:${assetId}${size ? `@${size}` : ''}` : null
+    );
+
+    it('returns undefined for empty arrays or when no song has any cover', () => {
+        expect(getLocalCoverUrl([], resolver)).toBeUndefined();
+        expect(getLocalCoverUrl([song('s1', 'A'), song('s2', 'A')], resolver)).toBeUndefined();
+    });
+
+    it('preserves first-seen priority when addedAt is equal or missing (treated as 0)', () => {
+        const tied = [
+            song('s1', 'A', { addedAt: 100, localCoverAssetId: 'first' }),
+            song('s2', 'A', { addedAt: 100, localCoverAssetId: 'second' }),
+        ];
+        expect(getLocalCoverUrl(tied, resolver)).toBe('cover:first@512');
+
+        const missingAddedAt = [
+            song('s1', 'A', { addedAt: undefined as unknown as number, localCoverAssetId: 'first-zero' }),
+            song('s2', 'A', { addedAt: 0, localCoverAssetId: 'second-zero' }),
+        ];
+        expect(getLocalCoverUrl(missingAddedAt, resolver)).toBe('cover:first-zero@512');
+    });
+
+    it('keeps an older song with cover when a newer song has no cover, without mutating input', () => {
+        const olderWithCover = song('s1', 'A', { addedAt: 10, localCoverAssetId: 'old-cover' });
+        const newerNoCover = song('s2', 'A', { addedAt: 50 });
+        const inputA = [olderWithCover, newerNoCover];
+        const inputB = [newerNoCover, olderWithCover];
+
+        expect(getLocalCoverUrl(inputA, resolver)).toBe('cover:old-cover@512');
+        expect(getLocalCoverUrl(inputB, resolver)).toBe('cover:old-cover@512');
+        expect(inputA).toEqual([olderWithCover, newerNoCover]);
+        expect(inputB).toEqual([newerNoCover, olderWithCover]);
+    });
+
+    it('respects useOnlineCover priority and skips cover lookups for dominated older songs', () => {
+        const spyResolver = vi.fn(resolver);
+        const songs = [
+            song('s3', 'A', {
+                addedAt: 30,
+                localCoverAssetId: 'local-30',
+                useOnlineCover: true,
+                onlineMetadata: {
+                    source: 'netease',
+                    artists: [],
+                    coverUrl: 'https://img/online-30.jpg',
+                    matchMode: 'manual',
+                    matchedAt: 1,
+                },
+            }),
+            song('s2', 'A', { addedAt: 20, localCoverAssetId: 'local-20' }),
+            song('s1', 'A', { addedAt: 30, localCoverAssetId: 'local-30-tie' }),
+        ];
+
+        expect(getLocalCoverUrl(songs, spyResolver)).toBe('https://img/online-30.jpg');
+        // Dominated songs (s2 with 20, s1 with tied 30) must not be queried against coverAssetUrl.
+        expect(spyResolver.mock.calls.map(([assetId]) => assetId)).toEqual(['local-30']);
+
+        const preferLocal = [
+            song('s4', 'A', {
+                addedAt: 40,
+                localCoverAssetId: 'local-40',
+                useOnlineCover: false,
+                onlineMetadata: {
+                    source: 'netease',
+                    artists: [],
+                    coverUrl: 'https://img/online-40.jpg',
+                    matchMode: 'manual',
+                    matchedAt: 1,
+                },
+            }),
+        ];
+        expect(getLocalCoverUrl(preferLocal, resolver)).toBe('cover:local-40@512');
     });
 });
 

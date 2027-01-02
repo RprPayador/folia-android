@@ -1018,4 +1018,114 @@ describe('useSearchNavigationStore', () => {
             buildSpy.mockRestore();
         }
     });
+
+    it('reuses cached local search matches across pagination without rescanning localSongs and invalidates on new array reference', async () => {
+        const localSongs = Array.from({ length: 65 }, (_, index) => ({
+            id: `local-page-${index}`,
+            fileName: `song-${index}.flac`,
+            filePath: `/music/song-${index}.flac`,
+            title: `Starlight ${index}`,
+            titleOrigin: 'import' as const,
+            importedMetadata: { title: `Starlight ${index}`, titleSource: 'embedded' as const, artistNames: ['Artist'], albumName: 'Album' },
+            duration: 180_000,
+            fileSize: 1024,
+            mimeType: 'audio/flac',
+            addedAt: index,
+        }));
+        const entities: LocalLibraryEntity[] = [
+            {
+                id: 'artist-p1',
+                kind: 'artist',
+                displayName: 'Star Artist',
+                aliases: ['Artist'],
+                normalizedAliases: ['artist'],
+                createdAt: 1,
+                updatedAt: 1,
+            },
+        ];
+        const assignments: LocalLibraryAssignment[] = localSongs.map(song => ({
+            songId: song.id,
+            artistEntityIds: ['artist-p1'],
+            artistOrigin: 'import',
+            albumOrigin: 'import',
+            updatedAt: 1,
+        }));
+        const catalog = { entities, assignments };
+        const localDeps = { ...deps, localSongs, localLibraryCatalog: catalog };
+
+        const filterSpy = vi.spyOn(localSongs, 'filter');
+        const indexBefore = localLibraryIndex.buildLocalLibraryIndex(entities, assignments);
+        try {
+            await useSearchNavigationStore.getState().submitSearch({
+                query: 'Starlight',
+                sourceTab: 'local',
+                kind: 'song',
+                deps: localDeps,
+            });
+            expect(filterSpy).toHaveBeenCalledTimes(1);
+            expect(useSearchNavigationStore.getState()).toMatchObject({
+                hasMore: true,
+                offset: 30,
+                resultTotal: 65,
+            });
+            expect(useSearchNavigationStore.getState().searchResults).toHaveLength(30);
+
+            await useSearchNavigationStore.getState().loadMoreSearchResults({ deps: localDeps });
+            expect(filterSpy).toHaveBeenCalledTimes(1);
+            expect(useSearchNavigationStore.getState()).toMatchObject({
+                hasMore: true,
+                offset: 60,
+                resultTotal: 65,
+            });
+            expect(useSearchNavigationStore.getState().searchResults).toHaveLength(60);
+
+            await useSearchNavigationStore.getState().loadMoreSearchResults({ deps: localDeps });
+            expect(filterSpy).toHaveBeenCalledTimes(1);
+            expect(useSearchNavigationStore.getState()).toMatchObject({
+                hasMore: false,
+                offset: 65,
+                resultTotal: 65,
+            });
+            expect(useSearchNavigationStore.getState().searchResults).toHaveLength(65);
+            expect(useSearchNavigationStore.getState().searchResults?.[64]?.localRef?.songId).toBe('local-page-64');
+            expect(localLibraryIndex.buildLocalLibraryIndex(entities, assignments)).toBe(indexBefore);
+
+            // Different casing of the same query hits the lowerQuery cache without rescanning.
+            useSearchNavigationStore.getState().invalidateSearchCache('local');
+            await useSearchNavigationStore.getState().submitSearch({
+                query: 'STARLIGHT',
+                sourceTab: 'local',
+                kind: 'song',
+                deps: localDeps,
+            });
+            expect(filterSpy).toHaveBeenCalledTimes(1);
+
+            // Replacing localSongs with a new array reference invalidates the WeakMap cache.
+            const nextLocalSongs = [
+                ...localSongs,
+                {
+                    id: 'local-page-65',
+                    fileName: 'song-65.flac',
+                    filePath: '/music/song-65.flac',
+                    title: 'Starlight 65',
+                    titleOrigin: 'import' as const,
+                    importedMetadata: { title: 'Starlight 65', titleSource: 'embedded' as const, artistNames: ['Artist'], albumName: 'Album' },
+                    duration: 180_000,
+                    fileSize: 1024,
+                    mimeType: 'audio/flac',
+                    addedAt: 65,
+                },
+            ];
+            useSearchNavigationStore.getState().invalidateSearchCache('local');
+            await useSearchNavigationStore.getState().submitSearch({
+                query: 'Starlight',
+                sourceTab: 'local',
+                kind: 'song',
+                deps: { ...deps, localSongs: nextLocalSongs, localLibraryCatalog: catalog },
+            });
+            expect(useSearchNavigationStore.getState().resultTotal).toBe(66);
+        } finally {
+            filterSpy.mockRestore();
+        }
+    });
 });
