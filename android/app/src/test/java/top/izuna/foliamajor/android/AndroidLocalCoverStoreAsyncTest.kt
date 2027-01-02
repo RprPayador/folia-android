@@ -503,4 +503,117 @@ class AndroidLocalCoverStoreAsyncTest {
             mutatorStore.close()
         }
     }
+
+    @Test
+    fun slowWriteDoesNotBlockConcurrentReadsForOtherDigest() {
+        val digestA = "a".repeat(64)
+        val digestB = "b".repeat(64)
+        val pathA = "/__folia_cover/sha256%3A$digestA"
+        val pathB = "/__folia_cover/sha256%3A$digestB"
+        val payloadA = "slow-write-cover-a".toByteArray(StandardCharsets.UTF_8)
+        val payloadB = "fast-read-cover-b".toByteArray(StandardCharsets.UTF_8)
+
+        val writeEnteredLatch = CountDownLatch(1)
+        val releaseWriteLatch = CountDownLatch(1)
+        val writerStore = AndroidLocalCoverStore(
+            rootDir = tempDir,
+            fileWriter = { target, bytes ->
+                if (target.name.startsWith("$digestA.bin.")) {
+                    writeEnteredLatch.countDown()
+                    assertTrue("Timed out waiting to release slow write", releaseWriteLatch.await(5, TimeUnit.SECONDS))
+                }
+                target.writeBytes(bytes)
+            },
+        )
+        val readerStore = AndroidLocalCoverStore(rootDir = File(tempDir, "."))
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            writerStore.write(validAssetIdB, payloadB, "image/jpeg")
+
+            val writeFuture = executor.submit(Callable { writerStore.write(validAssetIdA, payloadA, "image/png") })
+            assertTrue("Expected slow write to enter temp-file flush", writeEnteredLatch.await(5, TimeUnit.SECONDS))
+
+            // While cover A is blocked flushing temp files, cover B reads across instances must not block.
+            assertTrue(readerStore.has(validAssetIdB))
+            val resolvedB = readerStore.resolveCoverFileForPath(pathB)
+            assertNotNull(resolvedB)
+            assertArrayEquals(payloadB, resolvedB?.readBytes())
+
+            val respB = readerStore.handleRequest(pathB, "GET", null, null)
+            assertEquals(200, respB.statusCode)
+            assertEquals("image/jpeg", respB.mimeType)
+            assertArrayEquals(payloadB, respB.stream?.use { it.readBytes() })
+            assertFalse("Cover A should still be blocked in temp flush", writeFuture.isDone)
+
+            releaseWriteLatch.countDown()
+            val descriptorA = writeFuture.get(5, TimeUnit.SECONDS)
+            assertEquals(validAssetIdA, descriptorA.id)
+            val respA = readerStore.handleRequest(pathA, "GET", null, null)
+            assertEquals(200, respA.statusCode)
+            assertArrayEquals(payloadA, respA.stream?.use { it.readBytes() })
+        } finally {
+            releaseWriteLatch.countDown()
+            executor.shutdownNow()
+            readerStore.close()
+            writerStore.close()
+        }
+    }
+
+    @Test
+    fun clearOffLockDeletionDoesNotBlockConcurrentReadsAndWritesForOtherDigest() {
+        val storeRoot = File(tempDir, "cover-store")
+        val digestA = "a".repeat(64)
+        val digestB = "b".repeat(64)
+        val pathA = "/__folia_cover/sha256%3A$digestA"
+        val pathB = "/__folia_cover/sha256%3A$digestB"
+        val payloadB = "written-during-clear-delete".toByteArray(StandardCharsets.UTF_8)
+
+        val clearDeletingLatch = CountDownLatch(1)
+        val releaseClearDeleteLatch = CountDownLatch(1)
+        val detachedDirRef = AtomicReference<File?>()
+        val clearingStore = AndroidLocalCoverStore(
+            rootDir = storeRoot,
+            detachedDirDeleter = { detachedDir ->
+                detachedDirRef.set(detachedDir)
+                clearDeletingLatch.countDown()
+                assertTrue("Timed out waiting to release clear deletion", releaseClearDeleteLatch.await(5, TimeUnit.SECONDS))
+                detachedDir.deleteRecursively()
+            },
+        )
+        val concurrentStore = AndroidLocalCoverStore(rootDir = File(storeRoot, "."))
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            clearingStore.write(validAssetIdA, sampleBytes, "image/png")
+            assertTrue(concurrentStore.has(validAssetIdA))
+
+            val clearFuture = executor.submit(Callable { clearingStore.clear() })
+            assertTrue("Expected clear() to enter off-lock recursive deletion", clearDeletingLatch.await(5, TimeUnit.SECONDS))
+            assertFalse("clear() should still be deleting detached directory", clearFuture.isDone)
+
+            // Old cover A is immediately invisible and new cover B reads/writes do not block on detached deletion.
+            assertFalse(concurrentStore.has(validAssetIdA))
+            assertEquals(404, concurrentStore.handleRequest(pathA, "GET", null, null).statusCode)
+
+            concurrentStore.write(validAssetIdB, payloadB, "image/jpeg")
+            assertTrue(concurrentStore.has(validAssetIdB))
+            val resolvedB = concurrentStore.resolveCoverFileForPath(pathB)
+            assertNotNull(resolvedB)
+            assertArrayEquals(payloadB, resolvedB?.readBytes())
+            val respB = concurrentStore.handleRequest(pathB, "GET", null, null)
+            assertEquals(200, respB.statusCode)
+            assertArrayEquals(payloadB, respB.stream?.use { it.readBytes() })
+
+            releaseClearDeleteLatch.countDown()
+            assertTrue("Expected clear() to succeed", clearFuture.get(5, TimeUnit.SECONDS))
+            val detachedDir = detachedDirRef.get()
+            assertNotNull("Expected clear() to rename rootDir to a detached directory", detachedDir)
+            assertFalse("Expected detached clearing directory to be removed", detachedDir?.exists() == true)
+            assertTrue("Cover B written during off-lock clear must remain readable", concurrentStore.has(validAssetIdB))
+        } finally {
+            releaseClearDeleteLatch.countDown()
+            executor.shutdownNow()
+            concurrentStore.close()
+            clearingStore.close()
+        }
+    }
 }
