@@ -5,7 +5,7 @@ import type {
   LocalLibraryEntity,
   LocalSongMetadataSource,
 } from '../types/localLibrary';
-import { followEntityRedirect, type LocalLibraryIndex } from '../utils/localLibraryIndex';
+import type { LocalLibraryIndex } from '../utils/localLibraryIndex';
 import {
   cleanLocalLibraryName,
   getImportedAlbumName,
@@ -14,7 +14,12 @@ import {
   splitLocalLibraryArtistNames,
 } from '../utils/localLibraryNames';
 import { appDatabase } from './appDatabase';
-import { createLocalLibraryAssignment, resolveEntityNames } from './localLibraryCatalogInternals';
+import {
+    createLocalLibraryAssignment,
+    loadEntitiesWithRedirects,
+    resolveEntitiesWithRedirects,
+    resolveEntityNames,
+} from './localLibraryCatalogInternals';
 import { assignImportedSongs } from './localLibraryImportCatalog';
 import { sanitizeLocalSongForStorage } from './repositories/localSongRepository';
 import { deleteUnreferencedLocalCoverAssets } from './localCoverAssetService';
@@ -73,29 +78,14 @@ const prefetchEntityIndexForNames = async (
     });
   });
 
-  const missingIds = new Set<string>();
-  const pendingOf = (ids: Iterable<string>) =>
-    Array.from(new Set(ids)).filter(id => Boolean(id) && !entitiesById.has(id) && !missingIds.has(id));
-
-  let pending = pendingOf([
-    ...aliasEntities.flatMap(entity => (entity.mergedInto ? [entity.mergedInto] : [])),
-    ...preferredIds,
-  ]);
-  while (pending.length > 0) {
-    const requested = pending;
-    const rows = await appDatabase.local_library_entities.bulkGet(requested);
-    const nextMerged: string[] = [];
-    requested.forEach((id, position) => {
-      const entity = rows[position];
-      if (entity) {
-        entitiesById.set(id, entity);
-        if (entity.mergedInto) nextMerged.push(entity.mergedInto);
-      } else {
-        missingIds.add(id);
-      }
-    });
-    pending = pendingOf(nextMerged);
-  }
+    await loadEntitiesWithRedirects(
+        appDatabase.local_library_entities,
+        [
+            ...aliasEntities.flatMap(entity => (entity.mergedInto ? [entity.mergedInto] : [])),
+            ...preferredIds,
+        ],
+        entitiesById,
+    );
 
   return {
     entitiesById,
@@ -301,31 +291,14 @@ const collectOrphanedEntityIdsByIndex = async (
   seedEntityIds: string[],
   deletedSongIdSet: Set<string>,
 ): Promise<string[]> => {
-  const entitiesById = new Map<string, LocalLibraryEntity>();
-  const missingIds = new Set<string>();
-  const pendingOf = (ids: Iterable<string>) =>
-    Array.from(new Set(ids)).filter(id => Boolean(id) && !entitiesById.has(id) && !missingIds.has(id));
+    // Walk upward along mergedInto from deleted assignment references to find all affected family roots.
+    const { entitiesById, resolveEntityId: followRedirect } = await resolveEntitiesWithRedirects(
+        appDatabase.local_library_entities,
+        seedEntityIds,
+    );
 
-  // Walk upward along mergedInto from deleted assignment references to find all affected family roots.
-  let pending = pendingOf(seedEntityIds);
-  while (pending.length > 0) {
-    const requested = pending;
-    const rows = await appDatabase.local_library_entities.bulkGet(requested);
-    const nextMerged: string[] = [];
-    requested.forEach((id, position) => {
-      const entity = rows[position];
-      if (entity) {
-        entitiesById.set(id, entity);
-        if (entity.mergedInto) nextMerged.push(entity.mergedInto);
-      } else {
-        missingIds.add(id);
-      }
-    });
-    pending = pendingOf(nextMerged);
-  }
-
-  const resolveEntityId = (entityId: string) => followEntityRedirect(entityId, entitiesById) || entityId;
-  const affectedRootIds = new Set(seedEntityIds.map(resolveEntityId));
+    const resolveEntityId = (entityId: string) => followRedirect(entityId) || entityId;
+    const affectedRootIds = new Set(seedEntityIds.map(resolveEntityId));
 
   // Walk downward via the mergedInto index to gather every entity belonging to any affected family.
   const visitedFamilyIds = new Set<string>(affectedRootIds);
