@@ -55,6 +55,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -1517,13 +1518,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         super.onCreate()
         activeInstance = this
         pendingServiceStart = false
-        resolveInternalCommandToken(this)
         createNotificationChannel()
         initMediaSession()
         setSessionToken(mediaSession.sessionToken)
-        recentPlaybackStore()?.load()?.queue?.takeIf { it.isNotEmpty() }?.let { persistedQueue ->
-            syncMediaSessionQueue(persistedQueue)
-        }
+        scheduleStartupPersistenceRestore()
         initLocks()
         registerControlActionReceiver()
         serviceGeneration = nextAudioInterruptionGeneration()
@@ -2327,6 +2325,45 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
         queueItemIdToMediaId.putAll(result.queueItemIdToMediaId)
         performSetQueueTitle(result.queueTitle)
         performSetQueue(result.queueItems)
+    }
+
+    /** 将冷启动令牌预热、持久化队列读取与会话队列构建卸载至状态同步后台单线程。 */
+    internal fun scheduleStartupPersistenceRestore() {
+        if (!isAliveForUpdates()) return
+        val restoreGeneration = stateSyncCoordinator.currentGeneration()
+        try {
+            submitStateSyncTask(Runnable { runStartupPersistenceRestoreInBackground(restoreGeneration) })
+        } catch (err: RejectedExecutionException) {
+            Log.w(TAG, "[MediaPlaybackService] Startup persistence restore rejected by executor (${err.javaClass.simpleName})")
+        } catch (err: IllegalStateException) {
+            Log.w(TAG, "[MediaPlaybackService] Failed to schedule startup persistence restore (${err.javaClass.simpleName})")
+        }
+    }
+
+    private fun runStartupPersistenceRestoreInBackground(restoreGeneration: Long) {
+        if (!isAliveForUpdates() || stateSyncCoordinator.currentGeneration() != restoreGeneration) return
+        resolveInternalCommandToken(safeApplicationContextOrNull())
+        if (!isAliveForUpdates() || stateSyncCoordinator.currentGeneration() != restoreGeneration) return
+        val persistedQueue = recentPlaybackStore()?.load()?.queue.orEmpty()
+        if (persistedQueue.isEmpty()) return
+        if (!isAliveForUpdates() || stateSyncCoordinator.currentGeneration() != restoreGeneration) return
+        val queueSyncResult = browserTreeBuilder.buildSessionQueueIfChanged(tracks = persistedQueue) ?: return
+        if (!isAliveForUpdates() || stateSyncCoordinator.currentGeneration() != restoreGeneration) return
+        if (isOnMainThread()) {
+            commitStartupPersistenceRestoreOnMain(restoreGeneration, queueSyncResult)
+        } else {
+            postToMain(Runnable { commitStartupPersistenceRestoreOnMain(restoreGeneration, queueSyncResult) })
+        }
+    }
+
+    private fun commitStartupPersistenceRestoreOnMain(
+        restoreGeneration: Long,
+        queueSyncResult: SessionQueueSyncResult,
+    ) {
+        if (!isAliveForUpdates() || stateSyncCoordinator.currentGeneration() != restoreGeneration) return
+        if (hasRecordedInitialState || currentQueueItems.isNotEmpty()) return
+        applySessionQueueSyncResultOnMain(queueSyncResult)
+        notifyBrowseChildrenChanged()
     }
 
     private fun enqueueCurrentStateSync(
