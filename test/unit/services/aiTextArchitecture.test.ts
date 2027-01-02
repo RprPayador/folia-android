@@ -32,7 +32,7 @@ const ALLOWED: Record<string, Kind[]> = {
     'src/services/runtimeConfig.ts': ['setting'],
     // The settings form: it shows and stores the AI settings under their stored names, and shows
     // an example address as a placeholder.
-    'src/components/modal/SettingsModal.tsx': ['setting'],
+    'src/components/modal/settings/hooks/useSettingsAiAndDesktop.ts': ['setting'],
     // The type of the form's state, which the dialog hands to the page that draws the form.
     'src/components/modal/settings/pages/settingsPageContext.ts': ['setting'],
     'src/components/modal/settings/pages/ai/AiProviderSettings.tsx': ['setting'],

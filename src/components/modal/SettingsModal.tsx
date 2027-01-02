@@ -1,86 +1,51 @@
-import React, { lazy, Suspense, useCallback, useState, useEffect, useMemo, useRef, startTransition } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import type { MotionValue } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
-import { getCacheUsageByCategory, clearCacheByCategory } from '../../services/db';
-import { forgetSettledDrumHits } from '../../services/analysis/drumHits';
-import { clearBalanceRuntime } from '../../services/volumeBalance/balanceRecords';
-import { DualTheme, StageStatus, StageSource, Theme, ThemeMode, type NowPlayingConnectionStatus, type ReplayGainMode } from '../../types';
-import { getNavidromeConfig, saveNavidromeConfig, clearNavidromeConfig, hashPassword, navidromeApi, setNavidromeEnabled, getCachedNavidromeServerProfile, refreshNavidromeServerProfile, getNavidromeConfigOrigin, dismissNavidromeServerPreset, toNavidromeErrorInfo, isSameNavidromeServerIdentity } from '../../services/navidromeService';
-import { fetchNavidromeServerPreset, markNavidromeConfigAsPresetIfMatching, restoreNavidromeServerPreset } from '../../services/navidromeServerPreset';
-import { NavidromeConfig, NavidromeErrorInfo, NavidromeServerProfile } from '../../types/navidrome';
-import { useSearchNavigationStore } from '../../stores/useSearchNavigationStore';
-import VisPlayground from '../visualizer/window/VisPlayground';
-import { useVisualizerTunings } from '../visualizer/useVisualizerTunings';
-import ThemePark from './ThemePark';
-import SceneWindow from '../scenes/settings/SceneWindow';
-// The mods window (installed mods and the market), loaded when it is first opened.
-const ModsWindow = lazy(() => import('../../mods/market/ModsWindow'));
-import LyricFilterSettingsModal from './LyricFilterSettingsModal';
+import { useShallow } from 'zustand/react/shallow';
+import type {
+    DualTheme,
+    LyricData,
+    NowPlayingConnectionStatus,
+    ReplayGainMode,
+    SongResult,
+    StageSource,
+    StageStatus,
+    Theme,
+    ThemeMode,
+} from '../../types';
 import type { LyricFilterDraft } from './LyricFilterSettingsModal';
-import GlobalLyricOffsetModal from './settings/GlobalLyricOffsetModal';
 import type { PlayerCapConnectionStatus } from '../../types/playerCap';
+import type { ObsBrowserSourceStatus } from '../../types/obsBrowserSource';
+import type { LyricApiStatus } from '../../types/lyricApi';
+import type { ThemeCacheSongKey } from '../../services/themeCache';
+import type { ThemeGenerationSource } from '../../services/themePreferences';
+import type { SettingsModalState, SettingsSubviewId, VisualizerSettingsSection } from '../../stores/useSettingsModalStore';
 import { PageHeader } from './settings/kit';
 import { SettingsKitThemeContext, settingsTokens } from './settings/kit/kitTheme';
 import { kitMotionTokens, useKitReducedMotion } from './settings/kit/motion';
-import { SETTINGS_PAGES, SETTINGS_PAGE_OPTIONS } from './settings/pages';
 import HelpPage from './settings/pages/HelpPage';
-import { SettingsPageContext, type CacheCategory, type ElectronSettingsState, type SettingsPageContextValue } from './settings/pages/settingsPageContext';
-import { AiHelpPromptModal } from './AiHelpPromptModal';
-import ReleaseNotesDialog from './ReleaseNotesDialog';
+import { SettingsPageContext, type CacheCategory, type SettingsPageContextValue } from './settings/pages/settingsPageContext';
 import meowImageUrl from '../../../build/miao.png';
-import type { LyricData } from '../../types';
-import { type SettingsModalState, type SettingsSubviewId, type VisualizerSettingsSection } from '../../stores/useSettingsModalStore';
-import { SettingsAnchorProvider, useSettingsAnchorList, useSettingsAnchorStore } from './settings/navigation/SettingsAnchorContext';
+import { SettingsAnchorProvider } from './settings/navigation/SettingsAnchorContext';
 import SettingsSearchResults from './settings/navigation/SettingsSearchResults';
 import SettingsSideList from './settings/navigation/SettingsSideList';
 import SettingsCompactNav from './settings/navigation/SettingsCompactNav';
-import { settingsAnchorSubview } from '../../utils/settingsAnchorModel';
-import { buildSettingsNavGroups, findSettingsNavItem, type SettingsSectionId } from './settings/navigation/settingsNavModel';
-import { buildSettingsSearchEntries, searchSettings, type SettingsSearchEntry } from './settings/navigation/settingsNavSearch';
-import { DEFAULT_SETTINGS_SECTION, getAvailableSettingsSectionIds, isSettingsSectionSubview, readLastSettingsSection, resolveInitialSettingsSection, sectionForSettingsSubview, writeLastSettingsSection } from './settings/navigation/settingsLastSection';
-import { useSettingsLanding, type SettingsLandingTarget } from './settings/navigation/useSettingsLanding';
+import { isSettingsSectionSubview } from './settings/navigation/settingsLastSection';
+import { SettingsModalSubviews } from './settings/SettingsModalSubviews';
+import { useSettingsNavigation } from './settings/hooks/useSettingsNavigation';
+import { useSettingsAiAndDesktop } from './settings/hooks/useSettingsAiAndDesktop';
+import { useSettingsNavidrome } from './settings/hooks/useSettingsNavidrome';
+import { useSettingsCacheStorage } from './settings/hooks/useSettingsCacheStorage';
 import { runsOnWindows } from '../../utils/platform';
-import {
-    getElectronBridge,
-    getRuntimePlatform,
-    hasElectronMethod,
-    isAndroidRuntime,
-    isElectronRuntime,
-    registerAndroidBackHandler,
-} from '../../platform/runtime';
-import {
-    clearManagedAiApiKey,
-    DEFAULT_MANAGED_AI_CREDENTIAL_STATUS,
-    DEFAULT_MANAGED_AI_SETTINGS,
-    loadManagedAiSettings,
-    saveManagedAiSettings,
-    usesManagedAiCredentials as isManagedAiPlatform,
-    type ManagedAiCredentialStatus,
-    type ManagedAiSettingsState,
-} from '../../platform/aiCredentials';
-import { useAndroidUiStore } from '../android/androidUiStore';
+import { getRuntimePlatform, registerAndroidBackHandler } from '../../platform/runtime';
 import { useDialogA11y } from '../shared/useDialogA11y';
-import { openOutsideLink } from '../../utils/system/outsideLink';
-import { useMediaQuery } from '../../hooks/useMediaQuery';
-import { useSettingsScrollSpy } from '../../hooks/useSettingsScrollSpy';
-import { useReducedMotionFor } from '../../hooks/useReducedMotionFor';
-import { useShallow } from 'zustand/react/shallow';
-import type { ObsBrowserSourceStatus } from '../../types/obsBrowserSource';
-import type { LyricApiStatus } from '../../types/lyricApi';
-import type { SongResult } from '../../types';
-import type { ThemeCacheSongKey } from '../../services/themeCache';
-import type { ThemeGenerationSource } from '../../services/themePreferences';
-import { selectVisualizerSettingsSnapshot, useVisualizerSettingsStore } from '../../stores/useVisualizerSettingsStore';
-import { backgroundTuningConfig } from '../visualizer/tuningRegistry';
-import { selectVisualizerAssetSnapshot, useVisualizerAssetStore } from '../../stores/useVisualizerAssetStore';
-import { selectLyricSettingsSnapshot, useLyricSettingsStore } from '../../stores/useLyricSettingsStore';
-import { selectTypographySettingsSnapshot, useTypographySettingsStore } from '../../stores/useTypographySettingsStore';
 import { selectPlayerChromeSettingsSnapshot, usePlayerChromeSettingsStore } from '../../stores/usePlayerChromeSettingsStore';
 import { selectThemeSettingsSnapshot, useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
 import { selectDesktopSettingsSnapshot, useDesktopSettingsStore } from '../../stores/useDesktopSettingsStore';
 import { useSettingsModalStore } from '../../stores/useSettingsModalStore';
-import { setNavidromeEnabledState, useLibraryStore } from '../../stores/useLibraryStore';
+
+// Settings dialog shell: handles safe-area layout, dialog a11y, Android back cascade, domain hook assembly, memoized page context, and subviews.
 
 interface SettingsModalProps {
     onClose: () => void;
@@ -100,7 +65,7 @@ interface SettingsModalProps {
     hasCustomTheme: boolean;
     isGeneratingTheme?: boolean;
     hasCurrentSong?: boolean;
-    onGenerateSongTheme?: () => Promise<unknown> | void;
+    onGenerateSongTheme?: (() => Promise<unknown>) | (() => void);
     themeParkInitialTheme: DualTheme;
     isCustomThemePreferred: boolean;
     songThemeAutoSwitchEnabled: boolean;
@@ -140,24 +105,19 @@ interface SettingsModalProps {
     customTheme?: DualTheme | null;
 }
 
-const QUARK_DOWNLOAD_URL = 'https://pan.quark.cn/s/6e4c6fa3bc6f';
-const BAIDU_DOWNLOAD_URL = 'https://pan.baidu.com/s/1f0x3g-8PMcNCO-TJ5z1rPw?pwd=flia';
-const DEFAULT_UPDATE_CHANNEL: 'realeco' | 'limo' | 'cielo' | 'internal' = __APP_RELEASE_CHANNEL__ === 'limo'
-    ? 'limo'
-    : __APP_RELEASE_CHANNEL__ === 'cielo'
-        ? 'cielo'
-        : __APP_RELEASE_CHANNEL__ === 'internal'
-            ? 'internal'
-            : 'realeco';
-
-type DesktopOnlySettingsState = Pick<
-    ElectronSettingsState,
-    | 'ENABLE_UPDATE_CHECK'
-    | 'ENABLE_AUTO_UPDATE'
-    | 'UPDATE_CHANNEL'
-    | 'STAGE_MODE_SOURCE'
-    | 'DISCORD_RICH_PRESENCE_ENABLED'
->;
+const EMPTY_PLAYER_CAP_PLAYERS: string[] = [];
+const SHELL_TRANSITION = { duration: 0.24, ease: 'easeOut' as const };
+// The move is one transform rather than y and scale. motion hands opacity and transform to the
+// browser's compositor but steps y and scale itself on the page's frames, so when the page was
+// busy while the window opened (opening on the options tab counts the cache, a 125-175 ms task
+// on a used install), the window faded in standing still and then jumped into place. The rest
+// value is written out: motion reads a 'none' target as the start with every number set to 0,
+// which is scale(0).
+const PANEL_MOTION = {
+    initial: { opacity: 0, transform: 'translateY(20px) scale(0.98)' },
+    animate: { opacity: 1, transform: 'translateY(0px) scale(1)' },
+    exit: { opacity: 0, transform: 'translateY(16px) scale(0.985)' },
+};
 
 const SettingsModal: React.FC<SettingsModalProps> = ({
     onClose,
@@ -201,7 +161,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     onRegenerateStageToken,
     nowPlayingConnectionStatus = 'disabled',
     playerCapConnectionStatus = 'idle',
-    playerCapPlayers = [],
+    playerCapPlayers = EMPTY_PLAYER_CAP_PLAYERS,
     obsBrowserSourceStatus = null,
     onToggleObsBrowserSource,
     onRegenerateObsBrowserSourceToken,
@@ -223,166 +183,35 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         handleToggleVoiceInputPause: onToggleVoiceInputPause,
         handleToggleOpenPlayerOnLaunch: onToggleOpenPlayerOnLaunch,
     } = useDesktopSettingsStore(useShallow(selectDesktopSettingsSnapshot));
+    const { isDaylight } = useThemeSettingsStore(useShallow(selectThemeSettingsSnapshot));
     const {
-        useCoverColorBg,
-        staticMode,
-        isDaylight,
-        handleToggleCoverColorBg: onToggleCoverColorBg,
-    } = useThemeSettingsStore(useShallow(selectThemeSettingsSnapshot));
-    const {
-        transparentPlayerBackground,
         handleToggleTransparentPlayerBackground: onToggleTransparentPlayerBackgroundFromStore,
     } = usePlayerChromeSettingsStore(useShallow(selectPlayerChromeSettingsSnapshot));
-    const {
-        lyricsCustomFontFamily,
-        lyricsCustomFontLabel,
-    } = useTypographySettingsStore(useShallow(selectTypographySettingsSnapshot));
-    const {
-        hidePlayerTranslationSubtitle,
-        showSubtitleTranslation,
-        subtitleContentMode,
-        subtitleOverlayLayout,
-        subtitleOverlayOpacity,
-        subtitleOverlayBackground,
-        subtitleUpcomingLyricsBlur,
-        showHarmonySubtitle,
-        harmonySubtitleBackground,
-        lyricsFontStyle,
-        lyricsFontScale,
-        subtitleFontScale,
-        lyricsFontWeight,
-        lyricsFontFallbackFamilies,
-        subtitleFontInheritsLyrics,
-        subtitleFontStyle,
-        subtitleFontWeight,
-        subtitleFontFamily,
-        subtitleFontFallbackFamilies,
-        handleToggleHidePlayerTranslationSubtitle: onToggleHidePlayerTranslationSubtitle,
-        handleToggleShowSubtitleTranslation: onToggleShowSubtitleTranslation,
-        handleSetSubtitleContentMode: onSubtitleContentModeChange,
-        handleSetSubtitleOverlayLayout: onSubtitleOverlayLayoutChange,
-        handleSetSubtitleOverlayOpacity: setSubtitleOverlayOpacity,
-        handleToggleSubtitleOverlayBackground: onToggleSubtitleOverlayBackground,
-        handleToggleSubtitleUpcomingLyricsBlur: onToggleSubtitleUpcomingLyricsBlur,
-        handleToggleShowHarmonySubtitle: onToggleShowHarmonySubtitle,
-        handleToggleHarmonySubtitleBackground: onToggleHarmonySubtitleBackground,
-        handleSetLyricsFontStyle: onLyricsFontStyleChange,
-        handleSetLyricsFontScale: onLyricsFontScaleChange,
-        handleSetSubtitleFontScale: onSubtitleFontScaleChange,
-        handleSetLyricsFontWeight: onLyricsFontWeightChange,
-        handleSetLyricsCustomFont: onLyricsCustomFontChange,
-        handleUploadLyricsCustomFont: onLyricsCustomFontUpload,
-        handleSetLyricsFontFallbackFamilies: onLyricsFontFallbackFamiliesChange,
-        handleSetSubtitleFontInheritsLyrics: onSubtitleFontInheritsLyricsChange,
-        handleSetSubtitleFontStyle: onSubtitleFontStyleChange,
-        handleSetSubtitleFontWeight: onSubtitleFontWeightChange,
-        handleSetSubtitleFontFamily: onSubtitleFontFamilyChange,
-        handleSetSubtitleFontFallbackFamilies: onSubtitleFontFallbackFamiliesChange,
-    } = useTypographySettingsStore(useShallow(selectTypographySettingsSnapshot));
-    const {
-        lyricLineRules,
-        lyricStaffPolicy,
-        lyricStaffMinDwellSeconds,
-        lyricStaffAbsorbMode,
-        lyricStaffPattern,
-    } = useLyricSettingsStore(useShallow(selectLyricSettingsSnapshot));
-    const {
-        handleToggleDisableVisualizerVignette: onToggleDisableVisualizerVignette,
-        handleToggleDisableVisualizerGeometricBackground: onToggleDisableVisualizerGeometricBackground,
-        handleSetBackgroundOpacity: setBackgroundOpacity,
-        handleSetVisualizerOpacity: setVisualizerOpacity,
-        handleSetVisualizerBackgroundMode: onVisualizerBackgroundModeChange,
-        handleSetVisualizerMode: onVisualizerModeChange,
-        handleUploadMonetBackgroundImage: onUploadMonetBackgroundImage,
-        handleClearMonetBackgroundImage: onClearMonetBackgroundImage,
-        handleAddUrlBackgroundItem: onAddUrlBackgroundItem,
-        handleUpdateUrlBackgroundItem: onUpdateUrlBackgroundItem,
-        handleDeleteUrlBackgroundItem: onDeleteUrlBackgroundItem,
-        handleSetUrlBackgroundSelectedId: onSetUrlBackgroundSelectedId,
-    } = useVisualizerSettingsStore(useShallow(selectVisualizerSettingsSnapshot));
-    const {
-        disableVisualizerVignette,
-        disableVisualizerGeometricBackground,
-        backgroundOpacity,
-        visualizerOpacity,
-        visualizerBackgroundMode,
-        visualizerMode,
-        urlBackgroundList,
-        urlBackgroundSelectedId,
-    } = useVisualizerSettingsStore(useShallow(selectVisualizerSettingsSnapshot));
-    // The store's fields as one object: the backgrounds' tunings are taken from it by their declarations.
-    const visualizerSettings = useVisualizerSettingsStore(useShallow(selectVisualizerSettingsSnapshot));
-    const visualizerTunings = useVisualizerTunings();
-    const {
-        cappellaCustomEmojiImages,
-        cappellaCustomAvatarImages,
-        monetBackgroundImage,
-        isLoadingMonetBackgroundImage,
-        monetPortraitImage,
-    } = useVisualizerAssetStore(useShallow(selectVisualizerAssetSnapshot));
     const runtimePlatform = getRuntimePlatform();
     const isElectron = runtimePlatform === 'electron';
     const isAndroid = runtimePlatform === 'android';
 
     const resolvedToggleTransparentPlayerBackground = onToggleTransparentPlayerBackground ?? onToggleTransparentPlayerBackgroundFromStore;
     const setIsSubSettingsViewOpen = useSettingsModalStore(state => state.setIsSubSettingsViewOpen);
-    // Help is a page of the same window, reached from the foot of the side list.
-    const [activeTab, setActiveTab] = useState<'help' | 'options'>(initialTab);
-    // A bare open (no subview, no anchor) restores the last section the user entered; any named target wins.
-    // On Android, AI Services has its own dedicated sidebar entry, so a bare Settings open never
-    // lands on a previously remembered 'ai' section instead of general Settings.
-    const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSectionId>(() => {
-        const resolved = resolveInitialSettingsSection({
-            initialSubview,
-            hasInitialAnchor: initialAnchor !== null,
-            isElectron,
-            isAndroid,
-        });
-        return isAndroid && !initialSubview && initialAnchor === null && resolved === 'ai'
-            ? 'appearance'
-            : resolved;
+
+    const navigation = useSettingsNavigation({
+        initialTab,
+        initialSubview,
+        initialAnchor,
+        requestSeq,
+        isElectron,
+        isAndroid,
+        t,
+        language: i18n.language,
     });
-    const [searchQuery, setSearchQuery] = useState('');
-    const isSearching = searchQuery.trim() !== '';
-    // The group or row the dialog is asked to land on, from outside (a command, a link) or a search hit.
-    const [landingTarget, setLandingTarget] = useState<SettingsLandingTarget | null>(null);
-    const landingSeqRef = useRef(0);
-    const landOn = (id: string, groupId?: string) => {
-        landingSeqRef.current += 1;
-        setLandingTarget({ id, groupId, seq: landingSeqRef.current });
-    };
-    const handleSelectSettingsSection = (section: SettingsSectionId) => {
-        setActiveTab('options');
-        setSearchQuery('');
-        setLandingTarget(null);
-        setActiveSettingsSection(section);
-        writeLastSettingsSection(section, { isElectron, isAndroid });
-    };
-    const handleSelectHelp = () => {
-        setActiveTab('help');
-        setSearchQuery('');
-        setLandingTarget(null);
-    };
-    const handleSearchQueryChange = (query: string) => {
-        setSearchQuery(query);
-        setLandingTarget(null);
-    };
-    const handleSelectSearchHit = (hit: SettingsSearchEntry) => {
-        handleSelectSettingsSection(hit.sectionId);
-        if (hit.targetId) {
-            landOn(hit.targetId, hit.groupId);
-        }
-    };
-    const contentScrollRef = useRef<HTMLDivElement>(null);
-    // Matches the md: split of the window: under it the categories go into the drawer the menu
-    // button opens, and only that bar (menu button + search) stays on top. On Android, short
-    // landscape viewports (<500px tall, e.g. 844x390) also fall back to the single-column drawer.
-    const isWideSettingsLayout = useMediaQuery(
-        isAndroid ? '(min-width: 768px) and (min-height: 500px)' : '(min-width: 768px)',
-    );
-    const isAndroidSingleColumn = isAndroid && !isWideSettingsLayout;
-    const settingsAnchorStore = useSettingsAnchorStore();
-    const settingsAnchors = useSettingsAnchorList(settingsAnchorStore);
+    const cacheStorage = useSettingsCacheStorage(navigation.activeTab);
+    const aiAndDesktop = useSettingsAiAndDesktop({
+        isElectron,
+        isAndroid,
+        t,
+        onInitialCacheDirectory: cacheStorage.applyInitialCacheDirectory,
+    });
+    const navidrome = useSettingsNavidrome(onToggleNavidrome);
 
     const [showVisPlayground, setShowVisPlayground] = useState(false);
     const [showThemePark, setShowThemePark] = useState(false);
@@ -393,255 +222,26 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const [showAiHelpPrompt, setShowAiHelpPrompt] = useState(false);
     const [showReleaseNotes, setShowReleaseNotes] = useState(false);
     const [, setAuthorClickCount] = useState(0);
-    const [meowEasterEgg, setMeowEasterEgg] = useState<{ id: number; } | null>(null);
+    const [meowEasterEgg, setMeowEasterEgg] = useState<{ id: number } | null>(null);
     const shouldCloseModalOnSubviewBack = initialSubview !== null && !isSettingsSectionSubview(initialSubview);
 
     useEffect(() => {
-        setActiveTab(initialTab);
         setShowVisPlayground(initialSubview === 'visualizer');
         setShowThemePark(initialSubview === 'themePark');
         setShowSceneWindow(initialSubview === 'scene');
         setShowModsWindow(initialSubview === 'modsWindow');
         setShowLyricFilterSettings(initialSubview === 'lyricFilter');
         setShowGlobalLyricOffset(initialSubview === 'globalLyricOffset');
-
-        const availability = { isElectron: isElectronRuntime(), isAndroid: isAndroidRuntime() };
-        const availableSections = getAvailableSettingsSectionIds(availability);
-        const targetSection = sectionForSettingsSubview(initialSubview);
-        if (targetSection && availableSections.includes(targetSection)) {
-            // 这两个是播放页歌词区里的二级面板，关掉后应该落回它们的入口所在分区。
-            setActiveSettingsSection(targetSection);
-            // 只有真正进入某个分区页才记忆；二级面板和调参台不算「进入」分区。
-            // On Android, the dedicated AI Services sidebar button must not hijack the general Settings
-            // button's last-section memory.
-            if (isSettingsSectionSubview(initialSubview) && !(availability.isAndroid && targetSection === 'ai')) {
-                writeLastSettingsSection(targetSection, availability);
-            }
-        } else if (availability.isAndroid) {
-            const remembered = readLastSettingsSection(availability);
-            setActiveSettingsSection(remembered && remembered !== 'ai' ? remembered : DEFAULT_SETTINGS_SECTION);
-        } else {
-            setActiveSettingsSection(prev => (availableSections.includes(prev) ? prev : DEFAULT_SETTINGS_SECTION));
-        }
         // requestSeq: a repeated request for the same subview is applied again (see useSettingsModalStore).
-    }, [initialSubview, initialTab, requestSeq]);
-
-    // A request for one place in the settings: show the page settingsAnchorModel puts it on, then
-    // land on it. Each request has its own seq, so naming the same place again lands again.
-    useEffect(() => {
-        if (!initialAnchor) {
-            return;
-        }
-        const availableSections = getAvailableSettingsSectionIds({ isElectron: isElectronRuntime(), isAndroid: isAndroidRuntime() });
-        const section = sectionForSettingsSubview(settingsAnchorSubview(initialAnchor.id));
-        if (section) {
-            setActiveSettingsSection(availableSections.includes(section) ? section : DEFAULT_SETTINGS_SECTION);
-        }
-        setActiveTab('options');
-        setSearchQuery('');
-        // A request may name one row of the section; the section is where it lands while that row is not drawn.
-        landOn(initialAnchor.rowId ?? initialAnchor.id, initialAnchor.id);
-    }, [initialAnchor]);
-
-    // Cache State
-    const [cacheSizes, setCacheSizes] = useState({
-        playlist: '0 B',
-        lyrics: '0 B',
-        cover: '0 B',
-        media: '0 B',
-        analysis: '0 B',
-        volumeBalance: '0 B'
-    });
-    const [mediaCount, setMediaCount] = useState(0);
-    const [isCleaning, setIsCleaning] = useState<CacheCategory | null>(null);
-
-    // Desktop-only Settings State (updates, Discord presence, Stage source, cache directory).
-    const [desktopSettings, setDesktopSettings] = useState<DesktopOnlySettingsState>({
-        ENABLE_UPDATE_CHECK: true,
-        ENABLE_AUTO_UPDATE: false,
-        UPDATE_CHANNEL: DEFAULT_UPDATE_CHANNEL,
-        STAGE_MODE_SOURCE: 'stage-api',
-        DISCORD_RICH_PRESENCE_ENABLED: false,
-    });
-    // Cross-platform Managed AI Settings & Credential State (Electron IPC or Android Keystore/preview).
-    const [managedAiSettings, setManagedAiSettings] = useState<ManagedAiSettingsState>(() => ({
-        ...DEFAULT_MANAGED_AI_SETTINGS,
-    }));
-    const [managedAiSettingsLoaded, setManagedAiSettingsLoaded] = useState(false);
-    // Keys stay in the host credential store; the renderer only knows which ones are saved, and the endpoint
-    // the OpenAI-compatible key is bound to. The GEMINI_API_KEY / OPENAI_API_KEY fields in
-    // managedAiSettings are drafts of a replacement key.
-    const [savedManagedAiCredentials, setSavedManagedAiCredentials] = useState<ManagedAiCredentialStatus>(() => ({
-        ...DEFAULT_MANAGED_AI_CREDENTIAL_STATUS,
-    }));
-    const [electronSaveStatus, setElectronSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-    const [updateStatus, setUpdateStatus] = useState<ElectronUpdateStatus | null>(null);
-    const [discordPresenceStatus, setDiscordPresenceStatus] = useState<ElectronDiscordPresenceStatus | null>(null);
-    const [cacheDirectory, setCacheDirectory] = useState<string>('');
-    const [cacheDirectoryIsDefault, setCacheDirectoryIsDefault] = useState(true);
-    const [cacheDirectoryStatus, setCacheDirectoryStatus] = useState<'idle' | 'choosing'>('idle');
-    const combinedElectronSettings: ElectronSettingsState = useMemo(() => ({
-        ...managedAiSettings,
-        ...desktopSettings,
-    }), [managedAiSettings, desktopSettings]);
-    const latestCombinedSettingsRef = useRef<ElectronSettingsState>(combinedElectronSettings);
-    latestCombinedSettingsRef.current = combinedElectronSettings;
-    const setCombinedElectronSettings: React.Dispatch<React.SetStateAction<ElectronSettingsState>> = useCallback((action) => {
-        const next = typeof action === 'function' ? action(latestCombinedSettingsRef.current) : action;
-        latestCombinedSettingsRef.current = next;
-        setManagedAiSettings({
-            GEMINI_API_KEY: next.GEMINI_API_KEY,
-            GEMINI_API_MODEL: next.GEMINI_API_MODEL,
-            AI_PROVIDER_PRESET: next.AI_PROVIDER_PRESET,
-            OPENAI_API_KEY: next.OPENAI_API_KEY,
-            OPENAI_API_URL: next.OPENAI_API_URL,
-            OPENAI_API_MODEL: next.OPENAI_API_MODEL,
-            OPENAI_API_TEMPERATURE: next.OPENAI_API_TEMPERATURE,
-            OPENAI_API_STREAM: next.OPENAI_API_STREAM,
-            AI_PROVIDER: next.AI_PROVIDER,
-            USE_SYSTEM_PROXY_FOR_AI: next.USE_SYSTEM_PROXY_FOR_AI,
-        });
-        setDesktopSettings({
-            ENABLE_UPDATE_CHECK: next.ENABLE_UPDATE_CHECK,
-            ENABLE_AUTO_UPDATE: next.ENABLE_AUTO_UPDATE,
-            UPDATE_CHANNEL: next.UPDATE_CHANNEL,
-            STAGE_MODE_SOURCE: next.STAGE_MODE_SOURCE,
-            DISCORD_RICH_PRESENCE_ENABLED: next.DISCORD_RICH_PRESENCE_ENABLED,
-        });
-    }, []);
-    const savedAiApiKey = savedManagedAiCredentials.AI_PROVIDER === 'openai'
-        ? savedManagedAiCredentials.OPENAI_API_KEY
-        : savedManagedAiCredentials.GEMINI_API_KEY;
-    const usesManagedAiCredentials = isManagedAiPlatform();
-    const aiApiKeyStatus: 'loading' | 'configured' | 'missing' = !usesManagedAiCredentials
-        ? 'configured'
-        : !managedAiSettingsLoaded
-            ? 'loading'
-            : savedAiApiKey
-                ? 'configured'
-                : 'missing';
+    }, [initialSubview, requestSeq]);
 
     useEffect(() => {
-        if (aiApiKeyStatus === 'missing' && themeGenerationSource === 'ai') {
+        if (aiAndDesktop.aiApiKeyStatus === 'missing' && themeGenerationSource === 'ai') {
             onChangeThemeGenerationSource('cover', { silent: true });
         }
-    }, [aiApiKeyStatus, onChangeThemeGenerationSource, themeGenerationSource]);
+    }, [aiAndDesktop.aiApiKeyStatus, onChangeThemeGenerationSource, themeGenerationSource]);
 
-    // The four answers land while the window is still opening, and each one alone rendered the whole
-    // window again. Read together and applied as one transition, they render it once, between frames.
-    // Together also because the key's status is read from the settings and their "loaded" at once.
-    useEffect(() => {
-        const electron = getElectronBridge();
-        let cancelled = false;
-        if (!electron) {
-            if (!isAndroidRuntime()) {
-                return undefined;
-            }
-            void loadManagedAiSettings()
-                .then((snapshot) => {
-                    if (cancelled) return;
-                    startTransition(() => {
-                        if (snapshot) {
-                            setManagedAiSettings(snapshot.settings);
-                            setSavedManagedAiCredentials(snapshot.credentials);
-                        }
-                        setManagedAiSettingsLoaded(true);
-                    });
-                })
-                .catch((error: unknown) => {
-                    console.warn('[Settings] Failed to read Android AI credentials', error);
-                    if (!cancelled) {
-                        setManagedAiSettingsLoaded(true);
-                    }
-                });
-            return () => {
-                cancelled = true;
-            };
-        }
-        const isCancelled = () => cancelled;
-        void Promise.allSettled([
-            electron.getSettings(),
-            electron.getCacheDirectory(),
-            hasElectronMethod('getUpdateStatus') ? electron.getUpdateStatus() : Promise.resolve(null),
-            hasElectronMethod('getDiscordPresenceStatus') ? electron.getDiscordPresenceStatus() : Promise.resolve(null),
-        ]).then(async ([settingsAnswer, cacheDirectoryAnswer, updateAnswer, discordAnswer]) => {
-            if (isCancelled()) return;
-            const rawSettings: unknown = settingsAnswer.status === 'fulfilled' ? settingsAnswer.value : null;
-            const aiSnapshot = await loadManagedAiSettings(rawSettings);
-            if (isCancelled()) return;
-            const cacheDirectoryResult: ElectronCacheDirectoryResult | null = cacheDirectoryAnswer.status === 'fulfilled' ? cacheDirectoryAnswer.value : null;
-            const rawRecord = rawSettings && typeof rawSettings === 'object' ? rawSettings as Record<string, unknown> : null;
-            startTransition(() => {
-                if (aiSnapshot) {
-                    setManagedAiSettings(aiSnapshot.settings);
-                    setSavedManagedAiCredentials(aiSnapshot.credentials);
-                }
-                if (rawRecord) {
-                    setDesktopSettings(prev => ({
-                        ENABLE_UPDATE_CHECK: typeof rawRecord.ENABLE_UPDATE_CHECK === 'boolean' ? rawRecord.ENABLE_UPDATE_CHECK : prev.ENABLE_UPDATE_CHECK,
-                        ENABLE_AUTO_UPDATE: typeof rawRecord.ENABLE_AUTO_UPDATE === 'boolean' ? rawRecord.ENABLE_AUTO_UPDATE : prev.ENABLE_AUTO_UPDATE,
-                        UPDATE_CHANNEL: rawRecord.UPDATE_CHANNEL === 'realeco'
-                            || rawRecord.UPDATE_CHANNEL === 'limo'
-                            || rawRecord.UPDATE_CHANNEL === 'cielo'
-                            || rawRecord.UPDATE_CHANNEL === 'internal'
-                            ? rawRecord.UPDATE_CHANNEL
-                            : prev.UPDATE_CHANNEL,
-                        STAGE_MODE_SOURCE: typeof rawRecord.STAGE_MODE_SOURCE === 'string' ? rawRecord.STAGE_MODE_SOURCE : prev.STAGE_MODE_SOURCE,
-                        DISCORD_RICH_PRESENCE_ENABLED: typeof rawRecord.DISCORD_RICH_PRESENCE_ENABLED === 'boolean' ? rawRecord.DISCORD_RICH_PRESENCE_ENABLED : prev.DISCORD_RICH_PRESENCE_ENABLED,
-                    }));
-                }
-                setManagedAiSettingsLoaded(true);
-                if (cacheDirectoryResult?.path) {
-                    setCacheDirectory(cacheDirectoryResult.path);
-                    setCacheDirectoryIsDefault(cacheDirectoryResult.isDefault);
-                }
-                if (updateAnswer.status === 'fulfilled' && updateAnswer.value) {
-                    setUpdateStatus(updateAnswer.value);
-                }
-                if (discordAnswer.status === 'fulfilled' && discordAnswer.value) {
-                    setDiscordPresenceStatus(discordAnswer.value);
-                }
-            });
-        });
-        return () => {
-            cancelled = true;
-        };
-    }, []);
-
-    useEffect(() => {
-        const electron = getElectronBridge();
-        if (!electron?.onUpdateStatusChanged) {
-            return;
-        }
-
-        return electron.onUpdateStatusChanged((status) => {
-            setUpdateStatus(status);
-        });
-    }, []);
-
-    useEffect(() => {
-        const electron = getElectronBridge();
-        if (!electron?.onDiscordPresenceStatusChanged) {
-            return;
-        }
-
-        return electron.onDiscordPresenceStatusChanged((status) => {
-            setDiscordPresenceStatus(status);
-        });
-    }, []);
-
-    useEffect(() => {
-        const electron = getElectronBridge();
-        if (!updateStatus?.availableVersion || updateStatus.updateSeen || !electron?.markUpdateSeen) {
-            return;
-        }
-
-        electron.markUpdateSeen(updateStatus.availableVersion).then(setUpdateStatus).catch(() => {
-            // Seeing the settings panel should never fail the panel itself.
-        });
-    }, [updateStatus?.availableVersion, updateStatus?.updateSeen]);
-
-    const handleAuthorLabelClick = () => {
+    const handleAuthorLabelClick = useCallback(() => {
         setAuthorClickCount((prev) => {
             const nextCount = prev + 1;
 
@@ -656,392 +256,21 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
 
             return nextCount;
         });
-    };
-
-    const saveElectronSettings = async () => {
-        if (!isElectron && !isAndroid) {
-            return;
-        }
-        setElectronSaveStatus('saving');
-        try {
-            const result = await saveManagedAiSettings(managedAiSettings, isElectron ? {
-                desktopExtraEntries: [
-                    ['ENABLE_UPDATE_CHECK', desktopSettings.ENABLE_UPDATE_CHECK],
-                    ['ENABLE_AUTO_UPDATE', desktopSettings.ENABLE_AUTO_UPDATE],
-                    ['UPDATE_CHANNEL', desktopSettings.UPDATE_CHANNEL],
-                    ['DISCORD_RICH_PRESENCE_ENABLED', desktopSettings.DISCORD_RICH_PRESENCE_ENABLED],
-                ],
-            } : undefined);
-            if (!result) {
-                setElectronSaveStatus('idle');
-                return;
-            }
-            setSavedManagedAiCredentials(result.credentials);
-            // Drop the saved drafts so the field goes back to the "saved" placeholder; keep anything typed meanwhile.
-            setManagedAiSettings(prev => ({
-                ...prev,
-                OPENAI_API_TEMPERATURE: result.normalizedTemperature,
-                GEMINI_API_KEY: prev.GEMINI_API_KEY.trim() === result.clearedDrafts.geminiKeyDraft ? '' : prev.GEMINI_API_KEY,
-                OPENAI_API_KEY: prev.OPENAI_API_KEY.trim() === result.clearedDrafts.openaiKeyDraft ? '' : prev.OPENAI_API_KEY,
-            }));
-            setElectronSaveStatus('saved');
-            setTimeout(() => setElectronSaveStatus('idle'), 2000);
-        } catch (error) {
-            console.warn('[Settings] Failed to save managed AI settings', error);
-            setElectronSaveStatus('idle');
-        }
-    };
-
-    const handleClearAiApiKey = async (key: 'GEMINI_API_KEY' | 'OPENAI_API_KEY') => {
-        const credentials = await clearManagedAiApiKey(key, savedManagedAiCredentials.AI_PROVIDER);
-        if (!credentials) {
-            return;
-        }
-        setSavedManagedAiCredentials(prev => ({
-            ...prev,
-            [key]: credentials[key],
-            OPENAI_API_KEY_ENDPOINT: credentials.OPENAI_API_KEY_ENDPOINT,
-        }));
-        setManagedAiSettings(prev => ({ ...prev, [key]: '' }));
-    };
-
-    const handleToggleDiscordPresence = async (enabled: boolean) => {
-        const nextSettings = {
-            ...desktopSettings,
-            DISCORD_RICH_PRESENCE_ENABLED: enabled,
-        };
-        setDesktopSettings(nextSettings);
-        const electron = getElectronBridge();
-        await electron?.saveSettings('DISCORD_RICH_PRESENCE_ENABLED', enabled);
-        const status = electron && hasElectronMethod('getDiscordPresenceStatus')
-            ? await electron.getDiscordPresenceStatus()
-            : null;
-        if (status) {
-            setDiscordPresenceStatus(status);
-        }
-    };
-
-    const handleToggleUpdateCheck = async () => {
-        const electron = getElectronBridge();
-        if (!electron) {
-            return;
-        }
-
-        const nextEnabled = !desktopSettings.ENABLE_UPDATE_CHECK;
-        const nextSettings = {
-            ...desktopSettings,
-            ENABLE_UPDATE_CHECK: nextEnabled,
-            ENABLE_AUTO_UPDATE: nextEnabled ? desktopSettings.ENABLE_AUTO_UPDATE : false,
-        };
-
-        setDesktopSettings(nextSettings);
-        await electron.saveSettings('ENABLE_UPDATE_CHECK', nextSettings.ENABLE_UPDATE_CHECK);
-        if (!nextSettings.ENABLE_AUTO_UPDATE) {
-            await electron.saveSettings('ENABLE_AUTO_UPDATE', false);
-        }
-
-        const status = hasElectronMethod('getUpdateStatus') ? await electron.getUpdateStatus() : null;
-        if (status) {
-            setUpdateStatus(status);
-        }
-    };
-
-    const handleToggleAutoUpdate = async () => {
-        const electron = getElectronBridge();
-        if (!electron || !desktopSettings.ENABLE_UPDATE_CHECK || !updateStatus?.autoUpdateSupported) {
-            return;
-        }
-
-        const nextEnabled = !desktopSettings.ENABLE_AUTO_UPDATE;
-        setDesktopSettings({ ...desktopSettings, ENABLE_AUTO_UPDATE: nextEnabled });
-        await electron.saveSettings('ENABLE_AUTO_UPDATE', nextEnabled);
-
-        const status = hasElectronMethod('getUpdateStatus') ? await electron.getUpdateStatus() : null;
-        if (status) {
-            setUpdateStatus(status);
-        }
-    };
-
-    const handleUpdateChannelChange = async (channel: 'realeco' | 'limo' | 'cielo') => {
-        const electron = getElectronBridge();
-        if (!electron) {
-            return;
-        }
-
-        setDesktopSettings((current) => ({ ...current, UPDATE_CHANNEL: channel }));
-        await electron.saveSettings('UPDATE_CHANNEL', channel);
-
-        const status = hasElectronMethod('getUpdateStatus') ? await electron.getUpdateStatus() : null;
-        if (status) {
-            setUpdateStatus(status);
-        }
-    };
-
-
-    const handleCheckForUpdates = async () => {
-        const electron = getElectronBridge();
-        if (!electron || !hasElectronMethod('checkForUpdates')) {
-            return;
-        }
-
-        const status = await electron.checkForUpdates();
-        setUpdateStatus(status);
-    };
-
-    const handleDownloadUpdate = async () => {
-        const electron = getElectronBridge();
-        if (!electron || !hasElectronMethod('downloadUpdate')) {
-            return;
-        }
-
-        const status = await electron.downloadUpdate();
-        setUpdateStatus(status);
-    };
-
-    const handleInstallUpdate = async () => {
-        const electron = getElectronBridge();
-        if (electron && hasElectronMethod('quitAndInstallUpdate')) {
-            await electron.quitAndInstallUpdate();
-        }
-    };
-
-    const handleOpenChinaDownload = () => openOutsideLink(QUARK_DOWNLOAD_URL);
-    const handleOpenBaiduDownload = () => openOutsideLink(BAIDU_DOWNLOAD_URL);
-
-    // Navidrome Settings State
-    // One truth: this used to be a second copy kept in step with App.tsx's by hand.
-    const navidromeEnabled = useLibraryStore(state => state.navidromeEnabled);
-    const [navidromeUrl, setNavidromeUrl] = useState('');
-    const [navidromeUsername, setNavidromeUsername] = useState('');
-    const [navidromePassword, setNavidromePassword] = useState('');
-    const [navidromeTestStatus, setNavidromeTestStatus] = useState<'idle' | 'testing' | 'success' | 'failed'>('idle');
-    const [navidromeTestError, setNavidromeTestError] = useState<NavidromeErrorInfo | null>(null);
-    const [navidromeConfigured, setNavidromeConfigured] = useState(false);
-    const [navidromeServerProfile, setNavidromeServerProfile] = useState<NavidromeServerProfile | null>(null);
-    // Docker 部署预置了凭据时，手动配置可以随时切回预置。
-    const [navidromePresetAvailable, setNavidromePresetAvailable] = useState(false);
-    const [navidromeUsesPreset, setNavidromeUsesPreset] = useState(false);
-    const [navidromeRestoreFailed, setNavidromeRestoreFailed] = useState(false);
-    const [navidromeRestoring, setNavidromeRestoring] = useState(false);
-    const navidromeActionEpochRef = useRef(0);
-
-    // Load Navidrome config on mount
-    useEffect(() => {
-        const config = getNavidromeConfig();
-        if (config) {
-            setNavidromeUrl(config.serverUrl);
-            setNavidromeUsername(config.username);
-            setNavidromeConfigured(true);
-            setNavidromeServerProfile(getCachedNavidromeServerProfile());
-            setNavidromeUsesPreset(getNavidromeConfigOrigin() === 'server');
-        }
-
-        let cancelled = false;
-        void fetchNavidromeServerPreset().then((preset) => {
-            if (!cancelled) setNavidromePresetAvailable(Boolean(preset));
-        });
-        return () => {
-            cancelled = true;
-            navidromeActionEpochRef.current += 1;
-        };
     }, []);
 
-    const refreshServerProfile = (config: NavidromeConfig, epoch: number) => {
-        void refreshNavidromeServerProfile(config)
-            .then((profile) => {
-                if (epoch !== navidromeActionEpochRef.current) return;
-                if (profile) setNavidromeServerProfile(profile);
-            })
-            .catch((error: unknown) => {
-                if (epoch !== navidromeActionEpochRef.current) return;
-                console.warn('[Settings] Failed to refresh Navidrome server profile:', error);
-                setNavidromeServerProfile(null);
-            });
-    };
-
-    // Test Navidrome connection
-    const testNavidromeConnection = async () => {
-        if (!navidromeUrl || !navidromeUsername || !navidromePassword) {
-            setNavidromeTestError(null);
-            setNavidromeTestStatus('failed');
-            return;
-        }
-
-        const epoch = ++navidromeActionEpochRef.current;
-        setNavidromeTestError(null);
-        setNavidromeTestStatus('testing');
-        const config: NavidromeConfig = {
-            serverUrl: navidromeUrl.replace(/\/$/, ''), // Remove trailing slash
-            username: navidromeUsername,
-            passwordHash: hashPassword(navidromePassword)
-        };
-
-        const result = await navidromeApi.pingDetailed(config);
-        if (epoch !== navidromeActionEpochRef.current) return;
-        if (result.ok) {
-            const previousConfig = getNavidromeConfig();
-            // 先按手动配置立刻存下，不让预置请求挡住保存；填的正好是预置的话，预置返回后再改标。
-            saveNavidromeConfig(config);
-            if (!isSameNavidromeServerIdentity(previousConfig, config)) {
-                setNavidromeServerProfile(null);
-            }
-            useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
-            setNavidromeConfigured(true);
-            setNavidromeUsesPreset(false);
-            setNavidromeTestError(null);
-            setNavidromeTestStatus('success');
-            refreshServerProfile(config, epoch);
-            void markNavidromeConfigAsPresetIfMatching(config).then((marked) => {
-                if (epoch !== navidromeActionEpochRef.current) return;
-                if (marked) setNavidromeUsesPreset(true);
-            });
-        } else {
-            setNavidromeTestError(toNavidromeErrorInfo(result.error, 'ping'));
-            setNavidromeTestStatus('failed');
-        }
-    };
-
-    // Toggle Navidrome enabled
-    const handleToggleNavidromeEnabled = (enabled: boolean) => {
-        setNavidromeEnabled(enabled);
-        setNavidromeEnabledState(enabled);
-        if (onToggleNavidrome) {
-            onToggleNavidrome(enabled);
-        }
-    };
-
-    // Clear Navidrome config
-    const handleClearNavidrome = () => {
-        navidromeActionEpochRef.current += 1;
-        clearNavidromeConfig();
-        useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
-        dismissNavidromeServerPreset();
-        setNavidromeUrl('');
-        setNavidromeUsername('');
-        setNavidromePassword('');
-        setNavidromeConfigured(false);
-        setNavidromeUsesPreset(false);
-        setNavidromeServerProfile(null);
-        setNavidromeTestError(null);
-        setNavidromeTestStatus('idle');
-        setNavidromeRestoring(false);
-    };
-
-    // Drop the manual config and go back to the Docker preset
-    const handleRestoreNavidromePreset = async () => {
-        if (navidromeRestoring) return;
-        const epoch = ++navidromeActionEpochRef.current;
-        setNavidromeRestoreFailed(false);
-        setNavidromeRestoring(true);
-        const config = await restoreNavidromeServerPreset().finally(() => {
-            if (epoch === navidromeActionEpochRef.current) {
-                setNavidromeRestoring(false);
-            }
-        });
-        if (epoch !== navidromeActionEpochRef.current) return;
-        if (!config) {
-            setNavidromeRestoreFailed(true);
-            return;
-        }
-        useSearchNavigationStore.getState().invalidateSearchCache('navidrome');
-        setNavidromeTestError(null);
-        setNavidromeUrl(config.serverUrl);
-        setNavidromeUsername(config.username);
-        setNavidromePassword('');
-        setNavidromeConfigured(true);
-        setNavidromeUsesPreset(true);
-        setNavidromeTestStatus('idle');
-        setNavidromeServerProfile(getCachedNavidromeServerProfile());
-        refreshServerProfile(config, epoch);
-    };
-
-    const formatBytes = (bytes: number) => {
-        if (bytes === 0) return '0 B';
-        const k = 1024;
-        const sizes = ['B', 'KB', 'MB', 'GB'];
-        const i = Math.floor(Math.log(bytes) / Math.log(k));
-        return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-    };
-
-    const applyCacheUsage = (usage: Awaited<ReturnType<typeof getCacheUsageByCategory>>) => {
-        setCacheSizes({
-            playlist: formatBytes(usage.playlist),
-            lyrics: formatBytes(usage.lyrics),
-            cover: formatBytes(usage.cover),
-            media: formatBytes(usage.media),
-            analysis: formatBytes(usage.analysis),
-            volumeBalance: formatBytes(usage.volumeBalance)
-        });
-        setMediaCount(usage.mediaCount);
-    };
-
-    const fetchCacheUsage = async () => {
-        applyCacheUsage(await getCacheUsageByCategory());
-    };
-
-    useEffect(() => {
-        if (activeTab === 'options') {
-            // Like the answers above, it lands while the window is opening.
-            void getCacheUsageByCategory().then(usage => startTransition(() => applyCacheUsage(usage)));
-        }
-    }, [activeTab]);
-
-    const handleClear = async (category: CacheCategory) => {
-        setIsCleaning(category);
-        // 智能平衡's readings held in memory go with its stored ones, or they would be written back. First, so
-        // a write already sent lands before the clear and none is sent after it.
-        if (category === 'volumeBalance') clearBalanceRuntime();
-        await clearCacheByCategory(category);
-        // The drum hits' memory of which tracks are stored goes with the stored analyses.
-        if (category === 'analysis') forgetSettledDrumHits();
-        await fetchCacheUsage();
-        setIsCleaning(null);
-    };
-
-    const handleChooseCacheDirectory = async () => {
-        const electron = getElectronBridge();
-        if (!electron) {
-            return;
-        }
-
-        setCacheDirectoryStatus('choosing');
-        try {
-            const result = await electron.chooseCacheDirectory();
-            if (result.path) {
-                setCacheDirectory(result.path);
-                setCacheDirectoryIsDefault(result.isDefault);
-            }
-        } finally {
-            setCacheDirectoryStatus('idle');
-        }
-    };
-
-    // const isDaylight = theme?.name === 'Daylight Default'; // Deprecated, passed as prop
     const overlayBackground = isDaylight ? 'rgba(0,0,0,0.32)' : 'rgba(0,0,0,0.5)';
-    const shellTransition = { duration: 0.24, ease: 'easeOut' as const };
-    // The move is one transform rather than y and scale. motion hands opacity and transform to the
-    // browser's compositor but steps y and scale itself on the page's frames, so when the page was
-    // busy while the window opened (opening on the options tab counts the cache, a 125-175 ms task
-    // on a used install), the window faded in standing still and then jumped into place. The rest
-    // value is written out: motion reads a 'none' target as the start with every number set to 0,
-    // which is scale(0).
-    const panelMotion = {
-        initial: { opacity: 0, transform: 'translateY(20px) scale(0.98)' },
-        animate: { opacity: 1, transform: 'translateY(0px) scale(1)' },
-        exit: { opacity: 0, transform: 'translateY(16px) scale(0.985)' },
-    };
 
-    const handleOverlayMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
+    const handleOverlayMouseDown = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
         if (event.target === event.currentTarget) {
             overlayMouseDownTargetsRef.current.add(event.currentTarget);
             return;
         }
 
         overlayMouseDownTargetsRef.current.delete(event.currentTarget);
-    };
+    }, []);
 
     // Close only the active overlay layer when its own backdrop is clicked.
-    const handleBackdropClose = (event: React.MouseEvent<HTMLDivElement>, onCloseOverlay: () => void) => {
+    const handleBackdropClose = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
         const wasMouseDownOnOverlay = overlayMouseDownTargetsRef.current.has(event.currentTarget);
         overlayMouseDownTargetsRef.current.delete(event.currentTarget);
 
@@ -1050,8 +279,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         }
 
         event.stopPropagation();
-        onCloseOverlay();
-    };
+        onClose();
+    }, [onClose]);
+
     const isAnySubviewOpen = showVisPlayground
         || showThemePark
         || showSceneWindow
@@ -1070,7 +300,16 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     // leave Escape to their owner, so they are what it can find open here.
     const isWorkWindowOpen = showVisPlayground || showThemePark || showSceneWindow || showModsWindow;
 
-    const closeWorkWindows = () => {
+    const closeSubviewOrModal = useCallback((closeSubview: () => void) => {
+        if (shouldCloseModalOnSubviewBack) {
+            onClose();
+            return;
+        }
+
+        closeSubview();
+    }, [onClose, shouldCloseModalOnSubviewBack]);
+
+    const closeWorkWindows = useCallback(() => {
         if (shouldCloseModalOnSubviewBack) {
             onClose();
             return;
@@ -1079,7 +318,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         setShowThemePark(false);
         setShowSceneWindow(false);
         setShowModsWindow(false);
-    };
+    }, [onClose, shouldCloseModalOnSubviewBack]);
 
     useDialogA11y({
         isOpen: isPresent,
@@ -1128,8 +367,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         showAiHelpPrompt,
         showLyricFilterSettings,
         showGlobalLyricOffset,
-        shouldCloseModalOnSubviewBack,
-        onClose,
+        closeSubviewOrModal,
+        closeWorkWindows,
     ]);
 
     useEffect(() => {
@@ -1140,91 +379,50 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         };
     }, [isAnySubviewOpen, setIsSubSettingsViewOpen]);
 
-    const closeSubviewOrModal = (closeSubview: () => void) => {
-        if (shouldCloseModalOnSubviewBack) {
-            onClose();
-            return;
-        }
+    const handleOpenVisPlayground = useCallback(() => setShowVisPlayground(true), []);
+    const handleOpenThemePark = useCallback(() => setShowThemePark(true), []);
+    const handleOpenSceneWindow = useCallback(() => setShowSceneWindow(true), []);
+    const handleOpenModsWindow = useCallback(() => setShowModsWindow(true), []);
+    const handleOpenGlobalLyricOffsetSettings = useCallback(() => setShowGlobalLyricOffset(true), []);
+    const handleOpenLyricFilterSettings = useCallback(() => setShowLyricFilterSettings(true), []);
+    const handleOpenReleaseNotes = useCallback(() => setShowReleaseNotes(true), []);
+    const handleOpenAiHelpPrompt = useCallback(() => setShowAiHelpPrompt(true), []);
+    const handleCloseVisPlayground = useCallback(() => closeSubviewOrModal(() => setShowVisPlayground(false)), [closeSubviewOrModal]);
+    const handleCloseThemePark = useCallback(() => closeSubviewOrModal(() => setShowThemePark(false)), [closeSubviewOrModal]);
+    const handleDismissThemePark = useCallback(() => setShowThemePark(false), []);
+    const handleCloseSceneWindow = useCallback(() => closeSubviewOrModal(() => setShowSceneWindow(false)), [closeSubviewOrModal]);
+    const handleCloseModsWindow = useCallback(() => closeSubviewOrModal(() => setShowModsWindow(false)), [closeSubviewOrModal]);
+    const handleCloseLyricFilterSettings = useCallback(() => closeSubviewOrModal(() => setShowLyricFilterSettings(false)), [closeSubviewOrModal]);
+    const handleCloseGlobalLyricOffset = useCallback(() => closeSubviewOrModal(() => setShowGlobalLyricOffset(false)), [closeSubviewOrModal]);
+    const handleCloseAiHelpPrompt = useCallback(() => setShowAiHelpPrompt(false), []);
+    const handleCloseReleaseNotes = useCallback(() => setShowReleaseNotes(false), []);
 
-        closeSubview();
-    };
-    const updateBadgeLabel = (() => {
-        if (!desktopSettings.ENABLE_UPDATE_CHECK || updateStatus?.status === 'disabled') {
-            return t('options.updateCheckDisabled') || 'Disabled';
-        }
+    const {
+        handleChooseCacheDirectory,
+        handleClear: handleClearCache,
+    } = cacheStorage;
 
-        if (updateStatus?.status === 'checking') {
-            return t('options.updateChecking') || 'Checking...';
-        }
+    const handleToggleTransparentPlayerBackground = useCallback((enabled: boolean) => {
+        void Promise.resolve(resolvedToggleTransparentPlayerBackground(enabled));
+    }, [resolvedToggleTransparentPlayerBackground]);
 
-        if (updateStatus?.availableVersion) {
-            return `${t('options.updateAvailable') || 'Found'} v${updateStatus.availableVersion}`;
-        }
+    const handleChooseCacheDirectoryVoid = useCallback(() => {
+        void handleChooseCacheDirectory();
+    }, [handleChooseCacheDirectory]);
 
-        if (updateStatus?.status === 'latest') {
-            return t('options.updateLatest') || 'Up to date';
-        }
+    const handleClearCacheVoid = useCallback((category: CacheCategory) => {
+        void handleClearCache(category);
+    }, [handleClearCache]);
 
-        if (updateStatus?.status === 'error') {
-            return t('options.updateCheckFailed') || 'Check failed';
-        }
+    const handleToggleVoiceInputPauseAction = useCallback(() => {
+        onToggleVoiceInputPause(!voiceInputPauseEnabled);
+    }, [onToggleVoiceInputPause, voiceInputPauseEnabled]);
 
-        if (updateStatus?.status === 'unsupported') {
-            return t('options.updateUnsupported') || 'Unavailable';
-        }
-
-        return t('options.updateLatest') || 'Up to date';
-    })();
-    const canDownloadUpdate = Boolean(
-        desktopSettings.ENABLE_UPDATE_CHECK &&
-        updateStatus?.autoUpdateSupported &&
-        updateStatus?.availableVersion &&
-        updateStatus.status !== 'downloading' &&
-        updateStatus.status !== 'downloaded'
-    );
-    const canEnableAutoUpdate = Boolean(desktopSettings.ENABLE_UPDATE_CHECK && updateStatus?.autoUpdateSupported);
-
-    const settingsNavGroups = useMemo(
-        () => buildSettingsNavGroups(t, { isElectron, isAndroid }),
-        [t, isElectron, isAndroid],
-    );
-    const fallbackSettingsNavItem = findSettingsNavItem(settingsNavGroups, DEFAULT_SETTINGS_SECTION) ?? settingsNavGroups.at(0)?.items.at(0);
-    const activeSettingsNavItem = findSettingsNavItem(settingsNavGroups, activeSettingsSection) ?? fallbackSettingsNavItem;
-    const resolvedSettingsSection = activeSettingsNavItem ? activeSettingsNavItem.id : activeSettingsSection;
-    // A category this build does not list (a desktop-only one on web) falls back to an available section.
-    const ActivePage = activeSettingsNavItem ? SETTINGS_PAGES[resolvedSettingsSection] : null;
-    const useClassicGrid = useAndroidUiStore(state => state.useClassicGrid);
-    const searchEntries = useMemo(
-        () => buildSettingsSearchEntries(settingsNavGroups, SETTINGS_PAGE_OPTIONS, t, { isElectron, isAndroid, useClassicGrid }),
-        [settingsNavGroups, t, isElectron, isAndroid, useClassicGrid],
-    );
-    const searchHits = useMemo(
-        () => searchSettings(searchEntries, searchQuery, i18n.language),
-        [searchEntries, searchQuery, i18n.language],
-    );
     const kitTheme = useMemo(() => ({ isDaylight, theme }), [isDaylight, theme]);
-    const prefersReducedMotion = useReducedMotionFor('settingsScroll');
     const reducedKitMotion = useKitReducedMotion();
-    const { activeAnchorId, scrollToAnchor } = useSettingsScrollSpy({
-        containerRef: contentScrollRef,
-        anchors: settingsAnchors,
-        enabled: activeTab === 'options' && !isSearching,
-        reducedMotion: prefersReducedMotion,
-    });
+    const ActivePage = navigation.ActivePage;
 
-    // Switching page swaps the whole column; keeping the old offset would land mid-content and
-    // leave the contents line marking a group that is no longer on screen.
-    useEffect(() => {
-        if (contentScrollRef.current) {
-            contentScrollRef.current.scrollTop = 0;
-        }
-    }, [activeSettingsSection, activeTab, isSearching]);
-
-    // It runs after the reset above on purpose — that reset fires on the same commit the page
-    // changes on, and a scrollTop write would abort the smooth scroll a landing starts.
-    const landOnGroup = useSettingsLanding(landingTarget, contentScrollRef, settingsAnchors, scrollToAnchor, prefersReducedMotion);
-
-    const pageContext: SettingsPageContextValue = {
+    const pageContext: SettingsPageContextValue = useMemo(() => ({
         isElectron,
         isAndroid,
         themeControls: {
@@ -1237,7 +435,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             songThemeAutoSwitchEnabled,
             songThemeAutoGenerateEnabled,
             themeGenerationSource,
-            aiApiKeyStatus,
+            aiApiKeyStatus: aiAndDesktop.aiApiKeyStatus,
             onApplyDefaultTheme,
             onApplyAiTheme,
             onApplyCustomTheme,
@@ -1247,11 +445,11 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             onToggleSongThemeAutoGenerate,
             onChangeThemeGenerationSource,
         },
-        onOpenVisPlayground: () => setShowVisPlayground(true),
-        onOpenThemePark: () => setShowThemePark(true),
-        onOpenSceneWindow: () => setShowSceneWindow(true),
-        onOpenModsWindow: () => setShowModsWindow(true),
-        onToggleTransparentPlayerBackground: resolvedToggleTransparentPlayerBackground,
+        onOpenVisPlayground: handleOpenVisPlayground,
+        onOpenThemePark: handleOpenThemePark,
+        onOpenSceneWindow: handleOpenSceneWindow,
+        onOpenModsWindow: handleOpenModsWindow,
+        onToggleTransparentPlayerBackground: handleToggleTransparentPlayerBackground,
         viewProps: {
             appearance: {
                 bgMode,
@@ -1268,37 +466,37 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             },
             playback: {
                 onAudioOutputDeviceChange,
-                onOpenGlobalLyricOffsetSettings: () => setShowGlobalLyricOffset(true),
-                onOpenLyricFilterSettings: () => setShowLyricFilterSettings(true),
+                onOpenGlobalLyricOffsetSettings: handleOpenGlobalLyricOffsetSettings,
+                onOpenLyricFilterSettings: handleOpenLyricFilterSettings,
                 replayGainMode,
                 onReplayGainModeChange,
             },
             integration: {
                 navidrome: {
-                    navidromeConfigured,
-                    navidromeEnabled,
-                    navidromePassword,
-                    navidromeServerProfile,
-                    navidromeTestStatus,
-                    navidromeTestError,
-                    navidromeUrl,
-                    navidromeUsername,
-                    navidromeCanRestorePreset: navidromePresetAvailable && !navidromeUsesPreset,
-                    navidromeRestoreFailed,
-                    navidromeRestoring,
-                    navidromeUsesPreset,
-                    onRestoreNavidromePreset: handleRestoreNavidromePreset,
-                    onClearNavidrome: handleClearNavidrome,
-                    onToggleNavidrome: handleToggleNavidromeEnabled,
-                    setNavidromePassword,
-                    setNavidromeUrl,
-                    setNavidromeUsername,
-                    testNavidromeConnection,
+                    navidromeConfigured: navidrome.navidromeConfigured,
+                    navidromeEnabled: navidrome.navidromeEnabled,
+                    navidromePassword: navidrome.navidromePassword,
+                    navidromeServerProfile: navidrome.navidromeServerProfile,
+                    navidromeTestStatus: navidrome.navidromeTestStatus,
+                    navidromeTestError: navidrome.navidromeTestError,
+                    navidromeUrl: navidrome.navidromeUrl,
+                    navidromeUsername: navidrome.navidromeUsername,
+                    navidromeCanRestorePreset: navidrome.navidromeCanRestorePreset,
+                    navidromeRestoreFailed: navidrome.navidromeRestoreFailed,
+                    navidromeRestoring: navidrome.navidromeRestoring,
+                    navidromeUsesPreset: navidrome.navidromeUsesPreset,
+                    onRestoreNavidromePreset: navidrome.handleRestoreNavidromePreset,
+                    onClearNavidrome: navidrome.handleClearNavidrome,
+                    onToggleNavidrome: navidrome.handleToggleNavidromeEnabled,
+                    setNavidromePassword: navidrome.setNavidromePassword,
+                    setNavidromeUrl: navidrome.setNavidromeUrl,
+                    setNavidromeUsername: navidrome.setNavidromeUsername,
+                    testNavidromeConnection: navidrome.testNavidromeConnection,
                 },
                 discord: {
-                    enabled: desktopSettings.DISCORD_RICH_PRESENCE_ENABLED,
-                    onToggle: handleToggleDiscordPresence,
-                    status: discordPresenceStatus,
+                    enabled: aiAndDesktop.desktopSettings.DISCORD_RICH_PRESENCE_ENABLED,
+                    onToggle: aiAndDesktop.handleToggleDiscordPresence,
+                    status: aiAndDesktop.discordPresenceStatus,
                 },
                 lyricApi: {
                     status: lyricApiStatus,
@@ -1319,40 +517,37 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 },
             },
             storage: {
-                cacheDirectory,
-                cacheDirectoryIsDefault,
-                cacheDirectoryStatus,
-                cacheSizes,
-                isCleaning,
-                mediaCount,
-                onChooseCacheDirectory: () => { void handleChooseCacheDirectory(); },
-                onClear: (...args) => { void handleClear(...args); },
-                onRefreshCacheUsage: fetchCacheUsage,
+                cacheDirectory: cacheStorage.cacheDirectory,
+                cacheDirectoryIsDefault: cacheStorage.cacheDirectoryIsDefault,
+                cacheDirectoryStatus: cacheStorage.cacheDirectoryStatus,
+                cacheSizes: cacheStorage.cacheSizes,
+                isCleaning: cacheStorage.isCleaning,
+                mediaCount: cacheStorage.mediaCount,
+                onChooseCacheDirectory: handleChooseCacheDirectoryVoid,
+                onClear: handleClearCacheVoid,
+                onRefreshCacheUsage: cacheStorage.fetchCacheUsage,
             },
             desktop: {
                 model: {
-                    canDownloadUpdate,
-                    canEnableAutoUpdate,
-                    electronSaveStatus,
-                    electronSettings: combinedElectronSettings,
-                    onCheckForUpdates: handleCheckForUpdates,
-                    onClearAiApiKey: handleClearAiApiKey,
-                    onDownloadUpdate: handleDownloadUpdate,
-                    onInstallUpdate: handleInstallUpdate,
-                    onOpenBaiduDownload: handleOpenBaiduDownload,
-                    onOpenChinaDownload: handleOpenChinaDownload,
-                    onUpdateChannelChange: handleUpdateChannelChange,
-                    onSaveElectronSettings: saveElectronSettings,
-                    onToggleAutoUpdate: handleToggleAutoUpdate,
-                    onToggleUpdateCheck: handleToggleUpdateCheck,
-                    savedAiApiKeys: {
-                        GEMINI_API_KEY: savedManagedAiCredentials.GEMINI_API_KEY,
-                        OPENAI_API_KEY: savedManagedAiCredentials.OPENAI_API_KEY,
-                    },
-                    savedOpenAIKeyEndpoint: savedManagedAiCredentials.OPENAI_API_KEY_ENDPOINT,
-                    setElectronSettings: setCombinedElectronSettings,
-                    updateBadgeLabel,
-                    updateStatus,
+                    canDownloadUpdate: aiAndDesktop.canDownloadUpdate,
+                    canEnableAutoUpdate: aiAndDesktop.canEnableAutoUpdate,
+                    electronSaveStatus: aiAndDesktop.electronSaveStatus,
+                    electronSettings: aiAndDesktop.combinedElectronSettings,
+                    onCheckForUpdates: aiAndDesktop.handleCheckForUpdates,
+                    onClearAiApiKey: aiAndDesktop.handleClearAiApiKey,
+                    onDownloadUpdate: aiAndDesktop.handleDownloadUpdate,
+                    onInstallUpdate: aiAndDesktop.handleInstallUpdate,
+                    onOpenBaiduDownload: aiAndDesktop.handleOpenBaiduDownload,
+                    onOpenChinaDownload: aiAndDesktop.handleOpenChinaDownload,
+                    onUpdateChannelChange: aiAndDesktop.handleUpdateChannelChange,
+                    onSaveElectronSettings: aiAndDesktop.saveElectronSettings,
+                    onToggleAutoUpdate: aiAndDesktop.handleToggleAutoUpdate,
+                    onToggleUpdateCheck: aiAndDesktop.handleToggleUpdateCheck,
+                    savedAiApiKeys: aiAndDesktop.savedAiApiKeys,
+                    savedOpenAIKeyEndpoint: aiAndDesktop.savedOpenAIKeyEndpoint,
+                    setElectronSettings: aiAndDesktop.setCombinedElectronSettings,
+                    updateBadgeLabel: aiAndDesktop.updateBadgeLabel,
+                    updateStatus: aiAndDesktop.updateStatus,
                 },
                 preferences: {
                     onToggleOpenPlayerOnLaunch,
@@ -1363,25 +558,126 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 voiceInputPause: {
                     enabled: voiceInputPauseEnabled,
                     supported: isElectron && runsOnWindows(),
-                    onToggle: () => onToggleVoiceInputPause(!voiceInputPauseEnabled),
+                    onToggle: handleToggleVoiceInputPauseAction,
                 },
             },
         },
-    };
-
+    }), [
+        isElectron,
+        isAndroid,
+        bgMode,
+        hasAiTheme,
+        hasCustomTheme,
+        isGeneratingTheme,
+        hasCurrentSong,
+        isCustomThemePreferred,
+        songThemeAutoSwitchEnabled,
+        songThemeAutoGenerateEnabled,
+        themeGenerationSource,
+        aiAndDesktop.aiApiKeyStatus,
+        aiAndDesktop.desktopSettings.DISCORD_RICH_PRESENCE_ENABLED,
+        aiAndDesktop.handleToggleDiscordPresence,
+        aiAndDesktop.discordPresenceStatus,
+        aiAndDesktop.canDownloadUpdate,
+        aiAndDesktop.canEnableAutoUpdate,
+        aiAndDesktop.electronSaveStatus,
+        aiAndDesktop.combinedElectronSettings,
+        aiAndDesktop.handleCheckForUpdates,
+        aiAndDesktop.handleClearAiApiKey,
+        aiAndDesktop.handleDownloadUpdate,
+        aiAndDesktop.handleInstallUpdate,
+        aiAndDesktop.handleOpenBaiduDownload,
+        aiAndDesktop.handleOpenChinaDownload,
+        aiAndDesktop.handleUpdateChannelChange,
+        aiAndDesktop.saveElectronSettings,
+        aiAndDesktop.handleToggleAutoUpdate,
+        aiAndDesktop.handleToggleUpdateCheck,
+        aiAndDesktop.savedAiApiKeys,
+        aiAndDesktop.savedOpenAIKeyEndpoint,
+        aiAndDesktop.setCombinedElectronSettings,
+        aiAndDesktop.updateBadgeLabel,
+        aiAndDesktop.updateStatus,
+        onApplyDefaultTheme,
+        onApplyAiTheme,
+        onApplyCustomTheme,
+        onGenerateSongTheme,
+        onToggleCustomThemePreferred,
+        onToggleSongThemeAutoSwitch,
+        onToggleSongThemeAutoGenerate,
+        onChangeThemeGenerationSource,
+        handleOpenVisPlayground,
+        handleOpenThemePark,
+        handleOpenSceneWindow,
+        handleOpenModsWindow,
+        handleToggleTransparentPlayerBackground,
+        onSaveCustomTheme,
+        aiTheme,
+        customTheme,
+        onAudioOutputDeviceChange,
+        handleOpenGlobalLyricOffsetSettings,
+        handleOpenLyricFilterSettings,
+        replayGainMode,
+        onReplayGainModeChange,
+        navidrome.navidromeConfigured,
+        navidrome.navidromeEnabled,
+        navidrome.navidromePassword,
+        navidrome.navidromeServerProfile,
+        navidrome.navidromeTestStatus,
+        navidrome.navidromeTestError,
+        navidrome.navidromeUrl,
+        navidrome.navidromeUsername,
+        navidrome.navidromeCanRestorePreset,
+        navidrome.navidromeRestoreFailed,
+        navidrome.navidromeRestoring,
+        navidrome.navidromeUsesPreset,
+        navidrome.handleRestoreNavidromePreset,
+        navidrome.handleClearNavidrome,
+        navidrome.handleToggleNavidromeEnabled,
+        navidrome.setNavidromePassword,
+        navidrome.setNavidromeUrl,
+        navidrome.setNavidromeUsername,
+        navidrome.testNavidromeConnection,
+        lyricApiStatus,
+        onToggleLyricApi,
+        nowPlayingConnectionStatus,
+        playerCapConnectionStatus,
+        playerCapPlayers,
+        obsBrowserSourceStatus,
+        onRegenerateObsBrowserSourceToken,
+        onRegenerateStageToken,
+        onStageSourceChange,
+        onToggleObsBrowserSource,
+        onToggleStageMode,
+        stageSource,
+        stageStatus,
+        cacheStorage.cacheDirectory,
+        cacheStorage.cacheDirectoryIsDefault,
+        cacheStorage.cacheDirectoryStatus,
+        cacheStorage.cacheSizes,
+        cacheStorage.isCleaning,
+        cacheStorage.mediaCount,
+        cacheStorage.fetchCacheUsage,
+        handleChooseCacheDirectoryVoid,
+        handleClearCacheVoid,
+        onToggleOpenPlayerOnLaunch,
+        openPlayerOnLaunch,
+        voiceInputPauseEnabled,
+        handleToggleVoiceInputPauseAction,
+    ]);
 
     return (
         <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={shellTransition}
+            transition={SHELL_TRANSITION}
+            role="presentation"
             data-folia-keyboard-window="true"
-            data-ponder-page-scope={activeTab === 'help' ? 'help-page' : 'settings-page'}
+            data-ponder-page-scope={navigation.activeTab === 'help' ? 'help-page' : 'settings-page'}
             className={isAndroid
-                ? `fixed inset-0 z-[100] flex items-center justify-center ${isWideSettingsLayout ? '' : 'p-0'}`
+                ? `fixed inset-0 z-[100] flex items-center justify-center ${navigation.isWideSettingsLayout ? '' : 'p-0'}`
                 : 'fixed inset-0 z-[100] flex items-center justify-center px-4 py-8 sm:px-5 sm:py-12'}
-            style={isAndroid && isWideSettingsLayout
+            style={isAndroid && navigation.isWideSettingsLayout
                 ? {
                     backgroundColor: overlayBackground,
                     paddingTop: 'calc(var(--folia-safe-top, 0px) + 12px)',
@@ -1391,19 +687,19 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 }
                 : { backgroundColor: overlayBackground }}
             onMouseDown={handleOverlayMouseDown}
-            onClick={(event) => handleBackdropClose(event, onClose)}
+            onClick={handleBackdropClose}
         >
             <motion.div
                 ref={panelRef}
-                {...panelMotion}
-                transition={shellTransition}
+                {...PANEL_MOTION}
+                transition={SHELL_TRANSITION}
                 role="dialog"
                 aria-modal="true"
                 aria-label={t('options.settingsWindowName')}
                 tabIndex={-1}
                 data-android-settings={isAndroid ? 'true' : undefined}
                 className={isAndroid
-                    ? `st-window st-window-android relative overflow-hidden bg-[var(--st-win)] text-[color:var(--st-t1)] ${isWideSettingsLayout
+                    ? `st-window st-window-android relative overflow-hidden bg-[var(--st-win)] text-[color:var(--st-t1)] ${navigation.isWideSettingsLayout
                         ? 'grid h-full max-h-[860px] w-full max-w-[1040px] grid-cols-[264px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] rounded-2xl shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)]'
                         : 'flex h-[100dvh] w-full flex-col rounded-none'}`
                     : 'st-window relative flex h-[90vh] w-full flex-col overflow-hidden rounded-2xl bg-[var(--st-win)] text-[color:var(--st-t1)] shadow-[0_36px_90px_rgba(0,0,0,0.5),0_0_0_1px_var(--st-line2)] md:grid md:h-[86vh] md:w-[960px] md:grid-cols-[212px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]'}
@@ -1413,29 +709,25 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 <SettingsKitThemeContext.Provider value={kitTheme}>
                     {/* 宽屏：左侧栏（搜索框 + 分类）常在。紧凑档：顶上只有菜单按钮和搜索框，
                         分类收进菜单按钮打开的抽屉里——抽屉就是同一个侧栏，不带搜索框。 */}
-                    {isWideSettingsLayout ? (
+                    {navigation.isWideSettingsLayout ? (
                         <SettingsSideList
-                            groups={settingsNavGroups}
-                            activeId={isSearching ? null : activeTab === 'help' ? 'help' : resolvedSettingsSection}
-                            onSelectSection={handleSelectSettingsSection}
-                            onSelectHelp={handleSelectHelp}
-                            query={searchQuery}
-                            onQueryChange={handleSearchQueryChange}
-                            onSubmitQuery={() => {
-                                if (searchHits.length > 0) handleSelectSearchHit(searchHits[0]);
-                            }}
+                            groups={navigation.settingsNavGroups}
+                            activeId={navigation.isSearching ? null : navigation.activeTab === 'help' ? 'help' : navigation.resolvedSettingsSection}
+                            onSelectSection={navigation.handleSelectSettingsSection}
+                            onSelectHelp={navigation.handleSelectHelp}
+                            query={navigation.searchQuery}
+                            onQueryChange={navigation.handleSearchQueryChange}
+                            onSubmitQuery={navigation.handleSubmitSearchQuery}
                         />
                     ) : (
                         <SettingsCompactNav
-                            groups={settingsNavGroups}
-                            activeId={isSearching ? null : activeTab === 'help' ? 'help' : resolvedSettingsSection}
-                            onSelectSection={handleSelectSettingsSection}
-                            onSelectHelp={handleSelectHelp}
-                            query={searchQuery}
-                            onQueryChange={handleSearchQueryChange}
-                            onSubmitQuery={() => {
-                                if (searchHits.length > 0) handleSelectSearchHit(searchHits[0]);
-                            }}
+                            groups={navigation.settingsNavGroups}
+                            activeId={navigation.isSearching ? null : navigation.activeTab === 'help' ? 'help' : navigation.resolvedSettingsSection}
+                            onSelectSection={navigation.handleSelectSettingsSection}
+                            onSelectHelp={navigation.handleSelectHelp}
+                            query={navigation.searchQuery}
+                            onQueryChange={navigation.handleSearchQueryChange}
+                            onSubmitQuery={navigation.handleSubmitSearchQuery}
                             isDaylight={isDaylight}
                             onClose={onClose}
                             closeLabel={t('ui.close')}
@@ -1443,47 +735,47 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                     )}
                     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                         <PageHeader
-                            title={isSearching
+                            title={navigation.isSearching
                                 ? t('options.settingsSearchTitle')
-                                : activeTab === 'help' ? t('help.title') : activeSettingsNavItem?.label ?? ''}
-                            contents={settingsAnchors}
-                            activeId={activeAnchorId}
-                            onSelect={landOnGroup}
-                            summary={isSearching
-                                ? (searchHits.length > 0 ? t('options.settingsSearchCount', { n: searchHits.length }) : t('options.settingsSearchEmpty'))
+                                : navigation.activeTab === 'help' ? t('help.title') : navigation.activeSettingsNavItem?.label ?? ''}
+                            contents={navigation.settingsAnchors}
+                            activeId={navigation.activeAnchorId}
+                            onSelect={navigation.landOnGroup}
+                            summary={navigation.isSearching
+                                ? (navigation.searchHits.length > 0 ? t('options.settingsSearchCount', { n: navigation.searchHits.length }) : t('options.settingsSearchEmpty'))
                                 : undefined}
-                            summaryAnnounceKey={isSearching ? searchQuery.trim() : undefined}
+                            summaryAnnounceKey={navigation.isSearching ? navigation.searchQuery.trim() : undefined}
                             announceSummary={isPresent}
                             closeLabel={t('ui.close')}
                             onClose={onClose}
-                            showClose={isWideSettingsLayout}
-                            safeHorizontal={isAndroidSingleColumn}
+                            showClose={navigation.isWideSettingsLayout}
+                            safeHorizontal={navigation.isAndroidSingleColumn}
                         />
                         <div
-                            ref={contentScrollRef}
+                            ref={navigation.contentScrollRef}
                             className={`relative min-h-0 flex-1 overflow-y-auto px-4 md:px-8 ${isAndroid ? 'android-scroll pb-[calc(var(--folia-safe-bottom,0px)+32px)] md:pb-12' : '[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:border-4 [&::-webkit-scrollbar-thumb]:border-solid [&::-webkit-scrollbar-thumb]:border-transparent [&::-webkit-scrollbar-thumb]:bg-[var(--st-fill2)] [&::-webkit-scrollbar-thumb]:bg-clip-content [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar]:w-3 pb-12 md:pb-16'}`}
-                            style={isAndroidSingleColumn ? {
+                            style={navigation.isAndroidSingleColumn ? {
                                 paddingLeft: 'calc(var(--folia-safe-left, 0px) + 16px)',
                                 paddingRight: 'calc(var(--folia-safe-right, 0px) + 16px)',
                             } : undefined}
                         >
-                            {isSearching ? (
-                                <SettingsSearchResults hits={searchHits} onSelect={handleSelectSearchHit} />
-                            ) : activeTab === 'help' ? (
+                            {navigation.isSearching ? (
+                                <SettingsSearchResults hits={navigation.searchHits} onSelect={navigation.handleSelectSearchHit} />
+                            ) : navigation.activeTab === 'help' ? (
                                 <SettingsPageContext.Provider value={pageContext}>
                                     <div className="st-page-in">
                                         <HelpPage
-                                            onOpenReleaseNotes={() => setShowReleaseNotes(true)}
-                                            onOpenAiHelp={() => setShowAiHelpPrompt(true)}
+                                            onOpenReleaseNotes={handleOpenReleaseNotes}
+                                            onOpenAiHelp={handleOpenAiHelpPrompt}
                                             onProjectLabelClick={handleAuthorLabelClick}
                                         />
                                     </div>
                                 </SettingsPageContext.Provider>
                             ) : ActivePage ? (
-                                <SettingsAnchorProvider store={settingsAnchorStore} section={resolvedSettingsSection}>
+                                <SettingsAnchorProvider store={navigation.settingsAnchorStore} section={navigation.resolvedSettingsSection}>
                                     <SettingsPageContext.Provider value={pageContext}>
                                         {/* Keyed by the category, so each page comes in with the kit's motion. */}
-                                        <div key={resolvedSettingsSection} data-settings-active-section={resolvedSettingsSection} className="st-page-in">
+                                        <div key={navigation.resolvedSettingsSection} data-settings-active-section={navigation.resolvedSettingsSection} className="st-page-in">
                                             <Suspense fallback={null}>
                                                 <ActivePage />
                                             </Suspense>
@@ -1516,195 +808,35 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                     )}
                 </AnimatePresence>
             </motion.div>
-            <AnimatePresence>
-                {showVisPlayground && (
-                    <VisPlayground
-                        theme={theme}
-                        isDaylight={isDaylight}
-                        visualizerMode={visualizerMode}
-                        initialEditSection={initialVisualizerSection ?? 'visualizer'}
-                        visualizerOpacity={visualizerOpacity}
-                        staticMode={staticMode}
-                        backgroundConfig={{
-                            mode: visualizerBackgroundMode,
-                            transparent: transparentPlayerBackground,
-                            common: {
-                                useCoverColorBg,
-                                opacity: backgroundOpacity,
-                                disableVignette: disableVisualizerVignette,
-                                disableGeometricBackground: disableVisualizerGeometricBackground,
-                            },
-                            customImage: monetBackgroundImage,
-                            ...backgroundTuningConfig(visualizerSettings),
-                            url: {
-                                items: urlBackgroundList,
-                                selectedId: urlBackgroundSelectedId,
-                            },
-                        }}
-                        backgroundActions={{
-                            onModeChange: onVisualizerBackgroundModeChange,
-                            common: {
-                                onCoverColorChange: onToggleCoverColorBg,
-                                onOpacityChange: setBackgroundOpacity,
-                                onDisableVignetteChange: onToggleDisableVisualizerVignette,
-                                onDisableGeometricChange: onToggleDisableVisualizerGeometricBackground,
-                            },
-                            customImage: {
-                                onUpload: onUploadMonetBackgroundImage,
-                                onClear: onClearMonetBackgroundImage,
-                                isLoading: isLoadingMonetBackgroundImage,
-                            },
-                            url: {
-                                onAdd: onAddUrlBackgroundItem,
-                                onUpdate: onUpdateUrlBackgroundItem,
-                                onDelete: onDeleteUrlBackgroundItem,
-                                onSelect: onSetUrlBackgroundSelectedId,
-                            },
-                        }}
-                        hideTranslationSubtitle={hidePlayerTranslationSubtitle}
-                        showSubtitleTranslation={showSubtitleTranslation}
-                        subtitleContentMode={subtitleContentMode}
-                        subtitleOverlayLayout={subtitleOverlayLayout}
-                        subtitleOverlayOpacity={subtitleOverlayOpacity}
-                        subtitleOverlayBackground={subtitleOverlayBackground}
-                        subtitleUpcomingLyricsBlur={subtitleUpcomingLyricsBlur}
-                        showHarmonySubtitle={showHarmonySubtitle}
-                        harmonySubtitleBackground={harmonySubtitleBackground}
-                        fontStyle={lyricsFontStyle}
-                        fontScale={lyricsFontScale}
-                        subtitleFontScale={subtitleFontScale}
-                        fontWeight={lyricsFontWeight}
-                        customFontFamily={lyricsCustomFontFamily}
-                        customFontLabel={lyricsCustomFontLabel}
-                        fontFallbackFamilies={lyricsFontFallbackFamilies}
-                        subtitleFontInheritsLyrics={subtitleFontInheritsLyrics}
-                        subtitleFontStyle={subtitleFontStyle}
-                        subtitleFontWeight={subtitleFontWeight}
-                        subtitleFontFamily={subtitleFontFamily}
-                        subtitleFontFallbackFamilies={subtitleFontFallbackFamilies}
-                        onFontStyleChange={onLyricsFontStyleChange}
-                        onFontScaleChange={onLyricsFontScaleChange}
-                        onSubtitleFontScaleChange={onSubtitleFontScaleChange}
-                        onFontWeightChange={onLyricsFontWeightChange}
-                        onCustomFontChange={onLyricsCustomFontChange}
-                        onUploadCustomFont={onLyricsCustomFontUpload}
-                        onFontFallbackFamiliesChange={onLyricsFontFallbackFamiliesChange}
-                        onSubtitleFontInheritsLyricsChange={onSubtitleFontInheritsLyricsChange}
-                        onSubtitleFontStyleChange={onSubtitleFontStyleChange}
-                        onSubtitleFontWeightChange={onSubtitleFontWeightChange}
-                        onSubtitleFontFamilyChange={onSubtitleFontFamilyChange}
-                        onSubtitleFontFallbackFamiliesChange={onSubtitleFontFallbackFamiliesChange}
-                        onVisualizerModeChange={onVisualizerModeChange}
-                        onVisualizerOpacityChange={setVisualizerOpacity}
-                        onToggleHideTranslationSubtitle={onToggleHidePlayerTranslationSubtitle}
-                        onToggleShowSubtitleTranslation={onToggleShowSubtitleTranslation}
-                        onSubtitleContentModeChange={onSubtitleContentModeChange}
-                        onSubtitleOverlayLayoutChange={onSubtitleOverlayLayoutChange}
-                        onSubtitleOverlayOpacityChange={setSubtitleOverlayOpacity}
-                        onToggleSubtitleOverlayBackground={onToggleSubtitleOverlayBackground}
-                        onToggleSubtitleUpcomingLyricsBlur={onToggleSubtitleUpcomingLyricsBlur}
-                        onToggleShowHarmonySubtitle={onToggleShowHarmonySubtitle}
-                        onToggleHarmonySubtitleBackground={onToggleHarmonySubtitleBackground}
-                        onClose={() => closeSubviewOrModal(() => setShowVisPlayground(false))}
-                    />
-                )}
-            </AnimatePresence>
-            <AnimatePresence>
-                {showThemePark && (
-                    <ThemePark
-                        initialTheme={themeParkInitialTheme}
-                        isDaylight={isDaylight}
-                        visualizerMode={visualizerMode}
-                        visualizerTunings={visualizerTunings}
-                        staticMode={staticMode}
-                        visualizerOpacity={visualizerOpacity}
-                        backgroundConfig={{
-                            mode: visualizerBackgroundMode,
-                            common: {
-                                useCoverColorBg,
-                                opacity: backgroundOpacity,
-                                disableVignette: disableVisualizerVignette,
-                                disableGeometricBackground: disableVisualizerGeometricBackground,
-                            },
-                            customImage: monetBackgroundImage,
-                            ...backgroundTuningConfig(visualizerSettings),
-                            url: {
-                                items: urlBackgroundList,
-                                selectedId: urlBackgroundSelectedId,
-                            },
-                        }}
-                        cappellaCustomEmojiImages={cappellaCustomEmojiImages}
-                        cappellaCustomAvatarImages={cappellaCustomAvatarImages}
-                        monetPortraitImage={monetPortraitImage}
-                        showSubtitleTranslation={showSubtitleTranslation}
-                        subtitleContentMode={subtitleContentMode}
-                        subtitleOverlayLayout={subtitleOverlayLayout}
-                        lyricsFontStyle={lyricsFontStyle}
-                        lyricsFontScale={lyricsFontScale}
-                        lyricsFontWeight={lyricsFontWeight}
-                        lyricsCustomFontFamily={lyricsCustomFontFamily}
-                        onSaveCustomTheme={(dualTheme) => {
-                            onSaveCustomTheme(dualTheme);
-                            setShowThemePark(false);
-                        }}
-                        onSaveAiTheme={(dualTheme, song, songKey) => {
-                            onSaveAiTheme(dualTheme, song, songKey);
-                            setShowThemePark(false);
-                        }}
-                        onClose={() => closeSubviewOrModal(() => setShowThemePark(false))}
-                    />
-                )}
-            </AnimatePresence>
-            <AnimatePresence>
-                {showSceneWindow && (
-                    <SceneWindow
-                        isDaylight={isDaylight}
-                        theme={theme}
-                        onClose={() => closeSubviewOrModal(() => setShowSceneWindow(false))}
-                    />
-                )}
-            </AnimatePresence>
-            <AnimatePresence>
-                {showModsWindow && (
-                    <Suspense fallback={null}>
-                        <ModsWindow
-                            isDaylight={isDaylight}
-                            theme={theme ?? null}
-                            onClose={() => closeSubviewOrModal(() => setShowModsWindow(false))}
-                        />
-                    </Suspense>
-                )}
-            </AnimatePresence>
-
-            <LyricFilterSettingsModal
-                isOpen={showLyricFilterSettings}
+            <SettingsModalSubviews
+                theme={theme}
                 isDaylight={isDaylight}
+                initialVisualizerSection={initialVisualizerSection}
+                themeParkInitialTheme={themeParkInitialTheme}
                 currentSongTitle={currentSongTitle}
-                initialRules={lyricLineRules}
-                initialStaffPolicy={lyricStaffPolicy}
-                initialStaffMinDwellSeconds={lyricStaffMinDwellSeconds}
-                initialStaffAbsorbMode={lyricStaffAbsorbMode}
-                initialStaffPattern={lyricStaffPattern}
-                loadPreviewLyrics={loadLyricFilterPreview}
-                onClose={() => closeSubviewOrModal(() => setShowLyricFilterSettings(false))}
-                onSave={onSaveLyricFilterPattern}
-            />
-            <GlobalLyricOffsetModal
-                isOpen={showGlobalLyricOffset}
-                isDaylight={isDaylight}
-                lyrics={currentLyrics}
+                currentLyrics={currentLyrics}
                 lyricCurrentTime={lyricCurrentTime}
-                onClose={() => closeSubviewOrModal(() => setShowGlobalLyricOffset(false))}
-            />
-            <AiHelpPromptModal
-                isOpen={showAiHelpPrompt}
-                isDaylight={isDaylight}
-                onClose={() => setShowAiHelpPrompt(false)}
-            />
-            <ReleaseNotesDialog
-                isOpen={showReleaseNotes}
-                isDaylight={isDaylight}
-                onClose={() => setShowReleaseNotes(false)}
+                loadLyricFilterPreview={loadLyricFilterPreview}
+                onSaveLyricFilterPattern={onSaveLyricFilterPattern}
+                onSaveCustomTheme={onSaveCustomTheme}
+                onSaveAiTheme={onSaveAiTheme}
+                showVisPlayground={showVisPlayground}
+                showThemePark={showThemePark}
+                showSceneWindow={showSceneWindow}
+                showModsWindow={showModsWindow}
+                showLyricFilterSettings={showLyricFilterSettings}
+                showGlobalLyricOffset={showGlobalLyricOffset}
+                showAiHelpPrompt={showAiHelpPrompt}
+                showReleaseNotes={showReleaseNotes}
+                onCloseVisPlayground={handleCloseVisPlayground}
+                onCloseThemePark={handleCloseThemePark}
+                onDismissThemePark={handleDismissThemePark}
+                onCloseSceneWindow={handleCloseSceneWindow}
+                onCloseModsWindow={handleCloseModsWindow}
+                onCloseLyricFilterSettings={handleCloseLyricFilterSettings}
+                onCloseGlobalLyricOffset={handleCloseGlobalLyricOffset}
+                onCloseAiHelpPrompt={handleCloseAiHelpPrompt}
+                onCloseReleaseNotes={handleCloseReleaseNotes}
             />
         </motion.div>
     );
