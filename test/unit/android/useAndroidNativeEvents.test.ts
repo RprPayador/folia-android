@@ -535,4 +535,44 @@ describe('useAndroidNativeEvents', () => {
         expect(refs.bridgeReadyNotifiedRef.current).toBe(true);
         expect(runPlaySpy).toHaveBeenCalledWith({ reconcileNativeOnFailure: true });
     });
+
+    it('treats toggle during loading-to-play buffering as pause instead of calling runPlayRef', async () => {
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        const onPause = vi.fn();
+        const runPlaySpy = vi.fn();
+        const fake = createFakeFoliaAndroidPlugin();
+        const runtime = createAndroidBridgeRuntime(fake.plugin as unknown as FoliaAndroidNativePlugin);
+        const refs = createAndroidBridgeSharedRefs({
+            playerState: PlayerState.PAUSED,
+            onPause,
+        }, {
+            runPlayRef: { current: runPlaySpy },
+        });
+
+        activeHarness = createSubhookMountHarness(useAndroidNativeEvents);
+        await activeHarness.mount({
+            runtime,
+            refs,
+            isPlaybackHydrated: true,
+            setIsQueueShuffled: vi.fn(),
+            setDismissalRecoveryTick: vi.fn(),
+        });
+
+        usePlaybackStore.setState({ isLoadingToPlay: true });
+        await act(async () => {
+            fake.emitPluginEvent('mediaAction', { action: 'toggle', seq: 1 });
+            await flushMicrotasks();
+        });
+        expect(onPause).toHaveBeenCalledTimes(1);
+        expect(runPlaySpy).not.toHaveBeenCalled();
+
+        usePlaybackStore.setState({ isLoadingToPlay: false });
+        await act(async () => {
+            fake.emitPluginEvent('mediaAction', { action: 'toggle', seq: 2 });
+            await flushMicrotasks();
+        });
+        expect(onPause).toHaveBeenCalledTimes(1);
+        expect(runPlaySpy).toHaveBeenCalledTimes(1);
+        expect(runPlaySpy).toHaveBeenCalledWith({ reconcileNativeOnFailure: true });
+    });
 });

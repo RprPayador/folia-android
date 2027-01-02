@@ -321,7 +321,7 @@ internal class MediaNotificationBuilder(
             sdkIntProvider: SdkIntProvider,
             resolveActionLabel: (Int, String) -> String,
         ): MediaNotificationLayoutSpec {
-            val playPauseAction = if (isPlaying) {
+            val playPauseAction = if (isPlaying || isBuffering) {
                 MediaNotificationActionSpec(
                     id = "pause",
                     iconRes = android.R.drawable.ic_media_pause,
@@ -417,10 +417,11 @@ internal class MediaNotificationBuilder(
                 album = album,
                 coverUrl = coverUrl,
                 artworkIdentity = System.identityHashCode(artwork),
-                isPlaying = isPlaying || isBuffering,
+                isPlaying = isPlaying,
                 hasDuration = durationMs > 0L,
                 ongoing = resolveEffectiveOngoing(isPlaying, nowElapsedMs, transitionGraceUntilMs, isBuffering),
                 hasFallbackPrompt = hasFallbackPrompt,
+                isBuffering = isBuffering,
             )
     }
 
