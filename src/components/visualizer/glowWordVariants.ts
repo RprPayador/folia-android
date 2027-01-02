@@ -1,8 +1,28 @@
 import type { Variants } from 'framer-motion';
 import type { Theme } from '../../types';
+import type { GlowWordRenderProfile } from './glowWordTiming';
 
 // src/components/visualizer/glowWordVariants.ts
 // classic / partita 的 GlowWord 用的 framer-motion variants：外层容器（位置 / 缩放 / 旋转）与正文层（颜色 / 模糊）。
+
+export interface GlowWordLayoutConfig {
+    x: number;
+    y: number;
+    rotate: number;
+    scale: number;
+    passedRotate: number;
+}
+
+export interface GlowWordLayoutVariantCustom {
+    config: GlowWordLayoutConfig;
+}
+
+export interface GlowWordBodyVariantCustom {
+    baseColor: string;
+    activeColor: string;
+    duration?: number;
+    wordRevealMode?: GlowWordRenderProfile['wordRevealMode'];
+}
 
 /** An active word grows to its config scale times this; glowWordOverlap.ts reserves room for it. */
 export const GLOW_WORD_ACTIVE_SCALE = 1.4;
@@ -13,7 +33,7 @@ export const buildGlowWordLayoutVariants = (
     animationIntensity: Theme['animationIntensity'],
     enableWordRotation = true,
 ): Variants => ({
-    waiting: ({ config }: any) => ({
+    waiting: ({ config }: GlowWordLayoutVariantCustom) => ({
         opacity: 0,
         scale: 0.5,
         x: config.x + (Math.sin(config.y) * 100),
@@ -21,7 +41,7 @@ export const buildGlowWordLayoutVariants = (
         rotate: enableWordRotation ? config.rotate + 20 : 0,
         transition: { duration: 0.4 }
     }),
-    active: ({ config }: any) => ({
+    active: ({ config }: GlowWordLayoutVariantCustom) => ({
         opacity: 1,
         scale: isNaN(config.scale) ? 1.5 : config.scale * GLOW_WORD_ACTIVE_SCALE,
         x: config.x,
@@ -34,7 +54,7 @@ export const buildGlowWordLayoutVariants = (
             opacity: { duration: 0.1 }
         }
     }),
-    passed: ({ config, baseColor }: any) => ({
+    passed: ({ config }: GlowWordLayoutVariantCustom) => ({
         opacity: animationIntensity === 'chaotic' ? 0.9 : 0.82,
         scale: config.scale || 1,
         x: config.x,
@@ -53,12 +73,12 @@ export const buildGlowWordLayoutVariants = (
 // Body layer is where color transition and blur cleanup happen.
 // Glow is separated so we can overdrive highlight without making the actual glyph unreadable.
 export const glowWordBodyVariants: Variants = {
-    waiting: ({ baseColor }: any) => ({
+    waiting: ({ baseColor }: GlowWordBodyVariantCustom) => ({
         color: baseColor,
         filter: "blur(10px)",
         transition: { duration: 0.4 }
     }),
-    active: ({ activeColor, duration, wordRevealMode }: any) => ({
+    active: ({ activeColor, duration, wordRevealMode }: GlowWordBodyVariantCustom) => ({
         color: activeColor,
         filter: "none",
         transition: {
@@ -69,7 +89,7 @@ export const glowWordBodyVariants: Variants = {
             filter: "none"
         }
     }),
-    passed: ({ baseColor, wordRevealMode }: any) => ({
+    passed: ({ baseColor, wordRevealMode }: GlowWordBodyVariantCustom) => ({
         color: baseColor,
         filter: "blur(0px)",
         transition: {

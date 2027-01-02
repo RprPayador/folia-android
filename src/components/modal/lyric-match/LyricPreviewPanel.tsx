@@ -7,9 +7,14 @@ import { findLatestActiveLineIndex } from '../../../utils/appPlaybackHelpers';
 import { fetchLyricsForMatchSource } from '../../../utils/lyrics/lyricMatchSources';
 import type { LyricMatchSource } from '../../../utils/lyrics/matchResult';
 import { LoadingBars } from '../../shared/LoadingBars';
+import type { CurrentTimeMotionSignal, FoliaCurrentTimeWindow } from '../../app/bootstrap/useAppLifecycleOrchestrator';
 
 // src/components/modal/lyric-match/LyricPreviewPanel.tsx
 // 歌词预览面板组件：支持逐字高亮与自适应水平滚动，切换行带平滑淡入淡出动画，右上角绝对定位状态标签。
+
+const getCurrentTimeMotionSignal = (): CurrentTimeMotionSignal | undefined => (
+    (window as Window & FoliaCurrentTimeWindow).__folia_current_time
+);
 
 interface LyricPreviewPanelProps {
     selectedResult: SongResult | null;
@@ -260,7 +265,7 @@ export const LyricPreviewPanel: React.FC<LyricPreviewPanelProps> = ({
 
     // 订阅全局时间，触发极高性能的 DOM 直接高亮更新与滚动
     useEffect(() => {
-        const timeValue = (window as any).__folia_current_time;
+        const timeValue = getCurrentTimeMotionSignal();
         if (!timeValue || !lyricData || !lyricData.lines || lyricData.lines.length === 0) {
             return;
         }
@@ -312,7 +317,7 @@ export const LyricPreviewPanel: React.FC<LyricPreviewPanelProps> = ({
             }
             requestAnimationFrame(() => {
                 measureScrollTargets();
-                const timeValue = (window as any).__folia_current_time;
+                const timeValue = getCurrentTimeMotionSignal();
                 const latest = timeValue ? timeValue.get() : 0;
                 updateLineProgress(latest);
                 updateScroll(latest);
@@ -366,7 +371,7 @@ export const LyricPreviewPanel: React.FC<LyricPreviewPanelProps> = ({
     const hasTranslation = lyricData.lines?.some(line => !!line.translation);
     const hasRomanization = lyricData.lines?.some(line => !!line.romanization);
 
-    const timeValue = (window as any).__folia_current_time;
+    const timeValue = getCurrentTimeMotionSignal();
     const initialVal = timeValue ? timeValue.get() : 0;
 
     let subLineText = '';
