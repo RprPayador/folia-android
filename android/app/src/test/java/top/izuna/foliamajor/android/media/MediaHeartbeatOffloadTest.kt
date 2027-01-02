@@ -19,6 +19,8 @@ import java.util.Base64
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -27,12 +29,22 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class MediaHeartbeatOffloadTest {
 
-    private class CountingRecentStorage : RecentPlaybackStorage {
-        private var raw: String? = null
+    private class CountingRecentStorage(
+        initialRaw: String? = null,
+    ) : RecentPlaybackStorage {
+        private var raw: String? = initialRaw
+        val readCount = AtomicInteger(0)
+        val readThreadNames = CopyOnWriteArrayList<String>()
         val writeCount = AtomicInteger(0)
         val writeThreadNames = CopyOnWriteArrayList<String>()
+        var onReadHook: (() -> Unit)? = null
 
-        override fun read(): String? = raw
+        override fun read(): String? {
+            readCount.incrementAndGet()
+            readThreadNames.add(Thread.currentThread().name)
+            onReadHook?.invoke()
+            return raw
+        }
 
         override fun write(rawJson: String) {
             writeCount.incrementAndGet()
@@ -59,6 +71,7 @@ class MediaHeartbeatOffloadTest {
         var artworkContentUriResolver: ((File) -> Uri?)? = null
         var platformSignatureResolver: ((String) -> Boolean)? = null
         var onBackgroundUriResolveHook: ((File) -> Unit)? = null
+        var stateSyncSubmitter: ((Runnable) -> Future<*>?)? = null
 
         val platformSignatureChecks = CopyOnWriteArrayList<String>()
         val platformSignatureThreads = CopyOnWriteArrayList<String>()
@@ -68,6 +81,7 @@ class MediaHeartbeatOffloadTest {
         val publishedQueues = CopyOnWriteArrayList<List<MediaSessionCompat.QueueItem>>()
         val publishedMetadata = CopyOnWriteArrayList<MediaMetadataCompat>()
         val playbackStates = CopyOnWriteArrayList<PlaybackStateCompat>()
+        val notifiedBrowseParentIds = CopyOnWriteArrayList<String>()
         val postedMainRunnables = ConcurrentLinkedQueue<Runnable>()
         val mainCommitCount = AtomicInteger(0)
 
@@ -138,6 +152,13 @@ class MediaHeartbeatOffloadTest {
         }
 
         override fun performSetQueueTitle(title: CharSequence) {}
+
+        override fun performNotifyChildrenChanged(parentId: String) {
+            notifiedBrowseParentIds.add(parentId)
+        }
+
+        override fun submitStateSyncTask(task: Runnable): Future<*>? =
+            stateSyncSubmitter?.invoke(task) ?: super.submitStateSyncTask(task)
 
         fun flushStateSyncBarrier(timeoutMs: Long = 5_000L) {
             val latch = CountDownLatch(1)
@@ -631,6 +652,209 @@ class MediaHeartbeatOffloadTest {
             assertEquals("Destroyed service must not receive queue commits", queueCountBeforeDestroy, service.publishedQueues.size)
         } finally {
             tempDir.deleteRecursively()
+        }
+    }
+
+    private fun setupStartupRestoreService(
+        tempDir: File,
+        trackId: String,
+        title: String,
+        coverUrl: String,
+        onReadHook: (() -> Unit)? = null,
+    ): Pair<AsyncHarnessMediaPlaybackService, CountingRecentStorage> {
+        val cache = MediaArtworkCache(tempDir)
+        cache.storeRemoteArtwork(coverUrl, byteArrayOf(1, 2, 3, 4), "image/jpeg")
+        val seedStorage = CountingRecentStorage()
+        RecentPlaybackStore(storage = seedStorage).recordState(
+            MediaPlaybackStateSnapshot(
+                title = title,
+                artist = "Persisted Artist",
+                album = "Persisted Album",
+                coverUrl = coverUrl,
+                coverProvided = true,
+                isPlaying = false,
+                durationMs = 180_000L,
+                positionMs = 12_000L,
+                mediaId = trackId,
+                queue = listOf(RecentPlaybackTrack(trackId, title, "Persisted Artist", "Persisted Album", coverUrl, 180_000L)),
+                queueProvided = true,
+            ),
+            nowWallMs = 50_000L,
+        )
+        val storage = CountingRecentStorage(initialRaw = seedStorage.read()).apply { this.onReadHook = onReadHook }
+        val service = AsyncHarnessMediaPlaybackService().apply {
+            testArtworkCache = cache
+            testRecentStore = RecentPlaybackStore(storage = storage)
+            platformSignatureResolver = { it == "com.android.systemui" }
+            artworkContentUriResolver = { file -> TestUri("content://top.izuna.foliamajor.android.mediaartwork/${file.name}") }
+        }
+        return service to storage
+    }
+
+    private fun livePlaybackSnapshot(mediaId: String, title: String, seed: Byte): MediaPlaybackStateSnapshot {
+        val cover = makeInlineJpegDataUrl(seed)
+        return MediaPlaybackStateSnapshot(
+            title = title,
+            artist = "Live Artist",
+            album = "Live Album",
+            coverUrl = cover,
+            coverProvided = true,
+            isPlaying = true,
+            durationMs = 200_000L,
+            positionMs = 5_000L,
+            mediaId = mediaId,
+            queue = listOf(RecentPlaybackTrack(mediaId, title, "Live Artist", "Live Album", cover, 200_000L)),
+            queueProvided = true,
+        )
+    }
+
+    @Test
+    fun startupPersistenceRestoreOffloadsTokenWarmupStoreLoadAndQueueGrantsToBackground() {
+        val tempDir = Files.createTempDirectory("startup_restore_offload").toFile()
+        val bgGate = CountDownLatch(1)
+        val (service, storage) = setupStartupRestoreService(
+            tempDir,
+            "persisted-1",
+            "Persisted Song",
+            "https://p1.music.126.net/p1.jpg",
+            onReadHook = { bgGate.await(5, TimeUnit.SECONDS) },
+        )
+        val tokenReadThreads = CopyOnWriteArrayList<String>()
+        val tokenStorage = object : InternalCommandTokenStorage {
+            private var stored: String? = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            override fun read(): String? {
+                tokenReadThreads.add(Thread.currentThread().name)
+                return stored
+            }
+
+            override fun write(token: String) {
+                stored = token
+            }
+        }
+        try {
+            MediaPlaybackService.resetInternalCommandTokenCacheForTest(tokenStorage)
+            val mainThreadName = Thread.currentThread().name
+            service.scheduleStartupPersistenceRestore()
+
+            assertFalse("Store read must not run on main thread", storage.readThreadNames.contains(mainThreadName))
+            assertFalse("Token warm-up must not run on main thread", tokenReadThreads.contains(mainThreadName))
+            assertEquals("Main thread must invoke 0 signature checks", 0, service.platformSignatureChecks.size)
+            assertEquals("Main thread must invoke 0 grantUriPermission", 0, service.grantedUris.size)
+            assertTrue("Queue must not be committed before main drain", service.publishedQueues.isEmpty())
+
+            bgGate.countDown()
+            service.flushStateSyncBarrier()
+            assertTrue("Queue commit should wait for main thread callback", service.publishedQueues.isEmpty())
+            service.drainMainRunnables()
+
+            assertTrue(tokenReadThreads.isNotEmpty() && tokenReadThreads.all { it != mainThreadName && it.startsWith("folia-media-state-sync-") })
+            assertEquals(1, storage.readCount.get())
+            assertTrue(storage.readThreadNames.all { it != mainThreadName && it.startsWith("folia-media-state-sync-") })
+            assertTrue(service.platformSignatureThreads.isNotEmpty() && service.platformSignatureThreads.all { it.startsWith("folia-media-state-sync-") })
+            assertTrue(service.grantedUriThreads.isNotEmpty() && service.grantedUriThreads.all { it.startsWith("folia-media-state-sync-") })
+            assertEquals("persisted-1", service.publishedQueues.single().single().description.mediaId)
+            assertEquals(1, service.currentQueueItems.size)
+            assertTrue(service.notifiedBrowseParentIds.contains(MediaBrowserAccessPolicy.MEDIA_NODE_QUEUE))
+        } finally {
+            MediaPlaybackService.resetInternalCommandTokenCacheForTest(null)
+            service.onDestroy()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun startupPersistenceRestoreDiscardsStaleResultWhenLiveStateUpdateArrivesFirst() {
+        val tempDir = Files.createTempDirectory("startup_restore_stale_gen").toFile()
+        val restoreStarted = CountDownLatch(1)
+        val releaseRestore = CountDownLatch(1)
+        val (service, _) = setupStartupRestoreService(
+            tempDir,
+            "persisted-old",
+            "Old Track",
+            "https://p1.music.126.net/old.jpg",
+            onReadHook = {
+                restoreStarted.countDown()
+                releaseRestore.await(5, TimeUnit.SECONDS)
+            },
+        )
+        try {
+            service.scheduleStartupPersistenceRestore()
+            assertTrue("Startup restore should start in background", restoreStarted.await(5, TimeUnit.SECONDS))
+            service.applyStateUpdate(livePlaybackSnapshot("live-1", "Live Track", 42))
+            releaseRestore.countDown()
+            service.flushStateSyncBarrier()
+            service.drainMainRunnables()
+
+            assertEquals("live-1", service.publishedQueues.last().single().description.mediaId)
+            assertFalse(service.publishedQueues.any { q -> q.any { it.description.mediaId == "persisted-old" } })
+        } finally {
+            service.onDestroy()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun startupPersistenceRestoreDropsCommitWhenServiceDestroyedBeforeCompletion() {
+        val tempDir = Files.createTempDirectory("startup_restore_destroy").toFile()
+        val restoreStarted = CountDownLatch(1)
+        val releaseRestore = CountDownLatch(1)
+        val (service, _) = setupStartupRestoreService(
+            tempDir,
+            "persisted-closing",
+            "Closing Track",
+            "https://p1.music.126.net/closing.jpg",
+            onReadHook = {
+                restoreStarted.countDown()
+                releaseRestore.await(5, TimeUnit.SECONDS)
+            },
+        )
+        try {
+            service.scheduleStartupPersistenceRestore()
+            assertTrue("Startup restore should start in background", restoreStarted.await(5, TimeUnit.SECONDS))
+            service.onDestroy()
+            releaseRestore.countDown()
+            service.drainMainRunnables()
+
+            assertTrue(service.isStateSyncExecutorShutdownForTests())
+            assertTrue(service.publishedQueues.isEmpty())
+            assertTrue(service.notifiedBrowseParentIds.isEmpty())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun startupPersistenceRestoreDropsPostedMainCommitWhenLiveUpdateArrivesBeforeMainDrain() {
+        val tempDir = Files.createTempDirectory("startup_restore_main_guard").toFile()
+        val (service, _) = setupStartupRestoreService(tempDir, "persisted-posted", "Posted Track", "https://p1.music.126.net/posted.jpg")
+        try {
+            service.scheduleStartupPersistenceRestore()
+            service.flushStateSyncBarrier()
+            assertTrue("Startup restore should post a main commit runnable", service.postedMainRunnables.isNotEmpty())
+
+            service.applyStateUpdate(livePlaybackSnapshot("live-2", "Live Track", 43))
+            service.flushStateSyncBarrier()
+            service.drainMainRunnables()
+
+            assertEquals("live-2", service.publishedQueues.last().single().description.mediaId)
+            assertFalse(service.publishedQueues.any { q -> q.any { it.description.mediaId == "persisted-posted" } })
+        } finally {
+            service.onDestroy()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun startupPersistenceRestoreHandlesRejectedExecutionWithoutCrashing() {
+        val service = AsyncHarnessMediaPlaybackService()
+        try {
+            service.stateSyncSubmitter = { throw RejectedExecutionException("Executor shut down") }
+            service.scheduleStartupPersistenceRestore()
+            service.drainMainRunnables()
+            assertTrue(service.publishedQueues.isEmpty())
+            assertTrue(service.notifiedBrowseParentIds.isEmpty())
+        } finally {
+            service.onDestroy()
         }
     }
 }
