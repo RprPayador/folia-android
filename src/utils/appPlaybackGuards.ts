@@ -22,8 +22,29 @@ export const isExternalAudioLocalSong = (
     ),
 );
 
+type SongLegacyCompatFields = SongResult & {
+    isNavidrome?: boolean;
+    isLocal?: boolean;
+    localRef?: LocalSongReference;
+    localData?: Pick<LocalSong, 'id' | 'androidTreeUri'>;
+    isStage?: boolean;
+    providerId?: OnlineProviderId;
+};
+
+export const getLocalSnapshotSongId = (song: SongResult | null | undefined): string | null => {
+    if (!song) return null;
+    const compat = song as SongLegacyCompatFields;
+    return compat.localRef?.songId || compat.localData?.id || null;
+};
+
+export const isLocalSnapshotSong = (song: SongResult | null | undefined): boolean => {
+    if (!song) return false;
+    const compat = song as SongLegacyCompatFields;
+    return Boolean(compat.isLocal || compat.localRef?.songId || compat.localData?.id);
+};
+
 export const isNavidromePlaybackSong = (song: SongResult | null | undefined): song is NavidromeSong => {
-    return Boolean(song && (song as any).isNavidrome === true);
+    return Boolean(song && (song as SongLegacyCompatFields).isNavidrome === true);
 };
 
 export const resolveNavidromePlaybackCarrier = (
@@ -51,15 +72,15 @@ export const resolveNavidromePlaybackCarrier = (
 export const isLocalPlaybackSong = (
     song: SongResult | null | undefined
 ): song is SongResult & { isLocal: true; localRef: LocalSongReference } => {
-    return Boolean(
-        song &&
-        !isNavidromePlaybackSong(song) &&
-        (((song as any).isLocal === true) || Boolean((song as any).localRef?.songId))
-    );
+    if (!song || isNavidromePlaybackSong(song)) {
+        return false;
+    }
+    const compat = song as SongLegacyCompatFields;
+    return compat.isLocal === true || Boolean(compat.localRef?.songId);
 };
 
 export const isStagePlaybackSong = (song: SongResult | null | undefined): boolean => {
-    return Boolean(song && (song.sourceRef?.kind === 'stage' || (song as any).isStage === true));
+    return Boolean(song && (song.sourceRef?.kind === 'stage' || (song as SongLegacyCompatFields).isStage === true));
 };
 
 export const isExternalAudioPlaybackSong = (song: SongResult | null | undefined): boolean => {
@@ -70,7 +91,7 @@ export const isExternalAudioPlaybackSong = (song: SongResult | null | undefined)
     if (isLocalPlaybackSong(song) && isExternalAudioSongId(song.localRef.songId)) {
         return true;
     }
-    const legacyLocalData = (song as SongResult & { localData?: Pick<LocalSong, 'id' | 'androidTreeUri'> }).localData;
+    const legacyLocalData = (song as SongLegacyCompatFields).localData;
     return isExternalAudioLocalSong(legacyLocalData);
 };
 
@@ -83,7 +104,7 @@ export const getPlaybackSourceRef = (song: SongResult): PlaybackSourceRef => {
         return { kind: 'navidrome', mediaId: String(carrier?.navidromeData.id || song.id) };
     }
     const isLegacyCloudSong = song.sourceType === 'cloud' || song.t === 1 || song.t === 2;
-    const providerId: OnlineProviderId = (song as any).providerId || 'netease';
+    const providerId: OnlineProviderId = (song as SongLegacyCompatFields).providerId || 'netease';
     return {
         kind: 'online',
         providerId,
