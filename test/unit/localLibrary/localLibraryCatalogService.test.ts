@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appDatabase } from '../../../src/services/appDatabase';
+import { loadEntitiesWithRedirects } from '../../../src/services/localLibraryCatalogInternals';
 import {
     applyMatchedMetadata,
     applyManualMetadata,
@@ -589,6 +590,244 @@ describe('localLibraryCatalogService', () => {
             .rejects.toThrow('Cannot merge different entity kinds');
         await expect(mergeEntities(albumId, [artistId]))
             .rejects.toThrow('Cannot merge different entity kinds');
+
+        expect(await appDatabase.local_library_entities.toArray()).toEqual(entitiesBefore);
+        expect(await appDatabase.local_library_assignments.toArray()).toEqual(assignmentsBefore);
+    });
+
+    it('merges artist and album entities via secondary indexes without full table scans and deduplicates multi-source songs', async () => {
+        await assignImportedSongs([
+            song('duet-both-sources', { artist: 'Source One/Source Two', album: 'Album Source' }),
+            song('single-source-one', { artist: 'Source One/Keep Artist', album: 'Album Source' }),
+            song('target-song', { artist: 'Target Artist', album: 'Album Target' }),
+            song('unrelated-song', { artist: 'Unrelated Artist', album: 'Album Unrelated' }),
+        ]);
+
+        const duetAssign = await appDatabase.local_library_assignments.get('duet-both-sources');
+        const targetAssign = await appDatabase.local_library_assignments.get('target-song');
+        const unrelatedAssign = await appDatabase.local_library_assignments.get('unrelated-song');
+        const sourceOneId = duetAssign?.artistEntityIds[0];
+        const sourceTwoId = duetAssign?.artistEntityIds[1];
+        const targetArtistId = targetAssign?.artistEntityIds[0];
+        const sourceAlbumId = duetAssign?.albumEntityId;
+        const targetAlbumId = targetAssign?.albumEntityId;
+        expect(sourceOneId).toBeTruthy();
+        expect(sourceTwoId).toBeTruthy();
+        expect(targetArtistId).toBeTruthy();
+        expect(sourceAlbumId).toBeTruthy();
+        expect(targetAlbumId).toBeTruthy();
+        if (!sourceOneId || !sourceTwoId || !targetArtistId || !sourceAlbumId || !targetAlbumId) return;
+
+        const entitiesToArray = vi.spyOn(appDatabase.local_library_entities, 'toArray');
+        const assignmentsToArray = vi.spyOn(appDatabase.local_library_assignments, 'toArray');
+        const assignmentsBulkPut = vi.spyOn(appDatabase.local_library_assignments, 'bulkPut');
+
+        await mergeEntities(targetArtistId, [sourceOneId, sourceTwoId]);
+
+        expect(entitiesToArray).not.toHaveBeenCalled();
+        expect(assignmentsToArray).not.toHaveBeenCalled();
+        expect(assignmentsBulkPut).toHaveBeenCalledTimes(1);
+        const writtenArtistAssignments = assignmentsBulkPut.mock.calls[0]?.[0] ?? [];
+        const writtenSongIds = writtenArtistAssignments.map(item => item.songId);
+        expect(new Set(writtenSongIds).size).toBe(writtenSongIds.length);
+        expect(writtenSongIds.sort()).toEqual(['duet-both-sources', 'single-source-one']);
+
+        const updatedDuet = await appDatabase.local_library_assignments.get('duet-both-sources');
+        const updatedSingle = await appDatabase.local_library_assignments.get('single-source-one');
+        expect(updatedDuet?.artistEntityIds).toEqual([targetArtistId]);
+        expect(updatedSingle?.artistEntityIds[0]).toBe(targetArtistId);
+        expect(updatedSingle?.artistEntityIds).toHaveLength(2);
+        expect(await appDatabase.local_library_assignments.get('unrelated-song')).toEqual(unrelatedAssign);
+
+        assignmentsBulkPut.mockClear();
+        await mergeEntities(targetAlbumId, [sourceAlbumId]);
+
+        expect(entitiesToArray).not.toHaveBeenCalled();
+        expect(assignmentsToArray).not.toHaveBeenCalled();
+        expect(assignmentsBulkPut).toHaveBeenCalledTimes(1);
+        expect((assignmentsBulkPut.mock.calls[0]?.[0] ?? []).map(item => item.songId).sort()).toEqual([
+            'duet-both-sources',
+            'single-source-one',
+        ]);
+        expect((await appDatabase.local_library_assignments.get('duet-both-sources'))?.albumEntityId).toBe(targetAlbumId);
+        expect((await appDatabase.local_library_assignments.get('single-source-one'))?.albumEntityId).toBe(targetAlbumId);
+        expect((await appDatabase.local_library_entities.get(sourceAlbumId))?.mergedInto).toBe(targetAlbumId);
+    });
+
+    it('follows multi-hop mergedInto chains without full table scans across merge, move, and split mutations', async () => {
+        await assignImportedSongs([
+            song('s-a', { artist: 'Artist A', album: 'Album A' }),
+            song('s-b', { artist: 'Artist B', album: 'Album B' }),
+            song('s-c', { artist: 'Artist C', album: 'Album C' }),
+            song('s-d', { artist: 'Artist D', album: 'Album D' }),
+            song('s-e', { artist: 'Artist E', album: 'Album E' }),
+        ]);
+
+        const aId = (await appDatabase.local_library_assignments.get('s-a'))?.artistEntityIds[0];
+        const bId = (await appDatabase.local_library_assignments.get('s-b'))?.artistEntityIds[0];
+        const cId = (await appDatabase.local_library_assignments.get('s-c'))?.artistEntityIds[0];
+        const dId = (await appDatabase.local_library_assignments.get('s-d'))?.artistEntityIds[0];
+        const eId = (await appDatabase.local_library_assignments.get('s-e'))?.artistEntityIds[0];
+        expect(aId && bId && cId && dId && eId).toBeTruthy();
+        if (!aId || !bId || !cId || !dId || !eId) return;
+
+        // Build multi-hop redirect chain: a -> b -> c, and d -> e.
+        await mergeEntities(bId, [aId]);
+        await mergeEntities(cId, [bId]);
+        await mergeEntities(eId, [dId]);
+
+        const entitiesToArray = vi.spyOn(appDatabase.local_library_entities, 'toArray');
+        const assignmentsToArray = vi.spyOn(appDatabase.local_library_assignments, 'toArray');
+
+        // moveEntityMembersToExistingEntity resolves both source (a -> b -> c) and target (d -> e).
+        const movedTarget = await moveEntityMembersToExistingEntity(aId, dId, ['s-a']);
+        expect(movedTarget.id).toBe(eId);
+        expect((await appDatabase.local_library_assignments.get('s-a'))?.artistEntityIds).toEqual([eId]);
+        expect(entitiesToArray).not.toHaveBeenCalled();
+        expect(assignmentsToArray).not.toHaveBeenCalled();
+
+        // splitArtistEntityToTargets resolves source (a -> b -> c) and existing destination (d -> e).
+        const splitTargets = await splitArtistEntityToTargets(aId, ['s-b'], [
+            { entityId: dId, displayName: 'Artist D' },
+            { displayName: 'Fresh Split Artist' },
+        ], 'replace');
+        expect(splitTargets.map(entity => entity.id)[0]).toBe(eId);
+        expect(splitTargets).toHaveLength(2);
+        expect((await appDatabase.local_library_assignments.get('s-b'))?.artistEntityIds).toEqual(
+            splitTargets.map(entity => entity.id),
+        );
+        expect(entitiesToArray).not.toHaveBeenCalled();
+        expect(assignmentsToArray).not.toHaveBeenCalled();
+
+        // mergeEntities resolves redirected target (d -> e) and redirected source (a -> b -> c).
+        await mergeEntities(dId, [aId]);
+        expect((await appDatabase.local_library_entities.get(cId))?.mergedInto).toBe(eId);
+        expect((await appDatabase.local_library_assignments.get('s-c'))?.artistEntityIds).toEqual([eId]);
+        expect(entitiesToArray).not.toHaveBeenCalled();
+        expect(assignmentsToArray).not.toHaveBeenCalled();
+    });
+
+    it('guards against cyclic mergedInto references without infinite loops', async () => {
+        await appDatabase.local_library_entities.bulkPut([
+            {
+                id: 'cycle-a',
+                kind: 'artist',
+                displayName: 'Cycle A',
+                aliases: ['Cycle A'],
+                normalizedAliases: ['cycle a'],
+                mergedInto: 'cycle-b',
+                createdAt: 1,
+                updatedAt: 1,
+            },
+            {
+                id: 'cycle-b',
+                kind: 'artist',
+                displayName: 'Cycle B',
+                aliases: ['Cycle B'],
+                normalizedAliases: ['cycle b'],
+                mergedInto: 'cycle-a',
+                createdAt: 1,
+                updatedAt: 1,
+            },
+            {
+                id: 'self-cycle',
+                kind: 'artist',
+                displayName: 'Self Cycle',
+                aliases: ['Self Cycle'],
+                normalizedAliases: ['self cycle'],
+                mergedInto: 'self-cycle',
+                createdAt: 1,
+                updatedAt: 1,
+            },
+            {
+                id: 'healthy-target',
+                kind: 'artist',
+                displayName: 'Healthy Target',
+                aliases: ['Healthy Target'],
+                normalizedAliases: ['healthy target'],
+                createdAt: 1,
+                updatedAt: 1,
+            },
+        ]);
+        await appDatabase.local_library_assignments.bulkPut([
+            {
+                songId: 'cycle-song',
+                artistEntityIds: ['cycle-a'],
+                artistOrigin: 'import',
+                albumOrigin: 'import',
+                updatedAt: 1,
+            },
+            {
+                songId: 'self-cycle-song',
+                artistEntityIds: ['self-cycle'],
+                artistOrigin: 'import',
+                albumOrigin: 'import',
+                updatedAt: 1,
+            },
+        ]);
+
+        const loaded = await loadEntitiesWithRedirects(appDatabase.local_library_entities, ['cycle-a', 'self-cycle']);
+        expect(Array.from(loaded.keys()).sort()).toEqual(['cycle-a', 'cycle-b', 'self-cycle']);
+
+        const entitiesToArray = vi.spyOn(appDatabase.local_library_entities, 'toArray');
+        const assignmentsToArray = vi.spyOn(appDatabase.local_library_assignments, 'toArray');
+
+        const moved = await moveEntityMembersToExistingEntity('cycle-a', 'healthy-target', ['cycle-song']);
+        expect(moved.id).toBe('healthy-target');
+        expect((await appDatabase.local_library_assignments.get('cycle-song'))?.artistEntityIds).toEqual(['healthy-target']);
+
+        const splitTargets = await splitArtistEntityToTargets('self-cycle', ['self-cycle-song'], [
+            { entityId: 'healthy-target', displayName: 'Healthy Target' },
+        ], 'replace');
+        expect(splitTargets.map(entity => entity.id)).toEqual(['healthy-target']);
+
+        await mergeEntities('healthy-target', ['cycle-a', 'self-cycle']);
+        expect((await appDatabase.local_library_entities.get('cycle-a'))?.mergedInto).toBe('healthy-target');
+        expect((await appDatabase.local_library_entities.get('self-cycle'))?.mergedInto).toBe('healthy-target');
+        expect(entitiesToArray).not.toHaveBeenCalled();
+        expect(assignmentsToArray).not.toHaveBeenCalled();
+    });
+
+    it('validates invalid inputs in moveEntityMembersToExistingEntity and splitArtistEntityToTargets without partial writes', async () => {
+        await assignImportedSongs([
+            song('val-1', { artist: 'Artist One', album: 'Album One' }),
+            song('val-2', { artist: 'Artist Two', album: 'Album Two' }),
+        ]);
+
+        const assign1 = await appDatabase.local_library_assignments.get('val-1');
+        const assign2 = await appDatabase.local_library_assignments.get('val-2');
+        const artist1 = assign1?.artistEntityIds[0];
+        const artist2 = assign2?.artistEntityIds[0];
+        const album1 = assign1?.albumEntityId;
+        expect(artist1 && artist2 && album1).toBeTruthy();
+        if (!artist1 || !artist2 || !album1) return;
+
+        const entitiesBefore = await appDatabase.local_library_entities.toArray();
+        const assignmentsBefore = await appDatabase.local_library_assignments.toArray();
+
+        await expect(moveEntityMembersToExistingEntity('missing-source', artist2, ['val-1']))
+            .rejects.toThrow('Cannot move members between missing entities');
+        await expect(moveEntityMembersToExistingEntity(artist1, 'missing-target', ['val-1']))
+            .rejects.toThrow('Cannot move members between missing entities');
+        await expect(moveEntityMembersToExistingEntity(artist1, artist1, ['val-1']))
+            .rejects.toThrow('Cannot move members into the same entity');
+        await expect(moveEntityMembersToExistingEntity(artist1, album1, ['val-1']))
+            .rejects.toThrow('Cannot move members between different entity kinds');
+        await expect(moveEntityMembersToExistingEntity(artist1, artist2, ['val-2']))
+            .rejects.toThrow('No selected members belong to the source entity');
+
+        await expect(splitArtistEntityToTargets('missing-artist', ['val-1'], [{ displayName: 'New Artist' }], 'replace'))
+            .rejects.toThrow('Cannot split a missing or non-artist entity');
+        await expect(splitArtistEntityToTargets(album1, ['val-1'], [{ displayName: 'New Artist' }], 'replace'))
+            .rejects.toThrow('Cannot split a missing or non-artist entity');
+        await expect(splitArtistEntityToTargets(artist1, ['val-1'], [{ entityId: album1, displayName: 'Album One' }], 'replace'))
+            .rejects.toThrow('Cannot split into an invalid artist entity');
+        await expect(splitArtistEntityToTargets(artist1, ['val-1'], [{ entityId: artist1, displayName: 'Artist One' }], 'replace'))
+            .rejects.toThrow('Cannot split into an invalid artist entity');
+        await expect(splitArtistEntityToTargets(artist1, ['val-1'], [{ displayName: '   ' }], 'replace'))
+            .rejects.toThrow('At least one artist destination is required');
+        await expect(splitArtistEntityToTargets(artist1, ['val-2'], [{ displayName: 'Brand New Artist' }], 'replace'))
+            .rejects.toThrow('No selected members belong to the source artist');
 
         expect(await appDatabase.local_library_entities.toArray()).toEqual(entitiesBefore);
         expect(await appDatabase.local_library_assignments.toArray()).toEqual(assignmentsBefore);

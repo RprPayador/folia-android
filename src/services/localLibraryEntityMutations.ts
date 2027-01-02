@@ -4,10 +4,13 @@ import type {
   LocalLibraryEntity,
   LocalLibrarySplitTarget,
 } from '../types/localLibrary';
-import { buildLocalLibraryIndex, followEntityRedirect } from '../utils/localLibraryIndex';
 import { cleanLocalLibraryName, normalizeLocalLibraryName } from '../utils/localLibraryNames';
 import { appDatabase } from './appDatabase';
-import { appendUnique, createLocalLibraryEntityId } from './localLibraryCatalogInternals';
+import {
+    appendUnique,
+    createLocalLibraryEntityId,
+    resolveEntitiesWithRedirects,
+} from './localLibraryCatalogInternals';
 
 // src/services/localLibraryEntityMutations.ts
 // Implements merge, split, and display-name changes without mixing them into metadata application.
@@ -16,47 +19,63 @@ export const mergeEntities = async (targetEntityId: string, sourceEntityIds: str
   await appDatabase.transaction(
     'rw',
     [appDatabase.local_library_entities, appDatabase.local_library_assignments],
-    async () => {
-      const entities = await appDatabase.local_library_entities.toArray();
-      const index = buildLocalLibraryIndex(entities);
-      const targetId = followEntityRedirect(targetEntityId, index.entitiesById);
-      const target = targetId && index.entitiesById.get(targetId);
-      if (!target) throw new Error(`Local library entity not found: ${targetEntityId}`);
-      const sourceIds = sourceEntityIds
-        .map(id => followEntityRedirect(id, index.entitiesById))
-        .filter((id): id is string => Boolean(id && id !== target.id));
-      const sources = sourceIds
-        .map(id => index.entitiesById.get(id))
-        .filter((entity): entity is LocalLibraryEntity => Boolean(entity));
-      if (sources.some(source => source.kind !== target.kind)) throw new Error('Cannot merge different entity kinds');
+        async () => {
+            const { entitiesById, resolveEntity, resolveEntityId } = await resolveEntitiesWithRedirects(
+                appDatabase.local_library_entities,
+                [targetEntityId, ...sourceEntityIds],
+            );
+            const target = resolveEntity(targetEntityId);
+            if (!target) throw new Error(`Local library entity not found: ${targetEntityId}`);
+            const sourceIds = appendUnique(
+                sourceEntityIds
+                    .map(id => resolveEntityId(id))
+                    .filter((id): id is string => Boolean(id && id !== target.id)),
+            );
+            const sources = sourceIds
+                .map(id => entitiesById.get(id))
+                .filter((entity): entity is LocalLibraryEntity => Boolean(entity));
+            if (sources.some(source => source.kind !== target.kind)) throw new Error('Cannot merge different entity kinds');
 
-      target.aliases = appendUnique([...target.aliases, ...sources.flatMap(source => source.aliases)]);
-      target.normalizedAliases = appendUnique([...target.normalizedAliases, ...sources.flatMap(source => source.normalizedAliases)]);
-      target.updatedAt = Date.now();
-      sources.forEach(source => {
-        source.mergedInto = target.id;
-        source.updatedAt = Date.now();
-      });
+            target.aliases = appendUnique([...target.aliases, ...sources.flatMap(source => source.aliases)]);
+            target.normalizedAliases = appendUnique([...target.normalizedAliases, ...sources.flatMap(source => source.normalizedAliases)]);
+            target.updatedAt = Date.now();
+            sources.forEach(source => {
+                source.mergedInto = target.id;
+                source.updatedAt = Date.now();
+            });
 
-      const sourceSet = new Set(sourceIds);
-      const changedAssignments = (await appDatabase.local_library_assignments.toArray()).flatMap(assignment => {
-        const next = { ...assignment };
-        if (target.kind === 'artist') {
-          const replaced = assignment.artistEntityIds.map(id => sourceSet.has(id) ? target.id : id);
-          if (!replaced.some((id, position) => id !== assignment.artistEntityIds[position])) return [];
-          next.artistEntityIds = appendUnique(replaced);
-        } else {
-          if (!assignment.albumEntityId || !sourceSet.has(assignment.albumEntityId)) return [];
-          next.albumEntityId = target.id;
-        }
-        next.updatedAt = Date.now();
-        return [next];
-      });
-      await Promise.all([
-        appDatabase.local_library_entities.bulkPut([target, ...sources]),
-        appDatabase.local_library_assignments.bulkPut(changedAssignments),
-      ]);
-    },
+            const sourceSet = new Set(sourceIds);
+            const indexedAssignments = sourceIds.length === 0
+                ? []
+                : target.kind === 'artist'
+                    ? await appDatabase.local_library_assignments.where('artistEntityIds').anyOf(sourceIds).toArray()
+                    : await appDatabase.local_library_assignments.where('albumEntityId').anyOf(sourceIds).toArray();
+            const uniqueAssignmentsBySongId = new Map<string, LocalLibraryAssignment>();
+            for (const assignment of indexedAssignments) {
+                if (!uniqueAssignmentsBySongId.has(assignment.songId)) {
+                    uniqueAssignmentsBySongId.set(assignment.songId, assignment);
+                }
+            }
+            const changedAssignments = Array.from(uniqueAssignmentsBySongId.values()).flatMap(assignment => {
+                const next = { ...assignment };
+                if (target.kind === 'artist') {
+                    const replaced = assignment.artistEntityIds.map(id => (sourceSet.has(id) ? target.id : id));
+                    if (!replaced.some((id, position) => id !== assignment.artistEntityIds[position])) return [];
+                    next.artistEntityIds = appendUnique(replaced);
+                } else {
+                    if (!assignment.albumEntityId || !sourceSet.has(assignment.albumEntityId)) return [];
+                    next.albumEntityId = target.id;
+                }
+                next.updatedAt = Date.now();
+                return [next];
+            });
+            await Promise.all([
+                appDatabase.local_library_entities.bulkPut([target, ...sources]),
+                changedAssignments.length > 0
+                    ? appDatabase.local_library_assignments.bulkPut(changedAssignments)
+                    : Promise.resolve(),
+            ]);
+        },
   );
 };
 
@@ -112,16 +131,16 @@ export const moveEntityMembersToExistingEntity = async (
   return await appDatabase.transaction(
     'rw',
     [appDatabase.local_library_entities, appDatabase.local_library_assignments],
-    async () => {
-      const entities = await appDatabase.local_library_entities.toArray();
-      const index = buildLocalLibraryIndex(entities);
-      const sourceId = followEntityRedirect(sourceEntityId, index.entitiesById);
-      const targetId = followEntityRedirect(targetEntityId, index.entitiesById);
-      const source = sourceId && index.entitiesById.get(sourceId);
-      const target = targetId && index.entitiesById.get(targetId);
-      if (!source || !target) throw new Error('Cannot move members between missing entities');
-      if (source.id === target.id) throw new Error('Cannot move members into the same entity');
-      if (source.kind !== target.kind) throw new Error('Cannot move members between different entity kinds');
+        async () => {
+            const { resolveEntity } = await resolveEntitiesWithRedirects(
+                appDatabase.local_library_entities,
+                [sourceEntityId, targetEntityId],
+            );
+            const source = resolveEntity(sourceEntityId);
+            const target = resolveEntity(targetEntityId);
+            if (!source || !target) throw new Error('Cannot move members between missing entities');
+            if (source.id === target.id) throw new Error('Cannot move members into the same entity');
+            if (source.kind !== target.kind) throw new Error('Cannot move members between different entity kinds');
 
       const now = Date.now();
       const assignments = (await appDatabase.local_library_assignments.bulkGet(Array.from(new Set(songIds))))
@@ -161,35 +180,36 @@ export const splitArtistEntityToTargets = async (
   return await appDatabase.transaction(
     'rw',
     [appDatabase.local_library_entities, appDatabase.local_library_assignments],
-    async () => {
-      const entities = await appDatabase.local_library_entities.toArray();
-      const index = buildLocalLibraryIndex(entities);
-      const resolvedSourceId = followEntityRedirect(sourceEntityId, index.entitiesById);
-      const source = resolvedSourceId && index.entitiesById.get(resolvedSourceId);
-      if (!source || source.kind !== 'artist') throw new Error('Cannot split a missing or non-artist entity');
+        async () => {
+            const destinationEntityIds = destinations.flatMap(destination => (
+                destination.entityId ? [destination.entityId] : []
+            ));
+            const { resolveEntity } = await resolveEntitiesWithRedirects(
+                appDatabase.local_library_entities,
+                [sourceEntityId, ...destinationEntityIds],
+            );
+            const source = resolveEntity(sourceEntityId);
+            if (!source || source.kind !== 'artist') throw new Error('Cannot split a missing or non-artist entity');
 
-      const now = Date.now();
-      const selectedTargets: LocalLibraryEntity[] = [];
-      const selectedTargetIds = new Set<string>();
-      const selectedNames = new Set<string>();
-      const newEntities: LocalLibraryEntity[] = [];
+            const now = Date.now();
+            const selectedTargets: LocalLibraryEntity[] = [];
+            const selectedTargetIds = new Set<string>();
+            const selectedNames = new Set<string>();
+            const newEntities: LocalLibraryEntity[] = [];
 
-      destinations.forEach(destination => {
-        const resolvedTargetId = destination.entityId
-          ? followEntityRedirect(destination.entityId, index.entitiesById)
-          : undefined;
-        const existingTarget = resolvedTargetId && index.entitiesById.get(resolvedTargetId);
-        if (destination.entityId) {
-          if (!existingTarget || existingTarget.kind !== 'artist' || existingTarget.id === source.id) {
-            throw new Error('Cannot split into an invalid artist entity');
-          }
-          if (!selectedTargetIds.has(existingTarget.id)) {
-            selectedTargets.push(existingTarget);
-            selectedTargetIds.add(existingTarget.id);
-            selectedNames.add(normalizeLocalLibraryName(existingTarget.displayName));
-          }
-          return;
-        }
+            destinations.forEach(destination => {
+                const existingTarget = destination.entityId ? resolveEntity(destination.entityId) : undefined;
+                if (destination.entityId) {
+                    if (!existingTarget || existingTarget.kind !== 'artist' || existingTarget.id === source.id) {
+                        throw new Error('Cannot split into an invalid artist entity');
+                    }
+                    if (!selectedTargetIds.has(existingTarget.id)) {
+                        selectedTargets.push(existingTarget);
+                        selectedTargetIds.add(existingTarget.id);
+                        selectedNames.add(normalizeLocalLibraryName(existingTarget.displayName));
+                    }
+                    return;
+                }
 
         const cleanedName = cleanLocalLibraryName(destination.displayName);
         if (!cleanedName) return;

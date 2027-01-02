@@ -8067,7 +8067,7 @@
   },
   "src/services/localLibraryEntityMutations.ts": {
     "@stylistic/indent": {
-      "count": 211
+      "count": 135
     }
   },
   "src/services/localLibraryEntityRepository.ts": {
