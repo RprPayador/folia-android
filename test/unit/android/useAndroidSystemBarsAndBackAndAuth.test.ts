@@ -430,4 +430,74 @@ describe('useAndroidSystemBarsAndBack', () => {
             keepErr,
         );
     });
+
+    it('forces setSystemBarAppearance({ light: false }) when isDaylight flips from false to true on dark-canvas views', async () => {
+        const fake = createFakeFoliaAndroidPlugin();
+        const runtime = createAndroidBridgeRuntime(fake.plugin as unknown as FoliaAndroidNativePlugin);
+        const refs = createAndroidBridgeSharedRefs();
+
+        barsHarness = createSubhookMountHarness(useAndroidSystemBarsAndBack);
+        await barsHarness.mount(createBaseSystemBarsParams({
+            runtime,
+            refs,
+            currentView: 'player',
+            isOverlayOpen: false,
+            isDaylight: false,
+        }));
+
+        expect(fake.plugin.setSystemBarAppearance).toHaveBeenCalledTimes(1);
+        expect(fake.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: false });
+
+        // Unchanged isDaylight stays deduplicated.
+        await barsHarness.rerender(createBaseSystemBarsParams({
+            runtime,
+            refs,
+            currentView: 'player',
+            isOverlayOpen: false,
+            isDaylight: false,
+        }));
+        expect(fake.plugin.setSystemBarAppearance).toHaveBeenCalledTimes(1);
+
+        // System theme switches to daylight while on unoverlaid player -> forces light: false resync.
+        await barsHarness.rerender(createBaseSystemBarsParams({
+            runtime,
+            refs,
+            currentView: 'player',
+            isOverlayOpen: false,
+            isDaylight: true,
+        }));
+        expect(fake.plugin.setSystemBarAppearance).toHaveBeenCalledTimes(2);
+        expect(fake.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: false });
+
+        await barsHarness.unmount();
+        barsHarness = null;
+
+        // Dark-background home / poster wall also forces light: false resync when isDaylight flips false -> true.
+        const darkWallFake = createFakeFoliaAndroidPlugin();
+        const darkWallRuntime = createAndroidBridgeRuntime(darkWallFake.plugin as unknown as FoliaAndroidNativePlugin);
+        const darkWallRefs = createAndroidBridgeSharedRefs();
+
+        barsHarness = createSubhookMountHarness(useAndroidSystemBarsAndBack);
+        await barsHarness.mount(createBaseSystemBarsParams({
+            runtime: darkWallRuntime,
+            refs: darkWallRefs,
+            currentView: 'lattice',
+            backgroundColor: '#121212',
+            isOverlayOpen: false,
+            isDaylight: false,
+        }));
+        expect(darkWallFake.plugin.setSystemBarAppearance).toHaveBeenCalledTimes(1);
+        expect(darkWallFake.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: false });
+
+        await barsHarness.rerender(createBaseSystemBarsParams({
+            runtime: darkWallRuntime,
+            refs: darkWallRefs,
+            currentView: 'lattice',
+            backgroundColor: '#121212',
+            isOverlayOpen: false,
+            isDaylight: true,
+        }));
+        expect(darkWallFake.plugin.setSystemBarAppearance).toHaveBeenCalledTimes(2);
+        expect(darkWallFake.plugin.setSystemBarAppearance).toHaveBeenLastCalledWith({ light: false });
+    });
 });

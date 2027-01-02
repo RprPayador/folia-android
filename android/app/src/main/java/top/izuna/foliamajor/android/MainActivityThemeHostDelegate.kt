@@ -34,6 +34,8 @@ internal class MainActivityThemeHostDelegate(
     private val runOnUiThread: (Runnable) -> Unit,
     private val isHostDestroyedOrFinishing: () -> Boolean,
     private val dispatchSystemThemeChanged: (SystemThemeSnapshot) -> Unit,
+    private val hasExplicitSystemBarPolarity: () -> Boolean = { false },
+    private val onRefreshNativeSurfaceBackground: () -> Unit = {},
     private val applyAppCompatNightModeOverride: ((Int) -> Unit)? = null,
     private val applyUiModeManagerNightModeOverride: ((Int) -> Unit)? = null,
     private val logWarn: (tag: String, message: String, error: Throwable) -> Unit = { tag, msg, err ->
@@ -55,6 +57,7 @@ internal class MainActivityThemeHostDelegate(
             onLightSystemBarsChanged: (Boolean) -> Unit,
             onApplyWindowAppearance: (Boolean) -> Unit,
             onNotifyActiveLoginDialog: () -> Unit,
+            hasExplicitSystemBarPolarity: () -> Boolean = { false },
         ): MainActivityThemeHostDelegate = MainActivityThemeHostDelegate(
             sharedPreferencesProvider = {
                 activity.getSharedPreferences(PREFS_NATIVE_THEME, Context.MODE_PRIVATE)
@@ -83,6 +86,8 @@ internal class MainActivityThemeHostDelegate(
                     }
                 }
             },
+            hasExplicitSystemBarPolarity = hasExplicitSystemBarPolarity,
+            onRefreshNativeSurfaceBackground = { activity.applyNativeSurfaceBackground() },
         )
     }
 
@@ -287,12 +292,18 @@ internal class MainActivityThemeHostDelegate(
             uiMode = resolved.uiMode,
             isAppNightModeOverridden = isAppNightModeOverridden,
         ) ?: return systemThemeTracker.snapshot()
-        onLightSystemBarsChanged(next.effectiveIsDaylight)
+        if (!hasExplicitSystemBarPolarity()) {
+            onLightSystemBarsChanged(next.effectiveIsDaylight)
+        }
         runOnUiThread(
             Runnable {
                 if (!isHostDestroyedOrFinishing()) {
                     if (applyWindowAppearance) {
-                        onApplyWindowAppearance(next.effectiveIsDaylight)
+                        if (hasExplicitSystemBarPolarity()) {
+                            onRefreshNativeSurfaceBackground()
+                        } else {
+                            onApplyWindowAppearance(next.effectiveIsDaylight)
+                        }
                     }
                     refreshDocumentStartThemeScriptImmediate(systemThemeTracker.snapshot())
                 }
@@ -327,10 +338,16 @@ internal class MainActivityThemeHostDelegate(
             refreshedSystemUiMode = refreshedSystemUiMode,
         )
         val snapshot = changed ?: systemThemeTracker.snapshot()
-        onLightSystemBarsChanged(snapshot.effectiveIsDaylight)
+        if (!hasExplicitSystemBarPolarity()) {
+            onLightSystemBarsChanged(snapshot.effectiveIsDaylight)
+        }
         runOnUiThread(
             Runnable {
-                onApplyWindowAppearance(snapshot.effectiveIsDaylight)
+                if (hasExplicitSystemBarPolarity()) {
+                    onRefreshNativeSurfaceBackground()
+                } else {
+                    onApplyWindowAppearance(snapshot.effectiveIsDaylight)
+                }
                 applyApplicationNightMode(mode)
                 onNotifyActiveLoginDialog()
                 if (changed != null && !isHostDestroyedOrFinishing()) {
