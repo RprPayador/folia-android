@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY } from '../helpers/appState';
+import { waitForLatticeCameraSettled } from './helpers/probeWait';
 
 // test/ui/latticePinchZoom.probe.ts
 // Verifies two-finger pinch zoom, Ctrl+wheel zoom, single-finger pan continuity, and
@@ -101,7 +102,7 @@ async function openLatticeWithTracks(page: Page) {
         const el = document.querySelector('.lattice-field');
         return Boolean(el && Math.abs(el.getBoundingClientRect().left) < 1);
     }, { timeout: 5_000 });
-    await page.waitForTimeout(500);
+    await waitForLatticeCameraSettled(page, { targetScale: 0.76 });
 }
 
 test('Lattice pinch-to-zoom, clamp, pan continuity, and locate-playing scale reset', async ({ page }) => {
@@ -191,7 +192,7 @@ test('Lattice pinch-to-zoom, clamp, pan continuity, and locate-playing scale res
     const locateBtn = page.locator('button[aria-label*="定位"], button[title*="定位"], button[aria-label*="正在播放"], button[title*="正在播放"]').first();
     await expect(locateBtn).toBeVisible({ timeout: 5_000 });
     await locateBtn.click();
-    await page.waitForTimeout(700);
+    await waitForLatticeCameraSettled(page, { targetScale: 0.76 });
 
     const afterLocate = await readWorldCamera(page);
     expect(afterLocate.scale).toBeCloseTo(0.76, 2);

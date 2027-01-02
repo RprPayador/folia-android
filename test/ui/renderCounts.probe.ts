@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY } from '../helpers/appState';
+import { waitBrowserSampleWindow, waitForLatticeCameraSettled } from './helpers/probeWait';
 
 // test/ui/renderCounts.probe.ts
 // Locks in which subtrees a given interaction is allowed to re-render, using the probe in
@@ -69,7 +70,8 @@ const openApp = async (page: import('@playwright/test').Page, view: 'player' | '
     await page.waitForFunction(() => (
         ((window as unknown as { __renderCounts: Counts }).__renderCounts.App ?? 0) > 0
     ));
-    await page.waitForTimeout(1500);
+    await expect(page.locator('#app-splash')).toBeHidden({ timeout: 15_000 });
+    await waitForQuiet(page);
 };
 
 // One write per task, the way a pointer-move stream arrives. Writing them in a single block would
@@ -91,7 +93,7 @@ const waitForQuiet = async (page: import('@playwright/test').Page) => {
     let consecutive = 0;
     for (let attempt = 0; attempt < 20 && consecutive < 2; attempt += 1) {
         await arm(page);
-        await page.waitForTimeout(500);
+        await waitBrowserSampleWindow(page, 500);
         const busy = await page.evaluate(() => (
             Object.keys((window as unknown as { __renderCounts: Counts }).__renderCounts).length
         ));
@@ -112,12 +114,12 @@ const measureWrites = async (
     await waitForQuiet(page);
     await arm(page);
     await spacedWrites(page, modulePath, 'void store; void i;');
-    await page.waitForTimeout(600);
+    await waitBrowserSampleWindow(page, 600);
     const control = await collect(page);
 
     await arm(page);
     await spacedWrites(page, modulePath, body);
-    await page.waitForTimeout(600);
+    await waitBrowserSampleWindow(page, 600);
     const treatment = await collect(page);
 
     const attributed: Counts = {};
@@ -197,13 +199,10 @@ test('a day/night switch reaches every surface', async ({ page }) => {
     // writing. Waiting for the names to appear is what this test is actually about.
     const expected = ['Home', 'PlayerPanel', 'AppOverlays', 'AppDialogs'];
     let counts: Counts = {};
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-        await page.waitForTimeout(300);
+    await expect.poll(async () => {
         counts = await collect(page);
-        if (expected.every(name => (counts[name] ?? 0) > 0)) {
-            break;
-        }
-    }
+        return expected.every(name => (counts[name] ?? 0) > 0);
+    }, { timeout: 10_000, intervals: [150, 250, 300] }).toBe(true);
     show('player: 1x daylight toggle', counts);
 
     for (const name of expected) {
@@ -221,12 +220,16 @@ const openWall = async (page: import('@playwright/test').Page) => {
         localStorage.setItem('folia_app_language', 'en');
         localStorage.setItem('static_mode', 'true');
         localStorage.setItem(guideKey, version);
+        (window as unknown as { __renderCounts: Counts }).__renderCounts = {};
     }, [APP_VERSION, GUIDE_VERSION_STORAGE_KEY]);
     await page.route('**/__mock_netease__/**', route => (
         route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
     ));
     await page.goto('/');
-    await page.waitForTimeout(1500);
+    await page.waitForFunction(() => (
+        ((window as unknown as { __renderCounts: Counts }).__renderCounts.App ?? 0) > 0
+    ));
+    await expect(page.locator('#app-splash')).toBeHidden({ timeout: 15_000 });
     await page.evaluate(async () => {
         const playbackPath = '/src/stores/usePlaybackStore.ts';
         const viewsPath = '/src/stores/useAppViewStore.ts';
@@ -240,8 +243,9 @@ const openWall = async (page: import('@playwright/test').Page) => {
         playback.usePlaybackStore.setState({ playQueue: queue, currentSong: queue[0] });
         views.useAppViewStore.setState({ view: 'lattice' });
     });
-    // Long enough for the opening tile-landing wave and the entry pan to finish.
-    await page.waitForTimeout(2500);
+    // Wait for the wall posters and opening camera pan to settle deterministically.
+    await expect.poll(() => page.locator('.lattice-poster').count(), { timeout: 20_000 }).toBeGreaterThan(20);
+    await waitForLatticeCameraSettled(page);
 };
 
 test('a song change does not re-render every poster on the wall', async ({ page }) => {
@@ -257,7 +261,8 @@ test('a song change does not re-render every poster on the wall', async ({ page 
         const state = playback.usePlaybackStore.getState();
         state.setCurrentSong(state.playQueue[1]);
     });
-    await page.waitForTimeout(1200);
+    await expect(page.locator('.lattice-poster.is-expanded.is-current').first()).toHaveAttribute('aria-label', /Song 1/, { timeout: 10_000 });
+    await waitBrowserSampleWindow(page, 800);
     const counts = await collect(page);
     show(`wall: 1x song change (${posters} posters on screen)`, counts);
 

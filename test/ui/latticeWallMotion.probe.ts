@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type CDPSession, type Page, type Route } from '@playwright/test';
 import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY } from '../helpers/appState';
+import { waitForLatticeCameraSettled } from './helpers/probeWait';
 
 // test/ui/latticeWallMotion.probe.ts
 // Measures Lattice poster-wall motion smoothness and responsiveness at Tab S8 Ultra landscape
@@ -563,7 +564,7 @@ async function setupWallProbePage(page: Page) {
         return Boolean(el && Math.abs(el.getBoundingClientRect().left) < 1);
     }, { timeout: 5_000 });
     // Let the opening wave finish completely so benchmarks start from a clean resting wall.
-    await page.waitForTimeout(1300);
+    await waitForLatticeCameraSettled(page, { targetScale: 0.76, stableFrames: 10 });
 }
 
 const buildSample = (
@@ -696,7 +697,7 @@ test('Lattice wall motion benchmark (1480x924 @ DSF 2, >=10 samples per scenario
         const locateBtn = page.locator('[data-grid-locate]').first();
         if (await locateBtn.isVisible()) {
             await locateBtn.click();
-            await page.waitForTimeout(550);
+            await waitForLatticeCameraSettled(page, { targetScale: 0.76 });
         }
     };
 

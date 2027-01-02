@@ -1081,11 +1081,6 @@
       "count": 68
     }
   },
-  "playwright.probe.config.ts": {
-    "@stylistic/indent": {
-      "count": 10
-    }
-  },
   "postcss.config.js": {
     "@stylistic/indent": {
       "count": 4

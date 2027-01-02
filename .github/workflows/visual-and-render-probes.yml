@@ -1,0 +1,151 @@
+name: Visual & Render Probes
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+    paths:
+      - src/**
+      - test/ui/app.screenshot.spec.ts
+      - test/ui/app.screenshot.spec.ts-snapshots/**
+      - test/ui/helpers/**
+      - test/ui/**/*.probe.ts
+      - playwright.config.ts
+      - playwright.probe.config.ts
+      - .github/workflows/visual-and-render-probes.yml
+  workflow_dispatch:
+  schedule:
+    # 每日在 main 分支巡检视觉基线与渲染性能探针（UTC 03:00）。
+    - cron: '0 3 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-and-render-probes-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  e2e-screenshots:
+    name: Visual screenshot baselines
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v6
+
+      - name: Install Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-ubuntu-latest-node24-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Restore Playwright Chromium browser
+        id: playwright-browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-ubuntu-latest-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium
+        if: steps.playwright-browsers.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Playwright Chromium OS dependencies
+        if: steps.playwright-browsers.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      - name: Run visual screenshot baseline tests
+        env:
+          PLAYWRIGHT_REPORT_DIR: playwright-report/e2e-screenshots
+          PLAYWRIGHT_OUTPUT_DIR: test-results/e2e-screenshots
+        run: npm run test:e2e:screenshots
+
+      - name: Upload screenshot diffs and Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots-artifacts
+          path: |
+            test-results/e2e-screenshots
+            playwright-report/e2e-screenshots
+          retention-days: 14
+          if-no-files-found: ignore
+
+  render-probes:
+    name: Render & performance probes
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    # 与视觉截图任务拆分隔离，以 workers: 1 独占 Runner 执行全部 *.probe.ts 渲染与性能探针，避免并行 E2E 争用干扰测量结果。
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v6
+
+      - name: Install Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-ubuntu-latest-node24-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Restore Playwright Chromium browser
+        id: playwright-browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-ubuntu-latest-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium
+        if: steps.playwright-browsers.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Playwright Chromium OS dependencies
+        if: steps.playwright-browsers.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      - name: Build Android web bundle for Lattice probes
+        run: npm run build:android:web
+
+      - name: Run render and performance probes (workers=1)
+        env:
+          PLAYWRIGHT_REPORT_DIR: playwright-report/render-probes
+          PLAYWRIGHT_OUTPUT_DIR: test-results/render-probes
+          FOLIA_PROBE_SKIP_ANDROID_BUILD: 'true'
+        run: npm run test:render
+
+      - name: Upload probe traces and Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-probes-artifacts
+          path: |
+            test-results/render-probes
+            playwright-report/render-probes
+          retention-days: 14
+          if-no-files-found: ignore
