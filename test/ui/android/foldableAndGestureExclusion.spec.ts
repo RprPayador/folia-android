@@ -427,6 +427,244 @@ test.describe('android-touch: foldable postures, gesture exclusion & touch panel
         }, { timeout: 10_000 }).toBe(true);
     });
 
+    test('useAndroidGestureExclusion: priority 80 slider & 60 surface dynamic mount/hide/unmount, clamping, descending order & modal isolation', async ({ page }) => {
+        const viewport = ANDROID_VIEWPORTS.tabletTouch;
+        await page.setViewportSize(viewport);
+        await page.addInitScript(() => {
+            sessionStorage.setItem('android_test_streaming_layout', 'carousel');
+        });
+        await setupAndroidSession(page, {
+            nativeBridge: true,
+            bandcampSignedIn: true,
+            soundcloudSignedIn: true,
+        });
+        await waitForAndroidHome(page);
+
+        const assertRectsValidAndDescending = (
+            rects: NonNullable<Awaited<ReturnType<typeof getLatestGestureExclusionRects>>>,
+        ): boolean => rects.every((rect, idx) => (
+            rect.left >= 0
+            && rect.top >= 0
+            && rect.right <= viewport.width
+            && rect.bottom <= viewport.height
+            && rect.right > rect.left
+            && rect.bottom > rect.top
+            && (idx === 0 || (rects[idx - 1].priority ?? 0) >= (rect.priority ?? 0))
+        ));
+
+        // 1. Confirm underlying home carousel reports priority 50 before opening Settings modal.
+        await page.locator('[data-testid="android-streaming-sections"][data-layout-mode="carousel"]').waitFor({
+            state: 'visible',
+            timeout: 25_000,
+        });
+        await expect.poll(async () => {
+            const latest = await getLatestGestureExclusionRects(page);
+            return Boolean(latest && latest.some(rect => rect.priority === 50) && assertRectsValidAndDescending(latest));
+        }, { timeout: 10_000 }).toBe(true);
+
+        // 2. Open Settings (`[aria-modal="true"]`) and switch to `player` section:
+        //    underlying priority-50 rects must be isolated while in-modal slider (80) & surface (60) are collected.
+        await page.getByTestId('android-rail-settings-btn').click();
+        await page.locator('[data-android-settings="true"]').waitFor({ state: 'visible', timeout: 15_000 });
+        await page.locator('[data-settings-nav="player"]').first().click();
+        await page.locator('[data-settings-active-section="player"]').waitFor({ state: 'visible', timeout: 10_000 });
+
+        const tintToggle = page.locator('[data-settings-row="latticePosterTint"] button[role="switch"]').first();
+        await tintToggle.scrollIntoViewIfNeeded();
+        const tintSlider = page.locator('[data-settings-row="latticePosterTintIntensity"] [data-android-gesture-exclusion="slider"]').first();
+
+        // If poster tint starts enabled, verify its in-modal slider (80) is collected while home carousel (50) is isolated,
+        // then turn it off to verify dynamic unmount clears priority 80 before testing fresh dynamic mount.
+        if ((await tintToggle.getAttribute('aria-checked')) === 'true') {
+            await tintSlider.waitFor({ state: 'visible', timeout: 10_000 });
+            await tintSlider.scrollIntoViewIfNeeded();
+            await expect.poll(async () => {
+                const latest = await getLatestGestureExclusionRects(page);
+                return Boolean(
+                    latest
+                    && latest.some(rect => rect.priority === 80)
+                    && !latest.some(rect => rect.priority === 50)
+                    && assertRectsValidAndDescending(latest),
+                );
+            }, { timeout: 10_000 }).toBe(true);
+
+            await clearNativeCalls(page);
+            await tintToggle.click();
+            await expect(tintToggle).toHaveAttribute('aria-checked', 'false');
+            await tintSlider.waitFor({ state: 'detached', timeout: 10_000 });
+        }
+
+        // Without tint enabled, modal has no visible slider/surface and underlying priority-50 is filtered out.
+        await expect.poll(async () => {
+            const latest = await getLatestGestureExclusionRects(page);
+            return Boolean(
+                latest
+                && !latest.some(rect => rect.priority === 80)
+                && !latest.some(rect => rect.priority === 50),
+            );
+        }, { timeout: 10_000 }).toBe(true);
+
+        // 3. Dynamic mount of Slider (`data-android-gesture-exclusion="slider"`, priority 80) via Reveal:
+        //    MutationObserver relevance filter must trigger `setGestureExclusionRects` automatically without manual resync.
+        await clearNativeCalls(page);
+        await tintToggle.click();
+        await expect(tintToggle).toHaveAttribute('aria-checked', 'true');
+
+        await tintSlider.waitFor({ state: 'visible', timeout: 10_000 });
+        await tintSlider.scrollIntoViewIfNeeded();
+
+        await expect.poll(async () => {
+            const calls = await getGestureExclusionRectCalls(page);
+            const latest = calls[calls.length - 1];
+            if (!latest || latest.length === 0) return false;
+            return (
+                latest.some(rect => rect.priority === 80)
+                && !latest.some(rect => rect.priority === 50)
+                && assertRectsValidAndDescending(latest)
+            );
+        }, { timeout: 10_000 }).toBe(true);
+
+        // 4. Dynamic mount of FastColorPicker (`data-android-gesture-exclusion="surface"`, priority 60) via Reveal:
+        //    Both priority 80 (slider) and priority 60 (surface) must be reported in descending order (80 >= 60).
+        const customColorToggle = page.locator('[data-settings-row="latticePosterTintCustomColor"] button[role="switch"]').first();
+        await customColorToggle.scrollIntoViewIfNeeded();
+        await clearNativeCalls(page);
+        await customColorToggle.click();
+        await expect(customColorToggle).toHaveAttribute('aria-checked', 'true');
+
+        const fastColorPicker = page.locator('[data-settings-row="latticePosterTintColor"] [data-android-gesture-exclusion="surface"]').first();
+        await fastColorPicker.waitFor({ state: 'visible', timeout: 10_000 });
+        // Scroll the trailing tint slider into view so both FastColorPicker (above) and Slider (below)
+        // sit simultaneously within the 768px viewport without the slider being pushed below the fold.
+        await tintSlider.scrollIntoViewIfNeeded();
+
+        await expect.poll(async () => {
+            const calls = await getGestureExclusionRectCalls(page);
+            const latest = calls[calls.length - 1];
+            if (!latest || latest.length < 2) return false;
+            const firstSliderIdx = latest.findIndex(rect => rect.priority === 80);
+            const firstSurfaceIdx = latest.findIndex(rect => rect.priority === 60);
+            return (
+                firstSliderIdx !== -1
+                && firstSurfaceIdx !== -1
+                && firstSliderIdx < firstSurfaceIdx
+                && !latest.some(rect => rect.priority === 50)
+                && assertRectsValidAndDescending(latest)
+            );
+        }, { timeout: 10_000 }).toBe(true);
+
+        // 5. Hiding the surface via `hidden` attribute must trigger MutationObserver recalculation and drop priority 60,
+        //    then unhiding must restore priority 60.
+        await clearNativeCalls(page);
+        await fastColorPicker.evaluate(el => el.setAttribute('hidden', ''));
+        await expect.poll(async () => {
+            const calls = await getGestureExclusionRectCalls(page);
+            const latest = calls[calls.length - 1];
+            return Boolean(
+                latest
+                && latest.some(rect => rect.priority === 80)
+                && !latest.some(rect => rect.priority === 60)
+                && assertRectsValidAndDescending(latest),
+            );
+        }, { timeout: 10_000 }).toBe(true);
+
+        await clearNativeCalls(page);
+        await fastColorPicker.evaluate(el => el.removeAttribute('hidden'));
+        await tintSlider.scrollIntoViewIfNeeded();
+        await expect.poll(async () => {
+            const calls = await getGestureExclusionRectCalls(page);
+            const latest = calls[calls.length - 1];
+            return Boolean(
+                latest
+                && latest.some(rect => rect.priority === 80)
+                && latest.some(rect => rect.priority === 60)
+                && assertRectsValidAndDescending(latest),
+            );
+        }, { timeout: 10_000 }).toBe(true);
+
+        // 6. Unmounting FastColorPicker & Slider via Reveal toggles must automatically remove priority 60 and 80.
+        await clearNativeCalls(page);
+        await customColorToggle.click();
+        await expect(customColorToggle).toHaveAttribute('aria-checked', 'false');
+        await fastColorPicker.waitFor({ state: 'detached', timeout: 10_000 });
+        await expect.poll(async () => {
+            const latest = await getLatestGestureExclusionRects(page);
+            return Boolean(
+                latest
+                && latest.some(rect => rect.priority === 80)
+                && !latest.some(rect => rect.priority === 60)
+                && assertRectsValidAndDescending(latest),
+            );
+        }, { timeout: 10_000 }).toBe(true);
+
+        await clearNativeCalls(page);
+        await tintToggle.click();
+        await expect(tintToggle).toHaveAttribute('aria-checked', 'false');
+        await tintSlider.waitFor({ state: 'detached', timeout: 10_000 });
+        await expect.poll(async () => {
+            const latest = await getLatestGestureExclusionRects(page);
+            return Boolean(
+                latest
+                && !latest.some(rect => rect.priority === 80)
+                && !latest.some(rect => rect.priority === 60),
+            );
+        }, { timeout: 10_000 }).toBe(true);
+
+        // 7. Closing Settings modal restores underlying home carousel priority-50 rects.
+        await dispatchAndroidBack(page);
+        await page.locator('[data-settings-active-section]').waitFor({ state: 'detached', timeout: 10_000 });
+        await expect.poll(async () => {
+            const latest = await getLatestGestureExclusionRects(page);
+            return Boolean(latest && latest.some(rect => rect.priority === 50) && assertRectsValidAndDescending(latest));
+        }, { timeout: 10_000 }).toBe(true);
+
+        // 8. Non-modal WallToolsRows slider (priority 80) on Classic Grid / 3D Wall:
+        //    Opening WallTools panel dynamically mounts the range slider and ranks priority 80 ahead of `.lattice-field` (20).
+        await page.getByTestId('android-classic-grid-btn').click();
+        await page.getByTestId('android-touch-library-return').waitFor({ state: 'visible', timeout: 15_000 });
+        await page.locator('.lattice-field').first().waitFor({ state: 'visible', timeout: 15_000 });
+
+        await expect.poll(async () => {
+            const latest = await getLatestGestureExclusionRects(page);
+            return Boolean(latest && latest.some(rect => rect.priority === 20) && assertRectsValidAndDescending(latest));
+        }, { timeout: 10_000 }).toBe(true);
+
+        const wallToolsTrigger = page.locator('.lattice-tools button').last();
+        await wallToolsTrigger.waitFor({ state: 'visible', timeout: 10_000 });
+        await clearNativeCalls(page);
+        await wallToolsTrigger.click();
+
+        const wallToolsSlider = page.locator('.lattice-tools-panel [data-wall-tools-slider] input[data-android-gesture-exclusion="slider"]').first();
+        await wallToolsSlider.waitFor({ state: 'visible', timeout: 10_000 });
+
+        await expect.poll(async () => {
+            const calls = await getGestureExclusionRectCalls(page);
+            const latest = calls[calls.length - 1];
+            if (!latest || latest.length === 0) return false;
+            const firstSliderIdx = latest.findIndex(rect => rect.priority === 80);
+            const firstFieldIdx = latest.findIndex(rect => rect.priority === 20);
+            return (
+                firstSliderIdx !== -1
+                && (firstFieldIdx === -1 || firstSliderIdx < firstFieldIdx)
+                && assertRectsValidAndDescending(latest)
+            );
+        }, { timeout: 10_000 }).toBe(true);
+
+        // Dismissing WallTools panel unmounts the slider and drops priority 80 automatically.
+        await clearNativeCalls(page);
+        await dispatchAndroidBack(page);
+        await page.locator('.lattice-tools-panel').waitFor({ state: 'detached', timeout: 10_000 });
+        await expect.poll(async () => {
+            const latest = await getLatestGestureExclusionRects(page);
+            return Boolean(
+                latest
+                && !latest.some(rect => rect.priority === 80)
+                && latest.some(rect => rect.priority === 20)
+                && assertRectsValidAndDescending(latest),
+            );
+        }, { timeout: 10_000 }).toBe(true);
+    });
+
     test('high-frequency touch panels: player sheets, classic grid return-pill idle hide/restore & hardware Back dismissal', async ({ page }) => {
         await page.setViewportSize(ANDROID_VIEWPORTS.tabletTouch);
         await setupAndroidSession(page, { nativeBridge: true });
