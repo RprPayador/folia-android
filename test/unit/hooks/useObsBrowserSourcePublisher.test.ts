@@ -597,4 +597,319 @@ describe('useObsBrowserSourcePublisher', () => {
         expect(publishClockMock).toHaveBeenCalledTimes(2);
         expect(publishClockMock.mock.calls[1][0].currentTime).toBe(15);
     });
+
+    it('skips custom image and Tempera IndexedDB reads while OBS is disabled, resolves on enable, and releases on disable', async () => {
+        const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:tempera-gated');
+        const revokeObjectUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+
+        const emoji: CappellaEmojiImage[] = [{ id: 'e1', name: 'e1', url: 'blob:e1' } as CappellaEmojiImage];
+        const avatar: CappellaAvatarImage[] = [{ id: 'a1', name: 'a1', url: 'blob:a1' } as CappellaAvatarImage];
+        const bgImg = { id: 'bg1', name: 'bg1', url: 'blob:bg1' } as unknown as MonetBackgroundImage;
+        const portrait = { id: 'p1', name: 'p1', url: 'blob:p1' } as unknown as MonetPortraitImage;
+        const temperaPool: TemperaLayerImage[] = [{ id: 't1', name: 'layer-1' } as TemperaLayerImage];
+
+        mockBackgroundCustomImage = bgImg;
+        mockTemperaLayerImages = temperaPool;
+        mockLoadTemperaLayerImageBlobs.mockResolvedValue(new Map([['t1', new Blob(['img'])]]));
+
+        useVisualizerAssetStore.setState({
+            cappellaCustomEmojiImages: emoji,
+            cappellaCustomAvatarImages: avatar,
+            monetPortraitImage: portrait,
+        });
+
+        let renderCount = 0;
+        mount({
+            onSnapshot: (snap) => {
+                latestSnapshot = snap;
+                renderCount += 1;
+            },
+        });
+        await flushMicrotasks();
+
+        // Disabled on mount: no IndexedDB reads, no image inlining, no redundant state-driven renders
+        expect(mockLoadTemperaLayerImageBlobs).not.toHaveBeenCalled();
+        expect(mockResolveImageAssets).not.toHaveBeenCalled();
+        expect(mockResolveImageAsset).not.toHaveBeenCalled();
+        expect(renderCount).toBe(2);
+
+        // Enable OBS -> resolves and publishes custom images & Tempera assets
+        act(() => {
+            statusChangedHandler?.({ enabled: true, port: 3737, token: 't', url: 'http://127.0.0.1:3737', clientCount: 1 });
+        });
+        await flushMicrotasks();
+
+        expect(mockLoadTemperaLayerImageBlobs).toHaveBeenCalledTimes(1);
+        expect(mockResolveImageAssets).toHaveBeenCalledTimes(2);
+        expect(mockResolveImageAsset).toHaveBeenCalledTimes(2);
+        const enabledConfig = publishConfigMock.mock.calls.at(-1)?.[0];
+        expect(enabledConfig?.temperaLayerImageAssets).toEqual([
+            { id: 't1', name: 'layer-1', url: 'data:image/png;base64,inlined:blob:tempera-gated' },
+        ]);
+        expect(enabledConfig?.cappellaCustomEmojiImages).toEqual([
+            { id: 'e1', name: 'e1', url: 'data:image/png;base64,list:blob:e1' },
+        ]);
+        expect(enabledConfig?.monetPortraitImage).toEqual({
+            id: 'p1', name: 'p1', url: 'data:image/png;base64,asset:blob:p1',
+        });
+
+        // Disable OBS -> releases inlined custom images from state
+        act(() => {
+            statusChangedHandler?.({ enabled: false, port: 0, token: null, url: null, clientCount: 0 });
+        });
+        await flushMicrotasks();
+
+        // Re-enable OBS while asset resolution is still pending: immediate config publish must be empty
+        // (proving obsCustomImages was reset on disable rather than retaining stale Base64 data URLs)
+        const temperaResolvers: ((value: Map<string, Blob>) => void)[] = [];
+        mockLoadTemperaLayerImageBlobs.mockImplementationOnce(() => new Promise<Map<string, Blob>>((resolve) => {
+            temperaResolvers.push(resolve);
+        }));
+        publishConfigMock.mockClear();
+
+        act(() => {
+            statusChangedHandler?.({ enabled: true, port: 3737, token: 't', url: 'http://127.0.0.1:3737', clientCount: 1 });
+        });
+        const immediateReenableConfig = publishConfigMock.mock.calls[0]?.[0];
+        expect(immediateReenableConfig?.temperaLayerImageAssets).toEqual([]);
+        expect(immediateReenableConfig?.cappellaCustomEmojiImages).toEqual([]);
+        expect(immediateReenableConfig?.cappellaCustomAvatarImages).toEqual([]);
+        expect(immediateReenableConfig?.monetPortraitImage).toBeNull();
+        expect(immediateReenableConfig?.background?.customImage).toBeNull();
+
+        // Disable before the pending resolution finishes -> cancelled resolution must not write stale state
+        act(() => {
+            statusChangedHandler?.({ enabled: false, port: 0, token: null, url: null, clientCount: 0 });
+        });
+        temperaResolvers.shift()?.(new Map([['t1', new Blob(['stale'])]]));
+        await flushMicrotasks();
+
+        createObjectUrlSpy.mockRestore();
+        revokeObjectUrlSpy.mockRestore();
+    });
+
+    it('gates 250ms clock and 50ms audio intervals to PLAYING state, preserves paused seek sync, and emits trailing snapshots on pause/idle', async () => {
+        getStatusMock.mockResolvedValueOnce({
+            enabled: true, port: 3737, token: 't', url: 'http://127.0.0.1:3737', clientCount: 1,
+        });
+        usePlaybackStore.setState({ playerState: PlayerState.PAUSED });
+        currentTime.set(10);
+        audioPower.set(0.75);
+        audioBands.bass.set(0.8);
+        audioBands.spectrum?.set(new Uint8Array([12, 24, 36]));
+
+        mount();
+        await flushMicrotasks();
+
+        // Paused with connected OBS client: isObsBrowserSourceRendering stays true,
+        // single clock snapshot sent, no audio polling or repeated clock polling
+        expect(latestSnapshot?.isObsBrowserSourceRendering).toBe(true);
+        expect(publishClockMock).toHaveBeenCalledTimes(1);
+        expect(publishClockMock.mock.calls[0][0].playerState).toBe(PlayerState.PAUSED);
+        expect(publishAudioMock).not.toHaveBeenCalled();
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+        });
+        expect(publishClockMock).toHaveBeenCalledTimes(1);
+        expect(publishAudioMock).not.toHaveBeenCalled();
+
+        // Paused seek jump still publishes immediately
+        act(() => {
+            currentTime.set(20);
+        });
+        await flushMicrotasks();
+        expect(publishClockMock).toHaveBeenCalledTimes(2);
+        expect(publishClockMock.mock.calls[1][0].currentTime).toBe(20);
+
+        // Switch to PLAYING -> starts both 250ms clock and 50ms audio intervals
+        publishClockMock.mockClear();
+        publishAudioMock.mockClear();
+        act(() => {
+            usePlaybackStore.setState({ playerState: PlayerState.PLAYING });
+        });
+        await flushMicrotasks();
+
+        expect(publishClockMock).toHaveBeenCalledTimes(1);
+        expect(publishClockMock.mock.calls[0][0].playerState).toBe(PlayerState.PLAYING);
+        expect(publishAudioMock).toHaveBeenCalledTimes(1);
+        expect(publishAudioMock.mock.calls[0][0].audioPower).toBe(0.75);
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(250);
+        });
+        expect(publishClockMock).toHaveBeenCalledTimes(2);
+        expect(publishAudioMock).toHaveBeenCalledTimes(6);
+
+        // Switch from PLAYING to PAUSED -> sends one PAUSED clock + one trailing silent audio snapshot, then stops
+        publishClockMock.mockClear();
+        publishAudioMock.mockClear();
+        act(() => {
+            usePlaybackStore.setState({ playerState: PlayerState.PAUSED });
+        });
+        await flushMicrotasks();
+
+        expect(publishClockMock).toHaveBeenCalledTimes(1);
+        expect(publishClockMock.mock.calls[0][0].playerState).toBe(PlayerState.PAUSED);
+        expect(publishAudioMock).toHaveBeenCalledTimes(1);
+        expect(publishAudioMock.mock.calls[0][0]).toMatchObject({
+            audioPower: 0,
+            bands: { bass: 0, lowMid: 0, mid: 0, vocal: 0, treble: 0 },
+            spectrum: [],
+        });
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+        });
+        expect(publishClockMock).toHaveBeenCalledTimes(1);
+        expect(publishAudioMock).toHaveBeenCalledTimes(1);
+
+        // Resume PLAYING then switch to IDLE -> also emits one IDLE clock + one trailing silent audio snapshot
+        act(() => {
+            usePlaybackStore.setState({ playerState: PlayerState.PLAYING });
+        });
+        await flushMicrotasks();
+        publishClockMock.mockClear();
+        publishAudioMock.mockClear();
+
+        act(() => {
+            usePlaybackStore.setState({ playerState: PlayerState.IDLE });
+        });
+        await flushMicrotasks();
+
+        expect(publishClockMock).toHaveBeenCalledTimes(1);
+        expect(publishClockMock.mock.calls[0][0].playerState).toBe(PlayerState.IDLE);
+        expect(publishAudioMock).toHaveBeenCalledTimes(1);
+        expect(publishAudioMock.mock.calls[0][0].audioPower).toBe(0);
+        expect(publishAudioMock.mock.calls[0][0].spectrum).toEqual([]);
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(1000);
+        });
+        expect(publishClockMock).toHaveBeenCalledTimes(1);
+        expect(publishAudioMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('applies in-flight backpressure to clock IPC, flushes pending explicit updates after settlement, and clears on disconnect/unmount', async () => {
+        getStatusMock.mockResolvedValueOnce({
+            enabled: true, port: 3737, token: 't', url: 'http://127.0.0.1:3737', clientCount: 1,
+        });
+
+        const clockResolvers: (() => void)[] = [];
+        publishClockMock.mockImplementation(() => new Promise<void>((resolve) => {
+            clockResolvers.push(resolve);
+        }));
+
+        currentTime.set(5);
+        mount();
+        await flushMicrotasks();
+
+        // Initial clock IPC is in-flight
+        expect(publishClockMock).toHaveBeenCalledTimes(1);
+
+        // Periodic 250ms ticks while in-flight are dropped
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(750);
+        });
+        expect(publishClockMock).toHaveBeenCalledTimes(1);
+
+        // Explicit state change while in-flight queues a pending flush instead of overlapping
+        currentTime.set(12);
+        act(() => {
+            usePlaybackStore.setState({ playerState: PlayerState.PAUSED });
+        });
+        expect(publishClockMock).toHaveBeenCalledTimes(1);
+
+        // Settling the in-flight IPC immediately flushes the latest PAUSED snapshot
+        clockResolvers.shift()?.();
+        await flushMicrotasks();
+
+        expect(publishClockMock).toHaveBeenCalledTimes(2);
+        expect(publishClockMock.mock.calls[1][0].playerState).toBe(PlayerState.PAUSED);
+        expect(publishClockMock.mock.calls[1][0].currentTime).toBe(12);
+
+        // Queue another explicit seek jump while the 2nd IPC is in-flight, then disconnect before settlement
+        vi.advanceTimersByTime(100);
+        act(() => {
+            currentTime.set(30);
+        });
+        expect(publishClockMock).toHaveBeenCalledTimes(2);
+
+        act(() => {
+            statusChangedHandler?.({ enabled: true, port: 3737, token: 't', url: 'http://127.0.0.1:3737', clientCount: 0 });
+        });
+        clockResolvers.shift()?.();
+        await flushMicrotasks();
+
+        // Pending clock was cleared on disconnect -> no stale flush
+        expect(publishClockMock).toHaveBeenCalledTimes(2);
+
+        // Reconnect, trigger in-flight clock + explicit update, then unmount before settlement
+        act(() => {
+            statusChangedHandler?.({ enabled: true, port: 3737, token: 't', url: 'http://127.0.0.1:3737', clientCount: 1 });
+        });
+        expect(publishClockMock).toHaveBeenCalledTimes(3);
+
+        act(() => {
+            usePlaybackStore.setState({ playerState: PlayerState.PLAYING });
+        });
+        act(() => {
+            root.unmount();
+        });
+        clockResolvers.shift()?.();
+        await flushMicrotasks();
+
+        // Pending clock was cleared on unmount -> no stale flush
+        expect(publishClockMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('drops overlapping periodic audio IPC ticks while an audio publish is in flight and still sends trailing silent snapshot on pause', async () => {
+        getStatusMock.mockResolvedValueOnce({
+            enabled: true, port: 3737, token: 't', url: 'http://127.0.0.1:3737', clientCount: 1,
+        });
+
+        const audioResolvers: (() => void)[] = [];
+        publishAudioMock.mockImplementation(() => new Promise<void>((resolve) => {
+            audioResolvers.push(resolve);
+        }));
+
+        audioPower.set(0.5);
+        mount();
+        await flushMicrotasks();
+
+        // Initial audio IPC is in-flight
+        expect(publishAudioMock).toHaveBeenCalledTimes(1);
+
+        // Multiple 50ms ticks while in-flight are dropped
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(200);
+        });
+        expect(publishAudioMock).toHaveBeenCalledTimes(1);
+
+        // Settle in-flight IPC -> next 50ms tick publishes normally
+        audioResolvers.shift()?.();
+        await flushMicrotasks();
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(50);
+        });
+        expect(publishAudioMock).toHaveBeenCalledTimes(2);
+
+        // Pausing while the 2nd audio IPC is still in-flight still sends the trailing silent snapshot
+        act(() => {
+            usePlaybackStore.setState({ playerState: PlayerState.PAUSED });
+        });
+        expect(publishAudioMock).toHaveBeenCalledTimes(3);
+        expect(publishAudioMock.mock.calls[2][0]).toMatchObject({
+            audioPower: 0,
+            bands: { bass: 0, lowMid: 0, mid: 0, vocal: 0, treble: 0 },
+            spectrum: [],
+        });
+
+        // Settle remaining promises cleanly
+        while (audioResolvers.length > 0) {
+            audioResolvers.shift()?.();
+        }
+        await flushMicrotasks();
+    });
 });
