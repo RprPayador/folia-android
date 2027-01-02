@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // test/unit/stores/autoSkipUnplayable.test.ts
 // 「无法播放时自动跳过」：默认关，开关写进自己的 key，下次启动读回；它不进同步快照，
-// 但作为音频设置整体编辑的一部分出现在 selectAudioSettingsSnapshot 里。
+// 经由 useAudioSettingsStore 细粒度读取其状态与开关动作。
 
 let values: Map<string, string>;
 
@@ -58,10 +58,10 @@ describe('auto-skip unplayable setting', () => {
         expect(after.autoPlayOnLaunch).toBe(before.autoPlayOnLaunch);
     });
 
-    it('is part of the audio settings snapshot with its handler', async () => {
-        const { selectAudioSettingsSnapshot, useAudioSettingsStore } = await loadStore();
-        const snapshot = selectAudioSettingsSnapshot(useAudioSettingsStore.getState());
-        expect(snapshot.autoSkipUnplayable).toBe(false);
-        expect(snapshot.handleToggleAutoSkipUnplayable).toBe(useAudioSettingsStore.getState().handleToggleAutoSkipUnplayable);
+    it('exposes the switch and its handler on the audio settings store state', async () => {
+        const { useAudioSettingsStore } = await loadStore();
+        const state = useAudioSettingsStore.getState();
+        expect(state.autoSkipUnplayable).toBe(false);
+        expect(typeof state.handleToggleAutoSkipUnplayable).toBe('function');
     });
 });

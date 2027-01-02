@@ -146,26 +146,6 @@ export const useSettingsModalStore = create<SettingsModalUiState>((set, get) => 
     },
 }));
 
-/**
- * The SettingsModal half of the former settings snapshot, for the surfaces that
- * legitimately edit this whole domain at once. Ordinary consumers select one field instead.
- */
-export const selectSettingsModalSnapshot = (state: SettingsModalUiState) => ({
-    appLanguagePreference: state.appLanguagePreference,
-    pinnedCommandIds: state.pinnedCommandIds,
-    isSubSettingsViewOpen: state.isSubSettingsViewOpen,
-    settingsModalState: state.settingsModalState,
-    lastSeenGuideVersion: state.lastSeenGuideVersion,
-    isUserGuideModalOpen: state.isUserGuideModalOpen,
-    setLastSeenGuideVersion: state.setLastSeenGuideVersion,
-    setIsUserGuideModalOpen: state.setIsUserGuideModalOpen,
-    setIsSubSettingsViewOpen: state.setIsSubSettingsViewOpen,
-    openSettings: state.openSettings,
-    closeSettings: state.closeSettings,
-    handleSetAppLanguagePreference: state.handleSetAppLanguagePreference,
-    setPinnedCommandId: state.setPinnedCommandId,
-});
-
 // Module-level handles for the assembly layer; actions need no subscription.
 export const openSettings = (
     initialTab?: SettingsModalInitialTab,

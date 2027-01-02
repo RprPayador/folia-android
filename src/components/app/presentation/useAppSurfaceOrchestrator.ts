@@ -17,12 +17,12 @@ import type { PlayerChromeVisibilityMode } from '../../../types/remoteControl';
 import type { AppView } from '../../../stores/useAppViewStore';
 import { useAppViewStore } from '../../../stores/useAppViewStore';
 import { useAppChromeStore } from '../../../stores/useAppChromeStore';
-import { selectDesktopSettingsSnapshot, useDesktopSettingsStore } from '../../../stores/useDesktopSettingsStore';
-import { selectPlayerChromeSettingsSnapshot, usePlayerChromeSettingsStore } from '../../../stores/usePlayerChromeSettingsStore';
-import { selectStageSettingsSnapshot, useStageSettingsStore } from '../../../stores/useStageSettingsStore';
-import { selectThemeSettingsSnapshot, useThemeSettingsStore } from '../../../stores/useThemeSettingsStore';
-import { selectTypographySettingsSnapshot, useTypographySettingsStore } from '../../../stores/useTypographySettingsStore';
-import { selectVisualizerSettingsSnapshot, useVisualizerSettingsStore } from '../../../stores/useVisualizerSettingsStore';
+import { useDesktopSettingsStore } from '../../../stores/useDesktopSettingsStore';
+import { usePlayerChromeSettingsStore } from '../../../stores/usePlayerChromeSettingsStore';
+import { useStageSettingsStore } from '../../../stores/useStageSettingsStore';
+import { useThemeSettingsStore } from '../../../stores/useThemeSettingsStore';
+import { useTypographySettingsStore } from '../../../stores/useTypographySettingsStore';
+import { useVisualizerSettingsStore } from '../../../stores/useVisualizerSettingsStore';
 import { openSettings } from '../../../stores/useSettingsModalStore';
 import { setStatusMessage as setStatusMsg } from '../../../stores/useStatusMessageStore';
 import { selectLibraryOccludesPlayer, selectLibraryPlayerBackdrop, useLibraryPlayerOcclusionStore } from '../../../stores/useLibraryPlayerOcclusionStore';
@@ -212,9 +212,15 @@ export const useAppSurfaceOrchestrator = ({
         setIsPlayerPanelGuideHotspotActive: state.setIsPlayerPanelGuideHotspotActive,
         isPlayerChromeHidden: state.isPlayerChromeHidden,
     })));
-    const { wallpaperMode } = useDesktopSettingsStore(useShallow(selectDesktopSettingsSnapshot));
-    const { stageTrackPillMode, stageTrackPillOnHome } = useStageSettingsStore(useShallow(selectStageSettingsSnapshot));
-    const { disableHomeDynamicBackground, isDaylight } = useThemeSettingsStore(useShallow(selectThemeSettingsSnapshot));
+    const wallpaperMode = useDesktopSettingsStore(state => state.wallpaperMode);
+    const { stageTrackPillMode, stageTrackPillOnHome } = useStageSettingsStore(useShallow(state => ({
+        stageTrackPillMode: state.stageTrackPillMode,
+        stageTrackPillOnHome: state.stageTrackPillOnHome,
+    })));
+    const { disableHomeDynamicBackground, isDaylight } = useThemeSettingsStore(useShallow(state => ({
+        disableHomeDynamicBackground: state.disableHomeDynamicBackground,
+        isDaylight: state.isDaylight,
+    })));
     const {
         hidePlayerProgressBar,
         playerBottomBarOffset,
@@ -225,8 +231,20 @@ export const useAppSurfaceOrchestrator = ({
         hideCursorWhenIdle,
         alwaysShowMainWindowTitlebar,
         hideFullscreenButton,
-        handleToggleTransparentPlayerBackground,
-    } = usePlayerChromeSettingsStore(useShallow(selectPlayerChromeSettingsSnapshot));
+    } = usePlayerChromeSettingsStore(useShallow(state => ({
+        hidePlayerProgressBar: state.hidePlayerProgressBar,
+        playerBottomBarOffset: state.playerBottomBarOffset,
+        hidePlayerRightPanelButton: state.hidePlayerRightPanelButton,
+        transparentPlayerBackground: state.transparentPlayerBackground,
+        enablePlayerPageNativeBlur: state.enablePlayerPageNativeBlur,
+        autoHideCursorWithPlayerChrome: state.autoHideCursorWithPlayerChrome,
+        hideCursorWhenIdle: state.hideCursorWhenIdle,
+        alwaysShowMainWindowTitlebar: state.alwaysShowMainWindowTitlebar,
+        hideFullscreenButton: state.hideFullscreenButton,
+    })));
+    const handleToggleTransparentPlayerBackground = usePlayerChromeSettingsStore(
+        state => state.handleToggleTransparentPlayerBackground,
+    );
     const {
         hidePlayerTranslationSubtitle,
         lyricsFontStyle,
@@ -238,13 +256,28 @@ export const useAppSurfaceOrchestrator = ({
         subtitleFontFamily,
         subtitleFontFallbackFamilies,
         lyricsCustomFontFamily,
-    } = useTypographySettingsStore(useShallow(selectTypographySettingsSnapshot));
+    } = useTypographySettingsStore(useShallow(state => ({
+        hidePlayerTranslationSubtitle: state.hidePlayerTranslationSubtitle,
+        lyricsFontStyle: state.lyricsFontStyle,
+        lyricsFontWeight: state.lyricsFontWeight,
+        lyricsFontFallbackFamilies: state.lyricsFontFallbackFamilies,
+        subtitleFontInheritsLyrics: state.subtitleFontInheritsLyrics,
+        subtitleFontStyle: state.subtitleFontStyle,
+        subtitleFontWeight: state.subtitleFontWeight,
+        subtitleFontFamily: state.subtitleFontFamily,
+        subtitleFontFallbackFamilies: state.subtitleFontFallbackFamilies,
+        lyricsCustomFontFamily: state.lyricsCustomFont?.family ?? null,
+    })));
     const {
         visualizerMode,
         randomVisualizerModePerSong,
         randomVisualizerModes,
-        handleSetVisualizerMode,
-    } = useVisualizerSettingsStore(useShallow(selectVisualizerSettingsSnapshot));
+    } = useVisualizerSettingsStore(useShallow(state => ({
+        visualizerMode: state.visualizerMode,
+        randomVisualizerModePerSong: state.randomVisualizerModePerSong,
+        randomVisualizerModes: state.randomVisualizerModes,
+    })));
+    const handleSetVisualizerMode = useVisualizerSettingsStore(state => state.handleSetVisualizerMode);
 
     const reduceLatticeMotion = useReducedMotionFor('lattice');
     const reduceTransitionOverlay = useReducedMotionFor('transitionOverlay');

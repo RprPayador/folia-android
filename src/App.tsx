@@ -80,8 +80,8 @@ import { resolveSongLiked } from './utils/resolveSongLiked';
 import { DAYLIGHT_THEME, DEFAULT_THEME } from './services/baseThemes';
 import type { PlayerChromeVisibilityMode } from './types/remoteControl';
 import { setStatusMessage as setStatusMsg } from './stores/useStatusMessageStore';
-import { selectPlayerChromeSettingsSnapshot, usePlayerChromeSettingsStore } from './stores/usePlayerChromeSettingsStore';
-import { selectThemeSettingsSnapshot, useThemeSettingsStore } from './stores/useThemeSettingsStore';
+import { usePlayerChromeSettingsStore } from './stores/usePlayerChromeSettingsStore';
+import { useThemeSettingsStore } from './stores/useThemeSettingsStore';
 import { useAudioSettingsStore } from './stores/useAudioSettingsStore';
 import { useSettingsModalStore } from './stores/useSettingsModalStore';
 import { currentTime, lyricCurrentTime } from './stores/motionSignals';
@@ -129,10 +129,12 @@ export default function App() {
 
     const lifecycle = useAppLifecycleOrchestrator({ t });
 
-    const { isDaylight, setDaylightPreference } = useThemeSettingsStore(useShallow(selectThemeSettingsSnapshot));
+    const isDaylight = useThemeSettingsStore(state => state.isDaylight);
+    const setDaylightPreference = useThemeSettingsStore(state => state.setDaylightPreference);
     const preventDisplaySleepDuringPlayback = useDisplaySleepStore(state => state.preventDisplaySleepDuringPlayback);
     const handleSetLoopMode = useAudioSettingsStore(state => state.handleSetLoopMode);
-    const { autoHidePlayerChrome, handleToggleAutoHidePlayerChrome } = usePlayerChromeSettingsStore(useShallow(selectPlayerChromeSettingsSnapshot));
+    const autoHidePlayerChrome = usePlayerChromeSettingsStore(state => state.autoHidePlayerChrome);
+    const handleToggleAutoHidePlayerChrome = usePlayerChromeSettingsStore(state => state.handleToggleAutoHidePlayerChrome);
     const { isMainWindowClickThroughEnabled, isPlayerChromeHidden, setIsPlayerChromeHidden } = useAppChromeStore(useShallow(state => ({
         isMainWindowClickThroughEnabled: state.isMainWindowClickThroughEnabled,
         isPlayerChromeHidden: state.isPlayerChromeHidden,

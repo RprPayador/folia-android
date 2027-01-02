@@ -2,7 +2,6 @@ import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } fr
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import type { MotionValue } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
-import { useShallow } from 'zustand/react/shallow';
 import type {
     DualTheme,
     LyricData,
@@ -40,9 +39,9 @@ import { useSettingsCacheStorage } from './settings/hooks/useSettingsCacheStorag
 import { runsOnWindows } from '../../utils/platform';
 import { getRuntimePlatform, registerAndroidBackHandler } from '../../platform/runtime';
 import { useDialogA11y } from '../shared/useDialogA11y';
-import { selectPlayerChromeSettingsSnapshot, usePlayerChromeSettingsStore } from '../../stores/usePlayerChromeSettingsStore';
-import { selectThemeSettingsSnapshot, useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
-import { selectDesktopSettingsSnapshot, useDesktopSettingsStore } from '../../stores/useDesktopSettingsStore';
+import { usePlayerChromeSettingsStore } from '../../stores/usePlayerChromeSettingsStore';
+import { useThemeSettingsStore } from '../../stores/useThemeSettingsStore';
+import { useDesktopSettingsStore } from '../../stores/useDesktopSettingsStore';
 import { useSettingsModalStore } from '../../stores/useSettingsModalStore';
 
 // Settings dialog shell: handles safe-area layout, dialog a11y, Android back cascade, domain hook assembly, memoized page context, and subviews.
@@ -177,16 +176,14 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
     const { t, i18n } = useTranslation();
     // Track the press origin per overlay so nested subview backdrops do not overwrite each other.
     const overlayMouseDownTargetsRef = useRef(new WeakSet<HTMLDivElement>());
-    const {
-        voiceInputPauseEnabled,
-        openPlayerOnLaunch,
-        handleToggleVoiceInputPause: onToggleVoiceInputPause,
-        handleToggleOpenPlayerOnLaunch: onToggleOpenPlayerOnLaunch,
-    } = useDesktopSettingsStore(useShallow(selectDesktopSettingsSnapshot));
-    const { isDaylight } = useThemeSettingsStore(useShallow(selectThemeSettingsSnapshot));
-    const {
-        handleToggleTransparentPlayerBackground: onToggleTransparentPlayerBackgroundFromStore,
-    } = usePlayerChromeSettingsStore(useShallow(selectPlayerChromeSettingsSnapshot));
+    const voiceInputPauseEnabled = useDesktopSettingsStore(state => state.voiceInputPauseEnabled);
+    const openPlayerOnLaunch = useDesktopSettingsStore(state => state.openPlayerOnLaunch);
+    const onToggleVoiceInputPause = useDesktopSettingsStore(state => state.handleToggleVoiceInputPause);
+    const onToggleOpenPlayerOnLaunch = useDesktopSettingsStore(state => state.handleToggleOpenPlayerOnLaunch);
+    const isDaylight = useThemeSettingsStore(state => state.isDaylight);
+    const onToggleTransparentPlayerBackgroundFromStore = usePlayerChromeSettingsStore(
+        state => state.handleToggleTransparentPlayerBackground,
+    );
     const runtimePlatform = getRuntimePlatform();
     const isElectron = runtimePlatform === 'electron';
     const isAndroid = runtimePlatform === 'android';

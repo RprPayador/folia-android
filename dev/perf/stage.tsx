@@ -28,7 +28,7 @@ import {
     usePlaybackStore,
 } from '../../src/stores/usePlaybackStore';
 import { useThemeSettingsStore } from '../../src/stores/useThemeSettingsStore';
-import { selectTypographySettingsSnapshot, useTypographySettingsStore } from '../../src/stores/useTypographySettingsStore';
+import { useTypographySettingsStore } from '../../src/stores/useTypographySettingsStore';
 import { useVisualizerSettingsStore } from '../../src/stores/useVisualizerSettingsStore';
 import { PlayerState, type Line, type LyricData, type SongResult } from '../../src/types';
 import { isBuiltinVisualizerBackgroundMode, isBuiltinVisualizerMode } from '../../src/types/visualizerModes';
@@ -296,7 +296,17 @@ const LiveBridge: React.FC<{ audio: HTMLAudioElement; analyser: AnalyserNode }> 
 /** The page: what App.tsx builds around VisualizerRenderer, with the app's stores behind it. */
 const Stage: React.FC<{ bridge: React.ReactNode }> = ({ bridge }) => {
     const isDaylight = useThemeSettingsStore(state => state.isDaylight);
-    const typography = useTypographySettingsStore(useShallow(selectTypographySettingsSnapshot));
+    const typography = useTypographySettingsStore(useShallow(state => ({
+        lyricsFontStyle: state.lyricsFontStyle,
+        lyricsFontWeight: state.lyricsFontWeight,
+        lyricsCustomFontFamily: state.lyricsCustomFont?.family ?? null,
+        lyricsFontFallbackFamilies: state.lyricsFontFallbackFamilies,
+        subtitleFontInheritsLyrics: state.subtitleFontInheritsLyrics,
+        subtitleFontStyle: state.subtitleFontStyle,
+        subtitleFontWeight: state.subtitleFontWeight,
+        subtitleFontFamily: state.subtitleFontFamily,
+        subtitleFontFallbackFamilies: state.subtitleFontFallbackFamilies,
+    })));
     const visualizerMode = useVisualizerSettingsStore(state => state.visualizerMode);
     const displaySongId = usePlaybackStore(state => selectDisplaySong(state)?.id);
     const currentSong = usePlaybackStore(state => state.currentSong);

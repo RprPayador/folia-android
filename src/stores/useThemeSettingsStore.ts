@@ -303,28 +303,6 @@ export const applyAndroidSystemThemeSnapshot = (
     return true;
 };
 
-/**
- * The ThemeSettings half of the former settings snapshot, for the surfaces that
- * legitimately edit this whole domain at once. Ordinary consumers select one field instead.
- */
-export const selectThemeSettingsSnapshot = (state: ThemeSettingsState) => ({
-    isDaylight: state.isDaylight,
-    followSystemTheme: state.followSystemTheme,
-    useCoverColorBg: state.useCoverColorBg,
-    staticMode: state.staticMode,
-    disableHomeDynamicBackground: state.disableHomeDynamicBackground,
-    aiThemeWordColorsEnabled: state.aiThemeWordColorsEnabled,
-    aiThemeLyricsIconsEnabled: state.aiThemeLyricsIconsEnabled,
-    setDaylightPreference: state.setDaylightPreference,
-    setDaylightPreferenceFromSystem: state.setDaylightPreferenceFromSystem,
-    setFollowSystemTheme: state.setFollowSystemTheme,
-    handleToggleCoverColorBg: state.handleToggleCoverColorBg,
-    handleToggleStaticMode: state.handleToggleStaticMode,
-    handleToggleDisableHomeDynamicBackground: state.handleToggleDisableHomeDynamicBackground,
-    handleToggleAiThemeWordColors: state.handleToggleAiThemeWordColors,
-    handleToggleAiThemeLyricsIcons: state.handleToggleAiThemeLyricsIcons,
-});
-
 // Seed Electron / Android native theme from the stored preference at startup. Lives here rather than in
 // useSettingsUiStore because it reads nothing but this domain.
 // Not from the performance check's window, which may not set it (the main window has, already).

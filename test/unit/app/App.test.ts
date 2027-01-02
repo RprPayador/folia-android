@@ -7,6 +7,9 @@ import { DEFAULT_THEME } from '@/services/baseThemes';
 import { PlayerState } from '@/types';
 import type { AppView } from '@/stores/useAppViewStore';
 import { useSearchNavigationStore } from '@/stores/useSearchNavigationStore';
+import { useThemeSettingsStore } from '@/stores/useThemeSettingsStore';
+import { usePlayerChromeSettingsStore } from '@/stores/usePlayerChromeSettingsStore';
+import { useVisualizerSettingsStore } from '@/stores/useVisualizerSettingsStore';
 
 // test/unit/app/App.test.ts
 // 验证瘦身后的 src/App.tsx 默认导出签名、顶层编排 Hook 组合契约以及核心外壳/独立宿主层挂载结构。
@@ -520,5 +523,34 @@ describe('App entry orchestration', () => {
         const homeLayer = container.querySelector<HTMLElement>('[data-wall-handoff-layer="home"]');
         expect(homeLayer?.getAttribute('aria-hidden')).toBe('true');
         expect(homeLayer?.hasAttribute('inert')).toBe(true);
+    });
+
+    it('does not re-render root App when visualizer tunings or unconsumed theme/player-chrome fields change', () => {
+        act(() => {
+            root.render(createElement(App));
+        });
+        expect(mocks.lifecycleOrchestrator).toHaveBeenCalledTimes(1);
+
+        act(() => {
+            const vis = useVisualizerSettingsStore.getState();
+            vis.handleSetVisualizerOpacity(0.6);
+            vis.handleSetBackgroundOpacity(0.5);
+            vis.handleSetClassicTuning({ ...vis.classicTuning, breathingFloatMultiplier: vis.classicTuning.breathingFloatMultiplier + 0.25 });
+
+            const theme = useThemeSettingsStore.getState();
+            theme.handleToggleCoverColorBg(!theme.useCoverColorBg);
+            theme.handleToggleStaticMode(!theme.staticMode);
+
+            const chrome = usePlayerChromeSettingsStore.getState();
+            chrome.handleToggleHidePlayerProgressBar(!chrome.hidePlayerProgressBar);
+            chrome.handleSetPlayerBottomBarOffset(chrome.playerBottomBarOffset + 6);
+        });
+        expect(mocks.lifecycleOrchestrator).toHaveBeenCalledTimes(1);
+
+        act(() => {
+            const theme = useThemeSettingsStore.getState();
+            theme.setDaylightPreference(!theme.isDaylight);
+        });
+        expect(mocks.lifecycleOrchestrator).toHaveBeenCalledTimes(2);
     });
 });

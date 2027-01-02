@@ -29,11 +29,11 @@ import {
     selectIsShowingTail,
     usePlaybackStore,
 } from '../../../stores/usePlaybackStore';
-import { selectAudioSettingsSnapshot, useAudioSettingsStore } from '../../../stores/useAudioSettingsStore';
+import { useAudioSettingsStore } from '../../../stores/useAudioSettingsStore';
 import { useAutomixSettingsStore } from '../../../stores/useAutomixSettingsStore';
-import { selectLyricSettingsSnapshot, useLyricSettingsStore } from '../../../stores/useLyricSettingsStore';
-import { selectSleepTimerSnapshot, useSleepTimerStore } from '../../../stores/useSleepTimerStore';
-import { selectStageSettingsSnapshot, useStageSettingsStore } from '../../../stores/useStageSettingsStore';
+import { useLyricSettingsStore } from '../../../stores/useLyricSettingsStore';
+import { useSleepTimerStore } from '../../../stores/useSleepTimerStore';
+import { useStageSettingsStore } from '../../../stores/useStageSettingsStore';
 import { selectHifiEngineConfig, useHifiSettingsStore } from '../../../stores/useHifiSettingsStore';
 import { setStatusMessage as setStatusMsg, useStatusMessage } from '../../../stores/useStatusMessageStore';
 import { currentTime } from '../../../stores/motionSignals';
@@ -209,21 +209,29 @@ export const useAppPlaybackOrchestrator = ({
         loopMode,
         volume,
         isMuted,
-        handleToggleLoopMode,
-    } = useAudioSettingsStore(useShallow(selectAudioSettingsSnapshot));
+    } = useAudioSettingsStore(useShallow(state => ({
+        audioQuality: state.audioQuality,
+        queueAddBehavior: state.queueAddBehavior,
+        loopMode: state.loopMode,
+        volume: state.volume,
+        isMuted: state.isMuted,
+    })));
+    const handleToggleLoopMode = useAudioSettingsStore(state => state.handleToggleLoopMode);
     const automixEnabled = useAutomixSettingsStore(state => state.automixEnabled);
     const transitionMode = useAutomixSettingsStore(state => state.transitionMode);
     const crossfadeMaxSec = useAutomixSettingsStore(state => state.crossfadeMaxSec);
     const transitionPerformance = useAutomixSettingsStore(state => state.transitionPerformance);
     const transitionAnimation = useAutomixSettingsStore(state => state.transitionAnimation);
-    const {
-        stageTrackPillMode,
-    } = useStageSettingsStore(useShallow(selectStageSettingsSnapshot));
+    const stageTrackPillMode = useStageSettingsStore(state => state.stageTrackPillMode);
     const {
         sleepTimerEnabled,
         sleepTimerHours,
         sleepTimerMinutes,
-    } = useSleepTimerStore(useShallow(selectSleepTimerSnapshot));
+    } = useSleepTimerStore(useShallow(state => ({
+        sleepTimerEnabled: state.sleepTimerEnabled,
+        sleepTimerHours: state.sleepTimerHours,
+        sleepTimerMinutes: state.sleepTimerMinutes,
+    })));
     const {
         globalLyricTimelineOffsetMs,
         lyricLineRules,
@@ -231,12 +239,19 @@ export const useAppPlaybackOrchestrator = ({
         lyricStaffMinDwellSeconds,
         lyricStaffAbsorbMode,
         lyricStaffPattern,
-        handleSetLyricLineRules,
-        handleSetLyricStaffPolicy,
-        handleSetLyricStaffMinDwellSeconds,
-        handleSetLyricStaffAbsorbMode,
-        handleSetLyricStaffPattern,
-    } = useLyricSettingsStore(useShallow(selectLyricSettingsSnapshot));
+    } = useLyricSettingsStore(useShallow(state => ({
+        globalLyricTimelineOffsetMs: state.globalLyricTimelineOffsetMs,
+        lyricLineRules: state.lyricLineRules,
+        lyricStaffPolicy: state.lyricStaffPolicy,
+        lyricStaffMinDwellSeconds: state.lyricStaffMinDwellSeconds,
+        lyricStaffAbsorbMode: state.lyricStaffAbsorbMode,
+        lyricStaffPattern: state.lyricStaffPattern,
+    })));
+    const handleSetLyricLineRules = useLyricSettingsStore(state => state.handleSetLyricLineRules);
+    const handleSetLyricStaffPolicy = useLyricSettingsStore(state => state.handleSetLyricStaffPolicy);
+    const handleSetLyricStaffMinDwellSeconds = useLyricSettingsStore(state => state.handleSetLyricStaffMinDwellSeconds);
+    const handleSetLyricStaffAbsorbMode = useLyricSettingsStore(state => state.handleSetLyricStaffAbsorbMode);
+    const handleSetLyricStaffPattern = useLyricSettingsStore(state => state.handleSetLyricStaffPattern);
     const {
         submitSearch,
         loadMoreSearchResults,

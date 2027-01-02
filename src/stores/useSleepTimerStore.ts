@@ -81,18 +81,3 @@ export const useSleepTimerStore = create<SleepTimerState>((set, get) => ({
         }));
     },
 }));
-
-/**
- * The SleepTimer half of the former settings snapshot, for the surfaces that
- * legitimately edit this whole domain at once. Ordinary consumers select one field instead.
- */
-export const selectSleepTimerSnapshot = (state: SleepTimerState) => ({
-    sleepTimerEnabled: state.sleepTimerEnabled,
-    sleepTimerHours: state.sleepTimerHours,
-    sleepTimerMinutes: state.sleepTimerMinutes,
-    sleepTimerDeadlineMs: state.sleepTimerDeadlineMs,
-    sleepTimerActivationId: state.sleepTimerActivationId,
-    handleToggleSleepTimer: state.handleToggleSleepTimer,
-    handleSetSleepTimerHours: state.handleSetSleepTimerHours,
-    handleSetSleepTimerMinutes: state.handleSetSleepTimerMinutes,
-});

@@ -164,35 +164,3 @@ export const useStageSettingsStore = create<StageSettingsState>((set, get) => ({
         set({ obsKeepMainWindowAnimation: enable });
     },
 }));
-
-/**
- * The StageSettings half of the former settings snapshot, for the surfaces that
- * legitimately edit this whole domain at once. Ordinary consumers select one field instead.
- */
-export const selectStageSettingsSnapshot = (state: StageSettingsState) => ({
-    enableNowPlayingStage: state.enableNowPlayingStage,
-    enablePlayerCapStage: state.enablePlayerCapStage,
-    playerCapHost: state.playerCapHost,
-    playerCapPlayer: state.playerCapPlayer,
-    playerCapTimeBasis: state.playerCapTimeBasis,
-    playerCapSticky: state.playerCapSticky,
-    webObsThemeMode: state.webObsThemeMode,
-    stageTrackPillMode: state.stageTrackPillMode,
-    stageTrackPillTimeoutSec: state.stageTrackPillTimeoutSec,
-    stageTrackPillOnHome: state.stageTrackPillOnHome,
-    stageTrackPillInObs: state.stageTrackPillInObs,
-    stageTrackPillPosition: state.stageTrackPillPosition,
-    handleSetStageTrackPillPosition: state.handleSetStageTrackPillPosition,
-    obsKeepMainWindowAnimation: state.obsKeepMainWindowAnimation,
-    setWebStageSource: state.setWebStageSource,
-    setPlayerCapHost: state.setPlayerCapHost,
-    setPlayerCapPlayer: state.setPlayerCapPlayer,
-    setPlayerCapTimeBasis: state.setPlayerCapTimeBasis,
-    setPlayerCapSticky: state.setPlayerCapSticky,
-    setWebObsThemeMode: state.setWebObsThemeMode,
-    handleSetStageTrackPillMode: state.handleSetStageTrackPillMode,
-    handleSetStageTrackPillTimeoutSec: state.handleSetStageTrackPillTimeoutSec,
-    handleToggleStageTrackPillOnHome: state.handleToggleStageTrackPillOnHome,
-    handleToggleStageTrackPillInObs: state.handleToggleStageTrackPillInObs,
-    handleToggleObsKeepMainWindowAnimation: state.handleToggleObsKeepMainWindowAnimation,
-});

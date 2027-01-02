@@ -60,6 +60,7 @@ export const CODES = {
     D310: { name: '当前歌曲在 currentSong.ts 之外改写', level: 'error' },
     D311: { name: '播放路径等待之后不复核', level: 'error' },
     D312: { name: '用引用相等判断还是同一个队列', level: 'error' },
+    D313: { name: '非全量编辑器引入整域设置快照', level: 'error' },
 
     // 4xx：代码规则（ESLint）
     D401: { name: '悬空 Promise', level: 'error' },

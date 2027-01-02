@@ -21,6 +21,7 @@ import { checkCycles } from './checks/cycles.mjs';
 import { checkFoliumApi } from './checks/foliumApi.mjs';
 import { checkForeignCredentials } from './checks/foreignCredentials.mjs';
 import { checkModIntegration } from './checks/modIntegration.mjs';
+import { checkSettingsSnapshots } from './checks/settingsSnapshots.mjs';
 import { checkStartupWeight } from './checks/startupWeight.mjs';
 import { checkNotes } from './checks/notes.mjs';
 import { CODE_PATTERN, DEFAULT_MODE, codeInfo } from './codes.mjs';
@@ -87,9 +88,13 @@ function loadDiffContext(options) {
     return { base, files, written: writtenLines(files), moved: movedLines(files), renameMap: renames(files), newFiles: addedFiles(files), touched };
 }
 
-/** 模块图上的全部检查：分层边界、循环依赖、模组接入点、首屏重型包。结果都能进基线。dir 是这张图对应的代码目录。 */
+/** 模块图上的全部检查：分层边界、循环依赖、模组接入点、整域设置快照边界、首屏重型包。结果都能进基线。dir 是这张图对应的代码目录。 */
 const graphFindings = (graph, dir = root) => [
-    ...checkBoundaries(graph), ...checkCycles(graph), ...checkModIntegration(graph), ...checkStartupWeight(dir, graph),
+    ...checkBoundaries(graph),
+    ...checkCycles(graph),
+    ...checkModIntegration(graph),
+    ...checkSettingsSnapshots(dir, graph),
+    ...checkStartupWeight(dir, graph),
 ];
 
 /** 比较基点上的模块图检查结果（key 已按这次的改名换成新路径），以及那时的基线。 */
