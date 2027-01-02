@@ -88,9 +88,9 @@ export const PROD_SUPPRESSION_QUOTAS = {
         },
     },
     exhaustiveDeps: {
-        total: 98,
+        total: 97,
         byDir: {
-            'src/': 98,
+            'src/': 97,
             'shared/': 0,
             'sources/': 0,
             'api-ts/': 0,

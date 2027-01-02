@@ -161,25 +161,6 @@ export function useElectronWindowPlaybackHandoff({
     restoreCachedThemeForSong,
     persistLastPlaybackCache,
 }: UseElectronWindowPlaybackHandoffParams) {
-    // Read here rather than passed in: all store fields or a module-level motion signal.
-    const audioQuality = useAudioSettingsStore(state => state.audioQuality);
-    const currentView = useAppViewStore(state => state.view);
-    const activePlaybackContext = usePlaybackStore(state => state.activePlaybackContext);
-    const currentSong = usePlaybackStore(state => state.currentSong);
-    const lyrics = usePlaybackStore(state => state.lyrics);
-    const cachedCoverUrl = usePlaybackStore(state => state.cachedCoverUrl);
-    const audioSrc = usePlaybackStore(state => state.audioSrc);
-    const playQueue = usePlaybackStore(state => state.playQueue);
-    const isFmMode = usePlaybackStore(state => state.isFmMode);
-    const playerState = usePlaybackStore(state => state.playerState);
-    const duration = usePlaybackStore(state => state.duration);
-    const currentLineIndex = usePlaybackStore(state => state.currentLineIndex);
-    const isPlayerChromeHidden = useAppChromeStore(state => state.isPlayerChromeHidden);
-    const setIsPlayerChromeHidden = useAppChromeStore(state => state.setIsPlayerChromeHidden);
-    const showTransparentWindowBorder = useAppChromeStore(state => state.showTransparentWindowBorder);
-    const setShowTransparentWindowBorder = useAppChromeStore(state => state.setShowTransparentWindowBorder);
-    const transparentPlayerBackground = usePlayerChromeSettingsStore(state => state.transparentPlayerBackground);
-
     const [restoreStatus, setRestoreStatus] = useState<WindowPlaybackHandoffRestoreStatus>(() => (
         isElectronWindow && hasElectronMethod('consumeWindowPlaybackHandoff') ? 'checking' : 'none'
     ));
@@ -199,33 +180,36 @@ export function useElectronWindowPlaybackHandoff({
         // Only the song the snapshot names is handed over. A start still on its way (the song on
         // screen is the one before it) is one the next window knows nothing of: the player is
         // stopped, and the snapshot reads the state that leaves.
+        const initialPlaybackState = usePlaybackStore.getState();
         const externalSong = getExternalSong();
-        const handsOverExternal = isExternalPlaybackSounding() && externalSong !== null && currentSong !== null
-            && getPlaybackSongKey(externalSong) === getPlaybackSongKey(currentSong);
+        const handsOverExternal = isExternalPlaybackSounding() && externalSong !== null && initialPlaybackState.currentSong !== null
+            && getPlaybackSongKey(externalSong) === getPlaybackSongKey(initialPlaybackState.currentSong);
         if (isExternalRoute() && !handsOverExternal) pauseExternalPlayback();
+        const playbackState = usePlaybackStore.getState();
         const activePlayback = withUntransformedLyrics(buildPlaybackSnapshot({
             audioRef,
             pendingResumeTime: pendingResumeTimeRef.current,
-            audioSrc,
-            cachedCoverUrl,
-            currentLineIndex,
-            currentSong,
+            audioSrc: playbackState.audioSrc,
+            cachedCoverUrl: playbackState.cachedCoverUrl,
+            currentLineIndex: playbackState.currentLineIndex,
+            currentSong: playbackState.currentSong,
             currentTime,
-            duration,
-            isFmMode,
-            lyrics,
-            playQueue,
-            playerState: isExternalRoute() && !handsOverExternal ? usePlaybackStore.getState().playerState : playerState,
+            duration: playbackState.duration,
+            isFmMode: playbackState.isFmMode,
+            lyrics: playbackState.lyrics,
+            playQueue: playbackState.playQueue,
+            playerState: playbackState.playerState,
         }));
         if (handsOverExternal) handOverExternalPlayback();
-        const mainPlayback = activePlaybackContext === 'main'
+        const mainPlayback = playbackState.activePlaybackContext === 'main'
             ? activePlayback
             : withUntransformedLyrics(mainPlaybackSnapshotRef.current);
+        const chromeState = useAppChromeStore.getState();
 
         return {
             version: 1,
             capturedAt: Date.now(),
-            activePlaybackContext,
+            activePlaybackContext: playbackState.activePlaybackContext,
             mainPlayback,
             activePlayback,
             // Which extra radio the FM queue came from, so the new window tops it up from the same one.
@@ -233,7 +217,7 @@ export function useElectronWindowPlaybackHandoff({
             stage: {
                 status: stageStatus,
                 source: stageSource,
-                playback: activePlaybackContext === 'stage' ? activePlayback : null,
+                playback: playbackState.activePlaybackContext === 'stage' ? activePlayback : null,
                 lyricsClock: { ...stageLyricsClockRef.current },
             },
             nowPlaying: {
@@ -245,26 +229,15 @@ export function useElectronWindowPlaybackHandoff({
                 displayTimeSec: getNowPlayingDisplayTime(),
             },
             ui: {
-                currentView,
-                playerChromeHidden: isPlayerChromeHidden,
-                mainWindowBorderVisible: showTransparentWindowBorder,
-                transparentModeEnabled: transparentPlayerBackground,
+                currentView: useAppViewStore.getState().view,
+                playerChromeHidden: chromeState.isPlayerChromeHidden,
+                mainWindowBorderVisible: chromeState.showTransparentWindowBorder,
+                transparentModeEnabled: usePlayerChromeSettingsStore.getState().transparentPlayerBackground,
             },
         };
     }, [
-        activePlaybackContext,
         audioRef,
-        audioSrc,
-        cachedCoverUrl,
-        currentLineIndex,
-        currentSong,
-        currentTime,
-        currentView,
-        duration,
         getNowPlayingDisplayTime,
-        isFmMode,
-        isPlayerChromeHidden,
-        lyrics,
         mainPlaybackSnapshotRef,
         nowPlayingLyricPayload,
         nowPlayingPaused,
@@ -272,13 +245,9 @@ export function useElectronWindowPlaybackHandoff({
         nowPlayingProgressQuality,
         nowPlayingTrack,
         pendingResumeTimeRef,
-        playQueue,
-        playerState,
-        showTransparentWindowBorder,
         stageLyricsClockRef,
         stageSource,
         stageStatus,
-        transparentPlayerBackground,
     ]);
     // Read after an await by the rebuild capture below: the closure of the latest render.
     const captureWindowPlaybackHandoffRef = useRef(captureWindowPlaybackHandoff);
@@ -367,7 +336,7 @@ export function useElectronWindowPlaybackHandoff({
         // The snapshot URL was playing moments ago: falling back to it beats seconds of silence spent on retries.
         const fallbackAudioSrc = snapshot.audioSrc && !snapshot.audioSrc.startsWith('blob:') ? snapshot.audioSrc : null;
         const restored = await restorePlaybackSourceForSong(snapshot.currentSong, {
-            audioQuality,
+            audioQuality: useAudioSettingsStore.getState().audioQuality,
             userId,
             blobUrlRef,
             currentOnlineAudioUrlFetchedAtRef,
@@ -427,7 +396,6 @@ export function useElectronWindowPlaybackHandoff({
             if (usePlaybackStore.getState().playerState === PlayerState.PLAYING) setPlayerState(PlayerState.PAUSED);
         }
     }, [
-        audioQuality,
         blobUrlRef,
         currentOnlineAudioUrlFetchedAtRef,
         currentTime,
@@ -455,6 +423,7 @@ export function useElectronWindowPlaybackHandoff({
             return false;
         }
 
+        const { setIsPlayerChromeHidden, setShowTransparentWindowBorder } = useAppChromeStore.getState();
         setIsPlayerChromeHidden(handoff.ui.playerChromeHidden);
         setShowTransparentWindowBorder(handoff.ui.mainWindowBorderVisible);
         if (handoff.ui.currentView === 'player') {
@@ -480,8 +449,6 @@ export function useElectronWindowPlaybackHandoff({
         restoreMainPlaybackSnapshot,
         restoreStagePlaybackHandoff,
         setActivePlaybackContext,
-        setIsPlayerChromeHidden,
-        setShowTransparentWindowBorder,
     ]);
     restoreWindowPlaybackHandoffRef.current = restoreWindowPlaybackHandoff;
 

@@ -206,7 +206,7 @@ describe('the main snapshot', () => {
     it('is captured with the route whenever the main player changes', () => {
         playingMain(localSong, 'hifi');
         const stage = render();
-        const capture = env.effects.filter(effect => String(effect).includes('lastKnownMainSongRef'));
+        const capture = env.effects.filter(effect => String(effect).includes('mainPlaybackSnapshotRef'));
         expect(capture).toHaveLength(1);
         capture[0]();
         expect(stage.mainPlaybackSnapshotRef.current).toMatchObject({ route: 'hifi', currentTime: 90 });
