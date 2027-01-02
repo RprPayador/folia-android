@@ -96,6 +96,7 @@ describe('Android scrollbar hiding CSS and native contracts', () => {
         const mainActivity = read('android/app/src/main/java/top/izuna/foliamajor/android/MainActivity.kt');
         const activityMainXml = read('android/app/src/main/res/layout/activity_main.xml');
         const loginDialog = read('android/app/src/main/java/top/izuna/foliamajor/android/source/SourceWebViewLoginDialog.kt');
+        const webViewFactory = read('android/app/src/main/java/top/izuna/foliamajor/android/source/SourceWebLoginWebViewFactory.kt');
 
         expect(mainActivity).toContain('internal fun applyWebViewScrollbarPolicy(webView: WebView)');
         expect(mainActivity).toContain('webView.isVerticalScrollBarEnabled = false');
@@ -104,9 +105,9 @@ describe('Android scrollbar hiding CSS and native contracts', () => {
 
         expect(activityMainXml).toContain('android:scrollbars="none"');
 
-        expect(loginDialog).toContain('wv.isVerticalScrollBarEnabled = false');
-        expect(loginDialog).toContain('wv.isHorizontalScrollBarEnabled = false');
-        expect(loginDialog).toContain('progressBar?.progress = newProgress');
+        expect(webViewFactory).toContain('wv.isVerticalScrollBarEnabled = false');
+        expect(webViewFactory).toContain('wv.isHorizontalScrollBarEnabled = false');
+        expect(loginDialog).toContain('progressBar.progress = newProgress');
     });
 
     it('keeps SettingsModal webkit scrollbar classes gated to non-Android runtime via platform/runtime', () => {
