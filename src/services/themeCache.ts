@@ -1,7 +1,11 @@
 import { DualTheme, SongResult, Theme } from '../types';
-import { getFromCache, saveToCache } from './db';
+import { getFromCache, getManyFromCache, saveToCache } from './db';
+import type { CacheEntryRecord } from './repositories/cacheRepository';
 import { createSongSyncFingerprintCandidates } from './sync/syncFingerprint';
-import { readThemeSyncRegistry, registerThemeSyncRecordForSongIfMissing } from './sync/themeSyncRegistry';
+import {
+    readThemeSyncRegistryRecordsByFingerprints,
+    registerThemeSyncRecordForSongIfMissing,
+} from './sync/themeSyncRegistry';
 import { sanitizeDualTheme, sanitizeTheme, FALLBACK_AI_DUAL_THEME } from './themeSanitizer';
 import { getPlaybackSongKey } from '../utils/appPlaybackGuards';
 
@@ -12,18 +16,29 @@ export type CachedThemeState =
     | { kind: 'legacy'; theme: Theme }
     | { kind: 'none' };
 
-export async function getCachedThemeState(songKey: ThemeCacheSongKey): Promise<CachedThemeState> {
-    const dualTheme = await getFromCache<DualTheme>(`dual_theme_${songKey}`);
+const resolveCachedThemeStateFromMap = (
+    cachedEntries: ReadonlyMap<string, CacheEntryRecord<DualTheme | Theme>>,
+    songKey: ThemeCacheSongKey,
+): CachedThemeState => {
+    const dualTheme = cachedEntries.get(`dual_theme_${songKey}`)?.data as DualTheme | undefined;
     if (dualTheme) {
         return { kind: 'dual', theme: sanitizeDualTheme(dualTheme) };
     }
 
-    const legacyTheme = await getFromCache<Theme>(`theme_${songKey}`);
+    const legacyTheme = cachedEntries.get(`theme_${songKey}`)?.data as Theme | undefined;
     if (legacyTheme) {
         return { kind: 'legacy', theme: sanitizeTheme(legacyTheme, FALLBACK_AI_DUAL_THEME.dark) };
     }
 
     return { kind: 'none' };
+};
+
+export async function getCachedThemeState(songKey: ThemeCacheSongKey): Promise<CachedThemeState> {
+    const cachedEntries = await getManyFromCache<DualTheme | Theme>([
+        `dual_theme_${songKey}`,
+        `theme_${songKey}`,
+    ]);
+    return resolveCachedThemeStateFromMap(cachedEntries, songKey);
 }
 
 
@@ -32,8 +47,11 @@ export async function getCachedThemeStateForSong(song: SongResult | null): Promi
         return { kind: 'none' };
     }
 
-    const registry = await readThemeSyncRegistry();
-    const registryRecord = createSongSyncFingerprintCandidates(song)
+    const candidateFingerprints = createSongSyncFingerprintCandidates(song);
+    const registry = candidateFingerprints.length > 0
+        ? await readThemeSyncRegistryRecordsByFingerprints(candidateFingerprints)
+        : {};
+    const registryRecord = candidateFingerprints
         .map(fingerprint => registry[fingerprint])
         .find(Boolean);
     if (registryRecord) {
@@ -44,7 +62,20 @@ export async function getCachedThemeStateForSong(song: SongResult | null): Promi
     }
 
     const sourceAwareSongKey = getPlaybackSongKey(song);
-    const localThemeState = await getCachedThemeState(sourceAwareSongKey);
+    const legacySongKey = String(song.id);
+    const candidateKeys = [
+        `dual_theme_${sourceAwareSongKey}`,
+        `theme_${sourceAwareSongKey}`,
+    ];
+    if (legacySongKey !== sourceAwareSongKey) {
+        candidateKeys.push(
+            `dual_theme_${legacySongKey}`,
+            `theme_${legacySongKey}`,
+        );
+    }
+
+    const cachedEntries = await getManyFromCache<DualTheme | Theme>(candidateKeys);
+    const localThemeState = resolveCachedThemeStateFromMap(cachedEntries, sourceAwareSongKey);
     if (localThemeState.kind !== 'none') {
         if (localThemeState.kind === 'dual') {
             await registerThemeSyncRecordForSongIfMissing(song, 'manual');
@@ -52,14 +83,16 @@ export async function getCachedThemeStateForSong(song: SongResult | null): Promi
         return localThemeState;
     }
 
-    const legacyThemeState = await getCachedThemeState(song.id);
-    if (legacyThemeState.kind === 'dual') {
-        await saveToCache(`dual_theme_${sourceAwareSongKey}`, legacyThemeState.theme);
-        await registerThemeSyncRecordForSongIfMissing(song, 'manual');
-    } else if (legacyThemeState.kind === 'legacy') {
-        await saveToCache(`theme_${sourceAwareSongKey}`, legacyThemeState.theme);
+    if (legacySongKey !== sourceAwareSongKey) {
+        const legacyThemeState = resolveCachedThemeStateFromMap(cachedEntries, legacySongKey);
+        if (legacyThemeState.kind === 'dual') {
+            await saveToCache(`dual_theme_${sourceAwareSongKey}`, legacyThemeState.theme);
+            await registerThemeSyncRecordForSongIfMissing(song, 'manual');
+        } else if (legacyThemeState.kind === 'legacy') {
+            await saveToCache(`theme_${sourceAwareSongKey}`, legacyThemeState.theme);
+        }
+        if (legacyThemeState.kind !== 'none') return legacyThemeState;
     }
-    if (legacyThemeState.kind !== 'none') return legacyThemeState;
 
     return { kind: 'none' };
 }

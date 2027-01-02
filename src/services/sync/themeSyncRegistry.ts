@@ -1,6 +1,8 @@
 import type { SongResult } from '../../types';
 import {
     getThemeRegistryEntries,
+    getThemeRegistryEntriesByFingerprints,
+    getThemeRegistryEntry,
     replaceThemeRegistry,
     upsertThemeRegistryEntries,
 } from '../db';
@@ -127,6 +129,50 @@ export const readThemeSyncRegistry = async (): Promise<Record<string, ThemeSyncR
     }
 };
 
+export const readThemeSyncRegistryRecord = async (
+    fingerprint: string,
+): Promise<ThemeSyncRegistryRecord | null> => {
+    if (!fingerprint || !hasIndexedDb()) {
+        return null;
+    }
+
+    try {
+        await ensureLegacyThemeSyncRegistryMigrated();
+        const stored = await getThemeRegistryEntry<unknown>(fingerprint);
+        return parseRegistryRecord(stored);
+    } catch {
+        return null;
+    }
+};
+
+export const readThemeSyncRegistryRecordsByFingerprints = async (
+    fingerprints: readonly string[],
+): Promise<Record<string, ThemeSyncRegistryRecord>> => {
+    if (!hasIndexedDb()) {
+        return {};
+    }
+
+    const uniqueFingerprints = Array.from(new Set(fingerprints.filter(Boolean)));
+    if (uniqueFingerprints.length === 0) {
+        return {};
+    }
+
+    try {
+        await ensureLegacyThemeSyncRegistryMigrated();
+        const storedRecords = await getThemeRegistryEntriesByFingerprints<unknown>(uniqueFingerprints);
+        const records: Record<string, ThemeSyncRegistryRecord> = {};
+        storedRecords.forEach((value) => {
+            const record = parseRegistryRecord(value);
+            if (record) {
+                records[record.fingerprint] = record;
+            }
+        });
+        return records;
+    } catch {
+        return {};
+    }
+};
+
 export const upsertThemeSyncRecords = async (records: ThemeSyncRegistryRecord[]) => {
     const validRecords = records.filter(record => record.fingerprint && record.cacheKey);
     if (validRecords.length === 0) {
@@ -177,7 +223,7 @@ export const registerThemeSyncRecordForSongIfMissing = async (
     source: SyncedThemeSource,
 ) => {
     const fingerprint = createSongSyncFingerprint(song);
-    if (!fingerprint || (await readThemeSyncRegistry())[fingerprint]) {
+    if (!fingerprint || (await readThemeSyncRegistryRecord(fingerprint))) {
         return null;
     }
 
