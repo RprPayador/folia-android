@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Handler
 import androidx.annotation.RequiresApi
 import top.izuna.foliamajor.android.DEFAULT_SDK_INT_PROVIDER
+import top.izuna.foliamajor.android.FoliaNativeLogger
 import top.izuna.foliamajor.android.SdkIntProvider
 import top.izuna.foliamajor.android.isAtLeastSdk
 import java.util.concurrent.Executor
@@ -300,6 +301,7 @@ class AudioInterruptionTracker(
  *
  * Strictly read-only: never invokes requestAudioFocus or abandonAudioFocus.
  */
+@Suppress("LongParameterList")
 open class AudioInterruptionObserver(
     context: Context?,
     private val mainHandler: Handler?,
@@ -310,6 +312,7 @@ open class AudioInterruptionObserver(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val legacyModePollIntervalMs: Long = LEGACY_AUDIO_MODE_POLL_INTERVAL_MS,
     private val conflictConfirmDebounceMs: Long = CONFLICT_CONFIRM_DEBOUNCE_MS,
+    private val logger: FoliaNativeLogger = FoliaNativeLogger.NOOP,
     private val onEvent: (AudioInterruptionEvent) -> Unit,
 ) {
     companion object {
@@ -377,11 +380,13 @@ open class AudioInterruptionObserver(
         mainHandler?.removeCallbacks(task)
     }
 
+    @Suppress("TooGenericExceptionCaught")
     internal open fun isMusicActive(): Boolean {
         val am = audioManager ?: return false
         return try {
             am.isMusicActive
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logger.warn("isMusicActive", "Failed to query AudioManager.isMusicActive", err)
             false
         }
     }
@@ -553,13 +558,15 @@ open class AudioInterruptionObserver(
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
+    @Suppress("TooGenericExceptionCaught")
     private fun readActivePlaybackUsagesApi26(): List<Int>? {
         val am = audioManager ?: return null
         return try {
             am.activePlaybackConfigurations.map { cfg ->
                 cfg.audioAttributes?.usage ?: AudioAttributes.USAGE_UNKNOWN
             }
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logger.warn("readActivePlaybackUsages", "Failed to read active audio playback configurations", err)
             null
         }
     }
@@ -571,11 +578,13 @@ open class AudioInterruptionObserver(
         return lastObservedUsages
     }
 
+    @Suppress("TooGenericExceptionCaught")
     internal open fun readCurrentAudioMode(): Int {
         val am = audioManager ?: return AudioManager.MODE_NORMAL
         return try {
             am.mode
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logger.warn("readCurrentAudioMode", "Failed to read AudioManager mode", err)
             AudioManager.MODE_NORMAL
         }
     }
@@ -602,9 +611,11 @@ open class AudioInterruptionObserver(
         val am = audioManager ?: return emptyList()
         return try {
             am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type }
-        } catch (_: SecurityException) {
+        } catch (err: SecurityException) {
+            logger.warn("readCurrentOutputDeviceTypes", "Permission denied while querying audio output devices", err)
             emptyList()
-        } catch (_: IllegalStateException) {
+        } catch (err: IllegalStateException) {
+            logger.warn("readCurrentOutputDeviceTypes", "AudioManager unavailable while querying audio output devices", err)
             emptyList()
         }
     }
@@ -674,11 +685,14 @@ open class AudioInterruptionObserver(
         try {
             am.registerAudioDeviceCallback(callback, mainHandler)
             audioDeviceCallback = callback
-        } catch (_: SecurityException) {
+        } catch (err: SecurityException) {
+            logger.warn("registerAudioDeviceCallback", "Permission denied while registering audio device callback", err)
             audioDeviceCallback = null
-        } catch (_: IllegalArgumentException) {
+        } catch (err: IllegalArgumentException) {
+            logger.warn("registerAudioDeviceCallback", "Invalid argument while registering audio device callback", err)
             audioDeviceCallback = null
-        } catch (_: IllegalStateException) {
+        } catch (err: IllegalStateException) {
+            logger.warn("registerAudioDeviceCallback", "AudioManager rejected audio device callback registration", err)
             audioDeviceCallback = null
         }
     }
@@ -689,16 +703,17 @@ open class AudioInterruptionObserver(
         audioDeviceCallback = null
         try {
             am.unregisterAudioDeviceCallback(callback)
-        } catch (_: SecurityException) {
-            // Ignore cleanup errors on shutdown.
-        } catch (_: IllegalArgumentException) {
-            // Ignore cleanup errors on shutdown.
-        } catch (_: IllegalStateException) {
-            // Ignore cleanup errors on shutdown.
+        } catch (err: SecurityException) {
+            logger.debug("unregisterAudioDeviceCallback", "Ignored error while unregistering audio device callback", err)
+        } catch (err: IllegalArgumentException) {
+            logger.debug("unregisterAudioDeviceCallback", "Ignored error while unregistering audio device callback", err)
+        } catch (err: IllegalStateException) {
+            logger.debug("unregisterAudioDeviceCallback", "Ignored error while unregistering audio device callback", err)
         }
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
+    @Suppress("TooGenericExceptionCaught")
     internal open fun registerModeChangedListenerApi31() {
         val am = audioManager ?: return
         val handler = mainHandler ?: return
@@ -709,24 +724,27 @@ open class AudioInterruptionObserver(
         try {
             am.addOnModeChangedListener(executor, listener)
             modeChangedListener = listener
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logger.warn("registerModeChangedListener", "Failed to register audio mode changed listener", err)
             modeChangedListener = null
         }
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
+    @Suppress("TooGenericExceptionCaught")
     internal open fun unregisterModeChangedListenerApi31() {
         val am = audioManager ?: return
         val listener = modeChangedListener as? AudioManager.OnModeChangedListener ?: return
         modeChangedListener = null
         try {
             am.removeOnModeChangedListener(listener)
-        } catch (_: Exception) {
-            // Ignore cleanup errors on shutdown.
+        } catch (err: Exception) {
+            logger.debug("unregisterModeChangedListener", "Ignored error while unregistering audio mode changed listener", err)
         }
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
+    @Suppress("TooGenericExceptionCaught")
     internal open fun registerPlaybackCallbackApi26() {
         val am = audioManager ?: return
         val callback = object : AudioManager.AudioPlaybackCallback() {
@@ -740,20 +758,22 @@ open class AudioInterruptionObserver(
         try {
             am.registerAudioPlaybackCallback(callback, mainHandler)
             playbackCallback = callback
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logger.warn("registerPlaybackCallback", "Failed to register audio playback callback", err)
             playbackCallback = null
         }
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
+    @Suppress("TooGenericExceptionCaught")
     internal open fun unregisterPlaybackCallbackApi26() {
         val am = audioManager ?: return
         val callback = playbackCallback as? AudioManager.AudioPlaybackCallback ?: return
         playbackCallback = null
         try {
             am.unregisterAudioPlaybackCallback(callback)
-        } catch (_: Exception) {
-            // Ignore cleanup errors on shutdown.
+        } catch (err: Exception) {
+            logger.debug("unregisterPlaybackCallback", "Ignored error while unregistering audio playback callback", err)
         }
     }
 }

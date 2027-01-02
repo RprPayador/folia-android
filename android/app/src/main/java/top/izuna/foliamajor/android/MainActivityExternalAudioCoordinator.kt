@@ -36,9 +36,11 @@ internal object MainActivityExternalAudioCoordinator {
      * 及规范化后的有效音频 MIME（支持对不透明 `content://` URI 回退调用 [mimeTypeResolver]）。
      * 返回 `null` 表示当前 Intent 不应按外部音频路径处理，应继续回落给通用 Intent 路由。
      */
+    @Suppress("ReturnCount", "CyclomaticComplexMethod")
     fun extractCandidateIntent(
         input: ExternalAudioIntentExtractInput,
         mimeTypeResolver: (rawUri: String) -> String? = { null },
+        logger: FoliaNativeLogger = FoliaNativeLogger.NOOP,
     ): ExtractedExternalAudioIntent? {
         val normalizedMime = input.mimeType
             ?.substringBefore(';')
@@ -61,9 +63,11 @@ internal object MainActivityExternalAudioCoordinator {
             if (scheme == "content") {
                 val fallbackMime = try {
                     mimeTypeResolver(dataUri.rawUri)
-                } catch (_: SecurityException) {
+                } catch (err: SecurityException) {
+                    logger.debug("extractCandidateIntent", "Permission denied while resolving fallback audio MIME type", err)
                     null
-                } catch (_: IllegalArgumentException) {
+                } catch (err: IllegalArgumentException) {
+                    logger.debug("extractCandidateIntent", "Invalid URI while resolving fallback audio MIME type", err)
                     null
                 }
                 val normalizedFallbackAudioMime = normalizeAudioMimeType(fallbackMime) ?: return null
@@ -113,7 +117,8 @@ internal object MainActivityExternalAudioCoordinator {
     fun extractCandidateUris(
         input: ExternalAudioIntentExtractInput,
         mimeTypeResolver: (rawUri: String) -> String? = { null },
-    ): List<String>? = extractCandidateIntent(input, mimeTypeResolver)?.candidateUris
+        logger: FoliaNativeLogger = FoliaNativeLogger.NOOP,
+    ): List<String>? = extractCandidateIntent(input, mimeTypeResolver, logger)?.candidateUris
 
     private data class StagedBatchOutcome(
         val survivingItems: List<ExternalAudioIntentItem>,
@@ -224,6 +229,7 @@ internal object MainActivityExternalAudioCoordinator {
         runOnUiThread: (Runnable) -> Unit,
         isHostDestroyedOrFinishing: () -> Boolean,
         onDeliverPayload: (ExternalIntentPayload) -> Unit,
+        logger: FoliaNativeLogger = FoliaNativeLogger.NOOP,
     ) {
         // External audio intents are repeatable user actions; clear the consumed Intent immediately
         // without permanent fingerprint blocking so reopening the same audio file always succeeds.
@@ -287,7 +293,8 @@ internal object MainActivityExternalAudioCoordinator {
 
         try {
             executeAsync(task)
-        } catch (_: RejectedExecutionException) {
+        } catch (err: RejectedExecutionException) {
+            logger.warn("handleIncomingExternalAudio", "External audio staging executor rejected task", err)
             val unsupported = ExternalIntentPayload(
                 seq = nextSeq(),
                 kind = IncomingIntentParser.KIND_UNSUPPORTED,

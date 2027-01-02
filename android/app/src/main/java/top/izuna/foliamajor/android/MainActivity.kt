@@ -403,6 +403,7 @@ class MainActivity : BridgeActivity() {
                 val uri = uriByRaw[rawUri] ?: return@extractCandidateIntent null
                 resolveExternalAudioMimeType(uri)
             },
+            logger = AndroidNativeLogger("ExternalAudioCoordinator"),
         ) ?: return null
         return extracted to uriByRaw
     }
@@ -458,6 +459,7 @@ class MainActivity : BridgeActivity() {
             runOnUiThread = { task -> runOnUiThread(task) },
             isHostDestroyedOrFinishing = { isFinishing || isDestroyed },
             onDeliverPayload = ::deliverOrStageExternalAudioPayload,
+            logger = AndroidNativeLogger("ExternalAudioCoordinator"),
         )
     }
 

@@ -54,6 +54,7 @@ interface SystemHealthProbe {
 class AndroidSystemHealthProbe(
     private val context: Context,
     private val sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
+    private val logger: FoliaNativeLogger = FoliaNativeLogger.NOOP,
 ) : SystemHealthProbe {
 
     override fun isIgnoringBatteryOptimizations(packageName: String): Boolean? {
@@ -61,6 +62,8 @@ class AndroidSystemHealthProbe(
         return runCatching {
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return@runCatching null
             pm.isIgnoringBatteryOptimizations(packageName)
+        }.onFailure { err ->
+            logger.warn("isIgnoringBatteryOptimizations", "Failed to query battery optimization exemption", err)
         }.getOrNull()
     }
 
@@ -69,6 +72,8 @@ class AndroidSystemHealthProbe(
         return runCatching {
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return@runCatching null
             pm.isPowerSaveMode
+        }.onFailure { err ->
+            logger.warn("isPowerSaveMode", "Failed to query power save mode", err)
         }.getOrNull()
     }
 
@@ -77,6 +82,8 @@ class AndroidSystemHealthProbe(
         return runCatching {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return@runCatching null
             am.isBackgroundRestricted
+        }.onFailure { err ->
+            logger.warn("isBackgroundRestricted", "Failed to query background restriction state", err)
         }.getOrNull()
     }
 
@@ -86,6 +93,8 @@ class AndroidSystemHealthProbe(
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return@runCatching null
             nm.areNotificationsEnabled()
+        }.onFailure { err ->
+            logger.warn("areNotificationsEnabled", "Failed to query app notification enabled state", err)
         }.getOrNull()
     }
 
@@ -96,6 +105,8 @@ class AndroidSystemHealthProbe(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
+        }.onFailure { err ->
+            logger.warn("isPostNotificationsPermissionGranted", "Failed to query POST_NOTIFICATIONS permission", err)
         }.getOrNull()
     }
 
@@ -106,6 +117,8 @@ class AndroidSystemHealthProbe(
                 ?: return@runCatching null
             val channel = nm.getNotificationChannel(channelId) ?: return@runCatching false
             channel.importance == NotificationManager.IMPORTANCE_NONE
+        }.onFailure { err ->
+            logger.warn("isMediaChannelMuted", "Failed to query media notification channel state", err)
         }.getOrNull()
     }
 }
@@ -169,9 +182,10 @@ class AndroidSystemHealthEvaluator(
         fun forContext(
             context: Context,
             sdkIntProvider: SdkIntProvider = DEFAULT_SDK_INT_PROVIDER,
+            logger: FoliaNativeLogger = AndroidNativeLogger("AndroidSystemHealthProbe"),
         ): AndroidSystemHealthEvaluator = AndroidSystemHealthEvaluator(
             sdkIntProvider = sdkIntProvider,
-            probe = AndroidSystemHealthProbe(context, sdkIntProvider),
+            probe = AndroidSystemHealthProbe(context, sdkIntProvider, logger),
         )
 
         /**

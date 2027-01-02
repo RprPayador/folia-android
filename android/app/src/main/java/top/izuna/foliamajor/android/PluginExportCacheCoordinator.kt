@@ -99,6 +99,7 @@ internal class PluginExportCacheCoordinator(
                 } else if (child.isDirectory && child.name == MediaArtworkCache.ARTWORK_CACHE_SUBDIR) {
                     MediaArtworkCache.cleanArtworkCacheForNativeClear(
                         cacheDir = cacheDir,
+                        logger = AndroidNativeLogger("MediaArtworkCache"),
                     )
                 } else {
                     child.deleteRecursively()
@@ -384,6 +385,7 @@ internal class PluginExportCacheCoordinator(
                     onSessionClosed = { closedSessionId, completed ->
                         handleStagedExportServerClosed(closedSessionId, completed)
                     },
+                    logger = AndroidNativeLogger("AndroidStagedExportServer"),
                 )
                 server = created
                 val registered = attachStagedExportServer(sessionId, created)

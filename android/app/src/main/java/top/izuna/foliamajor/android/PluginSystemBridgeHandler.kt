@@ -476,8 +476,11 @@ internal class PluginSystemBridgeHandler(
     fun getSystemHealthStatus(call: PluginCall) {
         try {
             val snapshot = systemHealthStatusOverride?.invoke()
-                ?: AndroidSystemHealthEvaluator.forContext(runtime.requireContext(), runtime.sdkIntProvider)
-                    .evaluate(runtime.resolvePackageName())
+                ?: AndroidSystemHealthEvaluator.forContext(
+                    context = runtime.requireContext(),
+                    sdkIntProvider = runtime.sdkIntProvider,
+                    logger = AndroidNativeLogger("AndroidSystemHealthProbe"),
+                ).evaluate(runtime.resolvePackageName())
             call.resolve(buildSystemHealthPayload(snapshot))
         } catch (err: Exception) {
             runtime.logError("getSystemHealthStatus", "Failed to query Android system health status", err)

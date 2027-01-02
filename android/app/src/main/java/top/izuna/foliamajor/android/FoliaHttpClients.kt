@@ -12,6 +12,10 @@ import java.util.concurrent.TimeUnit
 object FoliaHttpClients {
     const val COVER_CACHE_DIR_NAME = "folia-cover-http-cache"
     const val COVER_CACHE_MAX_BYTES: Long = 32L * 1024L * 1024L // 32 MiB
+    private const val LOG_TAG = "FoliaHttpClients"
+
+    @Volatile
+    internal var logger: FoliaNativeLogger = AndroidNativeLogger(LOG_TAG)
 
     val connectionPool: ConnectionPool = ConnectionPool(8, 2, TimeUnit.MINUTES)
 
@@ -77,11 +81,13 @@ object FoliaHttpClients {
     }
 
     /** Pure-JVM-testable overload returning a bounded OkHttp disk Cache under [cacheRoot]. */
+    @Suppress("TooGenericExceptionCaught")
     internal fun coverCacheForDir(cacheRoot: File): Cache {
         val targetDir = File(cacheRoot, COVER_CACHE_DIR_NAME)
         val canonicalPath = try {
             targetDir.canonicalPath
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logger.debug("coverCacheForDir", "Failed to canonicalize cover cache directory; falling back to absolute path", err)
             targetDir.absolutePath
         }
         val existing = sharedCoverCache
@@ -158,21 +164,23 @@ object FoliaHttpClients {
     fun cancelByTag(client: OkHttpClient, tag: Any): Int = cancelByTag(tag, client.dispatcher)
 
     /** Best-effort eviction of idle pooled TLS/HTTP sockets to release native buffers under memory pressure. */
+    @Suppress("TooGenericExceptionCaught")
     fun evictIdleConnections() {
         try {
             connectionPool.evictAll()
-        } catch (_: Exception) {
-            // Best-effort idle socket cleanup.
+        } catch (err: Exception) {
+            logger.debug("evictIdleConnections", "Failed to evict idle HTTP connections", err)
         }
     }
 
     /** Best-effort eviction of the shared cover HTTP disk cache (e.g. when clearing app cache). */
+    @Suppress("TooGenericExceptionCaught")
     fun evictCoverCache() {
         synchronized(coverCacheLock) {
             try {
                 sharedCoverCache?.evictAll()
-            } catch (_: Exception) {
-                // Ignore IO errors when cache dir is already cleared.
+            } catch (err: Exception) {
+                logger.debug("evictCoverCache", "Failed to evict active cover HTTP cache", err)
             }
         }
         evictIdleConnections()
@@ -188,11 +196,13 @@ object FoliaHttpClients {
     }
 
     /** Pure-JVM-testable overload for evicting active or cold-start cover disk cache under [cacheRoot]. */
+    @Suppress("TooGenericExceptionCaught")
     internal fun evictCoverCacheForDir(cacheRoot: File) {
         val targetDir = File(cacheRoot, COVER_CACHE_DIR_NAME)
         val canonicalPath = try {
             targetDir.canonicalPath
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logger.debug("evictCoverCacheForDir", "Failed to canonicalize cover cache directory; falling back to absolute path", err)
             targetDir.absolutePath
         }
         synchronized(coverCacheLock) {
@@ -200,16 +210,16 @@ object FoliaHttpClients {
             if (current != null && sharedCoverCacheDirPath == canonicalPath) {
                 try {
                     current.evictAll()
-                } catch (_: Exception) {
-                    // Ignore IO errors when cache dir is already cleared.
+                } catch (err: Exception) {
+                    logger.debug("evictCoverCacheForDir", "Failed to evict active cover HTTP cache", err)
                 }
             } else {
                 try {
                     if (targetDir.exists()) {
                         targetDir.deleteRecursively()
                     }
-                } catch (_: Exception) {
-                    // Best-effort cleanup of uninitialized cold-start cache directory.
+                } catch (err: Exception) {
+                    logger.debug("evictCoverCacheForDir", "Failed to delete uninitialized cover cache directory", err)
                 }
             }
         }
