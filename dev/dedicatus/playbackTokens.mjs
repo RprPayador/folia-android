@@ -7,6 +7,7 @@
 export const PLAYBACK_PATH_FILES = [
     'src/components/app/playback/start/**',
     'src/components/app/playback/restore/**',
+    'src/components/app/playback/stage/**',
     'src/components/app/playback/useStagePlaybackController.ts',
     'src/hooks/usePersonalFmModeController.ts',
 ];

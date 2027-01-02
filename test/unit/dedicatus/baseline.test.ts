@@ -297,8 +297,8 @@ describe('dedicatus baseline', () => {
         expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byDir['src/']).toBe(227);
         expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byDir['sync-server/src/']).toBe(0);
         expect(PROD_SUPPRESSION_QUOTAS.unsafeTypes.byDir['packages/folium-source-kit/']).toBe(0);
-        expect(PROD_SUPPRESSION_QUOTAS.exhaustiveDeps.total).toBe(117);
-        expect(PROD_SUPPRESSION_QUOTAS.exhaustiveDeps.byDir['src/']).toBe(117);
+        expect(PROD_SUPPRESSION_QUOTAS.exhaustiveDeps.total).toBe(98);
+        expect(PROD_SUPPRESSION_QUOTAS.exhaustiveDeps.byDir['src/']).toBe(98);
         expect(PROD_SUPPRESSION_QUOTAS.exhaustiveDeps.byDir['sync-server/src/']).toBe(0);
         expect(PROD_SUPPRESSION_QUOTAS.exhaustiveDeps.byDir['packages/folium-source-kit/']).toBe(0);
 
