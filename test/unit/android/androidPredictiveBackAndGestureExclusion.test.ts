@@ -2,7 +2,14 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { motionValue } from 'framer-motion';
+import { Volume2 } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import FastColorPicker from '@/components/shared/FastColorPicker';
+import LatticePosterTintControls from '@/components/shared/LatticePosterTintControls';
+import { TemperaRangeControl } from '@/components/visualizer/tempera/TemperaSettingsControls';
+import { WallToolsRow, type WallToolsEntry } from '@/components/wall/WallToolsRows';
+import { FoliumParamFields, type FoliumParamFieldToken } from '@/mods/params/FoliumParamFields';
+import type { FoliumSetting } from '@/mods/folium/contract';
 import {
     resolveAndroidBackInterceptionEnabled,
     useAndroidNativeBridge,
@@ -1176,5 +1183,180 @@ describe('Android gesture exclusion rect collection and hook', () => {
         } finally {
             domHost.remove();
         }
+    });
+
+    it('renders gesture exclusion attributes on FastColorPicker, LatticePosterTintControls, TemperaRangeControl, FoliumParamFields, and WallToolsSliderRow and collects them in priority order while filtering disabled sliders', async () => {
+        const paramToken: FoliumParamFieldToken = {
+            label: 'text-xs',
+            readonlyLabel: 'text-xs',
+            input: 'text-xs',
+            toggleOn: 'bg-white',
+            toggleOff: 'bg-black',
+            dotOn: 'bg-black',
+            dotOff: 'bg-white',
+        };
+        const enabledNumberParam: FoliumSetting = {
+            key: 'speed',
+            type: 'number',
+            label: { en: 'Speed' },
+            min: 0,
+            max: 10,
+            step: 0.5,
+            defaultValue: 5,
+        };
+        const disabledNumberParam: FoliumSetting = {
+            key: 'lockedDepth',
+            type: 'number',
+            label: { en: 'Locked Depth' },
+            min: 0,
+            max: 100,
+            step: 1,
+            defaultValue: 50,
+        };
+        const wallSliderEntry: WallToolsEntry = {
+            kind: 'slider',
+            id: 'wall-volume',
+            label: 'Wall Volume',
+            value: 0.65,
+            icon: Volume2,
+            formatValue: value => `${Math.round(value * 100)}%`,
+            onCommit: vi.fn(),
+        };
+
+        await act(async () => {
+            root.render(
+                React.createElement(
+                    'div',
+                    null,
+                    React.createElement(
+                        'div',
+                        { 'data-testid': 'standalone-picker' },
+                        React.createElement(FastColorPicker, {
+                            color: '#336699',
+                            height: 160,
+                            onChange: vi.fn(),
+                        }),
+                    ),
+                    React.createElement(
+                        'div',
+                        { 'data-testid': 'poster-tint' },
+                        React.createElement(LatticePosterTintControls, {
+                            enabled: true,
+                            useCustomColor: true,
+                            color: '#cc5533',
+                            intensity: 0.45,
+                            isDaylight: false,
+                            onEnabledChange: vi.fn(),
+                            onUseCustomColorChange: vi.fn(),
+                            onColorChange: vi.fn(),
+                            onIntensityChange: vi.fn(),
+                        }),
+                    ),
+                    React.createElement(
+                        'div',
+                        { 'data-testid': 'tempera-range' },
+                        React.createElement(TemperaRangeControl, {
+                            label: 'Tempera Scale',
+                            value: 1.2,
+                            rangeInputClass: 'w-full',
+                            onChange: vi.fn(),
+                        }),
+                    ),
+                    React.createElement(
+                        'div',
+                        { 'data-testid': 'folium-enabled' },
+                        React.createElement(FoliumParamFields, {
+                            params: [enabledNumberParam],
+                            values: { speed: 5 },
+                            token: paramToken,
+                            onChange: vi.fn(),
+                        }),
+                    ),
+                    React.createElement(
+                        'div',
+                        { 'data-testid': 'folium-disabled' },
+                        React.createElement(FoliumParamFields, {
+                            params: [disabledNumberParam],
+                            values: { lockedDepth: 50 },
+                            disabled: true,
+                            token: paramToken,
+                            onChange: vi.fn(),
+                        }),
+                    ),
+                    React.createElement(
+                        'div',
+                        { 'data-testid': 'wall-tools-slider' },
+                        React.createElement(WallToolsRow, {
+                            entry: wallSliderEntry,
+                            onDone: vi.fn(),
+                        }),
+                    ),
+                ),
+            );
+            await flushMicrotasks();
+        });
+
+        const standaloneSurface = container.querySelector<HTMLElement>(
+            '[data-testid="standalone-picker"] [data-android-gesture-exclusion="surface"]',
+        );
+        const posterTintSurface = container.querySelector<HTMLElement>(
+            '[data-testid="poster-tint"] [data-android-gesture-exclusion="surface"]',
+        );
+        const posterTintSlider = container.querySelector<HTMLInputElement>(
+            '[data-testid="poster-tint"] input[type="range"]',
+        );
+        const temperaSlider = container.querySelector<HTMLInputElement>(
+            '[data-testid="tempera-range"] input[type="range"]',
+        );
+        const foliumEnabledSlider = container.querySelector<HTMLInputElement>(
+            '[data-testid="folium-enabled"] input[type="range"]',
+        );
+        const foliumDisabledSlider = container.querySelector<HTMLInputElement>(
+            '[data-testid="folium-disabled"] input[type="range"]',
+        );
+        const wallToolsSlider = container.querySelector<HTMLInputElement>(
+            '[data-testid="wall-tools-slider"] input[type="range"]',
+        );
+
+        expect(standaloneSurface).not.toBeNull();
+        expect(posterTintSurface).not.toBeNull();
+        expect(posterTintSlider?.getAttribute('data-android-gesture-exclusion')).toBe('slider');
+        expect(temperaSlider?.getAttribute('data-android-gesture-exclusion')).toBe('slider');
+        expect(foliumEnabledSlider?.getAttribute('data-android-gesture-exclusion')).toBe('slider');
+        expect(foliumDisabledSlider?.getAttribute('data-android-gesture-exclusion')).toBe('slider');
+        expect(foliumDisabledSlider?.disabled).toBe(true);
+        expect(wallToolsSlider?.getAttribute('data-android-gesture-exclusion')).toBe('slider');
+        expect(wallToolsSlider?.style.getPropertyValue('--wall-tools-slider-fill')).toBe('65%');
+
+        if (
+            !standaloneSurface
+            || !posterTintSurface
+            || !posterTintSlider
+            || !temperaSlider
+            || !foliumEnabledSlider
+            || !foliumDisabledSlider
+            || !wallToolsSlider
+        ) {
+            throw new Error('Expected all gesture exclusion target elements to be rendered');
+        }
+
+        // Assign distinct bounding boxes; surfaces appear earlier in DOM than sliders to verify priority sorting (80 > 60).
+        standaloneSurface.getBoundingClientRect = () => makeDomRect(16, 40, 344, 200);
+        posterTintSurface.getBoundingClientRect = () => makeDomRect(16, 220, 344, 348);
+        posterTintSlider.getBoundingClientRect = () => makeDomRect(16, 360, 344, 384);
+        temperaSlider.getBoundingClientRect = () => makeDomRect(16, 400, 344, 424);
+        foliumEnabledSlider.getBoundingClientRect = () => makeDomRect(16, 440, 344, 464);
+        foliumDisabledSlider.getBoundingClientRect = () => makeDomRect(16, 480, 344, 504);
+        wallToolsSlider.getBoundingClientRect = () => makeDomRect(16, 520, 344, 544);
+
+        const collected = collectAndroidGestureExclusionRects(document, 360, 800);
+        expect(collected).toEqual([
+            { left: 16, top: 360, right: 344, bottom: 384, priority: 80 },
+            { left: 16, top: 400, right: 344, bottom: 424, priority: 80 },
+            { left: 16, top: 440, right: 344, bottom: 464, priority: 80 },
+            { left: 16, top: 520, right: 344, bottom: 544, priority: 80 },
+            { left: 16, top: 40, right: 344, bottom: 200, priority: 60 },
+            { left: 16, top: 220, right: 344, bottom: 348, priority: 60 },
+        ]);
     });
 });
