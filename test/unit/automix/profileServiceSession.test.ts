@@ -127,7 +127,7 @@ const makeAudioBuffer = () => {
 };
 
 class OfflineContext {
-    async decodeAudioData(_bytes: ArrayBuffer): Promise<AudioBuffer> {
+    async decodeAudioData(): Promise<AudioBuffer> {
         return makeAudioBuffer();
     }
 }
@@ -135,7 +135,7 @@ class OfflineContext {
 describe('profileService single-track worker session', () => {
     let recorded: RecordedMessage[];
     let workerOnMessage: ((event: MessageEvent<unknown>) => Promise<void> | void) | null;
-    let activeClientWorker: { onmessage: ((event: MessageEvent<unknown>) => void) | null } | null;
+    let dispatchToClient: ((event: MessageEvent<unknown>) => void) | null;
 
     beforeEach(async () => {
         vi.resetModules();
@@ -143,7 +143,7 @@ describe('profileService single-track worker session', () => {
         stored.clear();
         recorded = [];
         workerOnMessage = null;
-        activeClientWorker = null;
+        dispatchToClient = null;
 
         // Wire the real automixAnalysis.worker.ts message handler to a FakeWorker that performs
         // genuine structuredClone(..., { transfer }) so ArrayBuffers truly detach across the bridge.
@@ -154,7 +154,7 @@ describe('profileService single-track worker session', () => {
                     ? structuredClone(data, { transfer: options.transfer })
                     : structuredClone(data);
                 queueMicrotask(() => {
-                    activeClientWorker?.onmessage?.({ data: payload } as MessageEvent<unknown>);
+                    dispatchToClient?.({ data: payload } as MessageEvent<unknown>);
                 });
             },
         };
@@ -166,7 +166,9 @@ describe('profileService single-track worker session', () => {
             onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
             onerror: ((event: { message?: string }) => void) | null = null;
             constructor() {
-                activeClientWorker = this;
+                dispatchToClient = (event) => {
+                    this.onmessage?.(event);
+                };
             }
             postMessage(message: Record<string, unknown>, transfer?: ArrayBuffer[]) {
                 recorded.push({ message: { ...message }, transfer: transfer ? [...transfer] : undefined });
