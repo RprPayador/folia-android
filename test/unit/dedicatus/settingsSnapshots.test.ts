@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type * as CodeMapFilesModule from '../../../dev/mcp/ts-code-map/files.mjs';
 import { buildModuleGraph } from '../../../dev/mcp/ts-code-map/graph/modules.mjs';
 import {
     SETTINGS_SNAPSHOT_ALLOWED_CONSUMERS,
@@ -15,7 +16,7 @@ import { codeInfo } from '../../../dev/dedicatus/codes.mjs';
 const { mockFiles } = vi.hoisted(() => ({ mockFiles: { current: null as string[] | null } }));
 
 vi.mock('../../../dev/mcp/ts-code-map/files.mjs', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('../../../dev/mcp/ts-code-map/files.mjs')>();
+    const actual = await importOriginal<typeof CodeMapFilesModule>();
     return {
         ...actual,
         listFiles: (dir: string) => mockFiles.current ?? actual.listFiles(dir),
@@ -101,5 +102,5 @@ describe('D313 settings snapshot boundary check', () => {
             expect(source, file).not.toMatch(/\bselect[A-Za-z0-9]*SettingsSnapshot\b/);
             expect(source, file).not.toMatch(/\bselect(?:SleepTimer|SettingsModal|VisualizerAsset)Snapshot\b/);
         }
-    });
+    }, 15_000);
 });

@@ -3,6 +3,7 @@ import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { motionValue } from 'framer-motion';
+import type * as FramerMotionModule from 'framer-motion';
 import { DEFAULT_THEME, BASE_DUAL_THEME } from '@/services/baseThemes';
 import { useThemeSettingsStore } from '@/stores/useThemeSettingsStore';
 import { usePlayerChromeSettingsStore } from '@/stores/usePlayerChromeSettingsStore';
@@ -33,7 +34,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 vi.mock('framer-motion', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('framer-motion')>();
+    const actual = await importOriginal<typeof FramerMotionModule>();
     return {
         ...actual,
         AnimatePresence: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
