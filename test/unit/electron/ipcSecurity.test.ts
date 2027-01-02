@@ -26,7 +26,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const rootDir = path.resolve(__dirname, '../../../');
 const require = createRequire(import.meta.url);
-const { resolveExternalUrl, createExternalUrlOpener } = require(
+const { resolveExternalUrl, createExternalUrlOpener, createElectronExternalUrlOpener } = require(
     path.join(rootDir, 'electron/externalUrlPolicy.cjs'),
 );
 const { createSenderGuardedHandler } = require(path.join(rootDir, 'electron/ipcAccessGuard.cjs'));
@@ -139,6 +139,25 @@ describe('createExternalUrlOpener', () => {
         const openExternalUrl = createExternalUrlOpener({ openExternal });
 
         await expect(openExternalUrl('https://example.com')).rejects.toThrow('no handler');
+    });
+});
+
+describe('createElectronExternalUrlOpener', () => {
+    it('routes http(s) URLs to injected shell.openExternal and blocks unsafe schemes', async () => {
+        const shell = { openExternal: vi.fn(async () => undefined) };
+        const onBlocked = vi.fn();
+        const openExternalUrl = createElectronExternalUrlOpener({ shell, onBlocked });
+
+        await expect(openExternalUrl('https://github.com/chthollyphile/folia-major/releases')).resolves.toBe(true);
+        expect(shell.openExternal).toHaveBeenCalledTimes(1);
+        expect(shell.openExternal).toHaveBeenCalledWith('https://github.com/chthollyphile/folia-major/releases');
+        expect(onBlocked).not.toHaveBeenCalled();
+
+        await expect(openExternalUrl('file:///etc/passwd')).resolves.toBe(false);
+        await expect(openExternalUrl('javascript:alert(1)')).resolves.toBe(false);
+        await expect(openExternalUrl('ms-msdt:id')).resolves.toBe(false);
+        expect(shell.openExternal).toHaveBeenCalledTimes(1);
+        expect(onBlocked).toHaveBeenCalledTimes(3);
     });
 });
 
@@ -305,7 +324,7 @@ describe('main.cjs wiring', () => {
         // 那两条行为测试就会失去对产品路径的覆盖，这条会先红。
         expect(mainCjs).toContain("require('./externalUrlPolicy.cjs')");
         expect(mainCjs).toContain("require('./ipcAccessGuard.cjs')");
-        expect(mainCjs).toContain('createExternalUrlOpener({');
+        expect(mainCjs).toContain('createElectronExternalUrlOpener({');
 
         // The KuGou channels went with KuGou to its source mod (its rpc is the main window's only, as their check was).
         for (const channel of ['obs-browser-source-get-status']) {

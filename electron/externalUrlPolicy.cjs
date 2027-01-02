@@ -56,8 +56,30 @@ const createExternalUrlOpener = ({ openExternal, onBlocked }) => async (url) => 
     return true;
 };
 
+/**
+ * @typedef {{ openExternal: (url: string) => Promise<void> | void }} ExternalUrlShellLike
+ */
+
+/**
+ * 生产环境工厂：默认延迟加载 Electron 的 `shell.openExternal`，仅在本文件内触碰受限 API（D609）。
+ * 允许在单元测试中注入 `shell` 替身，避免无 Electron 环境下加载失败。
+ * @param {{
+ *   onBlocked?: (url: unknown) => void,
+ *   shell?: ExternalUrlShellLike,
+ * }} [options]
+ * @returns {(url: unknown) => Promise<boolean>}
+ */
+const createElectronExternalUrlOpener = ({ onBlocked, shell } = {}) => createExternalUrlOpener({
+    openExternal: (resolved) => {
+        const targetShell = shell ?? /** @type {{ shell: ExternalUrlShellLike }} */ (require('electron')).shell;
+        return targetShell.openExternal(resolved);
+    },
+    onBlocked,
+});
+
 module.exports = {
     ALLOWED_EXTERNAL_PROTOCOLS,
     resolveExternalUrl,
     createExternalUrlOpener,
+    createElectronExternalUrlOpener,
 };
