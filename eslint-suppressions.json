@@ -2061,26 +2061,6 @@
       "count": 1
     }
   },
-  "src/components/app/playback/useStagePlaybackController.ts": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unnecessary-type-conversion": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 2
-    },
-    "@typescript-eslint/use-unknown-in-catch-callback-variable": {
-      "count": 2
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 19
-    }
-  },
   "src/components/app/player-panel/createPlayerPanelCollectionEntries.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2
