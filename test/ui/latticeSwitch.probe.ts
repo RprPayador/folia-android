@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type CDPSession, type Page, type Route } from '@playwright/test';
 import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY } from '../helpers/appState';
+import { waitBrowserSampleWindow, waitForLatticeCameraSettled } from './helpers/probeWait';
 
 // test/ui/latticeSwitch.probe.ts
 // Measures Lattice song-switch performance at Tab S8 Ultra landscape (1480x924 @ DSF 2)
@@ -455,7 +456,7 @@ test('Lattice song-switch performance probe (1480x924 @ DSF 2, >=10 switches)', 
     // Wait for Lattice wall + first track's expanded poster + live WebGL lyric canvas.
     await expect(page.locator('.lattice-poster.is-expanded.is-current')).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('.lattice-poster.is-expanded.is-current .lattice-lyrics.is-ready canvas')).toBeVisible({ timeout: 20_000 });
-    await page.waitForTimeout(800);
+    await waitForLatticeCameraSettled(page, { targetScale: 0.76 });
 
     const readCounters = () => page.evaluate(() => {
         const probe = (window as unknown as {
@@ -499,7 +500,7 @@ test('Lattice song-switch performance probe (1480x924 @ DSF 2, >=10 switches)', 
             if (targetPoint) {
                 await page.mouse.click(targetPoint.x, targetPoint.y);
             }
-            await page.waitForTimeout(DELAYED_PAUSE_MS);
+            await waitBrowserSampleWindow(page, DELAYED_PAUSE_MS);
         }
 
         const fromTitle = await readCurrentPosterTitle();
@@ -531,7 +532,7 @@ test('Lattice song-switch performance probe (1480x924 @ DSF 2, >=10 switches)', 
                 lyricReadyLatencyMs = null;
             }
             const remaining = Math.max(0, SWITCH_WINDOW_MS - (Date.now() - startMs));
-            if (remaining > 0) await page.waitForTimeout(remaining);
+            if (remaining > 0) await waitBrowserSampleWindow(page, remaining);
             const afterCdp = await readCdpMetrics(cdp);
             const afterCounters = await readCounters();
             const windowData = await page.evaluate(() => {
@@ -593,7 +594,7 @@ test('Lattice song-switch performance probe (1480x924 @ DSF 2, >=10 switches)', 
         }
 
         const remaining = Math.max(0, SWITCH_WINDOW_MS - (Date.now() - startMs));
-        if (remaining > 0) await page.waitForTimeout(remaining);
+        if (remaining > 0) await waitBrowserSampleWindow(page, remaining);
 
         const afterCdp = await readCdpMetrics(cdp);
         const afterCounters = await readCounters();

@@ -177,6 +177,29 @@ jobs:
         run: npm test
         working-directory: ./sync-server
 
+      - name: Build sync-server Node output
+        run: |
+          npm run build:node
+          node <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const distDir = path.resolve('dist');
+          const requiredEntries = ['node.js', 'app.js', 'cloudflare.js'];
+          for (const rel of requiredEntries) {
+            const full = path.join(distDir, rel);
+            if (!fs.existsSync(full) || fs.statSync(full).size === 0) {
+              console.error(`[SyncServerBuild] Missing or empty compiled entry: sync-server/dist/${rel}`);
+              process.exit(1);
+            }
+          }
+          console.log('[SyncServerBuild] Verified sync-server/dist entries:', requiredEntries.join(', '));
+          EOF
+        working-directory: ./sync-server
+
+      - name: Dry-run sync-server Cloudflare Worker bundle
+        run: npx wrangler deploy --dry-run --config wrangler.toml
+        working-directory: ./sync-server
+
   android-ui-tests:
     name: Android touch UI tests
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
@@ -529,6 +552,81 @@ jobs:
           }
 
           console.log('[WebAndSources] Verified all required web/PWA artifacts and hashed folia-cover-sw.js reference in dist/sw.js.');
+          EOF
+
+  build-electron-web:
+    name: Build Electron web bundle
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    # 与其余构建门禁并行运行，仅验证 ELECTRON=true 桌面渲染产物与 ./ 相对资源路径约束，不重复执行原生重编与 electron-builder 全量打包。
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v6
+
+      - name: Install Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Restore node_modules
+        id: node-modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-ubuntu-latest-node24-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Build Electron web bundle
+        run: npm run build:electron:web
+
+      - name: Verify Electron relative asset paths
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const distDir = path.resolve('dist');
+          const entryHtmlFiles = [
+            'index.html',
+            'stage-client.html',
+            'mod-export.html',
+          ];
+
+          for (const rel of entryHtmlFiles) {
+            const full = path.join(distDir, rel);
+            if (!fs.existsSync(full)) {
+              console.error(`[ElectronWebBundle] Missing required desktop HTML entry: dist/${rel}`);
+              process.exit(1);
+            }
+            const html = fs.readFileSync(full, 'utf8');
+
+            const absoluteAssetMatch = html.match(/(?:src|href)\s*=\s*["']\/(?:assets\/|runtime-config\.js|registerSW\.js|manifest\.webmanifest|icon\.svg)[^"']*["']/i);
+            if (absoluteAssetMatch) {
+              console.error(`[ElectronWebBundle] Found root-absolute resource path in dist/${rel}: ${absoluteAssetMatch[0]}`);
+              process.exit(1);
+            }
+
+            const relativeAssets = [...html.matchAll(/(?:src|href)\s*=\s*["'](\.\/assets\/[^"']+)["']/gi)].map(m => m[1]);
+            if (relativeAssets.length === 0) {
+              console.error(`[ElectronWebBundle] Expected ./assets/ relative references in dist/${rel}, found none`);
+              process.exit(1);
+            }
+
+            for (const assetRef of relativeAssets) {
+              const assetPath = path.resolve(distDir, assetRef);
+              if (!fs.existsSync(assetPath)) {
+                console.error(`[ElectronWebBundle] Referenced asset in dist/${rel} does not exist: ${assetRef}`);
+                process.exit(1);
+              }
+            }
+          }
+
+          console.log(`[ElectronWebBundle] Verified ./ relative asset paths for ${entryHtmlFiles.join(', ')}.`);
           EOF
 
   playwright-component-and-a11y:

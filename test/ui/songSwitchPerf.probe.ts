@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type CDPSession, type Page, type Route } from '@playwright/test';
 import { APP_VERSION, GUIDE_VERSION_STORAGE_KEY } from '../helpers/appState';
+import { waitBrowserAnimationFrames, waitBrowserSampleWindow, waitForLatticeCameraSettled } from './helpers/probeWait';
 
 // test/ui/songSwitchPerf.probe.ts
 // Measures both Lattice and Android Split Stage song-switch performance at Tab S8 Ultra landscape
@@ -653,7 +654,8 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
     const splitLeft = page.getByTestId('android-split-stage-left');
     await expect(splitLeft).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('html')).toHaveAttribute('data-android-stage', 'split-landscape', { timeout: 10_000 });
-    await page.waitForTimeout(1000);
+    await expect(page.getByTestId('player-visual-surface')).toBeVisible({ timeout: 15_000 });
+    await waitBrowserAnimationFrames(page, 6);
 
     const readGpuCounters = () => page.evaluate(() => ({
         ...(window as unknown as { __foliaPerfProbe: { counters: GpuCounters } }).__foliaPerfProbe.counters,
@@ -676,7 +678,7 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
         }
         const mode: 'continuous' | 'delayed-after-pause' = i < SPLIT_CONTINUOUS_COUNT ? 'continuous' : 'delayed-after-pause';
         if (mode === 'delayed-after-pause') {
-            await page.waitForTimeout(DELAYED_PAUSE_MS);
+            await waitBrowserSampleWindow(page, DELAYED_PAUSE_MS);
         }
 
         // Wake HUD in case idle timer hid controls, then click Next in Split Stage.
@@ -700,7 +702,7 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
         const startMs = Date.now();
         await nextBtn.click({ force: true });
 
-        let songChangedLatencyMs: number | null = null;
+        let songChangedLatencyMs: number | null;
         try {
             await page.waitForFunction((prev) => {
                 const title = document.querySelector('[data-testid="android-split-stage-left"] h2')?.textContent?.trim() ?? '';
@@ -711,7 +713,7 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
             songChangedLatencyMs = null;
         }
 
-        let lyricReadyLatencyMs: number | null = null;
+        let lyricReadyLatencyMs: number | null;
         try {
             await page.waitForFunction((marker) => {
                 const surface = document.querySelector('[data-testid="player-visual-surface"]');
@@ -723,7 +725,7 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
         }
 
         const remaining = Math.max(0, SWITCH_WINDOW_MS - (Date.now() - startMs));
-        if (remaining > 0) await page.waitForTimeout(remaining);
+        if (remaining > 0) await waitBrowserSampleWindow(page, remaining);
 
         const afterCdp = await readCdpMetrics(cdp);
         const afterGpu = await readGpuCounters();
@@ -762,7 +764,6 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
     }
     if (stopSplitTrace) {
         await stopSplitTrace();
-        stopSplitTrace = null;
     }
 
     // ── SCENARIO 2: LATTICE (12 switches: 10 continuous + 2 delayed after collapse) ──
@@ -773,7 +774,7 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
 
     await expect(page.locator('.lattice-poster.is-expanded.is-current')).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('.lattice-poster.is-expanded.is-current .lattice-lyrics.is-ready canvas')).toBeVisible({ timeout: 20_000 });
-    await page.waitForTimeout(800);
+    await waitForLatticeCameraSettled(page, { targetScale: 0.76 });
 
     const latticeSamples: SwitchSample[] = [];
     const readCurrentPosterTitle = () => page.evaluate(() => (
@@ -814,7 +815,7 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
                 await page.mouse.click(targetPoint.x, targetPoint.y);
                 await expect(page.locator('.lattice-poster.is-expanded:not(.is-current)')).toBeVisible({ timeout: 5_000 });
             }
-            await page.waitForTimeout(DELAYED_PAUSE_MS);
+            await waitBrowserSampleWindow(page, DELAYED_PAUSE_MS);
         }
 
         const fromTitle = await readCurrentPosterTitle();
@@ -834,7 +835,7 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
             const startMs = Date.now();
             await playBtn.click({ force: true });
 
-            let songChangedLatencyMs: number | null = null;
+            let songChangedLatencyMs: number | null;
             try {
                 await page.waitForFunction((prev) => {
                     const current = document.querySelector('.lattice-poster.is-current');
@@ -845,7 +846,7 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
                 songChangedLatencyMs = null;
             }
 
-            let lyricReadyLatencyMs: number | null = null;
+            let lyricReadyLatencyMs: number | null;
             try {
                 await page.waitForFunction((prev) => {
                     const current = document.querySelector('.lattice-poster.is-expanded.is-current');
@@ -859,7 +860,7 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
             }
 
             const remaining = Math.max(0, SWITCH_WINDOW_MS - (Date.now() - startMs));
-            if (remaining > 0) await page.waitForTimeout(remaining);
+            if (remaining > 0) await waitBrowserSampleWindow(page, remaining);
             const afterCdp = await readCdpMetrics(cdp);
             const afterGpu = await readGpuCounters();
             const windowData = await page.evaluate(() => {
@@ -909,7 +910,7 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
         const startMs = Date.now();
         await nextBtn.click({ force: true });
 
-        let songChangedLatencyMs: number | null = null;
+        let songChangedLatencyMs: number | null;
         try {
             await page.waitForFunction((prev) => {
                 const current = document.querySelector('.lattice-poster.is-current');
@@ -920,7 +921,7 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
             songChangedLatencyMs = null;
         }
 
-        let lyricReadyLatencyMs: number | null = null;
+        let lyricReadyLatencyMs: number | null;
         try {
             await page.waitForFunction((prev) => {
                 const current = document.querySelector('.lattice-poster.is-expanded.is-current');
@@ -934,7 +935,7 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
         }
 
         const remaining = Math.max(0, SWITCH_WINDOW_MS - (Date.now() - startMs));
-        if (remaining > 0) await page.waitForTimeout(remaining);
+        if (remaining > 0) await waitBrowserSampleWindow(page, remaining);
 
         const afterCdp = await readCdpMetrics(cdp);
         const afterGpu = await readGpuCounters();
@@ -973,7 +974,6 @@ test('v0.0.2 Song-switch performance probe: Lattice + Split Stage (1480x924 @ DS
     }
     if (stopLatticeTrace) {
         await stopLatticeTrace();
-        stopLatticeTrace = null;
     }
 
     const report = {
