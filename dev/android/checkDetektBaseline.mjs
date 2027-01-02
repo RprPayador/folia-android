@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 export const DEFAULT_BASELINE_PATH = 'android/app/detekt-baseline.xml';
-export const MAX_DETEKT_BASELINE_ISSUES = 505;
+export const MAX_DETEKT_BASELINE_ISSUES = 476;
 
 export const HIGH_RISK_RULES = Object.freeze([
     'SwallowedException',
@@ -21,12 +21,12 @@ export const HIGH_RISK_RULES = Object.freeze([
 ]);
 
 export const HIGH_RISK_RULE_CEILINGS = Object.freeze({
-    SwallowedException: 4,
-    ThrowingExceptionFromFinally: 1,
-    ImplicitDefaultLocale: 1,
+    SwallowedException: 0,
+    ThrowingExceptionFromFinally: 0,
+    ImplicitDefaultLocale: 0,
     UnsafeCallOnNullableType: 0,
     TooGenericExceptionCaught: 55,
-    EmptyFunctionBlock: 15,
+    EmptyFunctionBlock: 7,
     TooGenericExceptionThrown: 14,
 });
 

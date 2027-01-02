@@ -440,7 +440,7 @@ class FoliaAndroidPluginExportTest {
                     put("mimeType", "application/zip")
                 },
             ) {
-                override fun resolve(data: JSObject?) {}
+                override fun resolve(data: JSObject?) = Unit
             }
 
             coordinator.commitStagedExport(call)

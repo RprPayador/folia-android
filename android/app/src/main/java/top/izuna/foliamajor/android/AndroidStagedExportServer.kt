@@ -18,6 +18,8 @@ import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.logging.Level
+import java.util.logging.Logger
 
 /**
  * Ephemeral single-use loopback (`127.0.0.1:0`) HTTP server for streaming raw binary export
@@ -39,6 +41,7 @@ class AndroidStagedExportServer(
 ) : AutoCloseable {
 
     companion object {
+        private val LOGGER = Logger.getLogger(AndroidStagedExportServer::class.java.name)
         const val TOKEN_HEADER = "x-folia-export-token"
         const val DEFAULT_SESSION_TIMEOUT_MS = 60_000L
         const val DEFAULT_SOCKET_READ_TIMEOUT_MS = 15_000
@@ -250,6 +253,11 @@ class AndroidStagedExportServer(
             completed.set(true)
             writeJsonResponse(output, 200, "OK", origin, """{"ok":true,"bytesWritten":$totalWritten}""")
         } catch (err: AndroidFileExportHelper.PayloadTooLargeException) {
+            LOGGER.log(
+                Level.WARNING,
+                "[AndroidStagedExportServer] Staged export payload exceeded limit (${err.actualBytes}/${err.maxBytes} bytes)",
+                err,
+            )
             tempFile.delete()
             writeJsonResponse(
                 output,

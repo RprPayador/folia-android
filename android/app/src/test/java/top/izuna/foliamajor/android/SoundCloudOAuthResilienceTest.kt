@@ -1747,7 +1747,7 @@ class SoundCloudOAuthResilienceTest {
     }
 
     private class DirectExecutorService : AbstractExecutorService() {
-        override fun shutdown() {}
+        override fun shutdown() = Unit
         override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
         override fun isShutdown(): Boolean = false
         override fun isTerminated(): Boolean = false

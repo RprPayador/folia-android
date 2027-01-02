@@ -1,5 +1,6 @@
 package top.izuna.foliamajor.android.ai
 
+import android.util.Log
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -45,6 +46,7 @@ class AndroidAiHttpProxy(
     private val requestTag: Any? = null,
 ) {
     companion object {
+        private const val TAG = "AndroidAiHttpProxy"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         internal const val MAX_BODY_CHARS = 512_000
         private const val TEXT_READ_BUFFER_CHARS = 8_192
@@ -275,6 +277,7 @@ class AndroidAiHttpProxy(
                 errorMessage = msg,
             )
         } catch (err: SocketTimeoutException) {
+            Log.w(TAG, "[AndroidAiHttpProxy] AI request timed out", err)
             AiProxyResponse(
                 ok = false,
                 status = 0,
@@ -286,6 +289,11 @@ class AndroidAiHttpProxy(
             )
         } catch (err: InterruptedIOException) {
             val isCancelled = activeCall?.isCanceled() == true || Thread.currentThread().isInterrupted
+            Log.w(
+                TAG,
+                if (isCancelled) "[AndroidAiHttpProxy] AI request cancelled" else "[AndroidAiHttpProxy] AI request timed out",
+                err,
+            )
             AiProxyResponse(
                 ok = false,
                 status = 0,

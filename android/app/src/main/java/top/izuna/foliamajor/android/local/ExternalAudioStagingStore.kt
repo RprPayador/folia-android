@@ -532,6 +532,19 @@ class ExternalAudioStagingStore(
             return !displayName.isNullOrBlank() && AndroidLocalLibraryHelper.isSupportedAudioFileName(displayName)
         }
 
+        private fun releaseRetrieverQuietly(
+            retriever: MediaMetadataRetriever,
+            operation: String,
+            warningLogger: (String) -> Unit,
+        ) {
+            try {
+                retriever.release()
+            } catch (err: Throwable) {
+                if (err is VirtualMachineError) throw err
+                warningLogger("[ExternalAudioStagingStore] $operation retriever.release failed: ${errorTypeName(err)}")
+            }
+        }
+
         internal fun extractMetadataWithMediaMetadataRetriever(
             file: File,
             warningLogger: (String) -> Unit = DEFAULT_WARNING_LOGGER,
@@ -577,12 +590,7 @@ class ExternalAudioStagingStore(
                 warningLogger("[ExternalAudioStagingStore] extractMetadata failed: ${errorTypeName(err)}")
                 ExtractedExternalAudioMetadata()
             } finally {
-                try {
-                    retriever.release()
-                } catch (err: Throwable) {
-                    if (err is VirtualMachineError) throw err
-                    warningLogger("[ExternalAudioStagingStore] extractMetadata retriever.release failed: ${errorTypeName(err)}")
-                }
+                releaseRetrieverQuietly(retriever, "extractMetadata", warningLogger)
             }
         }
 
@@ -600,12 +608,7 @@ class ExternalAudioStagingStore(
                 warningLogger("[ExternalAudioStagingStore] extractEmbeddedCover failed: ${errorTypeName(err)}")
                 null
             } finally {
-                try {
-                    retriever.release()
-                } catch (err: Throwable) {
-                    if (err is VirtualMachineError) throw err
-                    warningLogger("[ExternalAudioStagingStore] extractEmbeddedCover retriever.release failed: ${errorTypeName(err)}")
-                }
+                releaseRetrieverQuietly(retriever, "extractEmbeddedCover", warningLogger)
             }
         }
 

@@ -91,7 +91,7 @@ class SourceWebViewLoginDialogLifecycleTest {
 
     private open class DirectTestExecutor : AbstractExecutorService() {
         val submittedCount = AtomicInteger(0)
-        override fun shutdown() {}
+        override fun shutdown() = Unit
         override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
         override fun isShutdown(): Boolean = false
         override fun isTerminated(): Boolean = false
@@ -300,7 +300,7 @@ class SourceWebViewLoginDialogLifecycleTest {
         val host = FakeHostActivity()
         val finishedCount = AtomicInteger(0)
         val directExecutor = object : AbstractExecutorService() {
-            override fun shutdown() {}
+            override fun shutdown() = Unit
             override fun shutdownNow(): MutableList<Runnable> = mutableListOf()
             override fun isShutdown(): Boolean = false
             override fun isTerminated(): Boolean = false
@@ -2396,7 +2396,7 @@ class SourceWebViewLoginDialogLifecycleTest {
         val soundcloud = SourceProxyRegistry().get("soundcloud")!!
         val failingSoundCloudStore = object : LoginCookieStoreAdapter {
             override fun getCookie(url: String): String? = null
-            override fun setCookie(url: String, value: String) {}
+            override fun setCookie(url: String, value: String) = Unit
             override fun flush() {
                 throw IllegalStateException("oauth_token=super_secret_sc_cookie")
             }
@@ -2427,8 +2427,8 @@ class SourceWebViewLoginDialogLifecycleTest {
                 throw SecurityException("identity=secret_bandcamp_cookie")
             }
 
-            override fun setCookie(url: String, value: String) {}
-            override fun flush() {}
+            override fun setCookie(url: String, value: String) = Unit
+            override fun flush() = Unit
         }
         SourceWebLoginPolicy.clearAuthSessionCookies(
             policy = bandcamp,

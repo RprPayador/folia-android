@@ -788,11 +788,11 @@ class FoliaAndroidPluginLifecycleTest {
             val stubService = object : MediaPlaybackService() {
                 var stopSelfCount = 0
                 override fun isOnMainThread(): Boolean = true
-                override fun clearMainCallbacks() {}
-                override fun unregisterNoisyReceiver() {}
-                override fun releaseLocks() {}
-                override fun performCancelNotification() {}
-                override fun performStopForeground() {}
+                override fun clearMainCallbacks() = Unit
+                override fun unregisterNoisyReceiver() = Unit
+                override fun releaseLocks() = Unit
+                override fun performCancelNotification() = Unit
+                override fun performStopForeground() = Unit
                 override fun performStopSelf() {
                     stopSelfCount++
                 }
