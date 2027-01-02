@@ -826,19 +826,10 @@
   },
   "electron/main.cjs": {
     "@stylistic/indent": {
-      "count": 5634
-    },
-    "dedicatus/restricted-apis": {
-      "count": 5
-    },
-    "no-extra-boolean-cast": {
-      "count": 3
-    },
-    "no-unused-vars": {
-      "count": 38
+      "count": 4153
     },
     "no-useless-assignment": {
-      "count": 2
+      "count": 1
     },
     "preserve-caught-error": {
       "count": 2
@@ -970,30 +961,12 @@
       "count": 1
     }
   },
-  "electron/wallpaper/macWallpaperController.cjs": {
-    "@stylistic/indent": {
-      "count": 768
-    },
-    "no-unused-vars": {
-      "count": 31
-    }
-  },
   "electron/wallpaper/macWallpaperHitPanels.cjs": {
     "@stylistic/indent": {
       "count": 174
     },
     "no-unused-vars": {
       "count": 3
-    }
-  },
-  "electron/wallpaper/wallpaperDisplay.cjs": {
-    "@stylistic/indent": {
-      "count": 61
-    }
-  },
-  "electron/wallpaper/wallpaperEntryRequest.cjs": {
-    "@stylistic/indent": {
-      "count": 18
     }
   },
   "electron/wallpaper/wallpaperWatchdog.cjs": {

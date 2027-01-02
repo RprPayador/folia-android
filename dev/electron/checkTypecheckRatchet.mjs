@@ -12,7 +12,7 @@ export const DEFAULT_EXCLUDE_PATH = 'tsconfig.electron.exclude.json';
 export const DEFAULT_TSCONFIG_PATH = 'tsconfig.electron.json';
 export const DEFAULT_ESLINT_CONFIG_PATH = 'eslint.config.mjs';
 export const DEFAULT_SUPPRESSIONS_PATH = 'eslint-suppressions.json';
-export const MAX_ELECTRON_TYPECHECK_EXCLUDED = 113;
+export const MAX_ELECTRON_TYPECHECK_EXCLUDED = 110;
 
 const GLOB_META_PATTERN = /[*?[\]{}!]/;
 const TS_NOCHECK_PATTERN = /^\s*(?:\/\/|\/\*+)\s*@ts-nocheck\b/m;

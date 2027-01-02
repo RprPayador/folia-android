@@ -1,3 +1,5 @@
+'use strict';
+
 // electron/wallpaper/wallpaperEntryRequest.cjs
 // Tray entry into wallpaper mode: the tray lives in the main process and cannot draw the in-app
 // ConfirmDialog, so it asks the renderer to show it instead. The renderer funnels the answer into
@@ -6,30 +8,51 @@
 
 const WALLPAPER_ENTRY_REQUEST_CHANNEL = 'wallpaper-entry-requested';
 
+/**
+ * @typedef {{
+ *   isDestroyed: () => boolean,
+ *   isLoading: () => boolean,
+ *   isCrashed?: () => boolean,
+ *   send: (channel: string, ...args: unknown[]) => void,
+ * }} WallpaperEntryWebContentsLike
+ * @typedef {{
+ *   isDestroyed: () => boolean,
+ *   webContents?: WallpaperEntryWebContentsLike | null,
+ * }} WallpaperEntryWindowLike
+ */
+
 // Sends the confirmation request to the main window's renderer after bringing the window forward
 // (it may be hidden in the tray). Returns false when no renderer can answer, so the caller can
 // enter wallpaper mode directly instead of silently dropping the click. A click-through window
 // cannot answer either: the dialog's buttons would never receive the mouse.
+/**
+ * @param {{
+ *   mainWindow: WallpaperEntryWindowLike | null | undefined,
+ *   focusMainWindow: () => void,
+ *   isClickThroughActive?: () => boolean,
+ * }} options
+ * @returns {boolean}
+ */
 function requestWallpaperEntryConfirmation({ mainWindow, focusMainWindow, isClickThroughActive }) {
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    return false;
-  }
-  const contents = mainWindow.webContents;
-  if (!contents || contents.isDestroyed() || contents.isLoading()) {
-    return false;
-  }
-  if (typeof contents.isCrashed === 'function' && contents.isCrashed()) {
-    return false;
-  }
-  if (typeof isClickThroughActive === 'function' && isClickThroughActive()) {
-    return false;
-  }
-  focusMainWindow();
-  contents.send(WALLPAPER_ENTRY_REQUEST_CHANNEL);
-  return true;
+    if (!mainWindow || mainWindow.isDestroyed()) {
+        return false;
+    }
+    const contents = mainWindow.webContents;
+    if (!contents || contents.isDestroyed() || contents.isLoading()) {
+        return false;
+    }
+    if (typeof contents.isCrashed === 'function' && contents.isCrashed()) {
+        return false;
+    }
+    if (typeof isClickThroughActive === 'function' && isClickThroughActive()) {
+        return false;
+    }
+    focusMainWindow();
+    contents.send(WALLPAPER_ENTRY_REQUEST_CHANNEL);
+    return true;
 }
 
 module.exports = {
-  WALLPAPER_ENTRY_REQUEST_CHANNEL,
-  requestWallpaperEntryConfirmation,
+    WALLPAPER_ENTRY_REQUEST_CHANNEL,
+    requestWallpaperEntryConfirmation,
 };
