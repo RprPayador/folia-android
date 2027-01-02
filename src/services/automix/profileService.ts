@@ -10,8 +10,8 @@ import { isCacheableAudioResponse } from '../playbackRecovery/mediaCacheGuard';
 import type { PlaybackRepresentation } from '../../types/playbackRecovery';
 import { getPlaybackAnalysisKey, getPlaybackAnalysisTarget } from '../playbackRecovery/representationRegistry';
 import { mayStoreSongAudio, whyNotTheSong, whyNotTheSongPlayed, whyPreviewClip } from '../wholeSongCheck';
-import { analyseTrackOffThread, measureProgramLoudnessOffThread, melSpectrogramOffThread } from './analysisOffThread';
-import { analyseBeatGrid, canRunBeatThis } from '../analysis/beatThis';
+import { openTrackAnalysisSession } from './analysisOffThread';
+import { analyseBeatGrid, canRunBeatThis, type BeatGrid } from '../analysis/beatThis';
 import { getTrackBeatGrid } from '../analysis/beatGrid';
 import { decodeAtRate, readLocalTrackFile, toMidSide } from '../analysis/trackAudio';
 import { decodeTrackAtRate, giveTrackBytes, trackBytesFit } from '../analysis/trackBytes';
@@ -580,51 +580,59 @@ export const ensureTrackProfile = async (request: ProfileRequest): Promise<void>
                 ? await decodeAtRate(result.bytes, PROFILE_SAMPLE_RATE)
                 : await decodeTrackAtRate(songKey, PROFILE_SAMPLE_RATE, result.bytes, decodeAtRate, 'automix profile', 'own');
             const channels = buffer ? toMidSide(buffer) : null;
-            // The volume balance's reading, ahead of the beat model: a whole track is read once, so its
-            // loudness is known seconds sooner than the profile it also goes into.
-            if (buffer && channels && !result.partial) {
-                const decodedAt = performance.now();
-                const program = await measureProgramLoudnessOffThread(channels.mid, channels.side, buffer.sampleRate);
-                if (program) {
-                    const measurement: ProgramMeasurement = {
-                        key: songKey, song: request.song, ...program, queuedAt, startedAt, bytesAt, decodedAt,
-                        measuredAt: performance.now(),
-                        profiled: new Promise<number | null>((resolve) => { profiled = resolve; }),
-                    };
-                    programListeners.forEach(listener => listener(measurement));
+            const runModel = request.wantGrid && canRunBeatThis();
+            let grid: BeatGrid | null = null;
+            let profile: TrackProfile | null = null;
+            if (buffer && channels) {
+                const session = openTrackAnalysisSession(channels.mid, channels.side, buffer.sampleRate);
+                try {
+                    // The volume balance's reading, ahead of the beat model: a whole track is read once, so its
+                    // loudness is known seconds sooner than the profile it also goes into.
+                    if (!result.partial) {
+                        const decodedAt = performance.now();
+                        const program = await session.measureProgramLoudness();
+                        if (program) {
+                            const measurement: ProgramMeasurement = {
+                                key: songKey, song: request.song, ...program, queuedAt, startedAt, bytesAt, decodedAt,
+                                measuredAt: performance.now(),
+                                profiled: new Promise<number | null>((resolve) => { profiled = resolve; }),
+                            };
+                            programListeners.forEach(listener => listener(measurement));
+                        }
+                    }
+                    // The beat grid, from a model rather than autocorrelation, when this build has one. Asked
+                    // for here rather than inside `analyseTrack` because it is the impure step - it crosses
+                    // into the main process. Null keeps `analyseTrack` on the estimator it has always used,
+                    // the browser build's permanent state and no worse than before.
+                    //
+                    // The guard is here with the spectrogram and has to be: it used to sit inside
+                    // `analyseBeatGrid`, in front of the mel pass it now receives instead of making, and
+                    // leaving it there would make a model-less build pay a second of FFT per track to hand the
+                    // answer to nobody. `runModel` records whether the model RUNS; what it then answers is
+                    // separate, and the profile records this one - see `TrackProfile.gridless`.
+                    // Automix analyses minutes ahead of the transition, so the CPU may stand in for the GPU.
+                    //
+                    // A whole track goes through analysis/beatGrid.ts: read back if an earlier
+                    // run already has it, joined if one is running it right now, kept for the next one otherwise.
+                    // A head-only read neither uses nor stores one there: its profile describes the head, and so
+                    // must its grid.
+                    grid = runModel
+                        ? result.partial
+                            ? await analyseBeatGrid(await session.melSpectrogram(), { cpuFallback: true })
+                            : await getTrackBeatGrid(songKey, async () => null, {
+                                cpuFallback: true,
+                                readMel: () => session.melSpectrogram(),
+                            })
+                        : null;
+                    profile = await session.analyseTrack({
+                        partial: result.partial,
+                        grid,
+                        gridless: !runModel,
+                    });
+                } finally {
+                    session.release();
                 }
             }
-            // The beat grid, from a model rather than autocorrelation, when this build has one. Asked
-            // for here rather than inside `analyseTrack` because it is the impure step - it crosses
-            // into the main process. Null keeps `analyseTrack` on the estimator it has always used,
-            // the browser build's permanent state and no worse than before.
-            //
-            // The guard is here with the spectrogram and has to be: it used to sit inside
-            // `analyseBeatGrid`, in front of the mel pass it now receives instead of making, and
-            // leaving it there would make a model-less build pay a second of FFT per track to hand the
-            // answer to nobody. `runModel` records whether the model RUNS; what it then answers is
-            // separate, and the profile records this one - see `TrackProfile.gridless`.
-            const runModel = request.wantGrid && canRunBeatThis();
-            // Automix analyses minutes ahead of the transition, so the CPU may stand in for the GPU.
-            //
-            // A whole track goes through analysis/beatGrid.ts: read back if an earlier
-            // run already has it, joined if one is running it right now, kept for the next one otherwise.
-            // A head-only read neither uses nor stores one there: its profile describes the head, and so
-            // must its grid.
-            const mid = channels?.mid;
-            const grid = mid && runModel
-                ? result.partial
-                    ? await analyseBeatGrid(await melSpectrogramOffThread(mid), { cpuFallback: true })
-                    : await getTrackBeatGrid(songKey, async () => mid, { cpuFallback: true })
-                : null;
-            const profile = buffer && channels
-                ? await analyseTrackOffThread(channels.mid, buffer.sampleRate, {
-                    partial: result.partial,
-                    side: channels.side,
-                    grid,
-                    gridless: !runModel,
-                })
-                : null;
             remember(songKey, profile);
             profiled(profile ? performance.now() : null);
             if (profile) {

@@ -241,7 +241,11 @@ const drumHitsTask = (key: string, resume: DrumResume | null): StemTask<DrumAnal
         }
         // Kept until this run stops again (and keeps its own) or finishes: a run that throws loses nothing.
         if (resume && !from) resumes.delete(key);
-        const stream = createDrumBandStream(total, { resample: resampleStem, mel: melSpectrogramOffThread, bands: drumBandTracks }, from ? { bands: from.bands, done: from.done } : undefined);
+        const stream = createDrumBandStream(
+            total,
+            { resample: resampleStem, mel: (mono) => melSpectrogramOffThread(mono, { transfer: true }), bands: drumBandTracks },
+            from ? { bands: from.bands, done: from.done } : undefined,
+        );
         // The hits of the head so far, for 时计 while the rest separates (see the header).
         const pickLive = async (drums: Float32Array, final: number) => {
             for (; measured < final; measured += 1) drumEnergy[Math.floor(measured / ENERGY_HOP)] += drums[measured] * drums[measured];

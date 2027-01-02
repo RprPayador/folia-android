@@ -22,7 +22,10 @@ vi.mock('@/services/analysis/beatThis', async () => ({
     analyseBeatGrid,
     canRunBeatThis,
 }));
-vi.mock('@/services/automix/analysisOffThread', () => ({ melSpectrogramOffThread: vi.fn(async () => ({ data: new Float32Array(0), frames: 0 })) }));
+const { melSpectrogramOffThread } = vi.hoisted(() => ({
+    melSpectrogramOffThread: vi.fn(async () => ({ data: new Float32Array(0), frames: 0 })),
+}));
+vi.mock('@/services/automix/analysisOffThread', () => ({ melSpectrogramOffThread }));
 
 const { readStoredBeatGrid, storeBeatGrid, getTrackBeatGrid, getTrackBeatAccents } = await import('@/services/analysis/beatGrid');
 
@@ -140,6 +143,34 @@ describe('getTrackBeatGrid', () => {
         expect(stored).not.toHaveProperty('percussive');
         expect(stored?.accents?.rhythmic.slice(0, 5)).toEqual([0, 0, 0, 0, 1]);
     });
+
+    it('enables zero-copy transfer on melSpectrogramOffThread and skips readMel on cache hit or joined run', async () => {
+        melSpectrogramOffThread.mockClear();
+        analyseBeatGrid.mockResolvedValue(GRID);
+
+        // Standalone path passes { transfer: true }.
+        await getTrackBeatGrid('song-transfer', mid);
+        expect(melSpectrogramOffThread).toHaveBeenCalledWith(expect.any(Float32Array), { transfer: true });
+
+        // Cache hit never invokes readMel.
+        const readMelCached = vi.fn(async () => ({ data: new Float32Array(0), frames: 0 }));
+        expect(await getTrackBeatGrid('song-transfer', async () => null, { readMel: readMelCached })).toEqual(GRID);
+        expect(readMelCached).not.toHaveBeenCalled();
+
+        // Concurrent join never invokes readMel on the joining caller.
+        let resolveFirst!: (value: { data: Float32Array; frames: number }) => void;
+        const firstReadMel = vi.fn(() => new Promise<{ data: Float32Array; frames: number }>((resolve) => {
+            resolveFirst = resolve;
+        }));
+        const secondReadMel = vi.fn(async () => ({ data: new Float32Array(0), frames: 0 }));
+        const p1 = getTrackBeatGrid('song-join', async () => null, { cpuFallback: true, readMel: firstReadMel });
+        const p2 = getTrackBeatGrid('song-join', async () => null, { cpuFallback: true, readMel: secondReadMel });
+        for (let i = 0; i < 4; i += 1) await Promise.resolve();
+        resolveFirst({ data: new Float32Array(0), frames: 0 });
+        expect(await Promise.all([p1, p2])).toEqual([GRID, GRID]);
+        expect(firstReadMel).toHaveBeenCalledTimes(1);
+        expect(secondReadMel).not.toHaveBeenCalled();
+    });
 });
 
 describe('beat accents', () => {
@@ -185,6 +216,7 @@ describe('beat accents', () => {
         expect((await readStoredBeatGrid('song-1'))?.accents).toEqual(a);
         // final0 runs again once, for its confidence in the stored beats and the percussive energy.
         expect(analyseBeatGrid.mock.calls.map(call => call[1])).toEqual([{ percussive: true, urgency: 'onScreen' }]);
+        expect(melSpectrogramOffThread).toHaveBeenCalledWith(expect.any(Float32Array), { transfer: true });
     });
 
     it('does not file accents against a list replaced meanwhile, or without the bytes', async () => {

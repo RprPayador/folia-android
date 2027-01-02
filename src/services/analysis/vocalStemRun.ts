@@ -68,7 +68,11 @@ const vocalEnvelopeTask = (key: string, at: () => number): StemTask<VocalEnvelop
         }
         const started = performance.now();
         const wholeFrom = stemWholeFrom(total, from);
-        const stream = createVocalStream(total, { resample: resampleStem, mel: melSpectrogramOffThread }, wholeFrom);
+        const stream = createVocalStream(
+            total,
+            { resample: resampleStem, mel: (mono) => melSpectrogramOffThread(mono, { transfer: true }) },
+            wholeFrom,
+        );
         const reader: StemReader = {
             source: 'vocals',
             ...startStemReader(total, from),
