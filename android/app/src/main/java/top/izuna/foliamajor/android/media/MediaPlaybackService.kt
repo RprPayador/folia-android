@@ -40,6 +40,7 @@ import androidx.core.content.edit
 import androidx.media.MediaBrowserServiceCompat
 import androidx.media.session.MediaButtonReceiver
 import okhttp3.Call
+import top.izuna.foliamajor.android.AndroidNativeLogger
 import top.izuna.foliamajor.android.DEFAULT_SDK_INT_PROVIDER
 import top.izuna.foliamajor.android.FoliaHttpClients
 import top.izuna.foliamajor.android.MainActivity
@@ -976,7 +977,10 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
     private val mediaArtworkCacheLazy = lazy<MediaArtworkCache?> {
         try {
             val cacheDir = applicationContext?.cacheDir ?: return@lazy null
-            MediaArtworkCache(cacheDir)
+            MediaArtworkCache(
+                rootCacheDir = cacheDir,
+                logger = AndroidNativeLogger("MediaArtworkCache"),
+            )
         } catch (_: Exception) {
             null
         }
@@ -995,6 +999,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             RecentPlaybackStore(
                 storage = SharedPrefsRecentPlaybackStorage(appCtx),
                 inlineCoverPersister = { dataUrl -> mediaArtworkCache()?.storeInlineDataUrl(dataUrl) },
+                logger = AndroidNativeLogger("RecentPlaybackStore"),
             )
         } catch (_: Exception) {
             null
@@ -1529,6 +1534,7 @@ open class MediaPlaybackService : MediaBrowserServiceCompat() {
             serviceGeneration = serviceGeneration,
             isAppPlaybackActive = { isPlaybackActive },
             expectedAppMediaStreamCount = { expectedAppMediaStreamCount() },
+            logger = AndroidNativeLogger("AudioInterruptionObserver"),
             onEvent = ::onAudioInterruptionObserved,
         ).also { it.start() }
         pendingSleepTimerSpec?.let { pending ->
