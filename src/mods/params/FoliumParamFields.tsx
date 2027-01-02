@@ -125,6 +125,7 @@ const FoliumParamField: React.FC<{
             {param.type === 'number' ? (
                 <input
                     type="range"
+                    data-android-gesture-exclusion="slider"
                     className={token.rangeClass ?? 'w-full h-1.5 appearance-none rounded-full bg-white/10 cursor-pointer disabled:opacity-40 min-w-0'}
                     style={token.rangeStyle}
                     value={Number.isFinite(numericValue) ? numericValue : (param.min ?? 0)}

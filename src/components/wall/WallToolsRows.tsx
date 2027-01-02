@@ -143,6 +143,7 @@ function WallToolsSliderRow({ entry }: { entry: Extract<WallToolsEntry, { kind: 
                 max={1}
                 step={0.01}
                 value={shown}
+                data-android-gesture-exclusion="slider"
                 aria-label={entry.label}
                 aria-valuetext={entry.formatValue(shown)}
                 style={{ '--wall-tools-slider-fill': `${Math.round(shown * 100)}%` } as CSSProperties}

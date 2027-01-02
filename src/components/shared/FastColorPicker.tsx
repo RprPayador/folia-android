@@ -26,7 +26,7 @@ const FastColorPicker: React.FC<FastColorPickerProps> = ({ color, height = 236, 
     };
 
     return (
-        <div onPointerDown={onPointerDown} className="w-full h-full">
+        <div onPointerDown={onPointerDown} data-android-gesture-exclusion="surface" className="w-full h-full">
             <HexColorPicker color={localColor} onChange={handleChange} style={{ width: '100%', height }} />
         </div>
     );

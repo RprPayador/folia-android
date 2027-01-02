@@ -99,6 +99,7 @@ const LatticePosterTintControls: React.FC<LatticePosterTintControlsProps> = ({
                         max={1}
                         step={0.01}
                         value={intensity}
+                        data-android-gesture-exclusion="slider"
                         onChange={event => onIntensityChange(Number(event.currentTarget.value))}
                         className="w-full accent-current"
                         style={{ accentColor: theme?.accentColor }}

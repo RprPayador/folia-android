@@ -49,6 +49,7 @@ export const TemperaRangeControl: React.FC<TemperaRangeControlProps> = ({
                 max={max}
                 step={step}
                 value={value}
+                data-android-gesture-exclusion="slider"
                 onChange={event => onChange(Number(event.target.value))}
                 onPointerDown={onPointerDown}
                 onPointerUp={onPointerUp}
