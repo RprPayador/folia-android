@@ -3,17 +3,30 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { IPC_CHANNELS, IPC_DYNAMIC_PREFIXES } from '../../../../dev/dedicatus/ipcChannels.mjs';
-import { GUARD_FACTORIES, scanMainChannels, scanPreloadChannels } from '../../../../dev/dedicatus/ipc/scanIpc.mjs';
+import {
+    GUARD_FACTORIES,
+    scanDynamicChannelTables,
+    scanElectronTypeKeys,
+    scanMainChannels,
+    scanMainPushChannels,
+    scanPreloadChannels,
+    scanPreloadExposedKeys,
+} from '../../../../dev/dedicatus/ipc/scanIpc.mjs';
 
 // test/unit/dedicatus/contracts/ipc.test.ts
 // D605：主进程每个 IPC 通道都登记了信任级别（dev/dedicatus/ipcChannels.mjs）；只给第一方窗口的通道必须真的校验来源；
 // 平台请求通道不能任意窗口都调；交给守卫工厂的判断函数收的东西要对（#874：把收 webContents 的函数当成收 event 的
 // isTrusted，判断恒为 false）；守卫工厂本身还在校验。
-// D606：preload 调的通道主进程都注册了（invoke ↔ handle、send ↔ on），否则运行时报 No handler。
+// D606：preload、主进程与 src/vite-env.d.ts 类型三处一致（invoke ↔ handle、send ↔ on、on/once ↔ webContents.send、
+// 动态前缀通道表、以及 contextBridge.exposeInMainWorld('electron', ...) 与 Window.electron 顶层键双向对齐）。
 
 const ROOT = path.resolve(__dirname, '../../../..');
 const main = scanMainChannels(ROOT);
+const mainPush = scanMainPushChannels(ROOT);
 const preload = scanPreloadChannels(ROOT);
+const preloadExposedKeys = scanPreloadExposedKeys(ROOT);
+const electronTypeKeys = scanElectronTypeKeys(ROOT);
+const dynamicTables = scanDynamicChannelTables(ROOT);
 const isDynamic = (channel: string) => Object.keys(IPC_DYNAMIC_PREFIXES).some(prefix => channel.startsWith(prefix));
 
 /** 收 webContents（不是 event）的判断函数。 */
@@ -122,10 +135,15 @@ describe('D605 scanner sees guards behind a local wrapper', () => {
 });
 
 describe('D606 preload and the main process agree on the channels', () => {
-    it('reads what preload calls, so the scan still matches something', () => {
+    it('reads what preload calls, main pushes, dynamic tables, and bridge keys, so the scans still match something', () => {
         expect(preload.filter(entry => entry.kind === 'invoke').length).toBeGreaterThan(50);
         expect(preload.some(entry => entry.kind === 'send')).toBe(true);
         expect(preload.some(entry => entry.channel === 'perf-check-open')).toBe(true);
+        const preloadPushChannels = new Set(preload.filter(entry => entry.kind === 'on' || entry.kind === 'once').map(entry => entry.channel));
+        expect(preloadPushChannels.size).toBeGreaterThanOrEqual(50);
+        expect(mainPush.length).toBeGreaterThan(30);
+        expect(preloadExposedKeys.length).toBeGreaterThanOrEqual(181);
+        expect(electronTypeKeys.length).toBeGreaterThanOrEqual(181);
     });
 
     it('handles every channel preload invokes or sends', () => {
@@ -136,5 +154,208 @@ describe('D606 preload and the main process agree on the channels', () => {
             .filter(entry => (entry.kind === 'invoke' && !handles.has(entry.channel)) || (entry.kind === 'send' && !listens.has(entry.channel)))
             .map(entry => `electron/preload.cjs:${entry.line} ${entry.kind} ${entry.channel}`);
         expect(missing, 'D606：preload 调的通道主进程没有注册，运行时会报 No handler').toEqual([]);
+    });
+
+    it('matches every non-dynamic preload on/once listener with a main-process push channel bidirectionally', () => {
+        const preloadListeners = preload.filter(entry => (entry.kind === 'on' || entry.kind === 'once') && !isDynamic(entry.channel));
+        const mainPushes = mainPush.filter(entry => !isDynamic(entry.channel));
+        const pushedSet = new Set(mainPushes.map(entry => entry.channel));
+        const listenedSet = new Set(preloadListeners.map(entry => entry.channel));
+
+        const missingInMain = preloadListeners
+            .filter(entry => !pushedSet.has(entry.channel))
+            .map(entry => `electron/preload.cjs:${entry.line} ${entry.kind} ${entry.channel}`);
+        expect(missingInMain, 'D606：preload 监听了主进程从未推送的通道').toEqual([]);
+
+        const missingInPreload = mainPushes
+            .filter(entry => !listenedSet.has(entry.channel))
+            .map(entry => `${entry.file}:${entry.line} send ${entry.channel}`);
+        expect(missingInPreload, 'D606：主进程推送了 preload 未监听的通道').toEqual([]);
+    });
+
+    it('verifies every dynamic-prefix channel in preload against its explicit channel table', () => {
+        const prefixes = Object.keys(IPC_DYNAMIC_PREFIXES);
+        const missingTables = prefixes.filter(prefix => !Object.hasOwn(dynamicTables, prefix));
+        expect(missingTables, 'D606：IPC_DYNAMIC_PREFIXES 中的动态前缀必须在 scanDynamicChannelTables 中解析通道表').toEqual([]);
+
+        for (const prefix of prefixes) {
+            const table = dynamicTables[prefix];
+            const tableInvoke = new Set(table.invoke);
+            const tablePush = new Set(table.push);
+
+            const preloadInvoke = preload.filter(entry => entry.channel.startsWith(prefix) && (entry.kind === 'invoke' || entry.kind === 'send'));
+            const preloadPush = preload.filter(entry => entry.channel.startsWith(prefix) && (entry.kind === 'on' || entry.kind === 'once'));
+            const preloadInvokeSet = new Set(preloadInvoke.map(entry => entry.channel));
+            const preloadPushSet = new Set(preloadPush.map(entry => entry.channel));
+
+            const unknownInvoke = preloadInvoke
+                .filter(entry => !tableInvoke.has(entry.channel))
+                .map(entry => `electron/preload.cjs:${entry.line} ${entry.kind} ${entry.channel}`);
+            expect(unknownInvoke, `D606：${prefix} 存在未在通道表（${table.sources.join(', ')}）登记的调用通道`).toEqual([]);
+
+            const unusedInvoke = table.invoke.filter(channel => !preloadInvokeSet.has(channel));
+            expect(unusedInvoke, `D606：${prefix} 通道表中的调用通道在 preload.cjs 中未被调用`).toEqual([]);
+
+            const unknownPush = preloadPush
+                .filter(entry => !tablePush.has(entry.channel))
+                .map(entry => `electron/preload.cjs:${entry.line} ${entry.kind} ${entry.channel}`);
+            expect(unknownPush, `D606：${prefix} 存在未在通道表（${table.sources.join(', ')}）登记的推送监听通道`).toEqual([]);
+
+            const unusedPush = table.push.filter(channel => !preloadPushSet.has(channel));
+            expect(unusedPush, `D606：${prefix} 通道表中的推送通道在 preload.cjs 中未被监听`).toEqual([]);
+        }
+    });
+
+    it('keeps electron/preload.cjs exposed top-level keys and src/vite-env.d.ts Window.electron keys identical', () => {
+        const preloadKeySet = new Set(preloadExposedKeys.map(entry => entry.key));
+        const typeKeySet = new Set(electronTypeKeys.map(entry => entry.key));
+
+        expect(preloadKeySet.size, 'D606：electron/preload.cjs 存在重复暴露的顶层键').toBe(preloadExposedKeys.length);
+        expect(typeKeySet.size, 'D606：src/vite-env.d.ts Window.electron 存在重复声明的顶层键').toBe(electronTypeKeys.length);
+
+        const missingInTypes = preloadExposedKeys
+            .filter(entry => !typeKeySet.has(entry.key))
+            .map(entry => `electron/preload.cjs:${entry.line} ${entry.key}`);
+        expect(missingInTypes, 'D606：electron/preload.cjs 暴露的顶层键缺失于 src/vite-env.d.ts Window.electron').toEqual([]);
+
+        const extraInTypes = electronTypeKeys
+            .filter(entry => !preloadKeySet.has(entry.key))
+            .map(entry => `src/vite-env.d.ts:${entry.line} ${entry.key}`);
+        expect(extraInTypes, 'D606：src/vite-env.d.ts Window.electron 声明了 electron/preload.cjs 未暴露的顶层键').toEqual([]);
+
+        expect([...preloadKeySet].sort()).toEqual([...typeKeySet].sort());
+    });
+});
+
+describe('D606 scanner fixtures cover syntax boundaries and drift detection', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'd606-'));
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+    const writeFixture = (relPath: string, content: string) => {
+        const fullPath = path.join(dir, relPath);
+        mkdirSync(path.dirname(fullPath), { recursive: true });
+        writeFileSync(fullPath, content);
+    };
+
+    it('handles multiline calls, comments, nested objects, optional properties, and catches drift', () => {
+        writeFixture('electron/main.cjs', [
+            "const CONST_PUSH = 'const-push-event';",
+            'const forwardPush = (channel, payload) => {',
+            '    // mainWindow.webContents.send(\'commented-push\', payload);',
+            '    mainWindow.webContents.send(channel, payload);',
+            '};',
+            'function emitAll(mainWindow) {',
+            '    /* mainWindow.webContents.send(\'block-commented-push\'); */',
+            '    mainWindow.webContents.send(',
+            "        'multiline-push-event',",
+            '        { ok: true },',
+            '    );',
+            '    mainWindow.webContents.send(CONST_PUSH, 1);',
+            "    forwardPush('helper-push-event', { ok: true });",
+            "    mainWindow.webContents.send('orphan-main-push', null);",
+            '}',
+            '',
+        ].join('\n'));
+
+        writeFixture('electron/preload.cjs', [
+            "const { contextBridge, ipcRenderer } = require('electron');",
+            "contextBridge.exposeInMainWorld('electron', {",
+            '    // commentedKey: () => {},',
+            '    /* blockCommentedKey: true, */',
+            '    nestedApi: {',
+            '        innerOnly: () => ipcRenderer.invoke(\'folia-mods:list\'),',
+            '        innerUnregistered: () => ipcRenderer.invoke(\'folia-mods:ghost\'),',
+            '    },',
+            '    onMultiline: (cb) => {',
+            '        ipcRenderer.on(',
+            "            'multiline-push-event',",
+            '            cb,',
+            '        );',
+            '    },',
+            "    onConst: (cb) => ipcRenderer.on('const-push-event', cb),",
+            "    onHelper: (cb) => ipcRenderer.once('helper-push-event', cb),",
+            "    onOrphan: (cb) => ipcRenderer.on('orphan-preload-on', cb),",
+            "    // ipcRenderer.on('commented-preload-on', cb),",
+            '    missingInType: () => true,',
+            '});',
+            '',
+        ].join('\n'));
+
+        writeFixture('src/vite-env.d.ts', [
+            'declare global {',
+            '  interface Window {',
+            '    __OTHER__?: { ignored: boolean };',
+            '  }',
+            '  interface Window {',
+            '    electron?: {',
+            '      // commentedTypeKey?: string;',
+            '      /* blockCommentedTypeKey?: number; */',
+            '      readonly nestedApi?: {',
+            '        innerOnly: () => Promise<Record<string, unknown>>;',
+            '        innerUnregistered(): Promise<void>;',
+            '      };',
+            '      onMultiline?: (cb: () => void) => void;',
+            '      onConst: (cb: () => void) => void;',
+            '      onHelper?: (cb: () => void) => void;',
+            '      onOrphan?: (cb: () => void) => void;',
+            '      extraInType?: boolean;',
+            '    };',
+            '  }',
+            '}',
+            '',
+        ].join('\n'));
+
+        writeFixture('electron/modSystem/foliumShared.json', JSON.stringify({
+            channels: {
+                list: 'folia-mods:list',
+                fStateChanged: 'folia-mods:state-changed',
+            },
+        }, null, 4));
+
+        writeFixture('electron/hifi/hifiIpc.cjs', [
+            "const INVOKE_CHANNELS = Object.freeze(['hifi:play']);",
+            "const READ_RESULT_CHANNEL = 'hifi:read-result';",
+            "const PUSH_CHANNELS = Object.freeze({ state: 'hifi:state' });",
+            '',
+        ].join('\n'));
+
+        const fixtureMainPush = scanMainPushChannels(dir).map(entry => entry.channel).sort();
+        expect(fixtureMainPush).toEqual([
+            'const-push-event',
+            'helper-push-event',
+            'multiline-push-event',
+            'orphan-main-push',
+        ]);
+
+        const fixturePreload = scanPreloadChannels(dir);
+        const fixturePreloadOn = fixturePreload.filter(entry => entry.kind === 'on' || entry.kind === 'once').map(entry => entry.channel).sort();
+        expect(fixturePreloadOn).toEqual([
+            'const-push-event',
+            'helper-push-event',
+            'multiline-push-event',
+            'orphan-preload-on',
+        ]);
+
+        // 孤立 on 通道与孤立主进程推送通道都能被准确捕获
+        expect(fixturePreloadOn.filter(ch => !fixtureMainPush.includes(ch))).toEqual(['orphan-preload-on']);
+        expect(fixtureMainPush.filter(ch => !fixturePreloadOn.includes(ch))).toEqual(['orphan-main-push']);
+
+        // 顶层键扫描不混入嵌套键与注释键，且能准确捕获缺失键与多余键
+        const fixturePreloadKeys = scanPreloadExposedKeys(dir).map(entry => entry.key);
+        const fixtureTypeKeys = scanElectronTypeKeys(dir).map(entry => entry.key);
+        expect(fixturePreloadKeys).toEqual(['nestedApi', 'onMultiline', 'onConst', 'onHelper', 'onOrphan', 'missingInType']);
+        expect(fixtureTypeKeys).toEqual(['nestedApi', 'onMultiline', 'onConst', 'onHelper', 'onOrphan', 'extraInType']);
+        expect(fixturePreloadKeys.filter(key => !fixtureTypeKeys.includes(key))).toEqual(['missingInType']);
+        expect(fixtureTypeKeys.filter(key => !fixturePreloadKeys.includes(key))).toEqual(['extraInType']);
+
+        // 动态通道表解析能准确捕获未登记动态通道
+        const fixtureDynamic = scanDynamicChannelTables(dir);
+        expect(fixtureDynamic['folia-mods:'].invoke).toEqual(['folia-mods:list']);
+        expect(fixtureDynamic['folia-mods:'].push).toEqual(['folia-mods:state-changed']);
+        expect(fixtureDynamic['hifi:'].invoke).toEqual(['hifi:play', 'hifi:read-result']);
+        expect(fixtureDynamic['hifi:'].push).toEqual(['hifi:state']);
+
+        const modInvokes = fixturePreload.filter(entry => entry.channel.startsWith('folia-mods:') && entry.kind === 'invoke').map(entry => entry.channel);
+        expect(modInvokes.filter(ch => !fixtureDynamic['folia-mods:'].invoke.includes(ch))).toEqual(['folia-mods:ghost']);
     });
 });

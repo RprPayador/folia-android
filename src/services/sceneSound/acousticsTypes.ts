@@ -57,4 +57,4 @@ export const ROOM_FORMAT = 1;
 
 /** 网页版、预览和测试里没有这个接口，返回 null。 */
 export const getSceneAcousticsApi = (): SceneAcousticsApi | null =>
-    (getElectronBridge() as { sceneAcoustics?: SceneAcousticsApi } | null)?.sceneAcoustics ?? null;
+    getElectronBridge()?.sceneAcoustics ?? null;

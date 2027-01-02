@@ -6,12 +6,8 @@ import { getElectronBridge } from '../../../platform/runtime';
 // small picture. The window is captured by the desktop app (electron/scenes/screenCapture.cjs); the web
 // build has no capture and gets null.
 
-interface SceneScreenApi {
-    capture(request: { x: number; y: number; width: number; height: number; outWidth: number; outHeight: number }): Promise<Uint8Array | null>;
-}
-
-const sceneScreenApi = (): SceneScreenApi | null =>
-    (getElectronBridge() as { sceneScreen?: SceneScreenApi } | null)?.sceneScreen ?? null;
+const sceneScreenApi = () =>
+    getElectronBridge()?.sceneScreen ?? null;
 
 /** The share of the quad's box left out at each side, so the room round the surface is not in the picture. */
 const INSET = 0.08;
