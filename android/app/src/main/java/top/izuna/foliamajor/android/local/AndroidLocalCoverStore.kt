@@ -18,6 +18,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
@@ -71,6 +72,61 @@ private data class ThumbnailSourceSnapshot(
     val size: Long,
 )
 
+private class DirectoryLockState(stripeCount: Int) {
+    val directoryLock = ReentrantReadWriteLock()
+    private val digestStripes = Array(stripeCount) { ReentrantReadWriteLock() }
+
+    fun digestStripe(digest: String): ReentrantReadWriteLock =
+        digestStripes[(digest.hashCode() and Int.MAX_VALUE) % digestStripes.size]
+
+    inline fun <T> withDirectoryReadLock(block: () -> T): T {
+        val lock = directoryLock.readLock()
+        lock.lock()
+        return try {
+            block()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    inline fun <T> withDirectoryWriteLock(block: () -> T): T {
+        val lock = directoryLock.writeLock()
+        lock.lock()
+        return try {
+            block()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    inline fun <T> withStripeReadLock(digest: String, block: () -> T): T {
+        val lock = digestStripe(digest).readLock()
+        lock.lock()
+        return try {
+            block()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    inline fun <T> withStripeWriteLock(digest: String, block: () -> T): T {
+        val lock = digestStripe(digest).writeLock()
+        lock.lock()
+        return try {
+            block()
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    // Lock acquisition order: directoryLock.readLock() -> digestStripe(digest).{readLock|writeLock}().
+    inline fun <T> withDigestReadLock(digest: String, block: () -> T): T =
+        withDirectoryReadLock { withStripeReadLock(digest, block) }
+
+    inline fun <T> withDigestWriteLock(digest: String, block: () -> T): T =
+        withDirectoryReadLock { withStripeWriteLock(digest, block) }
+}
+
 /**
  * Content-addressed local cover binary store on Android backed by app-private `filesDir/local-cover-assets`.
  * Enforces strict `sha256:<64-hex>` IDs, MIME allowlist, canonical path confinement (API 24+),
@@ -83,6 +139,8 @@ class AndroidLocalCoverStore(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val thumbnailGenerator: ((File, Int) -> LocalCoverThumbnailResult?)? = null,
     private val thumbnailQueueCapacity: Int = DEFAULT_THUMBNAIL_QUEUE_CAPACITY,
+    private val fileWriter: (File, ByteArray) -> Unit = ::writeBytesAtomic,
+    private val detachedDirDeleter: (File) -> Boolean = { it.deleteRecursively() },
 ) : Closeable {
     companion object {
         const val LOCAL_COVER_PATH_PREFIX = "/__folia_cover/"
@@ -93,7 +151,7 @@ class AndroidLocalCoverStore(
         private const val DEFAULT_THUMBNAIL_QUEUE_CAPACITY = 64
         private const val THUMBNAIL_KEEP_ALIVE_SECONDS = 30L
         private const val MAX_NO_SCALE_CACHE_ENTRIES = 4096
-        private const val COMMIT_LOCK_STRIPE_COUNT = 64
+        private const val DIGEST_LOCK_STRIPE_COUNT = 64
         private const val CACHE_CONTROL_IMMUTABLE = "public, max-age=31536000, immutable"
         private const val CACHE_CONTROL_NO_STORE = "no-store"
 
@@ -109,7 +167,7 @@ class AndroidLocalCoverStore(
 
         private val ASSET_ID_REGEX = Regex("^sha256:([0-9a-f]{64})$")
         private val thumbnailThreadSeq = AtomicInteger(0)
-        private val directoryLocks = ConcurrentHashMap<String, ReentrantReadWriteLock>()
+        private val directoryLocks = ConcurrentHashMap<String, DirectoryLockState>()
 
         fun create(context: Context): AndroidLocalCoverStore = AndroidLocalCoverStore(
             rootDir = File(context.applicationContext.filesDir, LOCAL_COVER_DIR_NAME),
@@ -165,7 +223,6 @@ class AndroidLocalCoverStore(
     private val noScaleNeededVersions = ConcurrentHashMap<String, ThumbnailSourceSnapshot>()
     private val clearEpoch = AtomicLong(0L)
     private val digestVersions = ConcurrentHashMap<String, AtomicLong>()
-    private val commitStripes = Array(COMMIT_LOCK_STRIPE_COUNT) { Any() }
     private val pendingThumbnailTasks = AtomicInteger(0)
     private val thumbnailIdleLock = Object()
 
@@ -200,34 +257,22 @@ class AndroidLocalCoverStore(
         }
     }
 
-    private fun resolveCanonicalRootPath(): String = try {
-        rootDir.canonicalPath
-    } catch (_: Exception) {
-        rootDir.absolutePath
+    private fun resolveCanonicalRootFile(): File = try {
+        rootDir.canonicalFile
+    } catch (_: IOException) {
+        rootDir.absoluteFile
     }
 
-    private fun resolveDirectoryLock(): ReentrantReadWriteLock =
-        directoryLocks.computeIfAbsent(resolveCanonicalRootPath()) { ReentrantReadWriteLock() }
+    private fun resolveCanonicalRootPath(): String = resolveCanonicalRootFile().path
 
-    private inline fun <T> withReadLock(block: () -> T): T {
-        val lock = resolveDirectoryLock().readLock()
-        lock.lock()
-        return try {
-            block()
-        } finally {
-            lock.unlock()
-        }
-    }
+    private fun resolveDirectoryLockState(): DirectoryLockState =
+        directoryLocks.computeIfAbsent(resolveCanonicalRootPath()) { DirectoryLockState(DIGEST_LOCK_STRIPE_COUNT) }
 
-    private inline fun <T> withWriteLock(block: () -> T): T {
-        val lock = resolveDirectoryLock().writeLock()
-        lock.lock()
-        return try {
-            block()
-        } finally {
-            lock.unlock()
-        }
-    }
+    private inline fun <T> withDigestReadLock(digest: String, block: () -> T): T =
+        resolveDirectoryLockState().withDigestReadLock(digest, block)
+
+    private inline fun <T> withDigestWriteLock(digest: String, block: () -> T): T =
+        resolveDirectoryLockState().withDigestWriteLock(digest, block)
 
     internal fun activeInFlightThumbnailCountForTesting(): Int = inFlightThumbnails.size
     private fun resolveConfinedFile(fileName: String): File? {
@@ -254,7 +299,7 @@ class AndroidLocalCoverStore(
 
     fun readDescriptor(assetId: String): StoredLocalCoverDescriptor? {
         val parsed = parseAssetId(assetId) ?: return null
-        return withReadLock {
+        return withDigestReadLock(parsed.digest) {
             readDescriptorLocked(parsed)
         }
     }
@@ -267,12 +312,12 @@ class AndroidLocalCoverStore(
     fun resolveCoverFileForPath(path: String, preferredThumbnailSize: Int = 512): File? {
         val parsed = decodeAssetIdFromPath(path.trim()) ?: return null
         val validThumbSize = preferredThumbnailSize.takeIf { it in ALLOWED_THUMBNAIL_SIZES }
-        return withReadLock {
-            val descriptor = readDescriptorLocked(parsed) ?: return@withReadLock null
+        return withDigestReadLock(parsed.digest) {
+            val descriptor = readDescriptorLocked(parsed) ?: return@withDigestReadLock null
             if (validThumbSize != null) {
                 val thumbFile = thumbnailFileFor(descriptor.digest, validThumbSize)
                 if (thumbFile != null && thumbFile.isFile && thumbFile.length() > 0L) {
-                    return@withReadLock thumbFile
+                    return@withDigestReadLock thumbFile
                 }
             }
             val dataFile = descriptor.dataFile
@@ -321,8 +366,10 @@ class AndroidLocalCoverStore(
         if (bytes.size > MAX_COVER_BYTES) {
             throw IllegalArgumentException("Local cover asset exceeds maximum allowed size")
         }
-        return withWriteLock {
-            if (!rootDir.exists() && !rootDir.mkdirs() && !rootDir.exists()) {
+        val lockState = resolveDirectoryLockState()
+        return lockState.withDirectoryReadLock {
+            val canonicalRoot = resolveCanonicalRootFile()
+            if (!canonicalRoot.exists() && !canonicalRoot.mkdirs() && !canonicalRoot.exists()) {
                 throw IllegalStateException("Failed to create local cover store directory")
             }
             val dataFile = dataFileFor(parsed.digest)
@@ -344,14 +391,11 @@ class AndroidLocalCoverStore(
             }.toString()
 
             try {
-                writeBytesAtomic(tempData, bytes)
-                writeBytesAtomic(tempMeta, descriptorJson.toByteArray(StandardCharsets.UTF_8))
-                bumpDigestVersion(parsed.digest)
-                for (thumbSize in ALLOWED_THUMBNAIL_SIZES) {
-                    thumbnailFileFor(parsed.digest, thumbSize)?.delete()
+                fileWriter(tempData, bytes)
+                fileWriter(tempMeta, descriptorJson.toByteArray(StandardCharsets.UTF_8))
+                lockState.withStripeWriteLock(parsed.digest) {
+                    commitPreparedCoverLocked(parsed.digest, tempData, tempMeta, dataFile, metaFile)
                 }
-                replaceFile(tempData, dataFile)
-                replaceFile(tempMeta, metaFile)
             } finally {
                 if (tempData.exists()) tempData.delete()
                 if (tempMeta.exists()) tempMeta.delete()
@@ -369,9 +413,24 @@ class AndroidLocalCoverStore(
         }
     }
 
+    private fun commitPreparedCoverLocked(
+        digest: String,
+        tempData: File,
+        tempMeta: File,
+        dataFile: File,
+        metaFile: File,
+    ) {
+        bumpDigestVersion(digest)
+        for (thumbSize in ALLOWED_THUMBNAIL_SIZES) {
+            thumbnailFileFor(digest, thumbSize)?.delete()
+        }
+        replaceFile(tempData, dataFile)
+        replaceFile(tempMeta, metaFile)
+    }
+
     fun remove(assetId: String): Boolean {
         val parsed = parseAssetId(assetId) ?: return false
-        return withWriteLock {
+        return withDigestWriteLock(parsed.digest) {
             removeLocked(parsed)
         }
     }
@@ -395,24 +454,40 @@ class AndroidLocalCoverStore(
             }
         }
         if (uniqueValidParsed.isEmpty()) return 0
-        return withWriteLock {
-            var removedCount = 0
-            for (parsed in uniqueValidParsed.values) {
-                if (removeLocked(parsed)) {
-                    removedCount += 1
-                }
+        var removedCount = 0
+        for (parsed in uniqueValidParsed.values) {
+            val removed = withDigestWriteLock(parsed.digest) {
+                removeLocked(parsed)
             }
-            removedCount
+            if (removed) {
+                removedCount += 1
+            }
         }
+        return removedCount
     }
 
-    fun clear(): Boolean = withWriteLock {
-        clearEpoch.incrementAndGet()
-        digestVersions.clear()
-        noScaleNeededVersions.clear()
-        if (!rootDir.exists()) return@withWriteLock true
-        val deleted = rootDir.deleteRecursively()
-        deleted || !rootDir.exists()
+    fun clear(): Boolean {
+        var trashDir: File? = null
+        val clearedInLock = resolveDirectoryLockState().withDirectoryWriteLock {
+            clearEpoch.incrementAndGet()
+            digestVersions.clear()
+            noScaleNeededVersions.clear()
+            val canonicalRoot = resolveCanonicalRootFile()
+            if (!canonicalRoot.exists()) return@withDirectoryWriteLock true
+            val parentDir = canonicalRoot.parentFile
+            if (parentDir != null) {
+                val candidateTrash = File(parentDir, "${canonicalRoot.name}.clearing-${UUID.randomUUID()}")
+                if (canonicalRoot.renameTo(candidateTrash)) {
+                    trashDir = candidateTrash
+                    return@withDirectoryWriteLock true
+                }
+            }
+            val deleted = canonicalRoot.deleteRecursively()
+            deleted || !canonicalRoot.exists()
+        }
+        val detachedDir = trashDir ?: return clearedInLock
+        val deleted = detachedDirDeleter(detachedDir)
+        return deleted || !detachedDir.exists()
     }
 
     internal fun handleRequest(
@@ -475,8 +550,8 @@ class AndroidLocalCoverStore(
         )
 
         val requestedSize = parseThumbnailSize(FoliaBridgeWebViewClient.extractEncodedQueryParam(encodedQuery, "size"))
-        val opened = withReadLock {
-            val descriptor = readDescriptorLocked(parsedId) ?: return@withReadLock null
+        val opened = withDigestReadLock(parsedId.digest) {
+            val descriptor = readDescriptorLocked(parsedId) ?: return@withDigestReadLock null
             openResponseTargetLocked(descriptor, requestedSize, isHead)
         } ?: return buildNotFoundResponse(corsOrigin)
 
@@ -607,14 +682,6 @@ class AndroidLocalCoverStore(
         }
     }
 
-    private inline fun <T> withDigestCommitLock(digest: String, block: () -> T): T =
-        withReadLock {
-            val stripe = commitStripes[(digest.hashCode() and Int.MAX_VALUE) % commitStripes.size]
-            synchronized(stripe) {
-                block()
-            }
-        }
-
     private fun isSnapshotStillCurrentLocked(
         descriptor: StoredLocalCoverDescriptor,
         expected: ThumbnailSourceSnapshot,
@@ -704,7 +771,7 @@ class AndroidLocalCoverStore(
         expectedSnapshot: ThumbnailSourceSnapshot,
     ) {
         val thumbFile = thumbnailFileFor(descriptor.digest, requestedSize) ?: return
-        val shouldSkip = withReadLock {
+        val shouldSkip = withDigestReadLock(descriptor.digest) {
             !isSnapshotStillCurrentLocked(descriptor, expectedSnapshot) ||
                 (thumbFile.isFile && thumbFile.length() > 0L)
         }
@@ -717,7 +784,7 @@ class AndroidLocalCoverStore(
                 generateDefaultWebpThumbnail(descriptor.dataFile, requestedSize, sdkIntProvider)
             }
             if (generated == null) {
-                withDigestCommitLock(descriptor.digest) {
+                withDigestWriteLock(descriptor.digest) {
                     if (isSnapshotStillCurrentLocked(descriptor, expectedSnapshot)) {
                         markNoScaleNeeded(taskKey, expectedSnapshot)
                     }
@@ -739,16 +806,25 @@ class AndroidLocalCoverStore(
         bytes: ByteArray,
         expectedSnapshot: ThumbnailSourceSnapshot,
     ) {
-        withDigestCommitLock(descriptor.digest) {
-            if (!isSnapshotStillCurrentLocked(descriptor, expectedSnapshot)) {
-                return@withDigestCommitLock
+        val lockState = resolveDirectoryLockState()
+        lockState.withDirectoryReadLock {
+            val stillCurrentBeforeWrite = lockState.withStripeReadLock(descriptor.digest) {
+                isSnapshotStillCurrentLocked(descriptor, expectedSnapshot)
+            }
+            if (!stillCurrentBeforeWrite) {
+                return@withDirectoryReadLock
             }
             val nonce = UUID.randomUUID().toString()
             val tempThumb = resolveConfinedFile("${descriptor.digest}.bin.$requestedSize.webp.$nonce.tmp")
-                ?: return@withDigestCommitLock
+                ?: return@withDirectoryReadLock
             try {
-                writeBytesAtomic(tempThumb, bytes)
-                replaceFile(tempThumb, thumbFile)
+                fileWriter(tempThumb, bytes)
+                lockState.withStripeWriteLock(descriptor.digest) {
+                    if (!isSnapshotStillCurrentLocked(descriptor, expectedSnapshot)) {
+                        return@withStripeWriteLock
+                    }
+                    replaceFile(tempThumb, thumbFile)
+                }
             } finally {
                 if (tempThumb.exists()) tempThumb.delete()
             }
