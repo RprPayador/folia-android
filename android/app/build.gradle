@@ -103,6 +103,7 @@ android {
         textReport = true
         xmlReport = true
         fatal 'NewApi', 'InlinedApi', 'UnusedAttribute', 'ScopedStorage'
+        disable += 'NewerVersionAvailable'
     }
 }
 
