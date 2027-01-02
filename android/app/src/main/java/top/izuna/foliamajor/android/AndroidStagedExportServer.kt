@@ -18,8 +18,6 @@ import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import java.util.logging.Level
-import java.util.logging.Logger
 
 /**
  * Ephemeral single-use loopback (`127.0.0.1:0`) HTTP server for streaming raw binary export
@@ -29,6 +27,7 @@ import java.util.logging.Logger
  * Kept free of Android framework dependencies so every protocol and security invariant is
  * unit-tested directly on the JVM.
  */
+@Suppress("LongParameterList")
 class AndroidStagedExportServer(
     private val cacheDir: File,
     val sessionId: String = AndroidFileExportHelper.generateExportId(16),
@@ -38,10 +37,10 @@ class AndroidStagedExportServer(
     private val socketReadTimeoutMs: Int = DEFAULT_SOCKET_READ_TIMEOUT_MS,
     private val maxNonUploadConnections: Int = DEFAULT_MAX_NON_UPLOAD_CONNECTIONS,
     private val onSessionClosed: ((sessionId: String, completed: Boolean) -> Unit)? = null,
+    private val logger: FoliaNativeLogger = FoliaNativeLogger.NOOP,
 ) : AutoCloseable {
 
     companion object {
-        private val LOGGER = Logger.getLogger(AndroidStagedExportServer::class.java.name)
         const val TOKEN_HEADER = "x-folia-export-token"
         const val DEFAULT_SESSION_TIMEOUT_MS = 60_000L
         const val DEFAULT_SOCKET_READ_TIMEOUT_MS = 15_000
@@ -101,6 +100,9 @@ class AndroidStagedExportServer(
     override fun close() {
         if (closed.compareAndSet(false, true)) {
             runCatching { serverSocket.close() }
+                .onFailure { err ->
+                    logger.debug("close", "Ignored error while closing staged export server socket", err)
+                }
         }
     }
 
@@ -116,6 +118,7 @@ class AndroidStagedExportServer(
         FINISH_SESSION,
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun runAcceptLoop() {
         val deadlineMs = System.currentTimeMillis() + sessionTimeoutMs
         val nonUploadLimit = maxNonUploadConnections.coerceAtLeast(1)
@@ -129,9 +132,11 @@ class AndroidStagedExportServer(
                 serverSocket.soTimeout = remainingMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                 val socket = try {
                     serverSocket.accept()
-                } catch (_: SocketTimeoutException) {
+                } catch (err: SocketTimeoutException) {
+                    logger.debug("acceptLoop", "Staged export server timed out waiting for client connection", err)
                     break
-                } catch (_: SocketException) {
+                } catch (err: SocketException) {
+                    logger.debug("acceptLoop", "Staged export server socket closed while accepting connections", err)
                     break
                 }
 
@@ -147,8 +152,8 @@ class AndroidStagedExportServer(
                     break
                 }
             }
-        } catch (_: Exception) {
-            // Ensure socket is closed in finally.
+        } catch (err: Exception) {
+            logger.warn("acceptLoop", "Staged export server accept loop terminated with error", err)
         } finally {
             close()
             val uploadCompleted = completed.get()
@@ -162,6 +167,9 @@ class AndroidStagedExportServer(
     private fun notifySessionClosedOnce(uploadCompleted: Boolean) {
         if (closeCallbackInvoked.compareAndSet(false, true)) {
             runCatching { onSessionClosed?.invoke(sessionId, uploadCompleted) }
+                .onFailure { err ->
+                    logger.warn("onSessionClosed", "Staged export session closed callback threw an exception", err)
+                }
         }
     }
 
@@ -172,13 +180,15 @@ class AndroidStagedExportServer(
      * so browser preconnects or stray local probes cannot kill an active export session.
      * Returns [ClientHandleResult.FINISH_SESSION] only after handling an authenticated `PUT`.
      */
+    @Suppress("TooGenericExceptionCaught", "LongMethod", "CyclomaticComplexMethod", "ReturnCount")
     private fun handleClient(socket: Socket): ClientHandleResult {
         val input = BufferedInputStream(socket.getInputStream(), AndroidFileExportHelper.STREAM_CHUNK_BYTES)
         val output = socket.getOutputStream()
 
         val head = try {
             readHttpRequestHead(input)
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logger.warn("readRequestHead", "Failed to parse staged export HTTP request head", err)
             writeJsonResponse(output, 400, "Bad Request", null, """{"error":"invalid-request","message":"Malformed HTTP request"}""")
             return ClientHandleResult.CONTINUE_LISTENING
         } ?: return ClientHandleResult.CONTINUE_LISTENING
@@ -253,11 +263,7 @@ class AndroidStagedExportServer(
             completed.set(true)
             writeJsonResponse(output, 200, "OK", origin, """{"ok":true,"bytesWritten":$totalWritten}""")
         } catch (err: AndroidFileExportHelper.PayloadTooLargeException) {
-            LOGGER.log(
-                Level.WARNING,
-                "[AndroidStagedExportServer] Staged export payload exceeded limit (${err.actualBytes}/${err.maxBytes} bytes)",
-                err,
-            )
+            logger.warn("streamUpload", "Staged export payload exceeded maximum allowed size", err)
             tempFile.delete()
             writeJsonResponse(
                 output,
@@ -266,7 +272,8 @@ class AndroidStagedExportServer(
                 origin,
                 """{"error":"payload-too-large","message":"Export file exceeds the ${maxBytes / (1024 * 1024)} MiB Android limit"}""",
             )
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logger.warn("streamUpload", "Failed to stream staged export payload to disk", err)
             tempFile.delete()
             writeJsonResponse(output, 500, "Internal Server Error", origin, """{"error":"write-failed","message":"Failed to stream staged export"}""")
         }
@@ -423,6 +430,8 @@ class AndroidStagedExportServer(
         runCatching {
             output.write(headers.toString().toByteArray(StandardCharsets.US_ASCII))
             output.flush()
+        }.onFailure { err ->
+            logger.debug("writePreflightResponse", "Failed to write CORS preflight response", err)
         }
     }
 
@@ -448,6 +457,8 @@ class AndroidStagedExportServer(
             output.write(headers.toString().toByteArray(StandardCharsets.US_ASCII))
             output.write(bodyBytes)
             output.flush()
+        }.onFailure { err ->
+            logger.debug("writeJsonResponse", "Failed to write HTTP JSON response", err)
         }
     }
 

@@ -1,5 +1,5 @@
 import { getSyncConfig, isSyncConfigured, setSyncStatus } from './syncConfig';
-import { removeStoredKey } from '../../stores/storagePrimitives';
+import { readStoredString, removeStoredKey, setStoredString } from '../../stores/storagePrimitives';
 import { getRemoteState, testSyncConnection } from './syncClient';
 import type { SyncProviderConfig } from './syncTypes';
 import {
@@ -33,18 +33,13 @@ let isSyncingInProgress = false;
 
 const isBrowser = () => typeof window !== 'undefined';
 
-const getLocalSettingsUpdatedAt = () => (
-    isBrowser() ? window.localStorage.getItem(LOCAL_SETTINGS_UPDATED_AT_KEY) : null
-);
+const getLocalSettingsUpdatedAt = () => readStoredString(LOCAL_SETTINGS_UPDATED_AT_KEY);
 
 const setLocalSettingsUpdatedAt = (updatedAt: string | null) => {
-    if (!isBrowser()) {
-        return;
-    }
     if (updatedAt === null) {
         removeStoredKey(LOCAL_SETTINGS_UPDATED_AT_KEY);
     } else {
-        window.localStorage.setItem(LOCAL_SETTINGS_UPDATED_AT_KEY, updatedAt);
+        setStoredString(LOCAL_SETTINGS_UPDATED_AT_KEY, updatedAt);
     }
 };
 

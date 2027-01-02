@@ -187,7 +187,7 @@ describe('checkDetektBaseline', () => {
             ThrowingExceptionFromFinally: 0,
             ImplicitDefaultLocale: 0,
             UnsafeCallOnNullableType: 0,
-            TooGenericExceptionCaught: 55,
+            TooGenericExceptionCaught: 53,
             EmptyFunctionBlock: 7,
             TooGenericExceptionThrown: 14,
         });
@@ -242,7 +242,7 @@ describe('checkDetektBaseline', () => {
         ['SwallowedException', 0],
         ['ThrowingExceptionFromFinally', 0],
         ['ImplicitDefaultLocale', 0],
-        ['TooGenericExceptionCaught', 55],
+        ['TooGenericExceptionCaught', 53],
         ['EmptyFunctionBlock', 7],
         ['TooGenericExceptionThrown', 14],
     ] as const)(
@@ -251,12 +251,12 @@ describe('checkDetektBaseline', () => {
             const base = {
                 total: MAX_DETEKT_BASELINE_ISSUES,
                 byRule: {
-                    LongMethod: 104,
+                    LongMethod: 101,
                     SwallowedException: 0,
                     ThrowingExceptionFromFinally: 0,
                     ImplicitDefaultLocale: 0,
                     UnsafeCallOnNullableType: 0,
-                    TooGenericExceptionCaught: 55,
+                    TooGenericExceptionCaught: 53,
                     EmptyFunctionBlock: 7,
                     TooGenericExceptionThrown: 14,
                 },
@@ -265,7 +265,7 @@ describe('checkDetektBaseline', () => {
                 total: MAX_DETEKT_BASELINE_ISSUES,
                 byRule: {
                     ...base.byRule,
-                    LongMethod: 103,
+                    LongMethod: 100,
                     [targetRule]: baseCount + 1,
                 },
             };
@@ -343,11 +343,11 @@ describe('checkDetektBaseline', () => {
     });
 
     it('signals ratchet tightening when issue count drops below the ceiling', () => {
-        const reduced = { total: 470, byRule: { LongMethod: 98, SwallowedException: 0 } };
+        const reduced = { total: 450, byRule: { LongMethod: 93, SwallowedException: 0 } };
         const evaluation = evaluateDetektBaseline({
             current: reduced,
             maxIssues: MAX_DETEKT_BASELINE_ISSUES,
-            base: { total: MAX_DETEKT_BASELINE_ISSUES, byRule: { LongMethod: 104, SwallowedException: 0 } },
+            base: { total: MAX_DETEKT_BASELINE_ISSUES, byRule: { LongMethod: 101, SwallowedException: 0 } },
             baseRef: 'origin/main',
             highRiskCeilings: HIGH_RISK_RULE_CEILINGS,
         });

@@ -1,4 +1,5 @@
 import { normalizeAndroidBridgeError } from '../utils/androidBridgeError';
+import { readSessionJson, removeSessionKey, setSessionJson } from '../stores/storagePrimitives';
 import {
     getAndroidNativePlugin,
     isCapacitorNativeAndroid,
@@ -39,30 +40,17 @@ const normalizeCookie = (raw: string): string => (
 );
 
 const readPreviewMap = (): Record<string, { cookie: string; updatedAt: number }> => {
-    if (typeof window === 'undefined') return {};
-    try {
-        const raw = window.sessionStorage?.getItem(PREVIEW_SESSION_COOKIE_KEY);
-        if (!raw) return {};
-        const parsed = JSON.parse(raw) as unknown;
-        return parsed && typeof parsed === 'object'
-            ? parsed as Record<string, { cookie: string; updatedAt: number }>
-            : {};
-    } catch {
-        return {};
-    }
+    const parsed = readSessionJson(PREVIEW_SESSION_COOKIE_KEY);
+    return parsed && typeof parsed === 'object'
+        ? parsed as Record<string, { cookie: string; updatedAt: number }>
+        : {};
 };
 
 const writePreviewMap = (map: Record<string, { cookie: string; updatedAt: number }>): void => {
-    if (typeof window === 'undefined') return;
-    try {
-        const keys = Object.keys(map);
-        if (keys.length === 0) {
-            window.sessionStorage?.removeItem(PREVIEW_SESSION_COOKIE_KEY);
-        } else {
-            window.sessionStorage?.setItem(PREVIEW_SESSION_COOKIE_KEY, JSON.stringify(map));
-        }
-    } catch {
-        // Best-effort session-only persistence.
+    if (Object.keys(map).length === 0) {
+        removeSessionKey(PREVIEW_SESSION_COOKIE_KEY);
+    } else {
+        setSessionJson(PREVIEW_SESSION_COOKIE_KEY, map);
     }
 };
 

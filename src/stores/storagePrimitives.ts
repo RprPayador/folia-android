@@ -4,22 +4,30 @@
 // Moved out of useSettingsUiStore so the domain stores split out of it do not have to import
 // from each other just to read a boolean. Behaviour is unchanged, including the SSR guard.
 
-const getSafeLocalStorage = (): Storage | null => {
+type WebStorageKind = 'localStorage' | 'sessionStorage';
+
+const getSafeStorage = (kind: WebStorageKind): Storage | null => {
     try {
         const windowStorage = typeof window !== 'undefined'
-            ? (window as { localStorage?: Storage }).localStorage
+            ? (window as { localStorage?: Storage; sessionStorage?: Storage })[kind]
             : undefined;
         if (windowStorage) {
             return windowStorage;
         }
-        if (typeof localStorage !== 'undefined') {
-            return localStorage;
+        const globalStorage = kind === 'localStorage'
+            ? (typeof localStorage !== 'undefined' ? localStorage : undefined)
+            : (typeof sessionStorage !== 'undefined' ? sessionStorage : undefined);
+        if (globalStorage) {
+            return globalStorage;
         }
         return null;
     } catch {
         return null;
     }
 };
+
+const getSafeLocalStorage = (): Storage | null => getSafeStorage('localStorage');
+const getSafeSessionStorage = (): Storage | null => getSafeStorage('sessionStorage');
 
 export const getStoredBoolean = (key: string, fallback: boolean) => {
     const storage = getSafeLocalStorage();
@@ -59,16 +67,16 @@ export const setStoredString = (key: string, value: string) => {
     }
 };
 
-/** The stored string, or null where there is none (or the storage cannot be read). */
-export const readStoredString = (key: string): string | null => {
+/** The stored string, or null where there is none (or `unavailableFallback` when storage cannot be read). */
+export const readStoredString = (key: string, unavailableFallback: string | null = null): string | null => {
     const storage = getSafeLocalStorage();
     if (!storage) {
-        return null;
+        return unavailableFallback;
     }
     try {
         return storage.getItem(key);
     } catch {
-        return null;
+        return unavailableFallback;
     }
 };
 
@@ -100,14 +108,15 @@ export const readStoredJson = (key: string, onParseError?: (error: unknown) => v
 };
 
 /** Serializes and stores a JSON value safely, ignoring storage quota or security failures. */
-export const setStoredJson = (key: string, value: unknown): void => {
+export const setStoredJson = (key: string, value: unknown, onWriteError?: (error: unknown) => void): void => {
     const storage = getSafeLocalStorage();
     if (!storage) {
         return;
     }
     try {
         storage.setItem(key, JSON.stringify(value));
-    } catch {
+    } catch (error) {
+        onWriteError?.(error);
         // Storage may be unavailable or full in restricted WebViews; keep in-memory state.
     }
 };
@@ -132,6 +141,72 @@ export const listStoredKeysStartingWith = (prefixes: readonly string[]): string[
 
 export const removeStoredKey = (key: string) => {
     const storage = getSafeLocalStorage();
+    if (!storage) {
+        return;
+    }
+    try {
+        storage.removeItem(key);
+    } catch {
+        // Storage may be unavailable in restricted WebViews; ignore deletion failure.
+    }
+};
+
+/** The session-stored string, or null where there is none (or sessionStorage cannot be read). */
+export const readSessionString = (key: string): string | null => {
+    const storage = getSafeSessionStorage();
+    if (!storage) {
+        return null;
+    }
+    try {
+        return storage.getItem(key);
+    } catch {
+        return null;
+    }
+};
+
+/** Stores a string in sessionStorage safely, ignoring quota or security failures. */
+export const setSessionString = (key: string, value: string): void => {
+    const storage = getSafeSessionStorage();
+    if (!storage) {
+        return;
+    }
+    try {
+        storage.setItem(key, value);
+    } catch {
+        // Storage may be unavailable or full in restricted WebViews; keep in-memory state.
+    }
+};
+
+/** Parses session-stored JSON safely, returning null when missing, unreadable, or malformed. */
+export const readSessionJson = (key: string, onParseError?: (error: unknown) => void): unknown => {
+    const stored = readSessionString(key);
+    if (!stored) {
+        return null;
+    }
+    try {
+        return JSON.parse(stored) as unknown;
+    } catch (error) {
+        onParseError?.(error);
+        return null;
+    }
+};
+
+/** Serializes and stores a JSON value in sessionStorage safely, ignoring quota or security failures. */
+export const setSessionJson = (key: string, value: unknown): void => {
+    const storage = getSafeSessionStorage();
+    if (!storage) {
+        return;
+    }
+    try {
+        storage.setItem(key, JSON.stringify(value));
+    } catch {
+        // Storage may be unavailable or full in restricted WebViews; keep in-memory state.
+    }
+};
+
+/** Removes a key from sessionStorage safely, ignoring unavailable-storage failures. */
+export const removeSessionKey = (key: string): void => {
+    const storage = getSafeSessionStorage();
     if (!storage) {
         return;
     }

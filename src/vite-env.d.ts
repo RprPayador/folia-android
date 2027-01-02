@@ -3,6 +3,7 @@
 import type { ModClearCacheResult, ModClearSourceDataResult, ModExportProgress, ModFfmpegStatus, ModLogEntry, ModMainCallStats, ModMarketCatalogResult, ModMarketProgress, ModRpcMessage, ModRuntimeInfo, ModRuntimeSnapshot, ModSecretChange, ModSourceDataResult, ModSourceState, ModSourceStatesPayload, ModSourceUsageResult, ModStorageUsageResult } from './mods/types';
 import type { AlphaVideoExportProgress, AlphaVideoFormatId, AlphaVideoExportRequest, AlphaVideoExportResult, VideoExportFfmpegChooseResult, VideoExportFfmpegStatus } from './types/videoExport';
 import type { PerfCheckProcessMemory, PerfCheckSettings } from './components/perfCheck/perfCheckTypes';
+import type { SceneAcousticsApi } from './services/sceneSound/acousticsTypes';
 
 declare global {
   const __COMMIT_HASH__: string;
@@ -818,6 +819,12 @@ declare global {
       onDebugMemorySample?: (callback: (sample: DebugMemorySample) => void) => () => void;
       /** One-way stage marks from the automix session into the runtime log. */
       diagMark?: (text: string) => void;
+      /** The scene engine's room sound (Steam Audio, electron/acoustics/host.cjs). */
+      sceneAcoustics?: SceneAcousticsApi;
+      /** A small picture of a scene's surface, to light the scene by it (electron/scenes/screenCapture.cjs). */
+      sceneScreen?: {
+        capture: (request: { x: number; y: number; width: number; height: number; outWidth: number; outHeight: number }) => Promise<Uint8Array | null>;
+      };
       /**
        * Old automix models in the folder an earlier version (up to 0.7.20) let the listener choose:
        * where, how many and how big, or null when there is nothing to ask about.
@@ -1035,6 +1042,17 @@ declare global {
       onStagePlayerControlRequest: (callback: (request: StagePlayerControlRequest) => void) => () => void;
       onStagePlayerQueueRequest: (callback: (request: StagePlayerQueueRequest) => void) => () => void;
       onStagePlayerSearchRequest: (callback: (request: StagePlayerSearchRequest) => void) => () => void;
+      /** Debug helper: inspects computed font styles and Chromium platform fonts for a CSS selector. */
+      debugGetRenderedFonts?: (selector: string) => Promise<{
+        selector: string;
+        tagName: string;
+        className: string;
+        textSample: string;
+        declaredFontFamily: string;
+        declaredFontSize: string;
+        declaredFontWeight: string;
+        platformFonts: Array<{ familyName: string; postScriptName?: string; isCustomFont: boolean; glyphCount: number }>;
+      }>;
       mods?: {
         listMods: () => Promise<{ mods: ModRuntimeInfo[]; ffmpeg: ModFfmpegStatus; directories: string[]; startSkipped?: boolean; builtinDirectory?: string | null; sourceStates?: Record<string, ModSourceState> }>;
         setModEnabled: (modId: string, enabled: boolean) => Promise<{ ok: boolean; error?: string; mods: ModRuntimeInfo[] }>;

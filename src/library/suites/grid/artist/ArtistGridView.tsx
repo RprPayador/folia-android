@@ -5,6 +5,7 @@ import { ChevronLeft, ListMusic, ListPlus, RefreshCw } from 'lucide-react';
 import GridPanelToggleIndicator from '../shared/GridPanelToggleIndicator';
 import { useTranslation } from 'react-i18next';
 import { SongResult, Theme } from '../../../../types';
+import { readSessionJson, removeSessionKey, setSessionJson } from '../../../../stores/storagePrimitives';
 import { getSizedCoverUrl } from '../../../../utils/coverUrl';
 import { getSongCoverUrl } from '../../../../services/onlineMusic/songMetadata';
 import type { LibraryArtistResource } from '../../../core/artist/artist.contract';
@@ -143,19 +144,14 @@ export const ARTIST_GRID_STATE_STORAGE_PREFIX = 'folia_artist_grid_state:v2:';
 export const artistGridStateStorageKey = (sessionKey: string): string => `${ARTIST_GRID_STATE_STORAGE_PREFIX}${sessionKey}`;
 
 const readStoredArtistGridState = (storageKey: string): StoredArtistGridNavigationState | null => {
-    try {
-        const saved = sessionStorage.getItem(storageKey);
-        if (!saved) return null;
-        const parsed = JSON.parse(saved) as Partial<StoredArtistGridNavigationState>;
-        return {
-            focusedIndex: Number.isFinite(parsed.focusedIndex) ? Number(parsed.focusedIndex) : 1,
-            dragX: Number.isFinite(parsed.dragX) ? Number(parsed.dragX) : NaN,
-            dragY: Number.isFinite(parsed.dragY) ? Number(parsed.dragY) : NaN,
-        };
-    } catch {
-        sessionStorage.removeItem(storageKey);
-        return null;
-    }
+    const raw = readSessionJson(storageKey, () => removeSessionKey(storageKey));
+    if (!raw || typeof raw !== 'object') return null;
+    const parsed = raw as Partial<StoredArtistGridNavigationState>;
+    return {
+        focusedIndex: Number.isFinite(parsed.focusedIndex) ? Number(parsed.focusedIndex) : 1,
+        dragX: Number.isFinite(parsed.dragX) ? Number(parsed.dragX) : NaN,
+        dragY: Number.isFinite(parsed.dragY) ? Number(parsed.dragY) : NaN,
+    };
 };
 
 /**
@@ -633,7 +629,7 @@ const ArtistGridView: React.FC<ArtistGridViewProps> = ({
             dragX: dragX.get(),
             dragY: dragY.get(),
         };
-        sessionStorage.setItem(navigationStorageKey, JSON.stringify(state));
+        setSessionJson(navigationStorageKey, state);
         useLibraryBrowseSessionStore.getState().setFocusedEntry(sessionKey, gridItemEntryKey(gridItems[safeIndex]));
     }, [dragX, dragY, gridItems, navigationStorageKey, sessionKey]);
 

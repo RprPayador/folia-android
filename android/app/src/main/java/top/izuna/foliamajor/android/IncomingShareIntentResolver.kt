@@ -1,7 +1,7 @@
 package top.izuna.foliamajor.android
 
 import top.izuna.foliamajor.android.source.DetectedVerificationLink
-import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
+import top.izuna.foliamajor.android.source.SourceWebLoginPolicy
 import java.net.URI
 import java.util.Locale
 
@@ -114,7 +114,7 @@ internal object IncomingShareIntentResolver {
     fun resolve(
         input: IncomingShareInput?,
         verificationLinkExtractor: (String?) -> DetectedVerificationLink? = {
-            SourceWebViewLoginDialog.extractVerificationLink(it)
+            SourceWebLoginPolicy.extractVerificationLink(it)
         },
         nextSeq: () -> Long = { 1L },
     ): IncomingShareResolution {
@@ -153,7 +153,7 @@ internal object IncomingShareIntentResolver {
         input: IncomingShareInput?,
         intentState: MainActivityIntentState,
         verificationLinkExtractor: (String?) -> DetectedVerificationLink? = {
-            SourceWebViewLoginDialog.extractVerificationLink(it)
+            SourceWebLoginPolicy.extractVerificationLink(it)
         },
         nextSeq: () -> Long = { 1L },
     ): IncomingShareDispatchOutcome {

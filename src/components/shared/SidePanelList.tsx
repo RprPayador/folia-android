@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence, useTransform } from 'framer-motion';
 import { X, Play, Plus, NotebookPen } from 'lucide-react';
-import { List as VirtualList } from 'react-window';
+import { List as VirtualList, type ListImperativeAPI, type RowComponentProps } from 'react-window';
 import { useTranslation } from 'react-i18next';
+import type { SongResult } from '../../types';
 import { getSizedCoverUrl } from '../../utils/coverUrl';
 import { getSongArtistLabel, getSongCoverUrl } from '../../services/onlineMusic/songMetadata';
 import { useSidePanelBottomPx } from '../../hooks/usePlayerBottomBarBottomPx';
@@ -26,7 +27,12 @@ export interface SidePanelListProps<T> {
     headerActions?: React.ReactNode;
 }
 
-const RowComponent = ({ index, style, items, renderItem }: any): React.ReactElement => {
+interface SidePanelRowProps<T> {
+    items: T[];
+    renderItem: (item: T, index: number, style: React.CSSProperties) => React.ReactNode;
+}
+
+const RowComponent = <T,>({ index, style, items, renderItem }: RowComponentProps<SidePanelRowProps<T>>): React.ReactElement => {
     return <>{renderItem(items[index], index, style)}</>;
 };
 
@@ -47,7 +53,7 @@ export function SidePanelList<T>({
     const { t } = useTranslation();
     const [listHeight, setListHeight] = useState(400);
     const listContainerRef = useRef<HTMLDivElement>(null);
-    const virtualListRef = useRef<any>(null);
+    const virtualListRef = useRef<ListImperativeAPI>(null);
     const bottomBarBottomPx = useSidePanelBottomPx();
     const panelBottom = useTransform(
         bottomBarBottomPx,
@@ -175,7 +181,7 @@ export function SidePanelList<T>({
 
 // Reusable list item for tracks
 export const TrackListItem = React.memo<{
-    track: any;
+    track: SongResult;
     index: number;
     style: React.CSSProperties;
     onPlay: () => void;
@@ -278,9 +284,15 @@ export const TrackListItem = React.memo<{
     );
 });
 
+export interface CollectionListItemData {
+    name?: React.ReactNode;
+    coverUrl?: string | null;
+    description?: React.ReactNode;
+}
+
 // Reusable list item for collections
 export const CollectionListItem = React.memo<{
-    item: any;
+    item: CollectionListItemData;
     index: number;
     style: React.CSSProperties;
     onClick: () => void;

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { readStoredJson, removeStoredKey, setStoredJson } from '../stores/storagePrimitives';
 
 // src/hooks/useAudioOutputDevices.ts
 // Lazily enumerates audio output devices for the playback settings panel.
@@ -34,38 +35,25 @@ const stopMediaStream = (stream: MediaStream | null) => {
 };
 
 const readSelectedDeviceLabel = (deviceId: string): string => {
-    if (typeof window === 'undefined' || !deviceId) {
+    if (!deviceId) {
         return '';
     }
 
-    try {
-        const stored = localStorage.getItem(SELECTED_DEVICE_LABEL_STORAGE_KEY);
-        if (!stored) {
-            return '';
-        }
-
-        const parsed = JSON.parse(stored) as { deviceId?: string; label?: string; };
-        return parsed?.deviceId === deviceId ? (parsed.label ?? '') : '';
-    } catch {
+    const raw = readStoredJson(SELECTED_DEVICE_LABEL_STORAGE_KEY);
+    if (!raw || typeof raw !== 'object') {
         return '';
     }
+    const parsed = raw as { deviceId?: string; label?: string; };
+    return parsed.deviceId === deviceId ? (parsed.label ?? '') : '';
 };
 
 const writeSelectedDeviceLabel = (deviceId: string, label: string) => {
-    if (typeof window === 'undefined') {
+    if (!deviceId || !label) {
+        removeStoredKey(SELECTED_DEVICE_LABEL_STORAGE_KEY);
         return;
     }
 
-    try {
-        if (!deviceId || !label) {
-            localStorage.removeItem(SELECTED_DEVICE_LABEL_STORAGE_KEY);
-            return;
-        }
-
-        localStorage.setItem(SELECTED_DEVICE_LABEL_STORAGE_KEY, JSON.stringify({ deviceId, label }));
-    } catch {
-        // Storage can be unavailable or full; the label is a nicety, never a correctness requirement.
-    }
+    setStoredJson(SELECTED_DEVICE_LABEL_STORAGE_KEY, { deviceId, label });
 };
 
 /**

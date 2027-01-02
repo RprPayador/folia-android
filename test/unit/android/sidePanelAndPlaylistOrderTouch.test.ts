@@ -191,7 +191,13 @@ describe('SidePanelList Android back, safe-area & coarse pointer touch support',
 
         await act(async () => {
             root?.render(React.createElement(TrackListItem, {
-                track: { id: 't1', name: 'Song 1', artist: 'Artist 1', coverUrl: '' },
+                track: {
+                    id: 't1',
+                    name: 'Song 1',
+                    artists: [{ id: 1, name: 'Artist 1' }],
+                    album: { id: 1, name: 'Album 1', coverUrl: '' },
+                    durationMs: 180000,
+                },
                 index: 0,
                 style: {},
                 onPlay: vi.fn(),

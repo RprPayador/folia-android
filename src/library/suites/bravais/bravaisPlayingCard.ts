@@ -1,3 +1,5 @@
+import { readSessionString, removeSessionKey, setSessionJson } from '../../../stores/storagePrimitives';
+
 // src/library/suites/bravais/bravaisPlayingCard.ts
 // 「从墙上播放」之后要保持展开的那张聚焦卡（实测反馈 fb3）：记的是层 key + 条目 key（不是 slot：回来时墙可能换了起点、
 // 循环偏移，同一首在别的位置），回到这一层时展开正在播放的那首。全局只记一份（同一时间只有一张聚焦卡）。
@@ -12,14 +14,6 @@ export type BravaisPlayingCard = {
 };
 
 export const BRAVAIS_PLAYING_CARD_STORAGE_KEY = 'folia_bravais_playing_card:v1';
-
-const storage = (): Storage | null => {
-    try {
-        return typeof sessionStorage === 'undefined' ? null : sessionStorage;
-    } catch {
-        return null;
-    }
-};
 
 /** 解析一份记录；任何字段坏了就当没有。 */
 export const parseBravaisPlayingCard = (raw: string | null): BravaisPlayingCard | null => {
@@ -36,28 +30,16 @@ export const parseBravaisPlayingCard = (raw: string | null): BravaisPlayingCard 
     }
 };
 
-export const readBravaisPlayingCard = (): BravaisPlayingCard | null => {
-    try {
-        return parseBravaisPlayingCard(storage()?.getItem(BRAVAIS_PLAYING_CARD_STORAGE_KEY) ?? null);
-    } catch {
-        return null;
-    }
-};
+export const readBravaisPlayingCard = (): BravaisPlayingCard | null => (
+    parseBravaisPlayingCard(readSessionString(BRAVAIS_PLAYING_CARD_STORAGE_KEY))
+);
 
 /** 从墙上播放了这一项（或回来时正在播放的换成了同一层里的另一首）：记下它。 */
 export const armBravaisPlayingCard = (layerKey: string, entryKey: string) => {
-    try {
-        storage()?.setItem(BRAVAIS_PLAYING_CARD_STORAGE_KEY, JSON.stringify({ layerKey, entryKey }));
-    } catch {
-        // 配额满了或被禁用：回来时不展开而已。
-    }
+    setSessionJson(BRAVAIS_PLAYING_CARD_STORAGE_KEY, { layerKey, entryKey });
 };
 
 /** 用户自己收起了那张卡、或展开了别的歌：不再保持。 */
 export const disarmBravaisPlayingCard = () => {
-    try {
-        storage()?.removeItem(BRAVAIS_PLAYING_CARD_STORAGE_KEY);
-    } catch {
-        // 同上。
-    }
+    removeSessionKey(BRAVAIS_PLAYING_CARD_STORAGE_KEY);
 };

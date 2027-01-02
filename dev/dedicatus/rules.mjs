@@ -13,6 +13,7 @@ export const BOUNDARY_RULES = [
         code: 'D102',
         from: /^src\/utils\//,
         to: /^src\/(components|hooks|stores|library\/(suites|app|core\/(state|bindings)))\//,
+        when: (_from, to) => to !== 'src/stores/storagePrimitives.ts',
         why: '纯变换不应依赖 UI 或状态',
     },
     {

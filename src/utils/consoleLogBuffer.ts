@@ -1,3 +1,5 @@
+import { readStoredString, setStoredString } from '../stores/storagePrimitives';
+
 // src/utils/consoleLogBuffer.ts
 // Keeps the last few hundred console lines in memory, so the debug overlay can show them.
 //
@@ -83,24 +85,13 @@ const CAPTURE_KEY = 'console_log_capture';
  * happens is a log nobody ever has when they need one. The switch is here for someone who wants the
  * app to spend nothing on it, not as a gate on the feature.
  */
-let capturing = (() => {
-    if (typeof window === 'undefined') return true;
-    try {
-        return localStorage.getItem(CAPTURE_KEY) !== 'off';
-    } catch {
-        return true;
-    }
-})();
+let capturing = readStoredString(CAPTURE_KEY) !== 'off';
 
 export const isConsoleCaptureEnabled = () => capturing;
 
 export const setConsoleCaptureEnabled = (enabled: boolean) => {
     capturing = enabled;
-    try {
-        localStorage.setItem(CAPTURE_KEY, enabled ? 'on' : 'off');
-    } catch {
-        // Blocked storage: the choice still applies to this session, it just does not last.
-    }
+    setStoredString(CAPTURE_KEY, enabled ? 'on' : 'off');
     // Holding on to lines somebody just said they did not want is the wrong answer, and it also
     // makes the panel's line count lie about what is still being collected.
     if (!enabled) clearConsoleLog();

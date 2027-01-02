@@ -3,6 +3,7 @@ package top.izuna.foliamajor.android.media
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import top.izuna.foliamajor.android.FoliaNativeLogger
 import top.izuna.foliamajor.android.local.AndroidLocalCoverStore
 
 data class RecentPlaybackTrack(
@@ -55,6 +56,7 @@ internal class RecentPlaybackStore(
     private val storage: RecentPlaybackStorage,
     private val inlineCoverPersister: ((String) -> String?)? = null,
     private val positionPersistThrottleMs: Long = DEFAULT_POSITION_PERSIST_THROTTLE_MS,
+    private val logger: FoliaNativeLogger = FoliaNativeLogger.NOOP,
 ) {
     companion object {
         const val MAX_QUEUE_ITEMS = 20
@@ -218,12 +220,13 @@ internal class RecentPlaybackStore(
         updatedSnapshot
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun persistSnapshotLocked(snapshot: RecentPlaybackSnapshot, nowWallMs: Long) {
         try {
             storage.write(serializeSnapshot(snapshot))
             lastPersistedWallMs = nowWallMs
-        } catch (_: Exception) {
-            // Keep in-memory cache even if disk write fails
+        } catch (err: Exception) {
+            logger.warn("persistSnapshot", "Failed to persist recent playback snapshot", err)
         }
     }
 
@@ -364,6 +367,7 @@ internal class RecentPlaybackStore(
         return snapshot
     }
 
+    @Suppress("TooGenericExceptionCaught")
     fun clear() = synchronized(lock) {
         cached = null
         loaded = true
@@ -371,8 +375,8 @@ internal class RecentPlaybackStore(
         lastPersistedWallMs = 0L
         try {
             storage.clear()
-        } catch (_: Exception) {
-            // Ignore storage errors
+        } catch (err: Exception) {
+            logger.warn("clear", "Failed to clear persisted recent playback snapshot", err)
         }
     }
 
@@ -399,6 +403,7 @@ internal class RecentPlaybackStore(
         put("requiresNetwork", track.requiresNetwork)
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun parseSnapshot(raw: String?): RecentPlaybackSnapshot? {
         if (raw.isNullOrBlank()) return null
         return try {
@@ -421,7 +426,8 @@ internal class RecentPlaybackStore(
                 queue = queue,
                 updatedAtMs = root.optLong("updatedAtMs", 0L),
             )
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            logger.warn("parseSnapshot", "Failed to parse persisted recent playback snapshot", err)
             null
         }
     }

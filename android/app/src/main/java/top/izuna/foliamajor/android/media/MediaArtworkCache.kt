@@ -1,5 +1,6 @@
 package top.izuna.foliamajor.android.media
 
+import top.izuna.foliamajor.android.FoliaNativeLogger
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -19,8 +20,9 @@ internal class MediaArtworkCache(
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
     private val touchThrottleMs: Long = DEFAULT_TOUCH_THROTTLE_MS,
     private val nowWallMs: () -> Long = { System.currentTimeMillis() },
+    private val logger: FoliaNativeLogger = FoliaNativeLogger.NOOP,
 ) {
-    private val lock: Any = directoryLockFor(rootCacheDir)
+    private val lock: Any = directoryLockFor(rootCacheDir, logger)
     internal val lruEvictionScanCount = AtomicInteger(0)
     internal val lastModifiedTouchCount = AtomicInteger(0)
 
@@ -105,6 +107,7 @@ internal class MediaArtworkCache(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun writeBytesAtomically(fileName: String, bytes: ByteArray): Boolean {
         if (!isValidCacheFileName(fileName)) return false
         synchronized(lock) {
@@ -134,7 +137,8 @@ internal class MediaArtworkCache(
                 lastModifiedTouchCount.incrementAndGet()
                 evictLruIfNeededLocked(dir)
                 true
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                logger.warn("writeBytesAtomically", "Failed to write artwork cache file atomically", err)
                 temp.delete()
                 false
             }
@@ -159,11 +163,13 @@ internal class MediaArtworkCache(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun isInsideArtworkDir(dir: File, candidate: File): Boolean = try {
         val dirCanonical = dir.canonicalPath
         val fileCanonical = candidate.canonicalPath
         fileCanonical.startsWith(dirCanonical + File.separator)
-    } catch (_: Exception) {
+    } catch (err: Exception) {
+        logger.debug("isInsideArtworkDir", "Failed to canonicalize artwork path during containment check", err)
         false
     }
 
@@ -180,17 +186,24 @@ internal class MediaArtworkCache(
         private val directoryLocksLock = Any()
         private val directoryLocks = HashMap<String, WeakReference<Any>>()
 
-        private fun canonicalArtworkDirKey(cacheDir: File): String {
+        private fun canonicalArtworkDirKey(
+            cacheDir: File,
+            logger: FoliaNativeLogger = FoliaNativeLogger.NOOP,
+        ): String {
             val canonicalCacheDir = try {
                 cacheDir.canonicalFile
-            } catch (_: IOException) {
+            } catch (err: IOException) {
+                logger.debug("canonicalArtworkDirKey", "Failed to canonicalize artwork cache root directory; falling back to absolute path", err)
                 cacheDir.absoluteFile
             }
             return File(canonicalCacheDir, ARTWORK_CACHE_SUBDIR).path
         }
 
-        internal fun directoryLockFor(cacheDir: File): Any {
-            val key = canonicalArtworkDirKey(cacheDir)
+        internal fun directoryLockFor(
+            cacheDir: File,
+            logger: FoliaNativeLogger = FoliaNativeLogger.NOOP,
+        ): Any {
+            val key = canonicalArtworkDirKey(cacheDir, logger)
             synchronized(directoryLocksLock) {
                 val existing = directoryLocks[key]?.get()
                 if (existing != null) {
@@ -216,8 +229,9 @@ internal class MediaArtworkCache(
         internal fun cleanArtworkCacheForNativeClear(
             cacheDir: File,
             protectedFileNames: Set<String> = emptySet(),
+            logger: FoliaNativeLogger = FoliaNativeLogger.NOOP,
         ) {
-            val dirLock = directoryLockFor(cacheDir)
+            val dirLock = directoryLockFor(cacheDir, logger)
             synchronized(dirLock) {
                 val dir = File(cacheDir, ARTWORK_CACHE_SUBDIR)
                 if (!dir.exists() || !dir.isDirectory) return

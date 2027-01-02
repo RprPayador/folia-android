@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { readStoredJson, setStoredJson } from '../../../stores/storagePrimitives';
 import type { LibraryHiddenCollections, LibraryHiddenScope } from '../directory/directory.contract';
 import { parseHiddenCollections, setHiddenCollection, toggleHiddenCollection } from '../directory/directoryVisibility';
 
@@ -10,22 +11,12 @@ import { parseHiddenCollections, setHiddenCollection, toggleHiddenCollection } f
 
 const HIDDEN_COLLECTIONS_STORAGE_KEY = 'hidden_grid_playlists';
 
-const readStoredHiddenCollections = (): LibraryHiddenCollections => {
-    if (typeof window === 'undefined') return {};
-    try {
-        const stored = localStorage.getItem(HIDDEN_COLLECTIONS_STORAGE_KEY);
-        return parseHiddenCollections(stored ? JSON.parse(stored) : {});
-    } catch {
-        return {};
-    }
-};
+const readStoredHiddenCollections = (): LibraryHiddenCollections => (
+    parseHiddenCollections(readStoredJson(HIDDEN_COLLECTIONS_STORAGE_KEY) ?? {})
+);
 
 const writeStoredHiddenCollections = (table: LibraryHiddenCollections) => {
-    try {
-        localStorage.setItem(HIDDEN_COLLECTIONS_STORAGE_KEY, JSON.stringify(table));
-    } catch {
-        // Keep the visibility change for this session when storage is unavailable.
-    }
+    setStoredJson(HIDDEN_COLLECTIONS_STORAGE_KEY, table);
 };
 
 type HiddenCollectionsState = {

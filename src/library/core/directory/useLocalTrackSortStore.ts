@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { readStoredString, setStoredString } from '../../../stores/storagePrimitives';
 import type { LocalSongFolderSortDirection, LocalSongFolderSortField } from '../../../utils/localSongSorting';
 
 // src/library/core/directory/useLocalTrackSortStore.ts
@@ -9,15 +10,13 @@ const LOCAL_TRACK_SORT_FIELD_STORAGE_KEY = 'local_track_sort_field';
 const LOCAL_TRACK_SORT_DIRECTION_STORAGE_KEY = 'local_track_sort_direction';
 
 const readField = (): LocalSongFolderSortField => {
-    if (typeof window === 'undefined') return 'fileName';
-    const stored = localStorage.getItem(LOCAL_TRACK_SORT_FIELD_STORAGE_KEY);
+    const stored = readStoredString(LOCAL_TRACK_SORT_FIELD_STORAGE_KEY);
     return stored === 'fileLastModified' || stored === 'albumTrack' ? stored : 'fileName';
 };
 
-const readDirection = (): LocalSongFolderSortDirection => {
-    if (typeof window === 'undefined') return 'asc';
-    return localStorage.getItem(LOCAL_TRACK_SORT_DIRECTION_STORAGE_KEY) === 'desc' ? 'desc' : 'asc';
-};
+const readDirection = (): LocalSongFolderSortDirection => (
+    readStoredString(LOCAL_TRACK_SORT_DIRECTION_STORAGE_KEY) === 'desc' ? 'desc' : 'asc'
+);
 
 type LocalTrackSortState = {
     field: LocalSongFolderSortField;
@@ -30,11 +29,11 @@ export const useLocalTrackSortStore = create<LocalTrackSortState>(set => ({
     field: readField(),
     direction: readDirection(),
     setField: (field) => {
-        localStorage.setItem(LOCAL_TRACK_SORT_FIELD_STORAGE_KEY, field);
+        setStoredString(LOCAL_TRACK_SORT_FIELD_STORAGE_KEY, field);
         set({ field });
     },
     setDirection: (direction) => {
-        localStorage.setItem(LOCAL_TRACK_SORT_DIRECTION_STORAGE_KEY, direction);
+        setStoredString(LOCAL_TRACK_SORT_DIRECTION_STORAGE_KEY, direction);
         set({ direction });
     },
 }));

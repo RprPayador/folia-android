@@ -182,12 +182,33 @@ class SystemBarsStateTracker(initial: SystemBarsState = SystemBarsState.DEFAULT)
     @Volatile
     private var lightSystemBars: Boolean = false
 
+    @Volatile
+    private var explicitLightSystemBars: Boolean = false
+
     private var lastDispatched: SystemBarsState? = null
 
     fun snapshot(): SystemBarsState = current
 
     fun isLightSystemBars(): Boolean = lightSystemBars
 
+    fun hasExplicitLightSystemBars(): Boolean = explicitLightSystemBars
+
+    @Synchronized
+    fun setExplicitLightSystemBars(light: Boolean) {
+        lightSystemBars = light
+        explicitLightSystemBars = true
+    }
+
+    @Synchronized
+    fun setThemeDefaultLightSystemBars(light: Boolean): Boolean {
+        if (explicitLightSystemBars) {
+            return false
+        }
+        lightSystemBars = light
+        return true
+    }
+
+    @Synchronized
     fun setLightSystemBars(light: Boolean) {
         lightSystemBars = light
     }
@@ -205,6 +226,7 @@ class SystemBarsStateTracker(initial: SystemBarsState = SystemBarsState.DEFAULT)
     @Synchronized
     fun markPageReloaded() {
         lastDispatched = null
+        explicitLightSystemBars = false
     }
 
     @Synchronized

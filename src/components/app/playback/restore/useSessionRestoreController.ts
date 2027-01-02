@@ -9,8 +9,10 @@ import type { ThemeCacheSongKey } from '../../../../services/themeCache';
 import { restorePlaybackSourceForSong, type RestorePlaybackSourceOutcome } from './restorePlaybackSource';
 import { forgetPlaybackCache } from '../persistPlaybackCache';
 import {
+    getLocalSnapshotSongId,
     getPlaybackSongKey,
     isExternalAudioPlaybackSong,
+    isLocalSnapshotSong,
     isStagePlaybackSong,
     normalizePlaybackSongSource,
 } from '../../../../utils/appPlaybackGuards';
@@ -169,11 +171,7 @@ export function useSessionRestoreController({
                 // the next save of the queue does not lose it. A song its platform is there and cannot play is.
                 lastQueue = lastQueue?.filter(song => isRestoredSongPlayable(song) || isSongSourceMissing(song)) ?? null;
 
-                const containsLocalSnapshot = [lastSong, ...(lastQueue || [])].some(song => (
-                    Boolean((song as any).isLocal)
-                    || Boolean((song as any).localRef?.songId)
-                    || Boolean((song as any).localData?.id)
-                ));
+                const containsLocalSnapshot = [lastSong, ...(lastQueue || [])].some(isLocalSnapshotSong);
                 let localLibraryReadFailed = false;
                 if (containsLocalSnapshot) {
                     let localSongsAndCatalog: [Awaited<ReturnType<typeof getLocalSongs>>, Awaited<ReturnType<typeof getLocalLibraryCatalogSnapshot>>] | null = null;
@@ -190,7 +188,7 @@ export function useSessionRestoreController({
                         const [localSongs, catalog] = localSongsAndCatalog;
                         const songsById = new Map(localSongs.map(song => [song.id, song]));
                         const rebuild = (cached: SongResult): SongResult | null => {
-                            const songId = (cached as any).localRef?.songId || (cached as any).localData?.id;
+                            const songId = getLocalSnapshotSongId(cached);
                             if (!songId) return cached;
                             const localSong = songsById.get(songId);
                             if (!localSong) return null;

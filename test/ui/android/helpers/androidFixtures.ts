@@ -552,6 +552,24 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
     }) => {
         const preservedLayout = sessionStorage.getItem('android_test_streaming_layout');
         const preserveSnapshots = sessionStorage.getItem('android_test_preserve_snapshots') === '1';
+        const preservedKeysRaw = sessionStorage.getItem('android_test_preserve_local_storage_keys');
+        const preservedLocalStorageEntries: Array<[string, string]> = [];
+        if (preservedKeysRaw) {
+            try {
+                const keys = JSON.parse(preservedKeysRaw) as unknown;
+                if (Array.isArray(keys)) {
+                    for (const key of keys) {
+                        if (typeof key !== 'string' || !key) continue;
+                        const value = localStorage.getItem(key);
+                        if (value !== null) {
+                            preservedLocalStorageEntries.push([key, value]);
+                        }
+                    }
+                }
+            } catch {
+                // Ignore malformed test key preservation payload.
+            }
+        }
         const restoredFromSavedState = sessionStorage.getItem('android_test_restored_from_saved_state') === '1';
         const launchContextMode = sessionStorage.getItem('android_test_launch_context_mode') || 'global';
         const preservedUiSnapshot = preserveSnapshots
@@ -577,6 +595,9 @@ export async function installAndroidBaseState(page: Page, options: AndroidBaseSt
         }
         if (preservedLastAppView !== null) {
             localStorage.setItem('last_app_view', preservedLastAppView);
+        }
+        for (const [key, value] of preservedLocalStorageEntries) {
+            localStorage.setItem(key, value);
         }
         if (restoredFromSavedState && launchContextMode === 'global') {
             (window as unknown as { __foliaAndroidLaunchContext?: unknown }).__foliaAndroidLaunchContext = {
@@ -1559,4 +1580,18 @@ export async function armAndroidActivityRecreation(
         }
         sessionStorage.setItem('android_test_launch_context_mode', contextMode);
     }, [restored, preserve, mode] as const);
+}
+
+/**
+ * Arms one-shot preservation of specific `localStorage` keys across the immediately following
+ * `page.reload()` so persistence E2E tests can verify real storage hydration without altering
+ * default session isolation for other tests.
+ */
+export async function preserveLocalStorageKeysOnNextReload(
+    page: Page,
+    keys: readonly string[],
+): Promise<void> {
+    await page.evaluate((targetKeys: readonly string[]) => {
+        sessionStorage.setItem('android_test_preserve_local_storage_keys', JSON.stringify(targetKeys));
+    }, keys);
 }

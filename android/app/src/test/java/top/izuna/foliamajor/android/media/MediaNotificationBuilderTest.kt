@@ -433,4 +433,103 @@ class MediaNotificationBuilderTest {
             MediaNotificationActionReceiver.notificationCancellerOverride = previousCanceller
         }
     }
+
+    @Test
+    fun bufferingLayoutUsesPauseActionAndPlayingSmallIcon() {
+        val bufferingLayout = MediaNotificationBuilder.buildNotificationLayoutSpec(
+            isPlaying = false,
+            isBuffering = true,
+            isForeground = true,
+            nowElapsedMs = 1_000L,
+            transitionGraceUntilMs = 0L,
+            sdkIntProvider = { Build.VERSION_CODES.O },
+            resolveActionLabel = { _, fallback -> fallback },
+        )
+        assertEquals("pause", bufferingLayout.actions[1].id)
+        assertEquals(MediaPlaybackService.ACTION_PAUSE, bufferingLayout.actions[1].intentAction)
+        assertEquals(android.R.drawable.ic_media_pause, bufferingLayout.actions[1].iconRes)
+        assertTrue(bufferingLayout.ongoing)
+
+        val pausedLayout = MediaNotificationBuilder.buildNotificationLayoutSpec(
+            isPlaying = false,
+            isBuffering = false,
+            isForeground = true,
+            nowElapsedMs = 1_000L,
+            transitionGraceUntilMs = 0L,
+            sdkIntProvider = { Build.VERSION_CODES.O },
+            resolveActionLabel = { _, fallback -> fallback },
+        )
+        assertEquals("play", pausedLayout.actions[1].id)
+        assertEquals(MediaPlaybackService.ACTION_PLAY, pausedLayout.actions[1].intentAction)
+        assertEquals(android.R.drawable.ic_media_play, pausedLayout.actions[1].iconRes)
+        assertFalse(pausedLayout.ongoing)
+
+        assertEquals(
+            android.R.drawable.ic_media_play,
+            MediaNotificationBuilder.resolveNotificationSmallIcon(isPlaying = true),
+        )
+        assertEquals(
+            android.R.drawable.ic_media_pause,
+            MediaNotificationBuilder.resolveNotificationSmallIcon(isPlaying = false),
+        )
+    }
+
+    @Test
+    fun buildVisualKeyDistinguishesBufferingFromPlayingAndDeduplicatesHeartbeats() {
+        val bufferingKey = MediaNotificationBuilder.buildVisualKey(
+            title = "Song A",
+            artist = "Artist A",
+            album = "Album A",
+            coverUrl = "https://p1.music.126.net/a.jpg",
+            artwork = null,
+            isPlaying = false,
+            isBuffering = true,
+            durationMs = 180_000L,
+            nowElapsedMs = 1_000L,
+            transitionGraceUntilMs = 0L,
+        )
+        val bufferingHeartbeatKey = MediaNotificationBuilder.buildVisualKey(
+            title = "Song A",
+            artist = "Artist A",
+            album = "Album A",
+            coverUrl = "https://p1.music.126.net/a.jpg",
+            artwork = null,
+            isPlaying = false,
+            isBuffering = true,
+            durationMs = 180_000L,
+            nowElapsedMs = 2_000L,
+            transitionGraceUntilMs = 0L,
+        )
+        val playingKey = MediaNotificationBuilder.buildVisualKey(
+            title = "Song A",
+            artist = "Artist A",
+            album = "Album A",
+            coverUrl = "https://p1.music.126.net/a.jpg",
+            artwork = null,
+            isPlaying = true,
+            isBuffering = false,
+            durationMs = 180_000L,
+            nowElapsedMs = 3_000L,
+            transitionGraceUntilMs = 0L,
+        )
+
+        assertFalse(bufferingKey.isPlaying)
+        assertTrue(bufferingKey.isBuffering)
+        assertTrue(playingKey.isPlaying)
+        assertFalse(playingKey.isBuffering)
+        assertFalse(
+            MediaNotificationBuilder.shouldRepostNotification(
+                isForeground = true,
+                previousKey = bufferingKey,
+                nextKey = bufferingHeartbeatKey,
+            ),
+        )
+        assertTrue(
+            MediaNotificationBuilder.shouldRepostNotification(
+                isForeground = true,
+                previousKey = bufferingKey,
+                nextKey = playingKey,
+            ),
+        )
+    }
 }

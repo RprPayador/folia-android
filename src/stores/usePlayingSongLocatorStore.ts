@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { readStoredJson, removeStoredKey, setStoredJson } from './storagePrimitives';
 import type { GridViewCollectionDescriptor } from '../components/app/home/gridViewCollectionAdapters';
 
 // src/stores/usePlayingSongLocatorStore.ts
@@ -40,8 +41,6 @@ export interface LocatorNavigator {
 
 const STORAGE_KEY = 'folia_playback_source';
 
-const storage = (): Storage | null => (typeof localStorage === 'undefined' ? null : localStorage);
-
 // What is stored may be of another version of the app, or not written by it at all.
 const isDescriptor = (value: unknown): value is GridViewCollectionDescriptor => {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -50,22 +49,25 @@ const isDescriptor = (value: unknown): value is GridViewCollectionDescriptor => 
 };
 
 const recall = (): PlaybackSource | null => {
-    try {
-        const kept = JSON.parse(storage()?.getItem(STORAGE_KEY) ?? 'null') as { collection?: unknown; songKeys?: unknown } | null;
-        if (!kept || !isDescriptor(kept.collection) || !Array.isArray(kept.songKeys)) return null;
-        return { collection: kept.collection, songKeys: new Set(kept.songKeys.filter((key): key is string => typeof key === 'string')) };
-    } catch {
-        return null;
-    }
+    const raw = readStoredJson(STORAGE_KEY);
+    if (!raw || typeof raw !== 'object') return null;
+    const kept = raw as { collection?: unknown; songKeys?: unknown };
+    if (!isDescriptor(kept.collection) || !Array.isArray(kept.songKeys)) return null;
+    return { collection: kept.collection, songKeys: new Set(kept.songKeys.filter((key): key is string => typeof key === 'string')) };
 };
 
 const keep = (source: PlaybackSource | null): void => {
-    try {
-        if (source) storage()?.setItem(STORAGE_KEY, JSON.stringify({ collection: source.collection, songKeys: [...source.songKeys] }));
-        else storage()?.removeItem(STORAGE_KEY);
-    } catch {
-        // Kept for the session. What storage still holds is of an earlier queue: none is better than that one.
-        try { storage()?.removeItem(STORAGE_KEY); } catch { /* storage is out of reach */ }
+    if (source) {
+        setStoredJson(
+            STORAGE_KEY,
+            { collection: source.collection, songKeys: [...source.songKeys] },
+            () => {
+                // Kept for the session. What storage still holds is of an earlier queue: none is better than that one.
+                removeStoredKey(STORAGE_KEY);
+            },
+        );
+    } else {
+        removeStoredKey(STORAGE_KEY);
     }
 };
 

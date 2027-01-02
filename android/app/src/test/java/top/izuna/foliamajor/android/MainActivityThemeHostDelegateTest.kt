@@ -311,4 +311,82 @@ class MainActivityThemeHostDelegateTest {
         assertEquals(2, fallbackScripts.size)
         assertTrue(fallbackScripts[1].contains("\"effectiveIsDaylight\":true"))
     }
+
+    @Test
+    fun explicitSystemBarPolaritySkipsOverwriteOnOsSyncAndManualThemeUntilReload() {
+        val prefs = InMemorySharedPreferences()
+        val systemBarsTracker = SystemBarsStateTracker()
+        var currentSystemUiMode = Configuration.UI_MODE_NIGHT_YES
+        val lightBarUpdates = mutableListOf<Boolean>()
+        val windowAppearanceUpdates = mutableListOf<Boolean>()
+        val dispatchedSnapshots = mutableListOf<SystemThemeSnapshot>()
+        val registeredScripts = mutableListOf<String>()
+        var surfaceBackgroundRefreshes = 0
+        var loginDialogNotifications = 0
+
+        val delegate = MainActivityThemeHostDelegate(
+            sharedPreferencesProvider = { prefs },
+            activityUiModeProvider = { currentSystemUiMode },
+            globalSystemUiModeProvider = { currentSystemUiMode },
+            applicationUiModeProvider = { currentSystemUiMode },
+            uiModeManagerProvider = { null },
+            sdkIntProvider = { 34 },
+            onLightSystemBarsChanged = { light ->
+                lightBarUpdates.add(light)
+                systemBarsTracker.setThemeDefaultLightSystemBars(light)
+            },
+            onApplyWindowAppearance = { windowAppearanceUpdates.add(it) },
+            onNotifyActiveLoginDialog = { loginDialogNotifications += 1 },
+            runOnUiThread = { it.run() },
+            isHostDestroyedOrFinishing = { false },
+            dispatchSystemThemeChanged = { dispatchedSnapshots.add(it) },
+            hasExplicitSystemBarPolarity = { systemBarsTracker.hasExplicitLightSystemBars() },
+            onRefreshNativeSurfaceBackground = { surfaceBackgroundRefreshes += 1 },
+            applyAppCompatNightModeOverride = {},
+            applyUiModeManagerNightModeOverride = {},
+        )
+        delegate.initializeOnCreate()
+        delegate.attachWebViewThemeSyncHost(
+            WebViewThemeScriptSyncHost(
+                isDocumentStartScriptSupported = { true },
+                registerDocumentStartScript = { script ->
+                    registeredScripts.add(script)
+                    DocumentStartScriptRemover {}
+                },
+                evaluateScriptFallback = {},
+            ),
+        )
+
+        // WebView 显式接管深色页面极性（light=false）后，系统切浅色仅刷新底色、脚本并派发事件。
+        systemBarsTracker.setExplicitLightSystemBars(false)
+        currentSystemUiMode = Configuration.UI_MODE_NIGHT_NO
+        val osLightSnapshot = delegate.syncSystemThemeWithCurrentOsUiMode()
+        assertTrue(osLightSnapshot.effectiveIsDaylight)
+        assertFalse(systemBarsTracker.isLightSystemBars())
+        assertTrue(lightBarUpdates.isEmpty() && windowAppearanceUpdates.isEmpty())
+        assertEquals(1, surfaceBackgroundRefreshes)
+        assertEquals(2, registeredScripts.size)
+        assertTrue(registeredScripts.last().contains("\"effectiveIsDaylight\":true"))
+        assertEquals(1, dispatchedSnapshots.size)
+
+        // 切到手动浅色主题并再次切换系统深浅色：保持深色页面浅色图标极性不被覆写。
+        val manualLightSnapshot = delegate.setNativeThemeMode("light")
+        assertEquals(NativeThemeMode.LIGHT, manualLightSnapshot.mode)
+        assertEquals(2, surfaceBackgroundRefreshes)
+        assertEquals(1, loginDialogNotifications)
+        currentSystemUiMode = Configuration.UI_MODE_NIGHT_YES
+        delegate.handleUiModeConfigurationChange(currentSystemUiMode)
+        assertFalse(systemBarsTracker.isLightSystemBars())
+        assertTrue(lightBarUpdates.isEmpty() && windowAppearanceUpdates.isEmpty())
+        assertEquals(3, surfaceBackgroundRefreshes)
+
+        // 页面重载重置显式极性后，主题同步恢复默认极性更新。
+        systemBarsTracker.markPageReloaded()
+        currentSystemUiMode = Configuration.UI_MODE_NIGHT_NO
+        delegate.setNativeThemeMode("system")
+        assertTrue(systemBarsTracker.isLightSystemBars())
+        assertEquals(listOf(true), lightBarUpdates)
+        assertEquals(listOf(true), windowAppearanceUpdates)
+        assertEquals(3, surfaceBackgroundRefreshes)
+    }
 }

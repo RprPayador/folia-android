@@ -39,6 +39,7 @@ import top.izuna.foliamajor.android.source.SourceExternalAppRegistry
 import top.izuna.foliamajor.android.source.SourceProxyPolicy
 import top.izuna.foliamajor.android.source.SourceProxyRegistry
 import top.izuna.foliamajor.android.source.SourceProxyRequest
+import top.izuna.foliamajor.android.source.SourceWebLoginPolicy
 import top.izuna.foliamajor.android.source.SourceWebViewLoginDialog
 import java.io.ByteArrayInputStream
 import java.io.Closeable
@@ -419,12 +420,12 @@ class AndroidSourceProxyTest {
         assertNull(capturedHeaders.last().third)
 
         // 7. WebView login dialog cookie validator rejects empty/placeholder tokens and accepts real oauth_token.
-        assertFalse(SourceWebViewLoginDialog.isCapturedAuthCookieValid(null, "oauth_token"))
-        assertFalse(SourceWebViewLoginDialog.isCapturedAuthCookieValid("sc_anonymous_id=abc", "oauth_token"))
-        assertFalse(SourceWebViewLoginDialog.isCapturedAuthCookieValid("oauth_token=0", "oauth_token"))
-        assertFalse(SourceWebViewLoginDialog.isCapturedAuthCookieValid("oauth_token=null", "oauth_token"))
+        assertFalse(SourceWebLoginPolicy.isCapturedAuthCookieValid(null, "oauth_token"))
+        assertFalse(SourceWebLoginPolicy.isCapturedAuthCookieValid("sc_anonymous_id=abc", "oauth_token"))
+        assertFalse(SourceWebLoginPolicy.isCapturedAuthCookieValid("oauth_token=0", "oauth_token"))
+        assertFalse(SourceWebLoginPolicy.isCapturedAuthCookieValid("oauth_token=null", "oauth_token"))
         assertTrue(
-            SourceWebViewLoginDialog.isCapturedAuthCookieValid(
+            SourceWebLoginPolicy.isCapturedAuthCookieValid(
                 "sc_anonymous_id=abc; oauth_token=2-299999-valid_captured_token",
                 "oauth_token",
             ),
@@ -586,73 +587,73 @@ class AndroidSourceProxyTest {
         // 1. User-Agent sanitization strips Android WebView `; wv` and `Version/4.0` markers,
         // while SoundCloud login resolves to a desktop Chrome UA to avoid m.soundcloud.com's app-upsell shell.
         val rawWebViewUa = "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36"
-        val cleanUa = SourceWebViewLoginDialog.sanitizeLoginUserAgent(rawWebViewUa)
+        val cleanUa = SourceWebLoginPolicy.sanitizeLoginUserAgent(rawWebViewUa)
         assertFalse("Sanitized UA must not contain wv marker", cleanUa.contains("wv", ignoreCase = true))
         assertFalse("Sanitized UA must not contain Version/4.0", cleanUa.contains("Version/4.0", ignoreCase = true))
         assertTrue(cleanUa.contains("Chrome/131.0.0.0"))
-        assertEquals(SourceProxyRegistry.DEFAULT_USER_AGENT, SourceWebViewLoginDialog.sanitizeLoginUserAgent(""))
-        val soundCloudUa = SourceWebViewLoginDialog.resolveLoginUserAgent("soundcloud", rawWebViewUa)
+        assertEquals(SourceProxyRegistry.DEFAULT_USER_AGENT, SourceWebLoginPolicy.sanitizeLoginUserAgent(""))
+        val soundCloudUa = SourceWebLoginPolicy.resolveLoginUserAgent("soundcloud", rawWebViewUa)
         assertEquals(SourceWebViewLoginDialog.DESKTOP_LOGIN_USER_AGENT, soundCloudUa)
         assertFalse(soundCloudUa.contains("Android", ignoreCase = true))
         assertFalse(soundCloudUa.contains("Mobile", ignoreCase = true))
-        assertEquals(cleanUa, SourceWebViewLoginDialog.resolveLoginUserAgent("bandcamp", rawWebViewUa))
+        assertEquals(cleanUa, SourceWebLoginPolicy.resolveLoginUserAgent("bandcamp", rawWebViewUa))
 
         // 2. OAuth domains (Google, Apple, gstatic, googleusercontent) are allowed inside SoundCloud WebView login.
         assertEquals(
             LoginUrlAction.ALLOW_IN_WEBVIEW,
-            SourceWebViewLoginDialog.classifyLoginNavigationUrl("https://accounts.google.com/o/oauth2/v2/auth", scPolicy).action,
+            SourceWebLoginPolicy.classifyLoginNavigationUrl("https://accounts.google.com/o/oauth2/v2/auth", scPolicy).action,
         )
         assertEquals(
             LoginUrlAction.ALLOW_IN_WEBVIEW,
-            SourceWebViewLoginDialog.classifyLoginNavigationUrl("https://ssl.gstatic.com/accounts/script.js", scPolicy).action,
+            SourceWebLoginPolicy.classifyLoginNavigationUrl("https://ssl.gstatic.com/accounts/script.js", scPolicy).action,
         )
         assertEquals(
             LoginUrlAction.ALLOW_IN_WEBVIEW,
-            SourceWebViewLoginDialog.classifyLoginNavigationUrl("https://lh3.googleusercontent.com/a/photo", scPolicy).action,
+            SourceWebLoginPolicy.classifyLoginNavigationUrl("https://lh3.googleusercontent.com/a/photo", scPolicy).action,
         )
         assertEquals(
             LoginUrlAction.ALLOW_IN_WEBVIEW,
-            SourceWebViewLoginDialog.classifyLoginNavigationUrl("https://appleid.apple.com/auth/authorize", scPolicy).action,
+            SourceWebLoginPolicy.classifyLoginNavigationUrl("https://appleid.apple.com/auth/authorize", scPolicy).action,
         )
-        assertTrue(SourceWebViewLoginDialog.isHttpCookieCheckUrl("https://soundcloud.com/signin"))
-        assertFalse(SourceWebViewLoginDialog.isHttpCookieCheckUrl("about:blank"))
-        assertFalse(SourceWebViewLoginDialog.isHttpCookieCheckUrl(""))
+        assertTrue(SourceWebLoginPolicy.isHttpCookieCheckUrl("https://soundcloud.com/signin"))
+        assertFalse(SourceWebLoginPolicy.isHttpCookieCheckUrl("about:blank"))
+        assertFalse(SourceWebLoginPolicy.isHttpCookieCheckUrl(""))
 
         // 2b. Cookie capture domain hardening: only authorized HTTPS hosts matching policy.shouldAttachCookie are allowed.
-        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://bandcamp.com", bcPolicy))
-        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://artist.bandcamp.com/login", bcPolicy))
-        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://BANDCAMP.COM:443/login", bcPolicy))
-        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://soundcloud.com/signin", scPolicy))
-        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://secure.soundcloud.com/web-auth", scPolicy))
-        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://m.soundcloud.com/login", scPolicy))
-        assertTrue(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://SECURE.SOUNDCLOUD.COM:443/authorize", scPolicy))
+        assertTrue(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://bandcamp.com", bcPolicy))
+        assertTrue(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://artist.bandcamp.com/login", bcPolicy))
+        assertTrue(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://BANDCAMP.COM:443/login", bcPolicy))
+        assertTrue(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://soundcloud.com/signin", scPolicy))
+        assertTrue(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://secure.soundcloud.com/web-auth", scPolicy))
+        assertTrue(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://m.soundcloud.com/login", scPolicy))
+        assertTrue(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://SECURE.SOUNDCLOUD.COM:443/authorize", scPolicy))
 
         // Reject third-party HTTPS pages, OAuth intermediaries, HTTP plaintext, CDN hosts, userinfo spoofing, and malformed URIs.
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://untrusted.example/login-helper", bcPolicy))
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://untrusted.example/login-helper", scPolicy))
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://accounts.google.com/o/oauth2/v2/auth", scPolicy))
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("http://bandcamp.com/login", bcPolicy))
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("http://soundcloud.com/signin", scPolicy))
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://f4.bcbits.com/", bcPolicy))
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://i1.sndcdn.com/artworks-0001.jpg", scPolicy))
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://bandcamp.com@untrusted.example/login", bcPolicy))
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://soundcloud.com@untrusted.example/signin", scPolicy))
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://evilbandcamp.com/login", bcPolicy))
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("https://evilsoundcloud.com/signin", scPolicy))
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("about:blank", scPolicy))
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("not a valid url", bcPolicy))
-        assertFalse(SourceWebViewLoginDialog.isAllowedCookieCaptureUrl("", scPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://untrusted.example/login-helper", bcPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://untrusted.example/login-helper", scPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://accounts.google.com/o/oauth2/v2/auth", scPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("http://bandcamp.com/login", bcPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("http://soundcloud.com/signin", scPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://f4.bcbits.com/", bcPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://i1.sndcdn.com/artworks-0001.jpg", scPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://bandcamp.com@untrusted.example/login", bcPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://soundcloud.com@untrusted.example/signin", scPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://evilbandcamp.com/login", bcPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("https://evilsoundcloud.com/signin", scPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("about:blank", scPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("not a valid url", bcPolicy))
+        assertFalse(SourceWebLoginPolicy.isAllowedCookieCaptureUrl("", scPolicy))
 
         // 3. Custom schemes are blocked, while intent:// with whitelisted HTTPS fallback extracts fallback URL.
         assertEquals(
             LoginUrlAction.BLOCK_CUSTOM_SCHEME,
-            SourceWebViewLoginDialog.classifyLoginNavigationUrl("soundcloud://tracks/123", scPolicy).action,
+            SourceWebLoginPolicy.classifyLoginNavigationUrl("soundcloud://tracks/123", scPolicy).action,
         )
         assertEquals(
             LoginUrlAction.BLOCK_CUSTOM_SCHEME,
-            SourceWebViewLoginDialog.classifyLoginNavigationUrl("bandcamp://login", bcPolicy).action,
+            SourceWebLoginPolicy.classifyLoginNavigationUrl("bandcamp://login", bcPolicy).action,
         )
-        val intentWithFallback = SourceWebViewLoginDialog.classifyLoginNavigationUrl(
+        val intentWithFallback = SourceWebLoginPolicy.classifyLoginNavigationUrl(
             "intent://signin#Intent;scheme=soundcloud;S.browser_fallback_url=https%3A%2F%2Fsecure.soundcloud.com%2Fsignin;end",
             scPolicy,
         )
@@ -660,35 +661,35 @@ class AndroidSourceProxyTest {
         assertEquals("https://secure.soundcloud.com/signin", intentWithFallback.fallbackUrl)
         assertEquals(
             LoginUrlAction.BLOCK_CUSTOM_SCHEME,
-            SourceWebViewLoginDialog.classifyLoginNavigationUrl(
+            SourceWebLoginPolicy.classifyLoginNavigationUrl(
                 "intent://evil#Intent;S.browser_fallback_url=https%3A%2F%2Fevil.example.com%2Fphish;end",
                 scPolicy,
             ).action,
         )
 
         // 4. Bandcamp & SoundCloud email verification link extraction enforces strict domain allowlists.
-        val bcDetected = SourceWebViewLoginDialog.extractVerificationLink(
+        val bcDetected = SourceWebLoginPolicy.extractVerificationLink(
             "Verify your login here: https://bandcamp.com/login_verify?token=abc123&from=email.",
             preferredSourceId = "bandcamp",
         )
         assertEquals("bandcamp", bcDetected?.sourceId)
         assertEquals("https://bandcamp.com/login_verify?token=abc123&from=email", bcDetected?.url)
 
-        val scDetected = SourceWebViewLoginDialog.extractVerificationLink(
+        val scDetected = SourceWebLoginPolicy.extractVerificationLink(
             "https://secure.soundcloud.com/email-verify?code=xyz789",
         )
         assertEquals("soundcloud", scDetected?.sourceId)
         assertEquals("https://secure.soundcloud.com/email-verify?code=xyz789", scDetected?.url)
 
-        assertNull(SourceWebViewLoginDialog.extractVerificationLink("https://evilbandcamp.com/login_verify?token=abc"))
-        assertNull(SourceWebViewLoginDialog.extractVerificationLink("https://f4.bcbits.com/img/a123_10.jpg"))
-        assertNull(SourceWebViewLoginDialog.extractVerificationLink("http://bandcamp.com/login_verify?token=abc"))
+        assertNull(SourceWebLoginPolicy.extractVerificationLink("https://evilbandcamp.com/login_verify?token=abc"))
+        assertNull(SourceWebLoginPolicy.extractVerificationLink("https://f4.bcbits.com/img/a123_10.jpg"))
+        assertNull(SourceWebLoginPolicy.extractVerificationLink("http://bandcamp.com/login_verify?token=abc"))
 
         // 5. Resume auto-reload policy waits for background return and targets verification pages.
-        assertFalse(SourceWebViewLoginDialog.shouldReloadOnResume("bandcamp", "https://bandcamp.com/login_verify?t=1", 400L))
-        assertTrue(SourceWebViewLoginDialog.shouldReloadOnResume("bandcamp", "https://bandcamp.com/login_verify?t=1", 2500L))
-        assertFalse(SourceWebViewLoginDialog.shouldReloadOnResume("bandcamp", "https://bandcamp.com/login", 2000L))
-        assertTrue(SourceWebViewLoginDialog.shouldReloadOnResume("bandcamp", "https://bandcamp.com/login", 5000L))
+        assertFalse(SourceWebLoginPolicy.shouldReloadOnResume("bandcamp", "https://bandcamp.com/login_verify?t=1", 400L))
+        assertTrue(SourceWebLoginPolicy.shouldReloadOnResume("bandcamp", "https://bandcamp.com/login_verify?t=1", 2500L))
+        assertFalse(SourceWebLoginPolicy.shouldReloadOnResume("bandcamp", "https://bandcamp.com/login", 2000L))
+        assertTrue(SourceWebLoginPolicy.shouldReloadOnResume("bandcamp", "https://bandcamp.com/login", 5000L))
 
         // 6. Official external companion app registry exposes expected package IDs and login URLs.
         val bcApp = SourceExternalAppRegistry.get("bandcamp")
@@ -700,39 +701,39 @@ class AndroidSourceProxyTest {
 
         // 7. Google WebView block detection handles Chinese (SC/TC), English, Japanese, JSON-escaped JS output, and rejected URLs.
         assertTrue(
-            SourceWebViewLoginDialog.isGoogleWebViewBlockedText(
+            SourceWebLoginPolicy.isGoogleWebViewBlockedText(
                 "\"无法登录\\n此浏览器或应用可能不安全。了解详情\\n请尝试使用其他浏览器。\"",
             ),
         )
         assertTrue(
-            SourceWebViewLoginDialog.isGoogleWebViewBlockedText(
+            SourceWebLoginPolicy.isGoogleWebViewBlockedText(
                 "\"\\u6b64\\u6d4f\\u89c8\\u5668\\u6216\\u5e94\\u7528\\u53ef\\u80fd\\u4e0d\\u5b89\\u5168\"",
             ),
         )
-        assertTrue(SourceWebViewLoginDialog.isGoogleWebViewBlockedText("Couldn't sign you in. This browser or app may not be secure."))
-        assertTrue(SourceWebViewLoginDialog.isGoogleWebViewBlockedText("無法登入：這個瀏覽器或應用程式可能不安全"))
-        assertTrue(SourceWebViewLoginDialog.isGoogleWebViewBlockedText("このブラウザまたはアプリは安全でない可能性があります"))
-        assertFalse(SourceWebViewLoginDialog.isGoogleWebViewBlockedText("\"Sign in to SoundCloud\""))
-        assertTrue(SourceWebViewLoginDialog.isGoogleOAuthBlockedUrl("https://accounts.google.com/v3/signin/rejected?flowName=GlifWebSignIn"))
-        assertTrue(SourceWebViewLoginDialog.isGoogleOAuthBlockedUrl("https://accounts.google.com/o/oauth2/auth?error=disallowed_useragent"))
-        assertFalse(SourceWebViewLoginDialog.isGoogleOAuthBlockedUrl("https://accounts.google.com/o/oauth2/v2/auth"))
+        assertTrue(SourceWebLoginPolicy.isGoogleWebViewBlockedText("Couldn't sign you in. This browser or app may not be secure."))
+        assertTrue(SourceWebLoginPolicy.isGoogleWebViewBlockedText("無法登入：這個瀏覽器或應用程式可能不安全"))
+        assertTrue(SourceWebLoginPolicy.isGoogleWebViewBlockedText("このブラウザまたはアプリは安全でない可能性があります"))
+        assertFalse(SourceWebLoginPolicy.isGoogleWebViewBlockedText("\"Sign in to SoundCloud\""))
+        assertTrue(SourceWebLoginPolicy.isGoogleOAuthBlockedUrl("https://accounts.google.com/v3/signin/rejected?flowName=GlifWebSignIn"))
+        assertTrue(SourceWebLoginPolicy.isGoogleOAuthBlockedUrl("https://accounts.google.com/o/oauth2/auth?error=disallowed_useragent"))
+        assertFalse(SourceWebLoginPolicy.isGoogleOAuthBlockedUrl("https://accounts.google.com/o/oauth2/v2/auth"))
 
         // 8. Accept-Language headers and external browser target avoid handing off broken Google OAuth popup URLs.
-        val zhHeaders = SourceWebViewLoginDialog.buildLoginRequestHeaders(Locale.SIMPLIFIED_CHINESE)
+        val zhHeaders = SourceWebLoginPolicy.buildLoginRequestHeaders(Locale.SIMPLIFIED_CHINESE)
         assertEquals("zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7", zhHeaders["Accept-Language"])
-        val enHeaders = SourceWebViewLoginDialog.buildLoginRequestHeaders(Locale.US)
+        val enHeaders = SourceWebLoginPolicy.buildLoginRequestHeaders(Locale.US)
         assertEquals("en-US,en;q=0.9", enHeaders["Accept-Language"])
         assertEquals(
             scPolicy.loginUrl,
-            SourceWebViewLoginDialog.resolveExternalBrowserUrl("https://accounts.google.com/v3/signin/rejected", scPolicy),
+            SourceWebLoginPolicy.resolveExternalBrowserUrl("https://accounts.google.com/v3/signin/rejected", scPolicy),
         )
         assertEquals(
             "https://soundcloud.com/signin",
-            SourceWebViewLoginDialog.resolveExternalBrowserUrl("https://soundcloud.com/signin", scPolicy),
+            SourceWebLoginPolicy.resolveExternalBrowserUrl("https://soundcloud.com/signin", scPolicy),
         )
         assertEquals(
             scPolicy.loginUrl,
-            SourceWebViewLoginDialog.resolveExternalBrowserUrl("about:blank", scPolicy),
+            SourceWebLoginPolicy.resolveExternalBrowserUrl("about:blank", scPolicy),
         )
     }
 

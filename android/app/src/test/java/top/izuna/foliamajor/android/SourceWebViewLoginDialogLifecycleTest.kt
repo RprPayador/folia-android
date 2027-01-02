@@ -335,7 +335,7 @@ class SourceWebViewLoginDialogLifecycleTest {
     @Test
     fun computeDialogInsetPaddingHandlesPortraitCutoutLandscapeAndImeWithoutStacking() {
         // Portrait with top status bar + cutout and bottom gesture bar, IME hidden.
-        val portrait = SourceWebViewLoginDialog.computeDialogInsetPadding(
+        val portrait = SourceWebLoginPolicy.computeDialogInsetPadding(
             systemBarsAndCutoutLeft = 0,
             systemBarsAndCutoutTop = 126,
             systemBarsAndCutoutRight = 0,
@@ -359,7 +359,7 @@ class SourceWebViewLoginDialogLifecycleTest {
         )
 
         // IME opens (already includes nav bar height): bottom uses max(72, 840) = 840, never 72 + 840.
-        val imeOpen = SourceWebViewLoginDialog.computeDialogInsetPadding(
+        val imeOpen = SourceWebLoginPolicy.computeDialogInsetPadding(
             systemBarsAndCutoutLeft = 0,
             systemBarsAndCutoutTop = 126,
             systemBarsAndCutoutRight = 0,
@@ -373,7 +373,7 @@ class SourceWebViewLoginDialogLifecycleTest {
         assertEquals(0, imeOpen.rootTop)
 
         // IME closes: bottom reverts to navigation bar height.
-        val imeClosed = SourceWebViewLoginDialog.computeDialogInsetPadding(
+        val imeClosed = SourceWebLoginPolicy.computeDialogInsetPadding(
             systemBarsAndCutoutLeft = 0,
             systemBarsAndCutoutTop = 126,
             systemBarsAndCutoutRight = 0,
@@ -385,7 +385,7 @@ class SourceWebViewLoginDialogLifecycleTest {
         assertEquals(72, imeClosed.rootBottom)
 
         // Landscape with left display cutout and right navigation bar, plus negative clamping check.
-        val landscape = SourceWebViewLoginDialog.computeDialogInsetPadding(
+        val landscape = SourceWebLoginPolicy.computeDialogInsetPadding(
             systemBarsAndCutoutLeft = 96,
             systemBarsAndCutoutTop = 48,
             systemBarsAndCutoutRight = 132,
@@ -413,7 +413,7 @@ class SourceWebViewLoginDialogLifecycleTest {
     fun resolveBackActionEnforcesHierarchyAndBackDismissIsIdempotent() {
         assertEquals(
             LoginBackAction.POPUP_GO_BACK,
-            SourceWebViewLoginDialog.resolveBackAction(
+            SourceWebLoginPolicy.resolveBackAction(
                 hasPopupWebView = true,
                 popupCanGoBack = true,
                 mainCanGoBack = true,
@@ -421,7 +421,7 @@ class SourceWebViewLoginDialogLifecycleTest {
         )
         assertEquals(
             LoginBackAction.CLOSE_POPUP,
-            SourceWebViewLoginDialog.resolveBackAction(
+            SourceWebLoginPolicy.resolveBackAction(
                 hasPopupWebView = true,
                 popupCanGoBack = false,
                 mainCanGoBack = true,
@@ -429,7 +429,7 @@ class SourceWebViewLoginDialogLifecycleTest {
         )
         assertEquals(
             LoginBackAction.MAIN_GO_BACK,
-            SourceWebViewLoginDialog.resolveBackAction(
+            SourceWebLoginPolicy.resolveBackAction(
                 hasPopupWebView = false,
                 popupCanGoBack = false,
                 mainCanGoBack = true,
@@ -437,7 +437,7 @@ class SourceWebViewLoginDialogLifecycleTest {
         )
         assertEquals(
             LoginBackAction.DISMISS_DIALOG,
-            SourceWebViewLoginDialog.resolveBackAction(
+            SourceWebLoginPolicy.resolveBackAction(
                 hasPopupWebView = false,
                 popupCanGoBack = false,
                 mainCanGoBack = false,
@@ -477,34 +477,34 @@ class SourceWebViewLoginDialogLifecycleTest {
         val validBandcampVerify = "https://bandcamp.com/login_verify?token=abc123"
         assertEquals(
             validBandcampVerify,
-            SourceWebViewLoginDialog.resolveRenderProcessRecoveryUrl(validBandcampVerify, bandcamp),
+            SourceWebLoginPolicy.resolveRenderProcessRecoveryUrl(validBandcampVerify, bandcamp),
         )
         val validSoundCloudSignin = "https://secure.soundcloud.com/web-auth?client_id=test"
         assertEquals(
             validSoundCloudSignin,
-            SourceWebViewLoginDialog.resolveRenderProcessRecoveryUrl(validSoundCloudSignin, soundcloud),
+            SourceWebLoginPolicy.resolveRenderProcessRecoveryUrl(validSoundCloudSignin, soundcloud),
         )
 
         // Untrusted hosts, OAuth popups, non-HTTPS, userinfo, and blank URLs fall back to policy.loginUrl.
         assertEquals(
             bandcamp.loginUrl,
-            SourceWebViewLoginDialog.resolveRenderProcessRecoveryUrl("https://accounts.google.com/o/oauth2/auth", bandcamp),
+            SourceWebLoginPolicy.resolveRenderProcessRecoveryUrl("https://accounts.google.com/o/oauth2/auth", bandcamp),
         )
         assertEquals(
             bandcamp.loginUrl,
-            SourceWebViewLoginDialog.resolveRenderProcessRecoveryUrl("http://bandcamp.com/login", bandcamp),
+            SourceWebLoginPolicy.resolveRenderProcessRecoveryUrl("http://bandcamp.com/login", bandcamp),
         )
         assertEquals(
             bandcamp.loginUrl,
-            SourceWebViewLoginDialog.resolveRenderProcessRecoveryUrl("https://user:pass@bandcamp.com/login", bandcamp),
+            SourceWebLoginPolicy.resolveRenderProcessRecoveryUrl("https://user:pass@bandcamp.com/login", bandcamp),
         )
         assertEquals(
             soundcloud.loginUrl,
-            SourceWebViewLoginDialog.resolveRenderProcessRecoveryUrl("about:blank", soundcloud),
+            SourceWebLoginPolicy.resolveRenderProcessRecoveryUrl("about:blank", soundcloud),
         )
         assertEquals(
             soundcloud.loginUrl,
-            SourceWebViewLoginDialog.resolveRenderProcessRecoveryUrl(null, soundcloud),
+            SourceWebLoginPolicy.resolveRenderProcessRecoveryUrl(null, soundcloud),
         )
     }
 
@@ -512,7 +512,7 @@ class SourceWebViewLoginDialogLifecycleTest {
     fun resolveRenderProcessGoneOutcomeCoversAllBranches() {
         assertEquals(
             RenderProcessGoneOutcome.DESTROY_POPUP_AND_NOTIFY,
-            SourceWebViewLoginDialog.resolveRenderProcessGoneOutcome(
+            SourceWebLoginPolicy.resolveRenderProcessGoneOutcome(
                 target = RenderProcessGoneTarget.POPUP,
                 settled = false,
                 hostAlive = true,
@@ -521,7 +521,7 @@ class SourceWebViewLoginDialogLifecycleTest {
         )
         assertEquals(
             RenderProcessGoneOutcome.RECREATE_MAIN_WEBVIEW,
-            SourceWebViewLoginDialog.resolveRenderProcessGoneOutcome(
+            SourceWebLoginPolicy.resolveRenderProcessGoneOutcome(
                 target = RenderProcessGoneTarget.MAIN,
                 settled = false,
                 hostAlive = true,
@@ -530,7 +530,7 @@ class SourceWebViewLoginDialogLifecycleTest {
         )
         assertEquals(
             RenderProcessGoneOutcome.FINISH_FAILED,
-            SourceWebViewLoginDialog.resolveRenderProcessGoneOutcome(
+            SourceWebLoginPolicy.resolveRenderProcessGoneOutcome(
                 target = RenderProcessGoneTarget.MAIN,
                 settled = false,
                 hostAlive = true,
@@ -539,7 +539,7 @@ class SourceWebViewLoginDialogLifecycleTest {
         )
         assertEquals(
             RenderProcessGoneOutcome.IGNORE_STALE,
-            SourceWebViewLoginDialog.resolveRenderProcessGoneOutcome(
+            SourceWebLoginPolicy.resolveRenderProcessGoneOutcome(
                 target = RenderProcessGoneTarget.STALE,
                 settled = false,
                 hostAlive = true,
@@ -548,7 +548,7 @@ class SourceWebViewLoginDialogLifecycleTest {
         )
         assertEquals(
             RenderProcessGoneOutcome.CLEANUP_ONLY,
-            SourceWebViewLoginDialog.resolveRenderProcessGoneOutcome(
+            SourceWebLoginPolicy.resolveRenderProcessGoneOutcome(
                 target = RenderProcessGoneTarget.MAIN,
                 settled = true,
                 hostAlive = true,
@@ -557,7 +557,7 @@ class SourceWebViewLoginDialogLifecycleTest {
         )
         assertEquals(
             RenderProcessGoneOutcome.CLEANUP_ONLY,
-            SourceWebViewLoginDialog.resolveRenderProcessGoneOutcome(
+            SourceWebLoginPolicy.resolveRenderProcessGoneOutcome(
                 target = RenderProcessGoneTarget.MAIN,
                 settled = false,
                 hostAlive = false,
@@ -1651,27 +1651,27 @@ class SourceWebViewLoginDialogLifecycleTest {
         )
         assertEquals(
             SourceWebLoginPolicy.computeDialogInsetPadding(12, 84, 12, 48, 600, 20, 16),
-            SourceWebViewLoginDialog.computeDialogInsetPadding(12, 84, 12, 48, 600, 20, 16),
+            SourceWebLoginPolicy.computeDialogInsetPadding(12, 84, 12, 48, 600, 20, 16),
         )
         assertEquals(
             SourceWebLoginPolicy.resolveBackAction(hasPopupWebView = true, popupCanGoBack = false, mainCanGoBack = true),
-            SourceWebViewLoginDialog.resolveBackAction(hasPopupWebView = true, popupCanGoBack = false, mainCanGoBack = true),
+            SourceWebLoginPolicy.resolveBackAction(hasPopupWebView = true, popupCanGoBack = false, mainCanGoBack = true),
         )
         assertEquals(
             SourceWebLoginPolicy.resolveLoginUserAgent("soundcloud", "Mozilla/5.0 Chrome/120.0.0.0"),
-            SourceWebViewLoginDialog.resolveLoginUserAgent("soundcloud", "Mozilla/5.0 Chrome/120.0.0.0"),
+            SourceWebLoginPolicy.resolveLoginUserAgent("soundcloud", "Mozilla/5.0 Chrome/120.0.0.0"),
         )
         assertEquals(
             SourceWebLoginPolicy.classifyLoginNavigationUrl("https://bandcamp.com/login", bandcamp),
-            SourceWebViewLoginDialog.classifyLoginNavigationUrl("https://bandcamp.com/login", bandcamp),
+            SourceWebLoginPolicy.classifyLoginNavigationUrl("https://bandcamp.com/login", bandcamp),
         )
         assertEquals(
             SourceWebLoginPolicy.resolveRenderProcessRecoveryUrl("https://soundcloud.com/signin", soundcloud),
-            SourceWebViewLoginDialog.resolveRenderProcessRecoveryUrl("https://soundcloud.com/signin", soundcloud),
+            SourceWebLoginPolicy.resolveRenderProcessRecoveryUrl("https://soundcloud.com/signin", soundcloud),
         )
         assertEquals(
             SourceWebLoginPolicy.isCapturedAuthCookieValid("identity=valid_token_999", "identity"),
-            SourceWebViewLoginDialog.isCapturedAuthCookieValid("identity=valid_token_999", "identity"),
+            SourceWebLoginPolicy.isCapturedAuthCookieValid("identity=valid_token_999", "identity"),
         )
     }
 
@@ -1896,28 +1896,28 @@ class SourceWebViewLoginDialogLifecycleTest {
     @Test
     fun predictiveBackInterceptionPolicyAndSyncBackInterceptionState() {
         assertFalse(
-            SourceWebViewLoginDialog.shouldInterceptBackGesture(
+            SourceWebLoginPolicy.shouldInterceptBackGesture(
                 hasPopupWebView = false,
                 popupCanGoBack = false,
                 mainCanGoBack = false,
             ),
         )
         assertTrue(
-            SourceWebViewLoginDialog.shouldInterceptBackGesture(
+            SourceWebLoginPolicy.shouldInterceptBackGesture(
                 hasPopupWebView = true,
                 popupCanGoBack = false,
                 mainCanGoBack = false,
             ),
         )
         assertTrue(
-            SourceWebViewLoginDialog.shouldInterceptBackGesture(
+            SourceWebLoginPolicy.shouldInterceptBackGesture(
                 hasPopupWebView = true,
                 popupCanGoBack = true,
                 mainCanGoBack = false,
             ),
         )
         assertTrue(
-            SourceWebViewLoginDialog.shouldInterceptBackGesture(
+            SourceWebLoginPolicy.shouldInterceptBackGesture(
                 hasPopupWebView = false,
                 popupCanGoBack = false,
                 mainCanGoBack = true,

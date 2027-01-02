@@ -145,3 +145,88 @@ test('lands on the section a command names, not the top of its page', async ({ p
     await expect(page.getByRole('heading', { name: 'Home & playlists', exact: true })).toBeVisible();
     await expect(page.locator('[data-settings-row="grid3dCardStyle"]')).toBeInViewport();
 });
+
+test('toggles characterKeyShortcutMode across all three states and persists across reload', async ({ page }) => {
+    await page.addInitScript(([version, guideKey]) => {
+        if (!sessionStorage.getItem('__interaction_settings_seeded__')) {
+            localStorage.clear();
+            localStorage.setItem('library_suite_prompt_seen', 'true');
+            localStorage.setItem('folia_app_language', 'en');
+            localStorage.setItem('static_mode', 'true');
+            localStorage.setItem(guideKey, version);
+            sessionStorage.setItem('__interaction_settings_seeded__', '1');
+        }
+    }, [APP_VERSION, GUIDE_VERSION_STORAGE_KEY]);
+    await page.route('**/__mock_netease__/**', async (route) => {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    });
+
+    const openShortcutsSection = async () => {
+        await page.evaluate(async () => {
+            const storeModulePath = '/src/stores/useSettingsModalStore.ts';
+            const { useSettingsModalStore } = await import(storeModulePath);
+            useSettingsModalStore.getState().openSettings('options');
+        });
+        await expect(page.getByText('App', { exact: true }).first()).toBeVisible();
+        await page.getByRole('button', { name: 'Shortcuts', exact: true }).first().click();
+        await expect(page.getByRole('heading', { name: 'Shortcuts', exact: true })).toBeVisible();
+    };
+
+    const readShortcutModeState = () => page.evaluate(async () => {
+        const storeModulePath = '/src/stores/useInteractionSettingsStore.ts';
+        const { useInteractionSettingsStore } = await import(storeModulePath);
+        return {
+            storeMode: useInteractionSettingsStore.getState().characterKeyShortcutMode,
+            storedMode: localStorage.getItem('character_key_shortcut_mode'),
+        };
+    });
+
+    await page.goto('/');
+    await waitForAppMounted(page);
+    await openShortcutsSection();
+
+    const row = page.locator('[data-settings-row="characterKeyShortcutMode"]');
+    await expect(row).toBeVisible();
+
+    const enabledBtn = row.getByRole('button', { name: 'Enabled', exact: true });
+    const requireAltBtn = row.getByRole('button', { name: 'Require Alt', exact: true });
+    const disabledBtn = row.getByRole('button', { name: 'Disabled', exact: true });
+
+    await expect(enabledBtn).toBeVisible();
+    await expect(requireAltBtn).toBeVisible();
+    await expect(disabledBtn).toBeVisible();
+    await expect(row).toContainText('Allow bare H, P, S, :, [, ], and G shortcuts');
+
+    // Switch to require-modifier
+    await requireAltBtn.click();
+    await expect(row).toContainText('Require holding Alt');
+    await expect.poll(readShortcutModeState).toEqual({
+        storeMode: 'require-modifier',
+        storedMode: 'require-modifier',
+    });
+
+    // Switch to disabled
+    await disabledBtn.click();
+    await expect(row).toContainText('Disable single-character shortcuts');
+    await expect.poll(readShortcutModeState).toEqual({
+        storeMode: 'disabled',
+        storedMode: 'disabled',
+    });
+
+    // Switch back to require-modifier and verify reload persistence
+    await requireAltBtn.click();
+    await expect.poll(readShortcutModeState).toEqual({
+        storeMode: 'require-modifier',
+        storedMode: 'require-modifier',
+    });
+
+    await page.reload();
+    await waitForAppMounted(page);
+    await openShortcutsSection();
+
+    await expect(row).toContainText('Require holding Alt');
+    await expect.poll(readShortcutModeState).toEqual({
+        storeMode: 'require-modifier',
+        storedMode: 'require-modifier',
+    });
+});

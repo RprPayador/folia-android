@@ -9,14 +9,18 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.graphics.toColorInt
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import top.izuna.foliamajor.android.EdgeToEdgeWindowPolicy
+import top.izuna.foliamajor.android.SystemThemeStateTracker
 
 /** 纯 Kotlin 登录弹窗深浅双主题配色令牌，供视图构建与 JVM 单元测试复用。 */
 internal data class SourceWebLoginDialogPalette(
@@ -715,5 +719,48 @@ internal object SourceWebLoginDialogView {
         binding.errorRetryBtn.text = state.errorRetryBtnText
         binding.errorRetryBtn.setTextColor(state.errorRetryBtnTextHex.toColorInt())
         binding.errorRetryBtn.background = pillBackground(activity, state.errorRetryBtnBackground)
+    }
+
+    /** 构造手动粘贴验证链接的原生输入框对话框，复用统一深浅色主题与 dp 边距工具。 */
+    fun createPasteVerificationLinkDialog(
+        activity: Activity,
+        sourceId: String,
+        displayName: String,
+        initialClipText: String?,
+        isDaylight: Boolean,
+        localized: (zh: String, en: String) -> String,
+        onSubmitRawText: (String?) -> Unit,
+    ): AlertDialog {
+        val inputHorizontalPad = dp(activity, 20)
+        val inputTopPad = dp(activity, 8)
+        val alertThemeResId = SystemThemeStateTracker.resolveAlertDialogThemeResId(isDaylight)
+        val dialogContext = ContextThemeWrapper(activity, alertThemeResId)
+        val input = EditText(dialogContext).apply {
+            hint = "https://${if (sourceId == "bandcamp") "bandcamp.com" else "soundcloud.com"}/..."
+            setSingleLine(true)
+            setText(initialClipText.orEmpty())
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val inputContainer = FrameLayout(dialogContext).apply {
+            setPadding(inputHorizontalPad, inputTopPad, inputHorizontalPad, 0)
+            addView(input)
+        }
+        return AlertDialog.Builder(dialogContext, alertThemeResId)
+            .setTitle(localized("粘贴 $displayName 验证链接", "Paste $displayName Verification Link"))
+            .setMessage(
+                localized(
+                    "粘贴邮件中的 $displayName 登录验证链接，Folia 将在内置网页直接打开并自动完成登录。",
+                    "Paste the $displayName email verification URL to open it directly inside Folia.",
+                ),
+            )
+            .setView(inputContainer)
+            .setNegativeButton(localized("取消", "Cancel"), null)
+            .setPositiveButton(localized("打开验证", "Open Link")) { _, _ ->
+                onSubmitRawText(input.text?.toString())
+            }
+            .create()
     }
 }

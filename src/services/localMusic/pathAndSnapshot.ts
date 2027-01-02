@@ -294,7 +294,7 @@ export function buildFileSignature(relativePath: string, size: number, lastModif
     return `${relativePath}::${size}::${lastModified}`;
 }
 
-function hashString(input: string): string {
+export function hashString(input: string): string {
     let hash = SNAPSHOT_HASH_SEED;
     for (let index = 0; index < input.length; index += 1) {
         hash ^= input.charCodeAt(index);
@@ -304,7 +304,7 @@ function hashString(input: string): string {
     return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-function hashSnapshotNode(
+export function hashSnapshotNode(
     relativePath: string,
     files: LocalLibrarySnapshotFile[],
     children: LocalLibrarySnapshotNode[],
@@ -321,7 +321,7 @@ function hashSnapshotNode(
     return hashString(`${relativePath}__${normalizedFiles}__${normalizedChildren}`);
 }
 
-const isUnderAnyPath = (path: string, parents: ReadonlySet<string>): boolean => {
+export const isUnderAnyPath = (path: string, parents: ReadonlySet<string>): boolean => {
     for (const parent of parents) {
         if (path === parent || path.startsWith(`${parent}/`)) return true;
     }
@@ -330,7 +330,7 @@ const isUnderAnyPath = (path: string, parents: ReadonlySet<string>): boolean => 
 
 // 读不到的子目录在新快照里沿用上一次的那一支：下次读得到时，里面没变的文件不会被当成新文件重新导入。
 // 上一次的快照里没有这一支（或者根本没有上一次的快照）就留着空的那一支。
-const graftUnreadableSnapshotBranches = (
+export const graftUnreadableSnapshotBranches = (
     tree: LocalLibrarySnapshotNode,
     previousTree: LocalLibrarySnapshotNode | undefined,
     unreadablePaths: ReadonlySet<string>,
