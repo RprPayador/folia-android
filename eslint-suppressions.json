@@ -2549,20 +2549,6 @@
       "count": 2
     }
   },
-  "src/components/modal/SettingsModal.tsx": {
-    "@typescript-eslint/consistent-type-imports": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
-    "@typescript-eslint/restrict-plus-operands": {
-      "count": 1
-    },
-    "react-hooks/exhaustive-deps": {
-      "count": 2
-    }
-  },
   "src/components/modal/ThemePark.tsx": {
     "@typescript-eslint/consistent-type-imports": {
       "count": 1
