@@ -10,11 +10,17 @@ export { hasRenderableLyrics } from './lyrics/validity';
 // Pure helpers for playback state, debug snapshots, and lyric timing.
 export const clampMediaVolume = (value: number) => Math.min(1, Math.max(0, value));
 
-export const extractCloudLyricText = (response: any): string => {
-    if (typeof response?.lrc === 'string') return response.lrc;
-    if (typeof response?.data?.lrc === 'string') return response.data.lrc;
-    if (typeof response?.lyric === 'string') return response.lyric;
-    if (typeof response?.data?.lyric === 'string') return response.data.lyric;
+const isRecord = (value: unknown): value is Record<string, unknown> => (
+    typeof value === 'object' && value !== null
+);
+
+export const extractCloudLyricText = (response: unknown): string => {
+    if (!isRecord(response)) return '';
+    if (typeof response.lrc === 'string') return response.lrc;
+    const data = isRecord(response.data) ? response.data : null;
+    if (data && typeof data.lrc === 'string') return data.lrc;
+    if (typeof response.lyric === 'string') return response.lyric;
+    if (data && typeof data.lyric === 'string') return data.lyric;
     return '';
 };
 

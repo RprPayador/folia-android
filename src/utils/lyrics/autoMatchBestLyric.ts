@@ -373,7 +373,7 @@ async function matchUnderArtist(
 
         const tryAmllDbCandidate = async (
             platform: 'ncm' | 'qq',
-            song: any,
+            song: SongResult,
             slotSignal: AbortSignal,
         ): Promise<AutoMatchBestLyricMatch | null> => {
             if (slotSignal.aborted) return null;

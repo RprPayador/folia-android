@@ -947,11 +947,29 @@ export const parseKRC = (
             const decoded = typeof Buffer !== 'undefined'
                 ? Buffer.from(cleanB64, 'base64').toString('utf8')
                 : new TextDecoder('utf-8').decode(Uint8Array.from(atob(cleanB64), c => c.charCodeAt(0)));
-            const obj = JSON.parse(decoded);
+            const parsed: unknown = JSON.parse(decoded);
+            const isRecord = (value: unknown): value is Record<string, unknown> => (
+                typeof value === 'object' && value !== null
+            );
+            interface KrcLanguageTrack {
+                type?: unknown;
+                lyricContent?: unknown;
+            }
+            interface KrcLanguagePayload {
+                content?: unknown;
+            }
+            const isKrcLanguagePayload = (value: unknown): value is KrcLanguagePayload => (
+                isRecord(value) && 'content' in value
+            );
+            const content = isKrcLanguagePayload(parsed) && Array.isArray(parsed.content)
+                ? parsed.content
+                : [];
             const readEmbeddedTrack = (type: number): string[] => {
-                const track = obj.content?.find((item: any) => item.type === type);
+                const track = content.find(
+                    (item): item is KrcLanguageTrack => isRecord(item) && item.type === type,
+                );
                 if (!track || !Array.isArray(track.lyricContent)) return [];
-                return track.lyricContent.map((lines: any) => {
+                return track.lyricContent.map((lines: unknown) => {
                     if (Array.isArray(lines)) {
                         return lines.join('').trim();
                     }

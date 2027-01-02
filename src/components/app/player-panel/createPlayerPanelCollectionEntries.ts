@@ -8,7 +8,7 @@ import {
     resolveLocalCatalogLink,
     resolveLocalSongEntityId,
 } from '../../../library/core/shared/localCatalogLinks';
-import { isLocalPlaybackSong } from '../../../utils/appPlaybackGuards';
+import { isLocalPlaybackSong, resolveNavidromePlaybackCarrier } from '../../../utils/appPlaybackGuards';
 import { getSongAlbumLabel, getSongArtistLabel, getSongCoverUrl } from '../../../services/onlineMusic/songMetadata';
 
 // src/components/app/player-panel/createPlayerPanelCollectionEntries.ts
@@ -87,9 +87,7 @@ export const createPlayerPanelCollectionEntries = ({
     };
 
     const openCurrentNavidromeAlbum = () => {
-        const currentNavidromeSong = (currentSong as any)?.navidromeData;
-        const playbackCarrier = currentNavidromeSong?.navidromeData;
-        const albumId = currentNavidromeSong?.albumId || playbackCarrier?.albumId;
+        const albumId = resolveNavidromePlaybackCarrier(currentSong)?.navidromeData.albumId;
         if (albumId) {
             const albumName = getSongAlbumLabel(currentSong) || t('localMusic.unknownAlbum');
             navigateToCollection({
@@ -103,9 +101,7 @@ export const createPlayerPanelCollectionEntries = ({
     };
 
     const openCurrentNavidromeArtist = () => {
-        const currentNavidromeSong = (currentSong as any)?.navidromeData;
-        const playbackCarrier = currentNavidromeSong?.navidromeData;
-        const artistId = currentNavidromeSong?.artistId || playbackCarrier?.artistId;
+        const artistId = resolveNavidromePlaybackCarrier(currentSong)?.navidromeData.artistId;
         if (artistId) {
             const artistName = getSongArtistLabel(currentSong).split(',')[0]?.trim() || t('localMusic.unknownArtist');
             navigateToCollection({
