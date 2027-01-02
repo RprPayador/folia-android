@@ -1,6 +1,6 @@
 import { getFromCache, saveToCache } from '../db';
 import { melSpectrogramOffThread } from '../automix/analysisOffThread';
-import { analyseBeatGrid, canRunBeatThis, type BeatGrid } from './beatThis';
+import { analyseBeatGrid, canRunBeatThis, type BeatGrid, type MelSpectrogram } from './beatThis';
 import { raiseGpuUrgency, runPercussiveEnergyGpu } from './beatThisGpu';
 import type { Urgency } from './scheduler';
 import { BEAT_GRID_PREFIX } from './beatGridKeys';
@@ -93,6 +93,12 @@ export interface TrackBeatGridOptions {
     storedOnly?: boolean;
     /** How the GPU scheduler orders a run started here (scheduler.ts); automix's default, 'background'. */
     urgency?: Urgency;
+    /**
+     * Optional spectrogram supplier used instead of `readMid` + `melSpectrogramOffThread` when the
+     * caller already transferred the track's PCM into a worker session. Only called when the model
+     * actually has to run (never on cache hit or joined run).
+     */
+    readMel?: () => Promise<MelSpectrogram | null>;
 }
 
 /**
@@ -109,7 +115,7 @@ export interface TrackBeatGridOptions {
 export const getTrackBeatGrid = async (
     key: string,
     readMid: () => Promise<Float32Array | null>,
-    { cpuFallback = false, storedOnly = false, urgency = 'background' }: TrackBeatGridOptions = {},
+    { cpuFallback = false, storedOnly = false, urgency = 'background', readMel }: TrackBeatGridOptions = {},
 ): Promise<AccentedBeatGrid | null> => {
     const stored = await readStoredBeatGrid(key);
     if (stored) return stored;
@@ -125,9 +131,15 @@ export const getTrackBeatGrid = async (
     if (storedOnly || !canRunBeatThis()) return null;
 
     const grid = (async () => {
-        const mid = await readMid();
-        if (!mid) return null;
-        const mel = await melSpectrogramOffThread(mid);
+        let mel: MelSpectrogram | null;
+        if (readMel) {
+            mel = await readMel();
+        } else {
+            const mid = await readMid();
+            if (!mid) return null;
+            mel = await melSpectrogramOffThread(mid, { transfer: true });
+        }
+        if (!mel) return null;
         // The GPU also measures the spectrogram's percussive energy, for the accents' gate.
         const analysed = await analyseBeatGrid(mel, { cpuFallback, percussive: true, urgency, key });
         // The energy is only an input: the grid kept and handed on is the beats alone.
@@ -183,7 +195,7 @@ export const getTrackBeatAccents = (
     const run = (async () => {
         const mid = await readMid();
         if (!mid) return null;
-        const mel = await melSpectrogramOffThread(mid);
+        const mel = await melSpectrogramOffThread(mid, { transfer: true });
         // final0 again for its logits at the stored beats and the percussive energy (GPU only, once per
         // track); when it cannot run, the energy alone, and null leaves every beat rhythmic.
         // Only the beat FX ask for accents, for the track on screen.
